@@ -11,9 +11,7 @@
 let
   inherit (config.local.secrets) refs;
   item = name: suffix: "${lib.toUpper name}_${suffix}";
-  # Initrd sshd answers unlock prompts on its own port, so clients keep a separate known-hosts entry
   initrdSshPort = 2222;
-  # Disk key reaches a waiting initrd over sshd, pinned to the public half of the 1Password initrd host key, both read in one op inject
   diskUnlock =
     name: host:
     let
@@ -38,7 +36,6 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  # Encrypted rows read their disk key and initrd host key from 1Password
   local.secrets.refs =
     config.local.hosts
     |> lib.filterAttrs (_: host: host.encrypted)
@@ -51,7 +48,6 @@ in
 
   # --- [NIXOS] --------------------------------------------------------------------------
 
-  # Whole-disk GPT layout nixos-anywhere partitions, LUKS-wrapped on encrypted rows that unlock through Clevis in the initrd
   flake.modules.nixos.disko =
     {
       config,
@@ -63,12 +59,10 @@ in
       inherit (config.local) host;
       inherit (config.local.site) hosts network;
       cfg = config.local.disk;
-      # The tailnet policy and every unlock pin use the same port across all listeners.
       inherit (self.lib.infrastructure) tangPort;
       reachable = removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.uplink != null);
       tangServers = lib.filterAttrs (_: peer: lib.elem "server" peer.roles) reachable;
       tangClients = lib.filterAttrs (_: peer: peer.encrypted) reachable;
-      # Initrd reaches each server over its public uplink, so every pin names an address
       tangPins = lib.concatLists (
         lib.mapAttrsToList (
           name: peer:
@@ -82,14 +76,12 @@ in
 
       # --- [LUKS_BIND]
 
-      # Any one pin unlocks, tpm2 joins where the machine exposes one, and a policy no pin can satisfy refuses to encrypt
       luksBind = pkgs.writeShellApplication {
         name = "luks-bind";
         runtimeInputs = [
           pkgs.clevis
           pkgs.jq
         ];
-        # Slot list reads current when an sss binding already has the policy's shape, else names every stale sss slot
         text = ''
           set -Eeuo pipefail
           shopt -s array_expand_once inherit_errexit lastpipe nullglob varredir_close
@@ -115,7 +107,6 @@ in
       btrfs = {
         type = "btrfs";
         extraArgs = [ "-f" ];
-        # Compression and discard are filesystem-wide, weekly fstrim replaces online discard, and noatime applies to each mount
         subvolumes =
           lib.mapAttrs
             (_: mountpoint: {
@@ -137,7 +128,6 @@ in
         type = "luks";
         name = "root";
         passwordFile = cfg.keyFile;
-        # Discards pass through for the weekly fstrim, and SSD queues skip dm-crypt's workqueues
         settings = {
           allowDiscards = true;
           bypassWorkqueues = true;
@@ -151,11 +141,9 @@ in
 
       # --- [OPTIONS]
 
-      # Installer paths nixos-anywhere --disk-encryption-keys writes and the LUKS format reads
       options.local.disk = {
         keyFile = mkDerived lib.types.str "/tmp/disk.key";
         advertisementDir = mkDerived lib.types.str "/tmp/tang";
-        # Tang server name to the advertisement install fetches from it over verified SSH
         advertisements = mkDerived (lib.types.attrsOf lib.types.str) (
           lib.mapAttrs (name: _: "${cfg.advertisementDir}/${name}.jws") tangServers
         );
@@ -171,7 +159,6 @@ in
             }
           ];
 
-          # Layout holds no bcache volume, and LUKS rows take the device-mapper LVM rules
           services.lvm.enable = lib.mkDefault false;
           boot.bcache.enable = false;
 
@@ -180,7 +167,6 @@ in
             content = {
               type = "gpt";
               partitions = {
-                # SeaBIOS boots the EF02 partition, and UEFI firmware skips it
                 bios = {
                   size = "1M";
                   type = "EF02";
@@ -212,7 +198,6 @@ in
         # --- [UNLOCK]
 
         (lib.mkIf host.encrypted {
-          # Initrd brings the uplink up for Tang, and sshd takes the passphrase when no pin answers
           boot.initrd = {
             network = {
               enable = true;
@@ -224,7 +209,6 @@ in
             };
             systemd = {
               network.networks."10-uplink" = config.systemd.network.networks."10-uplink";
-              # Each pending LUKS prompt takes the passphrase arriving on stdin, at the socket its ask file names
               extraBin.luks-unlock = lib.getExe (
                 pkgs.writeShellApplication {
                   name = "luks-unlock";
@@ -246,7 +230,6 @@ in
             };
           };
 
-          # Bindings follow the declared hosts: a changed server list rebinds before the old slot leaves
           services.onepassword-secrets.secrets.diskKey = {
             reference = refs.${item host.name "DISK_KEY"}.ref;
             path = "${config.services.onepassword-secrets.outputDir}/disk-key";
@@ -266,7 +249,6 @@ in
               RemainAfterExit = true;
               RuntimeDirectory = "luks-bind";
             };
-            # Advertisements travel the authenticated tailnet in parallel, while the bound URLs stay on the uplinks the initrd reaches
             script = ''
               ${lib.optionalString (tangServers != { }) ''
                 curl --parallel --parallel-immediate -sSf --retry 10 --retry-all-errors --retry-delay 5 ${
@@ -282,7 +264,6 @@ in
 
         # --- [TANG]
 
-        # Servers answer Tang only for encrypted peers' uplinks, the tailnet, and loopback for install's verified fetch
         (lib.mkIf (lib.elem "server" host.roles && tangClients != { }) {
           services.tang = {
             enable = true;

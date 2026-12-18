@@ -16,7 +16,6 @@ let
   resolveOsEnv =
     osConfig: home: user:
     let
-      # Both host modules normalize environment.variables before exposing it
       osBase = lib.mapAttrs (_: lib.singleton) osConfig.environment.variables;
       osProfile =
         removeAttrs (osConfig.environment.profileRelativeEnvVars or { }) [ "PATH" ]
@@ -36,7 +35,6 @@ let
     // (homeVars |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: expandTokens home user))
     |> lib.filterAttrs (_: v: !lib.hasInfix "$" v);
 
-  # environment.d preserves newlines inside a quoted value and expands dollars after parsing
   escapeEnvironmentD = v: ''"${lib.replaceStrings [ "\\" "\"" "$" ] [ "\\\\" "\\\"" "$$" ] v}"'';
 in
 {
@@ -138,7 +136,6 @@ in
 
         # --- [PATH_ENTRIES]
 
-        # /etc/paths and launchctl's user-domain default apply to every local account
         pathEntries = [
           "/run/current-system/sw/bin"
           "${config.homebrew.prefix}/bin"
@@ -168,7 +165,6 @@ in
 
             # --- [LOCALE]
 
-            # NixOS exports LANG from i18n.defaultLocale
             LANG = "en_US.UTF-8";
 
             # --- [SERVICE_CLIENTS]
@@ -203,13 +199,11 @@ in
 
       # --- [ENVIRONMENT]
 
-      # Base turns zsh enableCompletion off, which on NixOS also drops this link
       environment.pathsToLink = [ "/share/zsh" ];
       environment.localBinInPath = true;
 
       # --- [LOCALE]
 
-      # T3 reads the server's own zone for scheduled tasks and daily workflow triggers
       time.timeZone = "America/Chicago";
     };
 
@@ -317,7 +311,6 @@ in
               }
             fi
           '';
-          # POSIX sh artifact sourced by the system Bash setup and the agent hook; a current stamp and PATH order return before the rebuild parses
           sessionEnvShText = ''
             # shellcheck shell=sh
             case "''${SESSION_ENV_STAMP-}::''${IN_NIX_SHELL-}::''${SESSION_PATH_PRIORITY-}::''${SESSION_PATH_MANAGED-}::''${PATH-}:" in
@@ -485,7 +478,6 @@ in
             REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
             NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
             COPILOT_HOME = "${xdg.dataHome}/copilot";
-            # Non-secret site facts, read without a 1Password lookup
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.site.network.services.nx-cache.url;
             CLOUDFLARE_ACCOUNT_ID = config.local.site.network.cloudflare.accountId;
             R2_ENDPOINT = config.local.site.network.cloudflare.r2Endpoint;
@@ -516,14 +508,12 @@ in
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
             lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) config.local.shell.session
           );
-          # NixOS writes the system PATH at 50-systemd-path.conf. localBinInPath covers shells only.
           config.xdg.configFile."environment.d/60-user-path.conf" = lib.mkIf isLinux {
             text = ''PATH="${xdg.binHome}:$PATH"'';
           };
 
           # --- [DIRECTORIES]
 
-          # mkdir -m sets the mode of directories it creates and leaves existing ones as they are
           config.home.activation.directories =
             lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ]
               (
@@ -572,7 +562,6 @@ in
                 [[ -n ''${!k-} ]] || { cleared+=("$k"); continue; }
                 pairs+=("$k" "''${!k}")
               done
-              # Names an earlier generation exported and this one no longer declares
               [[ ! -f $ledger ]] || mapfile -t -O "''${#cleared[@]}" cleared < <(grep -vxF -f ${rowNames} -- "$ledger")
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
@@ -582,12 +571,10 @@ in
           };
         in
         {
-          # nix-darwin exports the same terminfo folders
           disabledModules = [ "targets/darwin/terminfo.nix" ];
 
           # --- [LAUNCHD]
 
-          # gui-env exports the GUI session via launchctl setenv without bulk per-agent EnvironmentVariables
           config.launchd.agents.gui-env = {
             enable = true;
             config = {

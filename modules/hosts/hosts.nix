@@ -12,7 +12,6 @@
 let
   inherit (lib) mkOption types;
   inherit (config) systems;
-  # Public halves the identity app records, while 1Password holds each private half it generates
   identities = lib.importJSON ./identities.json;
   sshKey = types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}";
   inherit (config.local)
@@ -41,7 +40,6 @@ let
     key = "local:site-options";
     options.local.site = defaultOption (record {
       network = networkOption;
-      # Host rows replace as whole records
       hosts = defaultOption (types.lazyAttrsOf types.raw) { };
       applications = applicationOption;
     }) { };
@@ -60,7 +58,6 @@ let
   modalityNames =
     class: namesWithPrefix "modality-" (aspectNames [ class ]) ++ classSpec.${class}.modalities or [ ];
   roleNames = class: withHm: namesWithPrefix "role-" (aspectNames (classesFor class withHm));
-  # mkHost imports base and the aspect named for the host's class on every host
   reservedAspect =
     name:
     lib.elem name ([ "base" ] ++ lib.attrNames classSpec)
@@ -90,7 +87,6 @@ let
       eval = inputs.nixpkgs.lib.nixosSystem;
       imports = [ inputs.nixpkgs.nixosModules.readOnlyPkgs ];
     };
-    # Foreign guest OS its launch host's apply command configures, with no evaluation or state version of its own
     windows = {
       kernel = "windows";
       homePrefix = "C:/Users";
@@ -103,9 +99,7 @@ let
   };
   kernelClass = lib.mapAttrs' (class: spec: lib.nameValuePair spec.kernel class) classSpec;
   parse = lib.systems.parse.mkSystemFromString;
-  # Guest OSes without a Nix system of their own run on the CPUs of the declared hosts
   guestSystems = map (system: "${(parse system).cpu.name}-windows") systems |> lib.unique;
-  # Hypervisor modalities and the class of host that launches their guests
   launchers.vm-parallels = "darwin";
 
   # --- [HOST_SCHEMA] --------------------------------------------------------------------
@@ -135,18 +129,14 @@ let
         class = mkDerived (types.enum (
           lib.attrNames classSpec
         )) kernelClass.${(parse config.system).kernel.name};
-        # Sole declared user owns every host that names no other
         user =
           mkOption { type = types.enum userNames; }
           // lib.optionalAttrs (lib.length userNames == 1) { default = lib.head userNames; };
-        # One substrate per machine, and a provider adapter imports the substrate it extends
         modality = nullable (types.enum (modalityNames config.class));
-        # Static public uplink is what install and deploy reach
         deploy = mkDerived types.bool (config.uplink != null);
         roles = defaultOption (types.listOf (types.enum (roleNames config.class true))) (
           lib.optional config.deploy "server"
         );
-        # A server agents work on carries the same home as a workstation
         homeManager = defaultOption types.bool (
           spec.eval != null && (lib.elem "agent-host" config.roles || !lib.elem "server" config.roles)
         );
@@ -156,7 +146,6 @@ let
           // {
             description = "This Mac provides a local iOS Simulator.";
           };
-        # An agent host reaches the sole peer Mac providing a Simulator
         iosSimulatorSsh =
           nullable (types.enum simulatorPeers)
           // lib.optionalAttrs (lib.elem "agent-host" config.roles) {
@@ -187,13 +176,10 @@ let
           };
           gateways = mkOption { type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+"); };
         });
-        # CPU cores each build may use
         cores = nullable types.ints.positive;
         jobs = defaultOption types.ints.positive 1;
-        # Memory and persistent data disk in MiB a guest's launcher allocates, and a guest without a disk keeps no state
         memory = nullable types.ints.positive;
         disk = nullable types.ints.positive;
-        # macOS keeps the host key that Remote Login generated.
         keys =
           let
             generated = [ "user" ] ++ lib.optional (config.deploy || config.class == "windows") "host";
@@ -210,7 +196,6 @@ let
               user = identities.${name}.user or null;
               items = lib.genAttrs generated (kind: "${lib.toUpper name}_SSH_${lib.toUpper kind}_KEY");
             };
-        # Root partition LUKS state the install wrote, which only a reinstall changes
         encrypted = defaultOption types.bool config.deploy;
         builder = nullable (record {
           speedFactor = defaultOption types.ints.positive 1;
@@ -219,7 +204,6 @@ let
             "big-parallel"
           ];
         });
-        # Sole host of the launcher class and the guest's CPU launches a hypervisor guest that names none
         launchHost =
           nullable (types.enum (lib.attrNames hosts))
           // lib.optionalAttrs (launchers ? ${toString config.modality}) {
@@ -254,7 +238,6 @@ let
 
   # --- [HOST_BUILDER] -------------------------------------------------------------------
 
-  # Host modules carry _file store paths, so option docs show a placeholder
   identityOptions = lib.mapAttrs (
     name: default:
     mkOption {

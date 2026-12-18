@@ -585,7 +585,6 @@ fn scan_disk(root: &Path, tmp_dir: &Path) -> Result<LruIndex, CacheError> {
             }
             let name = entry.file_name();
             let hash = CacheHash::parse(name.to_str()?).ok()?;
-            // mtime stays accurate under relatime/noatime mounts
             let stamp = meta
                 .modified()
                 .ok()

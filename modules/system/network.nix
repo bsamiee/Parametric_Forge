@@ -44,7 +44,6 @@ let
 
   cacheWriteType = types.submodule {
     options = {
-      # Authenticated write store URL without upload parameters (e.g. s3://<bucket>?endpoint=...)
       store = mkOption { type = types.str; };
       region = option (types.nullOr types.str) "auto";
       multipartChunkSize = option types.ints.positive (128 * 1024 * 1024);
@@ -58,7 +57,6 @@ let
     { config, ... }:
     {
       options = {
-        # Read store URL without settings: an HTTPS cache or an s3:// bucket the daemon reads with credentials
         store = mkOption { type = types.str; };
         publicKey = mkOption { type = types.str; };
         priority = mkOption { type = types.int; };
@@ -83,7 +81,6 @@ let
 
   # --- [SERVICES]
 
-  # Public endpoint of a service, which Traefik routes on the host serving it
   serviceType =
     network:
     types.submodule (
@@ -127,9 +124,7 @@ let
         reverseDns = mkOption { type = types.str; };
         domain = mkOption { type = types.str; };
         services = option (types.lazyAttrsOf (serviceType config)) { };
-        # GitHub account that owns every local.users repository
         github.owner = mkOption { type = types.str; };
-        # Developer account extension releases publish under
         chromeWebStore.publisherId = mkOption { type = types.str; };
         cloudflare = {
           accountId = mkOption { type = types.str; };
@@ -138,7 +133,6 @@ let
             // {
               defaultText = lib.literalMD "the Cloudflare R2 HTTPS endpoint for the configured account";
             };
-          # R2 bucket names by role, read by the cache store, the Nx cache service and infrastructure code
           buckets = option (types.attrsOf types.str) { };
         };
         tailnet = {
@@ -187,7 +181,6 @@ let
         peerRelayPort = mkDefault 40000;
       };
       caches = {
-        # Cloudflare CDN serves public reads everywhere, and authenticated S3 uploads go straight to R2
         private = {
           store = mkDefault "https://${config.cloudflare.buckets.nixCache}.${config.domain}";
           publicKey = mkDefault "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
@@ -215,20 +208,17 @@ let
           inherit (config.local) ports servicePorts;
           inherit (config.local.site.network) services;
           portOf = claim: lib.last (lib.splitString ":" claim);
-          # Claims on one address whose port another claim holds on every address
           covered = lib.filter (claim: portOf claim != claim && ports ? ${portOf claim}) (
             lib.attrNames ports
           );
         in
         {
           options.local = {
-            # Port ledger: "<port>" claims a port on every address and "<address>:<port>" on one address, each for one owner; conflicting claims fail eval with both file+line locations
             ports = option (types.attrsOf types.str) { };
             servicePorts = mkOption {
               type = types.attrsOf types.port;
               readOnly = true;
             };
-            # One Traefik router per site service, reaching the service at its own listen address and port
             routes = mkOption {
               type = types.attrsOf (
                 types.submodule (
@@ -304,21 +294,18 @@ in
           useDHCP = lib.mkIf (uplink != null) false;
         };
         systemd.network = {
-          # networkd keeps the policy rules, table 52 routes, and nexthops tailscaled and Docker install
           config.networkConfig = {
             ManageForeignRoutingPolicyRules = false;
             ManageForeignRoutes = false;
             ManageForeignNextHops = false;
           };
           networks."10-uplink" = lib.mkIf (uplink != null) {
-            # Predictable names keep Docker veth and tailscale0 links out of the match
             matchConfig.Name = "en*";
             address = uplink.addresses;
             routes = map (gateway: {
               Gateway = gateway;
               GatewayOnLink = true;
             }) uplink.gateways;
-            # Strict DNS-over-TLS on the uplink alone leaves the tailscale0 MagicDNS resolver on plain port 53
             dns = [
               "1.1.1.1#cloudflare-dns.com"
               "2606:4700:4700::1111#cloudflare-dns.com"
@@ -330,7 +317,6 @@ in
               IPv6AcceptRA = false;
               KeepConfiguration = "static";
               IgnoreCarrierLoss = "10s";
-              # Provider-assigned static uplink cannot collide, and duplicate detection holds network-online for two seconds
               IPv6DuplicateAddressDetection = 0;
             };
             linkConfig.RequiredForOnline = "routable";

@@ -8,7 +8,6 @@ let
   inherit (config.local.secrets) refs;
   inherit (lib) mkOption types;
 
-  # Logs and tool versions nobody used for this long go; the runner empties _temp around every job, and each NixOS start empties the work folder
   retention = {
     logDays = 7;
     toolAge = "30d";
@@ -30,7 +29,6 @@ in
       inherit (config.local) user;
       inherit (config.local.site.network.github) owner;
       runners = lib.filterAttrs (_: runner: runner.enable) config.services.github-runners;
-      # Upstream fans a runner out by count, keeping the bare unit name for one instance
       unitEntries = lib.concatLists (
         lib.mapAttrsToList (
           name: runner:
@@ -54,7 +52,6 @@ in
 
       # --- [RUNNER_DEFAULTS]
 
-      # Ephemeral Docker-capable repository runners: each replica owns its own disk-backed workDir, while the tool cache persists
       runnerDefaults =
         { name, config, ... }:
         let
@@ -75,19 +72,15 @@ in
             replace = mkDefault true;
             user = mkDefault "runner";
             group = mkDefault "runner";
-            # Systemd %C/%N expands per unit, isolating workDir across replicas while sharing tools
             workDir = mkDefault "%C/%N/work";
             package = mkDefault pkgs.local.github-runner;
             extraPackages = [ docker ];
-            # Workflows select a runner by label, and GitHub never labels a runner by its name
             extraLabels = [ name ];
             extraEnvironment = nixLd // {
               RUNNER_TOOL_CACHE = "${cache}/tools";
             };
             serviceOverrides = {
-              # Docker socket group grants access only outside a user namespace
               PrivateUsers = false;
-              # Job containers run as their image's own uid, so runner-created workspace files stay writable to any uid
               UMask = "0000";
             };
           };
@@ -115,12 +108,10 @@ in
 
         # --- [DOCKER]
 
-        # Job containers need the engine, whose restart and prune policy the docker aspect owns
         virtualisation.docker.enable = true;
 
         # --- [SECRETS]
 
-        # Runners read the token at registration, so a rotation only orders them
         services.onepassword-secrets = {
           secrets.githubToken.reference = refs.GITHUB_TOKEN.ref;
           systemdIntegration.services = units;
@@ -128,7 +119,6 @@ in
 
         # --- [SYSTEMD]
 
-        # Ephemeral runner finishes its job and starts the new unit on its next registration; per-unit CacheDirectory isolates workDir when count > 1
         systemd.services = lib.listToAttrs (
           map (
             entry:
@@ -139,7 +129,6 @@ in
                   "${entry.unit}/work"
                   "github-runner-${entry.name}/tools"
                 ];
-                # Successful jobs and failed registrations share systemd's restart counter, so a fixed delay above two seconds keeps instant failures under the default five starts in ten seconds
                 Restart = lib.mkForce "always";
                 RestartSec = mkDefault "3s";
                 OOMScoreAdjust = mkDefault 500;
@@ -150,7 +139,6 @@ in
 
         # --- [RETENTION]
 
-        # systemd-tmpfiles ages each runner's logs and its tool cache, which outlive the per-start work folder
         systemd.tmpfiles.settings.github-runner = lib.mergeAttrsList (
           map (entry: {
             "/var/log/${lib.head config.systemd.services.${entry.unit}.serviceConfig.LogsDirectory}".e.age =
@@ -165,7 +153,6 @@ in
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-  # Login-session runners reach the owner's licensed desktop apps, windows, and GPU, which a launchd daemon cannot
   flake.modules.homeManager.github-runner =
     {
       config,
@@ -179,7 +166,6 @@ in
       inherit (config.local.site.network.github) owner;
       inherit (pkgs.stdenv.hostPlatform.parsed) cpu kernel;
       runnerPath = lib.concatStringsSep ":" (prependPath ++ pathEntries);
-      # Just-in-time registrations carry no default labels, so each states the ones config.sh would add
       platformLabels = [
         "self-hosted"
         { darwin = "macOS"; }.${kernel.name}
@@ -209,7 +195,6 @@ in
 
       # --- [DEFINITIONS]
 
-      # The daily clean ages each runner's logs and the tool versions under its work folder's default _tool
       config.local.redeploy.cleaners = lib.mapAttrs' (
         name: _:
         let
@@ -237,7 +222,6 @@ in
             builtins.toJSON {
               name = registration;
               runner_group_id = 1;
-              # Workflows select a runner by label, and GitHub never labels a runner by its name
               labels = platformLabels ++ [ name ] ++ runner.extraLabels;
             }
           );
@@ -254,7 +238,6 @@ in
                     pkgs.gh
                     pkgs.local.github-runner
                   ];
-                  # Session tokens stay in the registration subshell, out of the runner's job environment
                   text = ''
                     shopt -s array_expand_once inherit_errexit
                     config=''${ (

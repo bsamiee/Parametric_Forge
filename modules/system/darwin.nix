@@ -11,7 +11,6 @@
         "kern.maxvnodes" = 1048576;
         "kern.ipc.somaxconn" = 2048;
       };
-      # kern.maxfilesperproc caps every process below an unlimited hard limit
       maxfiles = {
         soft = 65536;
         hard = "unlimited";

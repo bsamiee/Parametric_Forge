@@ -20,7 +20,6 @@ let
     "BatchMode=yes"
   ];
   deploySshOpts = lib.cli.toCommandLineGNU { } { o = sshOptions; };
-  # Oneshot units start without a timeout, so the boot wait carries its own bound
   deployBootTimeout = 300;
   deploySettle = "{ timeout ${toString deployBootTimeout} systemctl is-system-running --wait >/dev/null || { systemctl --failed --no-legend >&2; false; }; }";
 in
@@ -42,7 +41,6 @@ in
 
       # --- [IDENTITY]
 
-      # Collect each host's public keys before updating its row. A failed read leaves the registry intact.
       identityOf =
         name: host:
         let
@@ -103,7 +101,6 @@ in
               grep -Fxq -- ${item name "ROOT_PASSWORD"} <<<"$titles" ||
                 op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null
             ''}
-            # Lock the directory across rename so simultaneous hosts merge into the latest registry.
             exec 9<"''${identities%/*}"
             flock 9
             staged=''${ mktemp "$identities.XXXXXXXX"; }
@@ -115,7 +112,6 @@ in
             }
           )
         '';
-      # identities.json sits in the checkout the command runs from, and its hash at start tells whether a run recorded keys
       identityPreamble = name: ''
         set -Eeuo pipefail
         shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
@@ -140,7 +136,6 @@ in
 
       # --- [INSTALLERS]
 
-      # Each host's install is straight-line shell over the paths, refs, and tags its configuration states
       installer =
         name: host:
         let
@@ -148,7 +143,6 @@ in
           inherit (os.local) disk machineSecrets;
           systemBuild = { inherit (os.system.build) diskoScript toplevel; };
           out = lib.mapAttrs (_: drv: builtins.unsafeDiscardStringContext drv.outPath) systemBuild;
-          # Flake references keep the hosts' derivations out of the installer, as their closure exceeds a Darwin sandbox profile
           installables = lib.concatMapStringsSep " " (
             output: ''"$root#nixosConfigurations.${name}.config.system.build.${output}"''
           ) (lib.attrNames systemBuild);
@@ -156,7 +150,6 @@ in
           ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
           ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
-          # Connection attempts span the reboot, and tailscale wait holds until the config-file auth key logs the node in
           joined = "id=$(${ssh} -oConnectionAttempts=90 root@${host.address} ${lib.escapeShellArg ready} | jq -er .Self.ID)";
           hostKeyFile =
             (lib.findFirst (
@@ -164,7 +157,6 @@ in
             ) (throw "${name} has no Ed25519 host key") os.services.openssh.hostKeys).path;
           authKeyFile = "files${machineSecrets.tailscaleAuthKey}";
           tags = lib.optionals (lib.elem "server" host.roles) os.local.site.network.tailnet.serverTags;
-          # Extra files land under files/ at the path the installed system reads, installer keys under keys/ at the path disko reads
           raw = value: "printf %s ${value}";
           line = value: "printf '%s\\n' ${value}";
           secrets = lib.attrsToList (
@@ -193,9 +185,7 @@ in
               };
             }
           );
-          # Every row resolves in one op inject over a template of refs alone
           template = pkgs.writeText "${name}-secrets" (injectBundle (lib.catAttrs "name" secrets));
-          # Advertisements come over each server's verified SSH, so the binding trusts no first answer from plain HTTP
           advertisements = lib.optionalAttrs host.encrypted (
             lib.mapAttrs' (peer: lib.nameValuePair config.local.hosts.${peer}.fqdn) disk.advertisements
           );
@@ -220,11 +210,9 @@ in
         ''
           Host.${name}() {
             Identity.${name}
-            # Keys recorded now reach the configuration only through a fresh evaluation
             [[ ''${ sha256sum -- "$identities"; } == "$before" ]] || exec nix run "$root#install" -- "''${argv[@]}"
         ''
         + lib.optionalString (host.keys.host != null) ''
-          # Exit 255 means no session under the configured host key, as on a provider image or installer
           ${ssh} root@${host.address} ${lib.escapeShellArg booted} 2>/dev/null || {
             case $?:$force_wipe in
               255:* | *:1) ;;
@@ -258,7 +246,6 @@ in
                   die "${fqdn} serves no Tang advertisement; add ${name} to the hosts and deploy it first"
               '') advertisements}
               rom --platform nix build -- --out-link result ${installables}
-              # Auth key expires an hour after minting, so minting follows the build
               tscli create key --expiry 1h --preauthorized ${
                 lib.escapeShellArgs ([ "--description=install ${name}" ] ++ map (tag: "--tags=${tag}") tags)
               } -o json | jq -jer .key >${authKeyFile}
@@ -266,9 +253,7 @@ in
                 --store-paths ${out.diskoScript} ${out.toplevel} --extra-files files ${encryptionArgs} "$@"
             )
           }
-          # Encrypted host whose Tang and TPM pins stay silent takes its disk key through the initrd sshd
           ${joined} || ${lib.optionalString host.encrypted "{ ${diskUnlock name host} && ${joined}; } ||"} die "${name} did not boot ${out.toplevel}, settle, and join the tailnet"
-          # Reinstall joins as a new device, which takes the host's tailnet name from the old one
           tscli list devices -o json |
             jq -r --arg id "$id" --arg fqdn ${lib.escapeShellArg host.fqdn} '.[] | select(.nodeId != $id and .name == $fqdn).nodeId' |
             xargs -r -I{} tscli delete device --device {}

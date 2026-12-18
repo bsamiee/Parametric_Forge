@@ -9,7 +9,6 @@
       "server"
       "agent-host"
     ];
-    # The existing installation uses an unencrypted Btrfs root
     encrypted = false;
     stateVersion = "27.05";
     uplink = {

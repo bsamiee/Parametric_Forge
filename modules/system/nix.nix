@@ -13,7 +13,6 @@ let
   # --- [SHARED_SETTINGS] ----------------------------------------------------------------
 
   sharedNixSettings = {
-    # Nix 2.35 made lazy source copying, async post-build hooks and parallel zstd uploads defaults, remaining experimental features lack a consumer
     experimental-features = [
       "nix-command"
       "flakes"
@@ -21,7 +20,6 @@ let
     ];
     flake-registry = "";
     http3 = true;
-    # Failed derivation stops nothing else, and a cache that refuses, drops or stalls a transfer falls back to building within seconds
     keep-going = true;
     fallback = true;
     keep-build-log = false;
@@ -30,6 +28,7 @@ let
     http-connections = 64;
     max-substitution-jobs = 32;
     narinfo-cache-negative-ttl = 60;
+    narinfo-cache-positive-ttl = 3600;
     connect-timeout = 5;
     filetransfer-retry-attempts = 3;
     filetransfer-retry-max-delay = 5000;
@@ -38,7 +37,6 @@ let
     warn-dirty = false;
   };
 
-  # Public caches shared by CI runners, builder guests, and hosts without workstation-only lookup latency
   publicCaches =
     lib.attrValues config.local.network.caches
     |> lib.filter (cache: !cache.authRead && !cache.workstationOnly);
@@ -48,22 +46,18 @@ let
     [ "cache.nixos.org-1:" ] ++ map (cache: keyPrefix cache.publicKey) publicCaches
   );
 
-  # Daemons without private cache credentials: CI runners and builder guests
   publicNixSettings = sharedNixSettings // {
     extra-substituters = map (cache: cache.readUrl) publicCaches;
     extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
   };
 
-  # Darwin daemons and hosted macOS runners let derivations opt out of the sandbox
   darwinSettings.sandbox = "relaxed";
 
   # --- [PUBLISH] ------------------------------------------------------------------------
 
-  # Post-build hook stages each queue file beside the watched directory and roots its outputs until the drain retires it
   publishHttpConnections = 16;
   publishQueue = "/nix/var/nix/publish";
   publishStaging = "${publishQueue}.staging";
-  quarantineDir = "${publishQueue}-failed";
   excludePatterns = [
     "-activation-"
     "-darwin-system-"
@@ -110,34 +104,15 @@ let
           enable mkdir mktemp rm
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
-          [[ -r ${lib.escapeShellArg secretFiles.signingKey} ]] || { printf 'nix-publish: no signing key at %s\n' ${lib.escapeShellArg secretFiles.signingKey} >&2; exit 1; }
           batch=(${lib.escapeShellArg publishQueue}/[^.]*)
           (( ''${#batch[@]} )) || exit 0
           work=''${ mktemp -d; }
           trap 'rm -rf -- "$work"' EXIT
 
-          # Queue files leave with their GC roots, uploaded or quarantined
-          retire() { "$@" && rm -rf -- "''${batch[@]/#*\//${publishRoots}/}"; }
-          quarantine() {
-            mkdir -p -- ${lib.escapeShellArg quarantineDir}
-            retire mv -f -- "''${batch[@]}" ${lib.escapeShellArg quarantineDir}/
-            printf 'nix-publish: quarantined %d queue files (%s) to %s\n' "''${#batch[@]}" "$1" ${lib.escapeShellArg quarantineDir} >&2
-          }
-
-          # Queued outputs stay rooted, so every path the batch names is valid
           sort -u -- "''${batch[@]}" >"$work/paths"
 
-          # Full closure (-r) puts eval-added source files in the unsigned candidate set
-          nix path-info -r --json --json-format 1 --stdin <"$work/paths" >"$work/info.json" 2>"$work/err" || {
-            rc=$?
-            err=$(<"$work/err")
-            printf '%s\n' "$err" >&2
-            [[ ! $err =~ cannot[[:space:]]connect|connection[[:space:]]refused|daemon ]] || exit "$rc"
-            quarantine "path-info exited $rc"
-            exit 0
-          }
+          nix path-info -r --json --json-format 1 --stdin <"$work/paths" >"$work/info.json"
 
-          # A referrer of an excluded path would pull it back into the closure.
           jq -r \
             --argjson skip ${lib.escapeShellArg (builtins.toJSON skipKeyPrefixes)} \
             --argjson exclude ${lib.escapeShellArg (builtins.toJSON excludePatterns)} '
@@ -155,29 +130,21 @@ let
             | .key
           ' "$work/info.json" >"$work/candidates"
 
-          # Nix queries the destination for missing paths and copies their references.
-          [[ ! -s $work/candidates ]] || {
+          if [[ -s $work/candidates ]]; then
             nix copy --stdin \
               --option http-connections ${toString publishHttpConnections} \
               --option http3 false \
-              --to ${lib.escapeShellArg writeTarget} <"$work/candidates" 2>"$work/err" || {
-              rc=$?
-              err=$(<"$work/err")
-              printf '%s\n' "$err" >&2
-              [[ $err =~ is[[:space:]]not[[:space:]]valid|no[[:space:]]substituter|is[[:space:]]not[[:space:]]in[[:space:]]the[[:space:]]Nix[[:space:]]store|does[[:space:]]not[[:space:]]exist|cannot[[:space:]]add[[:space:]].*[[:space:]]to[[:space:]]the[[:space:]]binary[[:space:]]cache ]] || exit "$rc"
-              quarantine "permanent nix copy error ($rc)"
-              exit 0
-            }
+              --to ${lib.escapeShellArg writeTarget} <"$work/candidates"
             printf 'nix-publish: processed %d queue files in %ds\n' "''${#batch[@]}" "$SECONDS"
-          }
-          retire rm -f -- "''${batch[@]}"
+          fi
+          rm -f -- "''${batch[@]}"
+          rm -rf -- "''${batch[@]/#*\//${publishRoots}/}"
         '';
       };
     };
 
   # --- [BUILD_FEATURES] -----------------------------------------------------------------
 
-  # NixOS daemons run VM tests and builds holding a uid range
   nixosFeatures = [
     "nixos-test"
     "uid-range"
@@ -192,7 +159,6 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config._module.args = {
-    # Upstream cache.nixos.org binary-cached Nix master for every daemon and guest (zero C++ builds)
     nixFor = pkgs: pkgs.nixVersions.git;
     inherit publicNixSettings;
   };
@@ -211,9 +177,7 @@ in
       lint-url-literals = "fatal";
       lint-short-path-literals = "fatal";
     };
-    # Settings layered by the runner's RUNNER_OS
     runnerOs.macOS = darwinSettings;
-    # Public read store plus authenticated write store for default-branch publishing
     private = {
       inherit (config.local.network.caches.private) readUrl writeStore;
       inherit publishHttpConnections;
@@ -234,7 +198,6 @@ in
       inherit (config.local.site) network hosts;
       isServer = lib.elem "server" host.roles;
       runsAgents = lib.elem "agent-host" host.roles;
-      # Workstations and agent hosts consume llm-agents binaries
       hostCaches = lib.filterAttrs (
         _: cache:
         !cache.workstationOnly || runsAgents || (host.homeManager && lib.elem "workstation" host.roles)
@@ -242,7 +205,6 @@ in
 
       # --- [PATHS]
 
-      # opnix writes the daemon's credentials on a deployed host
       secretsRefresh = host.homeManager && !host.deploy;
       secretDir =
         {
@@ -264,7 +226,6 @@ in
       # --- [OPTIONS]
 
       options.local.nix = {
-        # Hosts whose secrets-refresh writes the daemon's credentials read the private cache from that file, so no daemon queries it without them
         enrollmentCache =
           mkDerived (lib.types.nullOr lib.types.str)
             {
@@ -273,7 +234,6 @@ in
             }
             .${lib.boolToString (secretsRefresh && hostCaches.private.authRead)};
         secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
-        # A remote builder publishes what it builds for its peers whatever else it runs
         publish =
           mkDerived lib.types.bool (
             (host.builder != null || !runsAgents) && hostCaches.private.writeStore != null
@@ -289,14 +249,12 @@ in
         package = nixFor pkgs;
         channel.enable = false;
         extraOptions = "!include ${secretFiles.tokens}";
-        # Upstream nixpkgs.flake.setFlakeRegistry registers nixpkgs beside this checkout
         registry = lib.optionalAttrs (!isServer) {
           platform.to = {
             type = "git";
             url = "file://${host.flakeRoot}";
           };
         };
-        # Root's daemon uses the local host's user key for OpenSSH to remote builders.
         buildMachines =
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
@@ -313,7 +271,6 @@ in
             }
           );
         distributedBuilds = config.nix.buildMachines != [ ];
-        # Daemon signs private cache reads only when an authenticated read store is configured
         envVars.AWS_SHARED_CREDENTIALS_FILE = lib.mkIf (lib.any (cache: cache.authRead) (
           lib.attrValues hostCaches
         )) secretFiles.awsCredentials;
@@ -323,7 +280,6 @@ in
           min-free = lib.mkDefault "10G";
           max-free = lib.mkDefault "30G";
           max-jobs = host.jobs;
-          # Each build may take every core the row grants, since concurrent heavy builds are rare
           cores = lib.mkIf (host.cores != null) host.cores;
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
@@ -338,13 +294,11 @@ in
 
       # --- [NH]
 
-      # Hosts with Home Manager collect through `redeploy clean`, whose tool cleaners drop their roots first
       config.programs.nh = {
         enable = true;
         flake = lib.mkIf host.homeManager host.flakeRoot;
         clean = {
           enable = lib.mkDefault (!host.homeManager);
-          # NH preserves the selected generation and Nix collects unreachable roots
           extraArgs = "--keep 0 --no-gcroots";
         };
       };
@@ -383,7 +337,6 @@ in
 
       # --- [STORE_VOLUME]
 
-      # Boot daemon replaces the installer's darwin-store mount and runs before the store mounts, so it is POSIX sh over host binaries
       config.launchd.daemons.darwin-store = lib.mkIf (config.local.nix.storeUuid != null) {
         serviceConfig = {
           ProgramArguments = [
@@ -417,10 +370,9 @@ in
 
       # --- [LAUNCHD]
 
-      # launchd starts the drain whenever the queue holds an entry and again until it empties
       config.launchd.daemons.nix-publish = lib.mkIf config.local.nix.publish {
+        command = lib.getExe (publisher pkgs config).drain;
         serviceConfig = {
-          ProgramArguments = [ (lib.getExe (publisher pkgs config).drain) ];
           QueueDirectories = [ publishQueue ];
           ProcessType = "Background";
           ThrottleInterval = 30;
@@ -466,7 +418,6 @@ in
             trusted-users = [ "@wheel" ];
             auto-allocate-uids = true;
             use-cgroups = true;
-            # NixOS adds kvm unconditionally, so it stays only where a KVM module or nested virtualization backs /dev/kvm
             system-features = lib.mkForce (
               lib.unique (
                 host.builder.features or (lib.remove "kvm" upstreamFeatures)
@@ -483,7 +434,6 @@ in
             );
           };
         };
-        # OpenSSH restricts the trusted nix-ssh account to the daemon command.
         nix.sshServe = lib.mkIf (host.builder != null) {
           enable = true;
           protocol = "ssh-ng";
@@ -496,12 +446,10 @@ in
           CPUSchedulingPolicy = "idle";
           IOSchedulingClass = "idle";
         };
-        # Nix creates its per-build cgroups below the service's delegated subtree
         systemd.services.nix-daemon.serviceConfig = {
           Delegate = true;
           OOMScoreAdjust = lib.mkDefault 250;
         };
-        # Path unit starts the drain whenever the queue holds an entry and a failed upload retries
         systemd.paths.nix-publish = lib.mkIf config.local.nix.publish {
           wantedBy = [ "paths.target" ];
           pathConfig = {
@@ -512,7 +460,6 @@ in
         systemd.services.nix-publish = lib.mkIf config.local.nix.publish {
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
-          # A large build queues outputs faster than the default start limit allows, which would stop the path unit for good
           startLimitIntervalSec = 0;
           serviceConfig = {
             Type = "oneshot";
@@ -530,7 +477,6 @@ in
     role-server =
       { pkgs, ... }:
       {
-        # nh diffs a remote switch on the target, which needs dix there
         environment.systemPackages = [ pkgs.dix ];
         nix = {
           daemonCPUSchedPolicy = "batch";
@@ -583,7 +529,6 @@ in
         home.sessionVariables.COMMA_PICKER = lib.getExe commaPicker;
         programs = {
           nix-index-database.comma.enable = true;
-          # Shares comma-with-db's 1.2 MiB small DB; priority 900 beats upstream mkDefault (1000) and yields to the workstation (100)
           nix-index = {
             package = lib.mkOverride 900 (nixIndexFor pkgs).nix-index-with-small-db;
             symlinkToCacheHome = false;
@@ -595,7 +540,6 @@ in
 
     # --- [ROLE_WORKSTATION]
 
-    # Library and header lookups serve recipe work, while agent hosts find commands in the small DB
     role-workstation =
       { pkgs, ... }:
       {

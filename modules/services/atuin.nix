@@ -11,7 +11,6 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  # Owner password and sync encryption key
   local.secrets.refs = {
     ATUIN_PASSWORD.field = "credential";
     ATUIN_KEY.field = "credential";
@@ -35,11 +34,9 @@ in
     {
       imports = [ wlib.wrapperModules.atuin ];
       package = lib.mkOverride 900 (pkgFor "atuin");
-      # The package builds atuin-server on Linux alone, where the NixOS module runs it
       wrapperVariants.atuin-server.enable = pkgs.stdenv.hostPlatform.isLinux;
       settings = {
         show_whats_new = false;
-        # Linux daemons take the systemd user socket and Darwin daemons a launchd agent, so shell autostart stays off
         daemon = {
           enabled = true;
           systemd_socket = lib.mkIf pkgs.stdenv.hostPlatform.isLinux true;
@@ -64,7 +61,6 @@ in
           ];
           shells = "all";
         };
-        # Compiled default stays false for old installs, and Atuin's generated config sets true
         enter_accept = true;
         command_chaining = true;
         ctrl_n_shortcuts = true;
@@ -89,7 +85,6 @@ in
           "command"
         ];
         history_filter = [ "^echo wait(ing)?$" ];
-        # Either separator, so the Windows guest's copy of these settings filters its paths too
         cwd_filter = [ "[/\\\\](?:\\.git|node_modules|target[/\\\\](?:debug|release))(?:[/\\\\]|$)" ];
         history_format = "{time} {directory} ❯ {command}";
         stats = {
@@ -159,7 +154,6 @@ in
         state = "atuin";
         database = "/var/lib/${state}/atuin.db";
 
-        # Owner account registers once, and later boots reset only its password
         ownerAccount = pkgs.writeShellApplication {
           name = "atuin-owner-account";
           runtimeInputs = [ atuin.package ];
@@ -192,7 +186,6 @@ in
           package = pkgs.local.atuin;
           database = {
             createLocally = false;
-            # Server opens the database in WAL mode and creates it when missing
             uri = "sqlite://${database}";
           };
         };
@@ -200,7 +193,6 @@ in
         systemd.services.atuin = {
           environment = {
             RUST_LOG = "warn,atuin_server=info";
-            # Traefik dials the route address, which is therefore the source of every proxied request
             ATUIN_TRUSTED_PROXIES = config.local.routes.atuin.address;
           };
           serviceConfig = {
@@ -229,20 +221,17 @@ in
       let
         atuinPkg = config.programs.atuin.package;
         atuin = lib.getExe atuinPkg;
-        # Session id and proxy probe read no configuration, so each shell start skips the wrapper
         bare = lib.getExe atuinPkg.configuration.package;
         probe = lib.escapeShellArg "${bare} __internal pty-proxy-active";
 
         # --- [ZSH_INIT_SCRIPT]
 
-        # Probe and exec name the same closure, as the probe exists to prove the exec target runs
         ptyProxyInit = zshInit "atuin-pty-proxy-init" { } ''
           ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinPkg.ATUIN_CONFIG_DIR} ${bare} pty-proxy init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
             --replace-fail 'atuin __internal pty-proxy-active' ${probe} \
             --replace-fail 'exec atuin pty-proxy' ${lib.escapeShellArg "exec ${atuin} pty-proxy"}
         '';
-        # Daemon builds its startup index for `search.shells = "all"`, so each shell's index request changes nothing
         shellInit = zshInit "atuin-init" { } ''
           HOME="$TMPDIR" ATUIN_CONFIG_DIR=${lib.escapeShellArg atuinPkg.ATUIN_CONFIG_DIR} ${bare} init zsh > $out/init.zsh
           substituteInPlace $out/init.zsh \
@@ -258,7 +247,6 @@ in
 
         # --- [PACKAGES]
 
-        # Pinned path outlives generations in shells the proxy starts, and Atuin never creates a ~/.atuin config that shadows it
         programs.atuin = {
           enable = true;
           package = pkgs.wrapped.atuin.wrap {
@@ -276,7 +264,6 @@ in
                 config.local.secrets.gamServiceAccount
                 "${configHome}/doppler/**"
                 "${configHome}/rclone/**"
-                # Atuin's built-in credential paths assume each tool's default home, so relocated homes name theirs
                 "${sessionVariables.DOCKER_CONFIG}/config.json"
                 "${sessionVariables.GNUPGHOME}/private-keys-v1.d/**"
                 sessionVariables.AWS_SHARED_CREDENTIALS_FILE
@@ -298,13 +285,11 @@ in
 
         # --- [LAUNCHD]
 
-        # Builds that saturate the machine must not throttle the daemon each preexec hook waits on
         launchd.agents.atuin-daemon.config.ProcessType = lib.mkForce "Interactive";
 
         # --- [ZSH_INIT]
 
         programs.zsh = {
-          # Atuin refuses the proxy under -c or non-interactive harnesses, but only after starting a process to ask
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
             if ${zshTermGuard}; then source ${ptyProxyInit}/init.zsh; fi
           '';

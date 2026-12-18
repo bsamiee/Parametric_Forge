@@ -1,4 +1,3 @@
-# Guest files keyed by target path; Mac host paths and macOS helpers stay on the Mac
 {
   lib,
   pkgs,
@@ -41,14 +40,12 @@ let
     in
     clean;
   crlf = lib.replaceStrings [ "\n" ] [ "\r\n" ];
-  # Windows derives the accent palette only from an applied .theme, which it parses with CRLF lines alone
   windowsTheme =
     let
       mode = lib.strings.toSentenceCase theme.polarity;
     in
     lib.generators.toINI { } {
       Theme.DisplayName = lib.strings.toSentenceCase theme.name;
-      # Wallpaper style keys make the section valid; Spotlight keeps the stock background
       "Control Panel\\Desktop" = {
         TileWallpaper = 0;
         WallpaperStyle = 10;
@@ -78,7 +75,6 @@ let
   ];
 in
 {
-  # Content-named file, so a palette change is a new CurrentTheme
   theme = {
     target = "%LOCALAPPDATA%\\Microsoft\\Windows\\Themes\\${share}\\${theme.name}-${
       builtins.substring 0 8 (builtins.hashString "sha256" windowsTheme)
@@ -115,7 +111,6 @@ in
     "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
       renderSshConfig (sshClientBlocks config.local.site row)
     );
-    # Tailscale logging off, as on the Mac
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" =
       pkgs.writeText "tailscaled-env.txt" "TS_NO_LOGS_NO_SUPPORT=true\r\n";
     ${paths.taskbar} = pkgs.writeText "taskbar-layout.xml" ''

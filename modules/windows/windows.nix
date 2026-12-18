@@ -30,15 +30,12 @@ in
       json = pkgs.formats.json { };
       powertoys = import ./_powertoys.nix { inherit lib; };
       prlctl = "${app.path}/Contents/MacOS/prlctl";
-      # Parallels rows this host launches; each row names its VM, tailnet node, guest account and apply command
       guests = lib.filterAttrs (
         _: row: row.modality == "vm-parallels" && row.launchHost == config.local.host.name
       ) config.local.site.hosts;
       mkSetup =
         row:
         let
-          # PowerShell 7.7 ships its release zip and an MSIX, no MSI; Scoop's install of the zip keeps a real pwsh.exe behind
-          # the junction each update retargets, where the MSIX alias activates a package container per sshd logon
           pwsh = rec {
             app = "main/pwsh";
             name = baseNameOf app;
@@ -56,7 +53,6 @@ in
 
           vm = {
             hostname = row.name;
-            # prlctl set flags; a flag the running VM refuses applies after a stop
             settings = {
               cpus = row.cores;
               memsize = row.memory;
@@ -64,10 +60,8 @@ in
               battery-status = "off";
               auto-switch-fullscreen = "off";
               startup-view = "fullscreen";
-              # Agents reach the guest over sshd, Tailscale and Tools after its Space closes
               on-window-close = "keep-running";
               fullscreen-optimize-for-games = "on";
-              # Retina pixels with Windows-owned scaling ("More space"), so Parallels Tools stops forcing 200%
               high-resolution = "on";
               high-resolution-in-guest = "on";
               native-scaling-in-guest = "on";
@@ -99,22 +93,18 @@ in
               share-host-location = "off";
               auto-share-camera = "off";
             };
-            # Row's data disk, formatted in the guest as a Dev Drive for package caches
             devDrive = {
               sizeMiB = row.disk;
               letter = "D";
               label = "Dev";
             };
-            # Host folders shared read-write and pinned to Quick Access; globs expand at apply time
             folders = [
               config.local.host.devRoot
-              # Mac Documents as a pinned share; Windows Documents stays local for app profiles
               config.xdg.userDirs.documents
               "${config.home.homeDirectory}/Library/CloudStorage/*"
               "${config.home.homeDirectory}/MEGA"
             ];
           };
-          # Start and taskbar pins in order: a shortcut link or a packaged app id
           pins = [
             { link = "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\File Explorer.lnk"; }
             { app = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"; }
@@ -138,21 +128,17 @@ in
               "Rustlang.Rustup"
               "Ninja-build.Ninja"
               "voidtools.Everything"
-              # Versioned installer URLs keep the manifest hash valid, unlike the evergreen Google.Chrome MSI
               "Google.Chrome.EXE"
               "Atuinsh.Atuin"
-              # ARM64 MSIX, which the Windows passkey provider requires; the CLI ships x64 only
               "AgileBits.1Password"
               "AgileBits.1Password.CLI"
             ];
-            # Each absent package goes once the units it names hold; the MSIX PowerShell yields to the Scoop build
             absent = {
               "Microsoft.OneDrive" = [ ];
               "Microsoft.Outlook" = [ ];
               "Microsoft.Teams" = [ ];
               "Microsoft.PowerShell" = [ pwsh.name ];
             };
-            # Each toolchain row names its manager; WinGet lags Node majors and CMake releases, which Scoop buckets carry
             toolchain = {
               node.scoop = "versions/nodejs{major}";
               cmake.scoop = "main/cmake";
@@ -163,13 +149,11 @@ in
               cargo-nextest.winget = "nextest.cargo-nextest";
               dotnet = {
                 winget = "Microsoft.DotNet.SDK.{major}";
-                # WinGet carries no SDK of a major before its first preview
                 prerelease.nightly = "dotnet-sdk";
               };
               clangsharp.dotnet = "ClangSharpPInvokeGenerator";
               svg_to_ico.cargo = "svg_to_ico";
             };
-            # Language registries carry tools no package manager does; {id} and {version} come from the row
             tools =
               lib.mapAttrs
                 (manager: body: script "${manager}/{id}" [ "msvc" "Rustlang.Rustup" ] body.test body.set)
@@ -178,7 +162,6 @@ in
                     test = "[bool]((dotnet tool list --global) -match '^{id}\\s+{version}\\s')";
                     set = "dotnet tool update --global {id} --version {version} --allow-downgrade";
                   };
-                  # The installer holds its own file past its exit, so the file stays for Storage Sense
                   nightly = {
                     test = "[bool]((dotnet --list-sdks) -match '^{version}\\s')";
                     set = "$setup = Join-Path $env:TEMP '{id}.exe'; Invoke-WebRequest \"https://ci.dot.net/public/Sdk/{version}/{id}-{version}-$([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier).exe\" -OutFile $setup; $run = Start-Process $setup -Wait -PassThru -ArgumentList '/install /quiet /norestart'; $null = $run.ExitCode -in 0, 3010 -or $(throw \"{id} {version} installer exited $($run.ExitCode)\")";
@@ -188,11 +171,8 @@ in
                     set = "cargo install {id} --version {version} --locked";
                   };
                 };
-            # Scoop's own pre-release channel; Scoop and its pwsh always join, the apps unit only when a row names Scoop
-            # Installer and Scoop run as child console hosts, since both read console colors the DSC host lacks
             scoop =
               let
-                # Windows PowerShell hosts Scoop for pwsh, which Scoop refuses to replace while a pwsh of its own runs it
                 inbox = "powershell -NoProfile -ExecutionPolicy Bypass -File (Get-Command scoop.ps1).Source";
               in
               {
@@ -259,9 +239,7 @@ in
               pins
               ;
           };
-          # Processes started before an install see its PATH entries only after a reread
           machinePath = "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')";
-          # PowerShellScript units run on the pwsh unit's build; WindowsPowerShellScript units run on the inbox host ahead of it
           unit = host: name: dependsOn: test: set: {
             type = "Microsoft.DSC.Transitional/${host}";
             inherit name dependsOn;
@@ -285,7 +263,6 @@ in
                 properties.settings = {
                   installBehavior.preferences.scope = "machine";
                   telemetry.disable = true;
-                  # Delivery Optimization fails some CDN downloads (0x80D02002) in this guest
                   network.downloader = "wininet";
                   experimentalFeatures = {
                     directMSI = true;
@@ -303,13 +280,10 @@ in
                   status = "Running";
                 };
               }
-              # Win32-OpenSSH from WinGet replaces the inbox client; DISM's API refuses the packaged DSC and pwsh
-              # (dism_dsc and the DISM cmdlets fail with REGDB_E_CLASSNOTREG), so the capability goes through Dism.exe
               (script "openssh-client" [ "Microsoft.OpenSSH.Preview" ]
                 "[bool]((Dism.exe /Online /English /Get-CapabilityInfo /CapabilityName:${openSshClient}) -match '^State : Not Present')"
                 "Dism.exe /Online /English /Quiet /NoRestart /Remove-Capability /CapabilityName:${openSshClient}"
               )
-              # An SSH logon has no desktop. The vendor's logon task owns the interactive named pipe.
               (script "cua-driver" [ ]
                 "[bool](Get-Command cua-driver.exe -ErrorAction Ignore) -and [bool](Get-ScheduledTask -TaskName cua-driver-serve -ErrorAction Ignore)"
                 ''
@@ -325,7 +299,6 @@ in
                 "-not (Get-ExperimentalFeature | Where-Object Enabled -EQ $false)"
                 "Get-ExperimentalFeature | Where-Object Enabled -EQ $false | Enable-ExperimentalFeature -Scope CurrentUser"
               )
-              # Win11Debloat has no state query, so a stamp of its release, its config and the cumulative update it ran under stands in; an update that reseeds apps reruns it
               (script "win11debloat" [ ]
                 "${debloatStamp}; (Get-Content -LiteralPath '${state}\\debloat' -ErrorAction Ignore) -eq $stamp"
                 "$run = Start-Process powershell.exe -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\Win11Debloat\\Win11Debloat.ps1 -Silent -Config \\\\Mac\\${share}\\debloat.json'; $null = $run.ExitCode -eq 0 -or $(throw \"Win11Debloat exited $($run.ExitCode)\"); ${debloatStamp}; Set-Content -LiteralPath '${state}\\debloat' -Value $stamp"
@@ -360,7 +333,6 @@ in
               ) registry
             );
           };
-          # Guest step data; pins fill in from the shares at apply time
           setup = {
             inherit (vm) devDrive hostname;
             inherit state;
@@ -378,9 +350,7 @@ in
             pins = [ ];
             acl."%ProgramData%\\ssh\\administrators_authorized_keys" = adminAcl;
             inherit (config.local.powershell) inits;
-            # Tools whose program resolves take their global settings before the cleaners run
             configure = [
-              # pnpm ranks its global config beneath each pnpm-workspace.yaml, which an npm_config_store_dir variable would outrank
               {
                 program = "pnpm";
                 args = [
@@ -393,7 +363,6 @@ in
                 ];
               }
             ];
-            # Each apply ends with the cleaners whose program resolves: superseded app versions, components, and caches
             clean = [
               {
                 program = "scoop.cmd";
@@ -443,18 +412,15 @@ in
                 ];
               }
             ];
-            # Shortcuts installers drop leave both desktops
             desktops = [
               "shell:Desktop"
               "shell:Common Desktop"
             ];
-            # Screenshots follow the shared Downloads
             knownFolders."{B7BEDE81-DF94-4682-A7D8-57A52620B86F}" = "shell:Downloads";
           };
           files =
             guest.files
             // (
-              # The guest uses its launch host's SSH contexts, including its local linux-builder alias.
               config.home.file
               |> lib.filterAttrs (
                 path: _: lib.hasPrefix "${config.programs.docker-cli.configDir}/contexts/meta/" path
@@ -487,12 +453,10 @@ in
             bsdtar -xf ${
               pkgs.fetchurl { inherit (manifest.pins.win11debloat) url hash; }
             } -C $out/Win11Debloat --strip-components 1
-            # The exit file carries the full guest exit code
             cp ${
               crlf "setup.cmd" [
                 "@echo off"
                 "set here=%~dp0"
-                # Scoop's pwsh leads PATH, so DSC script units and setup.ps1 take it once the pwsh unit installs it, the next pwsh until then
                 "set \"PATH=${pwsh.dir};%PATH%\""
                 "> ${state}\\exit echo running"
                 "call :apply > ${state}\\setup.log 2>&1"
@@ -507,7 +471,6 @@ in
             } $out/setup.cmd
             cp ${fonts}/share/fonts/truetype/* ${fonts}/share/windows/fonts.json $out/fonts/
           '';
-          # Repositories declaring a Windows toolchain each evaluate it as a flake attribute, merged in repository order
           toolchain =
             user.repositories
             |> lib.filterAttrs (_: repository: repository.windowsToolchain)
@@ -516,7 +479,6 @@ in
               "nix eval --json ${lib.escapeShellArg "git+file://${config.local.host.devRoot}/${repo}#legacyPackages.${pkgs.stdenv.hostPlatform.system}.windows-toolchain"}"
             )
             |> lib.concatMapStrings (command: "${command}; ");
-          # Toolchain rows expand to one row per version, pre-release versions under their own manager where one is named; a row without a manager stops the apply
           rows = pkgs.writeText "rows.jq" ''
             ${builtins.toJSON packages.toolchain} as $managers
             | reduce inputs as $toolchain ({}; . + $toolchain)
@@ -526,8 +488,6 @@ in
               | (($choices.prerelease | select(. != null and ($version | contains("-")))) // ($choices | del(.prerelease)) | to_entries[0]) as {key: $manager, value: $pattern}
               | {$manager, id: ($pattern | sub("\\{major\\}"; $version | split(".")[0])), $version}]
           '';
-          # One read of the VM yields whether it holds cdrom0 and hdd1, then the share plan: declared shares are added or corrected
-          # and shares nothing declares go, as NUL-delimited argc+argv records
           shares = pkgs.writeText "shares.jq" ''
             .[0] as $vm
             | ($vm.Hardware | has("cdrom0", "hdd1") | tostring),
@@ -540,7 +500,6 @@ in
                   ($hosted | keys[] | select(. != $share and $declared[.] == null) | ["--shf-host-del", .]))
                 | (length | tostring), .[])
           '';
-          # Undeclared units of the last successful apply become _exist false units ahead of the rest
           document = pkgs.writeText "document.jq" ''
             def package($id; $exist): {
               type: "Microsoft.WinGet/Package", name: $id, dependsOn: ["winget"],
@@ -565,7 +524,6 @@ in
             | {configuration: ., scoopfile: {config: $packages.scoop.config, buckets: ($apps | map(.Source) | unique | map({Name: ., Source: "https://github.com/ScoopInstaller/\(.[:1] | ascii_upcase)\(.[1:])"})), apps: $apps}}
             | (.configuration | tojson), (.scoopfile | tojson)
           '';
-          # Sync server registers its owner account under the GitHub owner name
           atuinOwner = config.local.site.network.github.owner;
           credentials = pkgs.writeText "${share}-credentials.tpl" (
             injectBundle (
@@ -606,9 +564,7 @@ in
             vm=${lib.escapeShellArg row.name}
             share=${share}
             prl() { ${lib.escapeShellArg prlctl} "$@"; }
-            # prlctl exec reports guest codes above 255 and dropped Tools sessions alike as 255, so every call is bounded
             guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
-            # Windows PowerShell serializes progress records to a redirected stderr as CLIXML
             encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64 --wrap=0; }
             stage=''${ mktemp -d; }
             toolchain=""
@@ -622,7 +578,6 @@ in
 
             # --- [TOOLCHAIN]
 
-            # Each row's manager installs its newest release; the evaluation runs in its own process group while the VM is prepared and booted
             set -m
             ({ :; ${toolchain}} | jq -n -f ${rows} >"$stage/rows.json") &
             toolchain=$!
@@ -630,7 +585,6 @@ in
 
             # --- [HOST]
 
-            # Parallels' service runs while its app does
             prl list >/dev/null 2>&1 || {
               open -g ${lib.escapeShellArg app.path}
               deadline=$((SECONDS + ${toString timeouts.ready}))
@@ -653,7 +607,6 @@ in
                 explicitBool = false;
               }) vm.settings
             }
-            # Existing directories alone; trailing slash matches directories under nullglob
             folders=()
             for d in ${lib.concatMapStringsSep " " expandFolder vm.folders}; do
               [[ ! -d $d ]] || folders+=("''${d%/}")
@@ -678,8 +631,6 @@ in
             esac
             # --- [GUEST]
 
-            # Read the ledger through Tools and wait for the interactive desktop under the same deadline.
-            # cmd returns 1 on the first run, when the ledger does not exist.
             deadline=$((SECONDS + ${toString timeouts.ready}))
             until guest --current-user cmd /c ver >/dev/null 2>&1 &&
               { guest cmd /d /c type '${state}\applied.json' >"$stage/applied.json" 2>/dev/null || (($? == 1)); }; do
@@ -693,7 +644,6 @@ in
             printf '%s\n' "''${documents[0]}" >"$stage/configuration.winget"
             printf '%s\n' "''${documents[1]}" >"$stage/scoopfile.json"
 
-            # Only public keys cross the shared folder. Tools writes each private key as its owner before sshd starts.
             ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
             mapfile -d $'\f' -t secrets < <(op inject --no-warning --in-file ${credentials})
             wait "$!"
@@ -721,7 +671,6 @@ in
               ''
             ) (lib.attrNames sshKeys)}
 
-            # Elevated task in the signed-in session: no consent prompt, no stored password, no window, and it outlives any Tools drop
             guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
               \$null = New-Item -ItemType Directory -Force '${state}'
@@ -730,7 +679,6 @@ in
             "; }" >/dev/null
             deadline=$((SECONDS + ${toString timeouts.apply}))
             exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ $code =~ ^-?[0-9]+$ ]]; }
-            # A newly queued task can still read Ready. Only the running marker belongs to this invocation.
             ended() { [[ $code == running && $(guest schtasks /query /tn "$share" /fo csv /nh 2>/dev/null) == *'"Ready"'* ]] && ! exited; }
             until exited; do
               ((SECONDS < deadline)) || exit 69
@@ -741,7 +689,6 @@ in
               sleep 5
             done
             guest cmd /d /c type '${state}\setup.log' || :
-            # 3010: a computer rename or package install takes effect on the next restart without forcing a disruptive reboot
             [[ $code != 3010 ]] || {
               printf '%s: guest apply converged; restart %s to apply pending rename or updates\n' "$share" "$vm" >&2
               code=0
@@ -750,11 +697,8 @@ in
               printf '%s: guest apply exited %s\n' "$share" "$code" >&2
               exit 1
             }
-            # PowerToys starts at sign-in; a second launch would only open its settings window
             guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))"; }"
 
-            # Atuin joins the owner's synced history with the same credential bundle.
-            # PowerShell expands these in the guest
             # shellcheck disable=SC2016
             guest_path=${lib.escapeShellArg machinePath}
             guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "$guest_path; exit [int]((atuin status 2>\$null) -cnotcontains 'Username: ${atuinOwner}')"; }" || {
@@ -764,7 +708,6 @@ in
 
             # --- [TAILNET]
 
-            # Native login keeps the guest user-owned. Pulumi manages expiry on subsequent deployments.
             tailscale='C:\Program Files\Tailscale\tailscale.exe'
             guest "$tailscale" status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null || {
               timeout ${toString timeouts.tailscale} ${lib.escapeShellArg prlctl} exec "$vm" "$tailscale" up --reset --json |

@@ -13,7 +13,6 @@ let
 
   # --- [NIX_CREDENTIALS] ----------------------------------------------------------------
 
-  # Daemon cache and GitHub credentials render through opnix on servers and secrets-refresh on workstations
   nixCredentials = value: {
     aws = ''
       [default]
@@ -24,7 +23,6 @@ let
       access-tokens = github.com=${value "GITHUB_TOKEN"}
     '';
   };
-  # One op inject template over many parts, an ASCII form feed after each since op strips other control characters
   bundle = lib.concatMapStrings (part: part + builtins.fromJSON ''"\u000c"'');
   inject = name: "{{ ${refs.${name}.ref} }}";
 in
@@ -34,7 +32,6 @@ in
 
   options.local.secrets = {
     vault = mkOption { type = types.str; };
-    # Item references by environment name; owner files add their rows and every op caller reads them
     refs = mkOption {
       type = types.attrsOf (
         types.submodule (
@@ -49,7 +46,6 @@ in
                 type = types.str;
                 default = "token";
               };
-              # Workstation session exports the row under its name
               session = mkOption {
                 type = types.bool;
                 default = false;
@@ -61,8 +57,6 @@ in
       );
       default = { };
     };
-    # Sign-in files by vault item, each given the Home Manager configuration; owner files add their rows
-    # The host the owner signed in on publishes them, and every other host writes the ones it lacks
     signIns = mkOption {
       type = types.attrsOf (types.functionTo types.str);
       default = { };
@@ -71,7 +65,6 @@ in
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  # Template of item rows that one op inject resolves for two requests, read back with mapfile -d $'\f'
   config._module.args.injectBundle = names: bundle (map inject names);
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
@@ -146,7 +139,6 @@ in
         };
         NIX_CACHE_SIGNING_KEY = { };
         OP_SERVICE_ACCOUNT_TOKEN = { };
-        # Tailnet webhook signing secret the infrastructure stack copies from Tailscale
         TAILSCALE_WEBHOOK_SECRET.field = "password";
         GOOGLE_WORKSPACE_GAM_OAUTH2 = { };
         GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS = { };
@@ -172,7 +164,6 @@ in
           cfg = config.local.machineSecrets;
           opnix = config.services.onepassword-secrets;
           inherit (config.local) host user;
-          # The installer writes the token for opnix's group, and other hosts share the directory with wheel
           secretDirGroup =
             {
               true = "onepassword-secrets";
@@ -204,12 +195,9 @@ in
                   mode = "0700";
                 };
               };
-              # One ResolveAll per run, hashes on tmpfs so a boot restarts nothing twice, and a poll picks up rotations
               services.onepassword-secrets = {
                 enable = opnix.secrets != { };
-                # Home Manager's session cache resolves through the same token
                 users = lib.mkIf host.homeManager [ user.username ];
-                # OpenSSH reads a private key only with its closing newline, which 1Password drops
                 secrets.userSshKey.reference = refs.${host.keys.items.user}.ref;
                 templates.userSshKey = {
                   path = host.keys.identityFile;
@@ -227,7 +215,6 @@ in
               };
             }
             (lib.mkIf opnix.enable {
-              # Watcher reruns the whole resolution after every write it makes
               systemd.paths.opnix-secrets-watcher.enable = false;
             })
           ];
@@ -243,13 +230,11 @@ in
         in
         {
           services.onepassword-secrets = lib.mkMerge [
-            # Every daemon fetches flake inputs from GitHub, and an anonymous one shares a rate limit with its address
             {
               secrets.githubToken.reference = refs.GITHUB_TOKEN.ref;
               templates.nixTokens = {
                 path = secretFiles.tokens;
                 content = credentials.tokens;
-                # nix-daemon loads !include nix-tokens.conf once at startup, so restart it whenever its hash changes
                 services = [ "nix-daemon" ];
               };
             }
@@ -268,7 +253,6 @@ in
                 path = secretFiles.awsCredentials;
                 content = credentials.aws;
               };
-              # Publisher rereads AWS credentials per drain run, so a change only orders it
               systemdIntegration.services = [ "nix-publish" ];
             })
           ];
@@ -303,7 +287,6 @@ in
 
         # --- [SECRET_BUNDLE]
 
-        # Seed missing files once so each client keeps its refreshed credentials.
         fileRows = {
           "${gamDir}/oauth2.txt" = "GOOGLE_WORKSPACE_GAM_OAUTH2";
           "${gamDir}/client_secrets.json" = "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS";
@@ -313,7 +296,6 @@ in
         sessionNames = lib.attrNames (lib.filterAttrs (_: row: row.session) refs);
         tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
         credentials = nixCredentials inject;
-        # opnix writes the daemon's credentials on a deployed host
         nixFiles = lib.optionals writesNixFiles [
           {
             path = secretFiles.awsCredentials;
@@ -326,7 +308,6 @@ in
               + lib.optionalString (enrollmentCache != null) "extra-substituters = ${enrollmentCache}\n";
           }
         ];
-        # A missing application sign-in must never block the SSH key or the session cache.
         keys =
           lib.optionalAttrs isDarwin { ${host.keys.identityFile} = "${inject host.keys.items.user}\n"; }
           // lib.optionalAttrs writesNixFiles { ${secretFiles.signingKey} = inject "NIX_CACHE_SIGNING_KEY"; };
@@ -339,7 +320,6 @@ in
         # --- [SESSION_CACHE]
 
         stampName = "SESSION_CACHE_STAMP";
-        # A current stamp with every token present leaves nothing for the export lines to do
         cacheHeader = ''
           [ "''${${stampName}:-}" = "@stamp@" ] || unset @unset_names@
           export ${stampName}="@stamp@"
@@ -438,21 +418,18 @@ in
               exit 1
             }
             sa_token=$(<"$token_file")
-            # env expands the selected variable before clearing the inherited environment, keeping the token out of argv
             op() {
               # shellcheck disable=SC2016
               OP_SERVICE_ACCOUNT_TOKEN="$sa_token" env -i -S 'OP_SERVICE_ACCOUNT_TOKEN=''${OP_SERVICE_ACCOUNT_TOKEN}' \
                 HOME="$HOME" TMPDIR="$op_tmp" ${opBin} "$@"
             }
 
-            # The owner signs in on one host. That host stores the files, and each other host seeds the ones it lacks.
             ((!publish)) || {
               titles=''${ op item list --vault ${lib.escapeShellArg vault} --format json | jq -r '.[].title'; }
               store() {
                 local template
                 local -a verb=(create)
                 template=''${| mk_tmp "$2"; }
-                # A template file keeps the sign-in out of argv
                 jq -n --arg title "$1" --rawfile value "$2" \
                   '{title: $title, category: "SECURE_NOTE", fields: [{id: "notesPlain", type: "STRING", purpose: "NOTES", value: $value}]}' >"$template"
                 ! grep -Fxq -- "$1" <<<"$titles" || verb=(edit "$1")
@@ -477,15 +454,12 @@ in
               exit 1
             }
 
-            # One export line per token keeps a value the shell already holds
             # shellcheck disable=SC2016
             printf -v body ${
               lib.escapeShellArg (
                 lib.concatMapStrings (name: "[ -n \"\${${name}:-}\" ] || export ${name}=%q\\n") tokenNames
               )
             } "''${parts[@]:0:${toString (lib.length sessionNames)}}" "$sa_token"
-            # Names the previous cache exported leave shells along with the current ones on the next stamp change; its export
-            # lines name them, as its unset line would carry every name any earlier cache held, wrapper defaults included
             mapfile -t unset_names < <({
               printf '%s\n' ${lib.escapeShellArgs tokenNames}
               [[ ! -s $cache_file ]] || sed -nE 's/^.*\|\| export ([A-Za-z_][A-Za-z0-9_]*)=.*$/\1/p' "$cache_file"
@@ -515,7 +489,6 @@ in
                 commit "''${parts[${toString (keyIndex + index - 1)}]}" ${lib.escapeShellArg path}
             '') (lib.attrNames keys)}
 
-            # Empty fields preserve the position of files the client has already refreshed.
             seeds=''${
               ${lib.concatMapAttrsStringSep "\n" (path: name: ''
                 [[ -s ${lib.escapeShellArg path} ]] || printf %s ${lib.escapeShellArg (inject name)}
@@ -626,7 +599,6 @@ in
 
         # --- [COMPLETION]
 
-        # JSON is YAML 1.2, which Carapace reads
         config.xdg.configFile."carapace/specs/secrets-refresh.yaml".text = builtins.toJSON {
           name = "secrets-refresh";
           description = "Refresh the 1Password session cache, Nix credentials, and secret files";

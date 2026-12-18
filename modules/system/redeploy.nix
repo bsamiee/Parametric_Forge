@@ -28,7 +28,6 @@
           removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.deploy)
         );
         cleanService = "redeploy-clean";
-        # nh builds and activates a remote host on that host
         targets = lib.genAttrs ([ host.name ] ++ remoteHosts) (
           name:
           let
@@ -61,7 +60,6 @@
         cleaners = lib.filterAttrs (
           _: c: c.command != null || c.prune != { } || c.reap != { }
         ) config.local.redeploy.cleaners;
-        # Relative folders sit below each temporary folder clean resolves at run time
         reapDir =
           dir:
           {
@@ -147,7 +145,6 @@
             shopt -s array_expand_once extglob inherit_errexit nullglob
             enable realpath rm
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-            # Scheduled runs start outside a login shell, and a caller's value wins
             ${lib.concatMapAttrsStringSep "\n" (
               name: value: "export ${name}=\${${name}-${lib.escapeShellArg (toString value)}}"
             ) nhVariables}
@@ -156,7 +153,6 @@
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString remoteHosts)})
             declare -a remove=(rm -rf --)
 
-            # One run at a time switches or cleans
             lock() {
               [[ ! -v locked ]] || return 0
               mkdir -p -- ${lib.escapeShellArg config.xdg.stateHome} || return
@@ -171,9 +167,6 @@
               fd --hidden --no-ignore --type f --type l --changed-before "$1d" . "$2" -X "''${remove[@]}" || return
               (( dry )) || fd --hidden --no-ignore --type d --type e . "$2" -X rmdir 2>/dev/null || :
             }
-            # Entries of existing DIRS up to MAX_DEPTH matching REGEX, older than AGE on CLOCK, held by no GC root, passing the row's when
-            # The accessed clock keeps an entry while anything inside it was read or changed within AGE, as caches a tool reads in
-            # place (archives, build units) show their use only in access times
             reap() {
               local depth=$1 age=$2 clock=$3 match=$4 path d
               local -a existing=() resolved=() entries=() doomed=() changed=(--changed-before "$age") recent=()
@@ -247,7 +240,6 @@
             # --- [COMMANDS]
 
             Cmd.help() { printf '%s\n' "$usage"; }
-            # Hosts and flags before --, nh arguments after it
             Cmd.switch() {
               local arg h force=0 inspect=0
               local -a picked=() failed=()
@@ -297,7 +289,6 @@
               (( ! dry )) || remove=(printf 'Would remove %s\n')
               mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp)
               wait "$!" || return
-              # GC-rooted paths and their ancestors mark entries in use without whole-machine lsof
               local -a open=()
               if [[ -d /nix/var/nix/gcroots ]]; then
                 mapfile -t open < <(
@@ -309,7 +300,6 @@
               local pairs=""
               (( ! ''${#open[@]} )) || printf -v pairs '[%q]= ' "''${open[@]}"
               local -A held="($pairs)"
-              # Live PIDs and command names read once, so cleaners never fork ps or pgrep per entry
               local -a processes=()
               mapfile -t processes < <(${if isDarwin then "/bin/ps" else "ps"} -eo pid=,comm=)
               wait "$!" || return
@@ -319,7 +309,6 @@
               printf -v pidPairs '[%q]= ' "''${processes[@]%% *}"
               printf -v commPairs '[%q]= ' "''${commands[@]##*/}"
               local -A alive="($pidPairs)" alive_comm="($commPairs)"
-              # Bound Unix socket paths normalized to realpath prefixes (/private/tmp, /private/var on Darwin)
               local -a boundSockets=()
               ${
                 if isDarwin then
@@ -343,7 +332,6 @@
               local boundPairs=""
               (( ! ''${#boundSockets[@]} )) || printf -v boundPairs '[%q]= ' "''${boundSockets[@]}"
               local -A bound="($boundPairs)"
-              # Tool cleaners drop their own roots before collection frees them
               local -a failed=()
               clean_tools
               ${lib.optionalString isDarwin ''
@@ -355,7 +343,6 @@
             }
             declare -Ar alias=([-h]=help [--help]=help)
             cmd=''${1:-help} cmd=''${alias[$cmd]-$cmd}
-            # Any other word is an nh command for this host
             declare -F "Cmd.$cmd" >/dev/null || exec ${nh} ${targets.${host.name}.os} "$@"
             "Cmd.$cmd" "''${@:2}"
           '';
@@ -372,19 +359,15 @@
             types.submodule {
               options = {
                 prune = option (types.attrsOf types.ints.positive) { };
-                # Entry-name regex to removal rule
                 reap = option (types.attrsOf (
                   types.submodule {
                     options = {
-                      # fd duration since entry last changed, or with the accessed clock a count of min, h, d, or w since anything inside it was read
                       age = option types.str "1d";
                       clock = option (types.enum [
                         "changed"
                         "accessed"
                       ]) "changed";
-                      # Shell condition on $path and BASH_REMATCH
                       when = option types.str "true";
-                      # Folders whose entries match, relative ones below each temporary folder
                       dirs = option (types.listOf types.str) [ "." ];
                       maxDepth = option types.ints.positive 1;
                     };
@@ -399,7 +382,6 @@
 
         # --- [DEFINITIONS]
 
-        # Leftovers of killed or crashed tools in temporary folders
         config.local.redeploy.cleaners.temporary.reap = {
           "." = {
             age = "10min";
@@ -418,7 +400,6 @@
             age = "1h";
             when = ''[[ -d $path ]] && (( ''${| shopt -s dotglob nullglob; local -a _e=("$path"/*); REPLY=''${#_e[@]}; } == 0 ))'';
           };
-          # swift-driver#2049 leaves a folder per single-job invocation and no compile lasts an hour
           "^(TemporaryDirectory\\.[[:alnum:]]{6}|swift-crash-reproducer\\..+|.+-[[:alnum:]]{6}\\.air|MSBuildTemp[[:alnum:]]+)$".age =
             "1h";
           "^cargo-mutants-.+\\.tmp$".when = "[[ ! -v alive_comm[cargo-mutants] ]]";
@@ -455,7 +436,6 @@
 
         # --- [COMPLETION]
 
-        # JSON is valid YAML 1.2 and Carapace parses it natively without a Python remarshal build derivation
         config.xdg.configFile."carapace/specs/redeploy.yaml".text = builtins.toJSON {
           name = "redeploy";
           description = "Activate, clean, and deploy host configuration";
@@ -481,7 +461,6 @@
           derived-data = {
             unlessRunning = "Xcode";
             reap = {
-              # Project folder whose workspace is gone, as temporary test workspaces leave
               "-[a-z]{28}$" = {
                 dirs = [ derivedData ];
                 when = ''! [[ -e ''${ plutil -extract WorkspacePath raw -o - "$path/info.plist" 2>/dev/null || :; } ]]'';
@@ -490,7 +469,6 @@
                 age = "7d";
                 dirs = [ derivedData ];
               };
-              # Module cache entry unused for a week rebuilds on demand
               "." = {
                 age = "7d";
                 clock = "accessed";

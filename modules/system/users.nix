@@ -38,7 +38,6 @@ let
                   );
                   default = null;
                 };
-                # GitHub deployment environments, each open to one branch or tag pattern
                 environments = mkOption {
                   type = types.attrsOf (
                     types.attrTag {
@@ -48,12 +47,10 @@ let
                   );
                   default = { };
                 };
-                # Workflows keep build caches in the network.cloudflare.buckets.ciCache bucket
                 ciCache = mkOption {
                   type = types.bool;
                   default = false;
                 };
-                # The flake's legacyPackages.<system>.windows-toolchain lists releases the Windows guest installs
                 windowsToolchain = mkOption {
                   type = types.bool;
                   default = false;
@@ -163,7 +160,6 @@ in
 
         users.users.${user.username}.shell = lib.mkDefault host.shell;
         environment.shells = lib.optional (account.shell != null) account.shell;
-        # macOS provisions the primary account, and nix-darwin updates only its knownUsers
         system.activationScripts.postActivation.text =
           lib.mkIf (account.shell != null && !lib.elem account.name config.users.knownUsers)
             ''
@@ -193,7 +189,6 @@ in
           };
           root = {
             openssh.authorizedKeys.keys = sshAuthorizedKeys config.local;
-            # Provider console logs in with this install-placed hash when neither SSH path answers
             hashedPasswordFile = lib.mkIf host.deploy config.local.machineSecrets.rootPassword;
           };
         };

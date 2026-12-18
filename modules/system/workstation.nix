@@ -13,7 +13,6 @@
           "net.core.default_qdisc" = mkDefault "cake";
           "kernel.yama.ptrace_scope" = mkDefault 0;
         };
-        # zswap needs a backing swap device; zram covers hosts without one
         zswap.enable = mkDefault (config.swapDevices != [ ] || config.boot.zswap.dynamicSwap);
       };
 
@@ -30,7 +29,6 @@
         };
         resolved.settings.Resolve.DNSOverTLS = mkDefault "opportunistic";
       };
-      # FUSE wrapper /run/wrappers/bin/fusermount3 serves on-demand rclone mount on Linux workstations
       programs.fuse.enable = mkDefault true;
       systemd.network.wait-online.enable = mkDefault false;
       nix.daemonCPUSchedPolicy = mkDefault "idle";

@@ -26,9 +26,7 @@
         "2a02:4780:10::1"
       ];
     };
-    # Its system's small derivations finish a fifth sooner at four than at two, while each build keeps every core
     jobs = 4;
-    # Installed before disk encryption, and its first Tang peer is the occasion to reinstall it encrypted
     encrypted = false;
     builder.speedFactor = 2;
     os = [

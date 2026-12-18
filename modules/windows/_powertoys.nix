@@ -14,7 +14,6 @@ let
 
   # --- [SETTINGS] -----------------------------------------------------------------------
 
-  # DSC settings units replace a whole module with its class defaults plus these values
   settings = {
     App = {
       startup = true;
@@ -35,11 +34,9 @@ let
         ZoomIt = true;
         AltWindowCycle = true;
         AutoHideCursor = true;
-        # Power policy keeps the guest awake; macOS owns cursor finding and highlighting
         Awake = false;
         FindMyMouse = false;
         MouseHighlighter = false;
-        # PowerShell profile has one owner, the guest DSC profile unit
         CmdNotFound = false;
       };
     };
@@ -61,10 +58,8 @@ let
           Oklch = "oklch(%Lo, %Oc, %Oh)";
         };
     Hosts.properties.ShowStartupWarning = value false;
-    # Win+Shift+T belongs to the Mac reopen-tab chord
     PowerOCR.properties.ActivationShortcut = hotkey [ "win" "shift" ] 79;
     RegistryPreview.properties.default_reg_app = true;
-    # Ctrl+digit stays with application tab selection
     ZoomIt.properties =
       [
         "ToggleKey"
@@ -83,7 +78,6 @@ let
 
   # --- [KEYBOARD_MANAGER] ---------------------------------------------------------------
 
-  # Mac Command chords arrive as Win chords wherever Parallels has no translation of its own
   shortcuts = lib.mapAttrsToList (from: to: { inherit from to; }) (
     {
       "Win+T" = "Ctrl+T";
@@ -145,7 +139,6 @@ let
     ProviderSettings."com.microsoft.cmdpal.builtin.calculator".FallbackCommands."com.microsoft.cmdpal.builtin.calculator.fallback".IncludeInGlobalResults =
       true;
   };
-  # Raycast quicklinks whose targets exist in the guest
   bookmarks = {
     "Figma Apple Tech Kits" = "https://www.figma.com/files/team/1712728509195918670/folder/709025859";
     "Figma Design Systems" = "https://www.figma.com/files/team/1712728509195918670/folder/709025317";
@@ -155,7 +148,6 @@ let
 
   # --- [FANCYZONES] ---------------------------------------------------------------------
 
-  # FancyZones applies default layouts only to work areas without one, so this unit precedes the PowerToys install
   layouts = builtins.toJSON {
     default-layouts = [
       {

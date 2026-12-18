@@ -16,7 +16,6 @@ in
 
       # --- [STAMP_GATE] -----------------------------------------------------------------
 
-      # Stamp gate reruns an entry when its key, watched path metadata, or file existence changes (zero stat forks via Bash 5.3 loadable)
       wrapStamp =
         name:
         {
@@ -43,7 +42,6 @@ in
 
       # --- [ENTRY_ISOLATION] ------------------------------------------------------------
 
-      # Subshell keeps errexit for the entry while its failure leaves the run going
       isolate = name: body: ''
         set +e
         (
@@ -96,7 +94,6 @@ in
           default = { };
         };
       };
-      # Entries linkGeneration waits on stop the run, and every other failed entry keeps the switch and appears in the line the last entry prints
       options.home.activation = lib.mkOption {
         apply =
           entries:
@@ -143,7 +140,6 @@ in
 
         pkgFor = packageFor pkgs;
 
-        # pydevd's compiled tracer cannot load from a zip, so embedded interpreters import an unpacked wheel
         unpackDebugpy =
           name:
           let
@@ -156,7 +152,6 @@ in
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Stamp seeds by destination so deleting one remains a user choice. Home Manager reconciles live LaunchAgents.
       config.local.activationStamps = lib.mapAttrs (_: file: {
         key = lib.mkDefault file.target;
       }) initialFiles;

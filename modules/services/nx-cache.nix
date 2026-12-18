@@ -10,7 +10,6 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  # R2 login item is written by the infrastructure stack
   local.secrets.refs = {
     NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = true;
     NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN.field = "credential";
@@ -40,7 +39,6 @@ in
       opnix = config.services.onepassword-secrets;
       name = "nx-cache";
       option = type: default: mkOption { inherit type default; };
-      # Server variable by secret row, each row an opnix secret under its camel-case name
       credentials = {
         SERVICE_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
         READ_ONLY_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN";
@@ -55,7 +53,6 @@ in
 
       options.services.nx-cache = {
         enable = lib.mkEnableOption "Nx remote cache server";
-        # Server variables by name: typed rows are the ones this module reads or the server requires, and the server's own defaults hold every variable left unset
         settings = mkOption {
           type = types.submodule {
             freeformType = types.attrsOf (
@@ -87,7 +84,6 @@ in
 
           # --- [SECRETS]
 
-          # R2 bucket and its 30-day expiry live in Cloudflare, with the token scoped to that bucket
           services.onepassword-secrets = {
             secrets = lib.mapAttrs' (
               _: row: lib.nameValuePair (lib.toCamelCase row) { reference = refs.${row}.ref; }
@@ -115,7 +111,6 @@ in
               DynamicUser = true;
               CacheDirectory = name;
               Restart = "on-failure";
-              # Stop waits out the server's upload drain
               TimeoutStopSec = "${toString (cfg.settings.SHUTDOWN_DRAIN_SECS + 15)}s";
             }
             // lib.mapAttrs (_: lib.mkDefault) {

@@ -12,8 +12,6 @@
 
         # --- [MCX_PAYLOAD]
 
-        # Installs replace a profile by identifier, and UUIDs derive from content, so an installed
-        # UUID marks the current version
         payload =
           name: settings:
           let
@@ -51,7 +49,6 @@
         # --- [PROFILES]
 
         profiles = {
-          # Homebrew upgrades the nightly cask, so the app's own update check stays off
           onepassword-updates = profile "onepassword-updates" "1Password updates through Homebrew" [
             (forced "com.1password.1password" { "updates.autoUpdate" = false; })
           ];
@@ -69,7 +66,6 @@
           apple-intelligence-off =
             profile "apple-intelligence-off" "Disable Apple Intelligence, Siri & Time Machine"
               [
-                # Restrictions bind only supervised Macs, and the Forced MCX payloads bind this one
                 {
                   name = "restrictions";
                   value = {
@@ -122,7 +118,6 @@
 
         # --- [SUDO]
 
-        # macOS's %admin rule keeps a password on sudo -v, the check xcodes runs before its sudo steps
         security.sudo.extraConfig = ''
           Defaults env_keep += "NIX_CONFIG"
           Defaults always_set_home
@@ -151,9 +146,6 @@
 
         # --- [ACTIVATION]
 
-        # macOS installs configuration profiles only after the owner approves them in System Settings,
-        # so each profile whose current UUID is missing opens there while the owner holds the console;
-        # a switch from a signed-out or remote session leaves them for the next one
         system.activationScripts.postActivation.text = ''
           [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
           _profiles=''${ /usr/bin/profiles show -type configuration -output stdout-xml; }

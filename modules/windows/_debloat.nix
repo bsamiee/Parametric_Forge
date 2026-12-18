@@ -1,4 +1,3 @@
-# Win11Debloat config: https://github.com/Raphire/Win11Debloat
 { lib }:
 let
   rows = lib.mapAttrsToList (Name: Value: { inherit Name Value; });
@@ -27,7 +26,6 @@ in
     "MicrosoftWindows.Client.WebExperience"
     "MicrosoftWindows.CrossDevice"
     "MSTeams"
-    # Consumer Copilot (Microsoft Store id)
     "XP9CXNGPPJ97XX"
   ];
   Tweaks = rows (

@@ -4,20 +4,15 @@
 
     # --- [KERNEL] -----------------------------------------------------------------------
 
-    # Identity-free kernel policy that base and the linux-builder guest share
     kernel =
       { lib, pkgs, ... }:
       let
         inherit (lib) mkDefault;
-        # Socket buffer ceiling holds 1 Gbps at 128 ms RTT and clears quic-go's 7.5 MB UDP floor
         socketBufferMax = 16 * 1024 * 1024;
       in
       {
-        # Asahi sets its own kernel at normal priority
         boot.kernelPackages = mkDefault pkgs.linuxPackages_latest;
-        # nixpkgs builds allocation profiling enabled by default, which tags every page and slab allocation and holds 64 MiB of page_ext
         boot.kernelParams = [ "sysctl.vm.mem_profiling=never" ];
-        # Kernel loads tcp_bbr and each qdisc module on the sysctl write, and sysctl.nix keeps the higher {rmem,wmem}_max
         boot.kernel.sysctl = {
           "fs.inotify.max_queued_events" = mkDefault 32768;
           "net.ipv4.tcp_congestion_control" = mkDefault "bbr";
@@ -29,14 +24,12 @@
           "net.ipv4.tcp_fastopen" = mkDefault 3;
           "net.ipv4.tcp_mtu_probing" = mkDefault 1;
         };
-        # Services and sessions take the descriptor limit from their manager, as no shell raises it
         systemd.settings.Manager.DefaultLimitNOFILE = mkDefault "65536:524288";
         systemd.user.settings.Manager.DefaultLimitNOFILE = mkDefault "65536:524288";
       };
 
     # --- [MEMORY] -----------------------------------------------------------------------
 
-    # Identity-free memory pressure policy that base and the linux-builder guest share
     memory =
       { config, lib, ... }:
       let
@@ -109,7 +102,6 @@
           enable = mkDefault true;
           limit = mkDefault "100M";
         };
-        # Kernel-native data chunk reclaim replaces balance timers, and w- skips a kernel lacking either attribute
         systemd.tmpfiles.settings."10-btrfs-reclaim" = mkIf hasBtrfs {
           "/sys/fs/btrfs/*/allocation/data/dynamic_reclaim"."w-".argument = "1";
           "/sys/fs/btrfs/*/allocation/data/periodic_reclaim"."w-".argument = "1";
@@ -128,18 +120,15 @@
 
         # --- [COMPAT_AND_XDG]
 
-        # Overlay activation skips setup-etc.pl, which creates the NixOS marker Remote-SSH reads.
         environment.etc.NIXOS = mkIf config.system.etc.overlay.enable {
           text = "";
           mode = "0444";
         };
 
-        # The VS Code Server process monitor uses #!/bin/bash. envfs already resolves that path.
         systemd.tmpfiles.settings.bash = mkIf (!config.services.envfs.enable) {
           ${shellPath}.L.argument = "/run/current-system/sw${shellPath}";
         };
 
-        # systemd's credstore tmpfiles write /etc, which an immutable overlay refuses on every boot
         environment.etc."tmpfiles.d/credstore.conf" =
           mkIf (config.system.etc.overlay.enable && !config.system.etc.overlay.mutable)
             {

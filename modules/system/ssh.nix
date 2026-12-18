@@ -19,7 +19,6 @@ let
 
   # --- [KEYS] ---------------------------------------------------------------------------
 
-  # Root's daemon reads this file too, so remote builds verify peers without accept-new
   sshKnownHosts =
     { hosts, network, ... }:
     {
@@ -29,7 +28,6 @@ let
     // lib.mapAttrs' (
       name: guest:
       lib.nameValuePair "${name}-builder" {
-        # nix-darwin sets HostKeyAlias for the local builder.
         hostNames = [
           "linux-builder"
           "${name}-builder"
@@ -77,7 +75,6 @@ let
   # --- [CLIENT_BLOCKS] ------------------------------------------------------------------
 
   sshValue = value: { bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value);
-  # Blocks keep their list order, since ssh_config applies the first value it reads for each keyword
   renderSshConfig = lib.concatMapStringsSep "\n" (
     block:
     "Host ${block.pattern}\n"
@@ -89,7 +86,6 @@ let
     let
       peers = lib.attrVals source.peers hosts;
       guests = builders hosts;
-      # Win32-OpenSSH has no connection sharing.
       multiplex = lib.optionalAttrs (source.class != "windows");
     in
     map (peer: {
@@ -193,7 +189,6 @@ in
         # --- [CLIENT]
 
         programs.ssh.knownHosts = sshKnownHosts config.local.site;
-        # NixOS renders extraConfig before its ordered Host blocks.
         programs.ssh.extraConfig = lib.mkBefore (
           ''
             Match sessiontype subsystem,none
@@ -231,7 +226,6 @@ in
 
         # --- [KEY_EXCHANGE]
 
-        # Apple's crypto.conf pins ecdh-sha2-nistp256 first in 100-macos.conf, and an earlier drop-in wins for client and server alike
         environment.etc =
           lib.genAttrs [ "ssh/ssh_config.d/090-kex.conf" "ssh/sshd_config.d/090-kex.conf" ]
             (_: {
@@ -267,14 +261,12 @@ in
 
           # --- [OPENSSH]
 
-          # Declared keys alone log in, so a key removed from identities.json stops working on the next switch
           services.openssh = {
             authorizedKeysInHomedir = false;
             settings = sshdSettings config.local.site // {
               PasswordAuthentication = false;
               KbdInteractiveAuthentication = false;
               StreamLocalBindUnlink = true;
-              # Locale and terminal identity (ShellFish's LC_TERMINAL) reach the session, as macOS's 100-macos.conf accepts them
               AcceptEnv = [
                 "LANG"
                 "LC_*"
@@ -290,7 +282,6 @@ in
 
           # --- [OOM]
 
-          # OOMScoreAdjust stays unset so forked SSH shells and remote activations keep score 0
           systemd.services.sshd.serviceConfig = lib.mkIf config.services.openssh.enable {
             MemoryMin = lib.mkDefault "64M";
             ManagedOOMPreference = lib.mkDefault "omit";
@@ -305,7 +296,6 @@ in
 
           # --- [HOST_KEY]
 
-          # Host keys stay outside /var/lib/secrets so sshd-keygen never widens secret dir permissions
           systemd.tmpfiles.settings.ssh."/var/lib/ssh".d = {
             mode = "0755";
             user = "root";
@@ -365,7 +355,6 @@ in
 
         # --- [SSH]
 
-        # Peer blocks and connection sharing live in the system client file every account reads
         config.programs.ssh = {
           enable = true;
           enableDefaultConfig = false;
