@@ -47,10 +47,6 @@ let
                   );
                   default = { };
                 };
-                ciCache = mkOption {
-                  type = types.bool;
-                  default = false;
-                };
                 windowsToolchain = mkOption {
                   type = types.bool;
                   default = false;
@@ -84,7 +80,10 @@ in
           project = "parametric-forge";
           config = "dev_machine";
         };
-        environments.pins.branchPattern = "main";
+        environments = {
+          cache.branchPattern = "main";
+          pins.branchPattern = "main";
+        };
       };
       Rasm = {
         doppler = {
@@ -95,7 +94,6 @@ in
           release.branchPattern = "main";
           deploy.branchPattern = "main";
         };
-        ciCache = true;
         windowsToolchain = true;
       };
       zirbana = {
@@ -108,7 +106,6 @@ in
           registry.branchPattern = "main";
           release.tagPattern = "v*";
         };
-        ciCache = true;
       };
     };
     flakeRepository = "Parametric_Forge";

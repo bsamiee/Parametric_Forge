@@ -76,22 +76,22 @@
       };
       commandRows = [
         {
-          id = "redeploy-build";
-          label = "deploy: redeploy build";
-          float = floats.log;
-          args = [
-            redeploy
-            "build"
-          ];
-        }
-        {
           id = "redeploy-switch";
-          label = "deploy: redeploy SWITCH";
+          label = "redeploy switch (activate this host and all servers)";
           float = floats.log;
           destructive = true;
           args = [
             redeploy
             "switch"
+          ];
+        }
+        {
+          id = "redeploy-build";
+          label = "redeploy build (local build without activation)";
+          float = floats.log;
+          args = [
+            redeploy
+            "build"
           ];
         }
         {

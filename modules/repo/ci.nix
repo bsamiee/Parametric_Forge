@@ -103,7 +103,7 @@ in
       )
       |> lib.zipAttrsWith (_: lib.mergeAttrsList);
     build = lib.mapAttrs (system: _: {
-      inherit (self.legacyPackages.${system}) ci-build ci-plan;
+      inherit (self.legacyPackages.${system}) ci-plan;
       shells = self.devShells.${system};
       tools = self.legacyPackages.${system}.ci-tools;
       packages = lib.filterAttrs (
@@ -131,7 +131,12 @@ in
     inherit (network.github) owner;
     downstream =
       lib.attrValues users
-      |> lib.concatMap (user: lib.attrNames (removeAttrs user.repositories [ user.flakeRepository ]))
+      |> lib.concatMap (
+        user:
+        removeAttrs user.repositories [ user.flakeRepository ]
+        |> lib.filterAttrs (_: repository: repository.environments ? pins)
+        |> lib.attrNames
+      )
       |> lib.uniqueStrings;
   };
 
@@ -174,18 +179,20 @@ in
         text = ''
           shopt -s array_expand_once inherit_errexit
           enable mktemp rm
+          destination=''${1-}
 
           ${workerBudgetScript}
           dir=""
           mktemp -d -v dir >/dev/null
           trap 'rm -rf -- "$dir"' EXIT
 
-          nix-eval-jobs --flake .#hydraJobs --force-recurse --check-cache-status ${strictOptions} \
+          nix-eval-jobs --flake .#hydraJobs --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
             --workers "$workers" --max-memory-size "$mem" >"$dir/jobs"
           jq -r 'select(.attrPath[0] == "assemble") | .neededBuilds[]?' "$dir/jobs" | nix derivation show --stdin >"$dir/derivations"
 
           mapfile -d "" -t parts < <(
             jq -n --raw-output0 --slurpfile derivations "$dir/derivations" \
+              --arg destination "$destination" \
               --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
               --arg gha "''${GITHUB_ACTIONS:-false}" '
               [inputs] | map(select(has("error"))) as $errors | map(select(has("error") | not)) as $evaluated
@@ -194,85 +201,35 @@ in
               | ($evaluated | map(select(.cacheStatus != "cached" and (
                   .attrPath[0] != "assemble" or any(.neededBuilds[]; ($covered[.] or $local[split("/") | last]) | not)
                 )))) as $missing
+              | ($missing
+                  | group_by([(.attrPath[0] == "builders"), .attrPath[1]])
+                  | map(.[0].attrPath as [$group, $system]
+                      | (if $group == "builders" then $group else ($system | split("-") | last) end) as $kind
+                      | {kind: $kind, system: $system, job: "\($kind)-\($system)",
+                         targets: (group_by(.drvPath) | map(
+                           (map(.outputs) | add) as $outputs
+                           | {installable: "\(.[0].drvPath)^\($outputs | keys | join(","))", paths: [$outputs[]]}))}
+                        + $plan.runners[$system])) as $rows
               | ($errors | map((select($gha == "true") | "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])") // "\(.attr): \(.error)") | join("\n")),
                 ([
-                  ([$missing[]
-                    | .kind = ((.attrPath | select(.[0] == "builders") | "builders") // (.attrPath[1] | split("-") | last))]
-                    | group_by([.kind, .attrPath[1]])
-                    | map({kind: .[0].kind, system: .[0].attrPath[1], attrs: (unique_by([.drvPath, .outputs]) | map(.attrPath))} + $plan.runners[.[0].attrPath[1]])
-                    | group_by(.kind)[]
-                    | "\(.[0].kind)=\(map(del(.kind)) | tojson)"),
+                  ($rows | group_by(.kind)[]
+                    | "\(.[0].kind)=\(map(del(.kind) | if $destination == "" then . else del(.targets) end) | tojson)"),
                   "owner=\($plan.owner)",
                   "downstream=\($plan.downstream | tojson)"
-                ] | join("\n"))
+                ] | join("\n")),
+                ($rows | map({key: .job, value: .targets}) | from_entries | tojson)
             ' "$dir/jobs"
           )
           wait "$!"
 
+          if [[ -n $destination && ''${parts[2]} != '{}' ]]; then
+            mkdir -p "$destination"
+            printf '%s\n' "''${parts[2]}" >"$destination/jobs.json"
+            jq -r '.[][].installable' "$destination/jobs.json" \
+              | nix copy --derivation --stdin --to "file://$destination/store?compression=zstd"
+          fi
           printf '%s\n' "''${parts[1]}"
           [[ -z ''${parts[0]} ]] || { printf '%s\n' "''${parts[0]}" >&2; exit 1; }
-        '';
-      };
-      legacyPackages.ci-build = pkgs.writeShellApplication {
-        name = "ci-build";
-        runtimeInputs = [
-          pkgs.jq
-          pkgs.nix-fast-build
-        ];
-        text = ''
-          shopt -s inherit_errexit
-          flake=''${1:?usage: ci-build <flake-ref> [--attrs <json>] [--publish <store-url>]}
-          shift
-          publish=""
-          attrs_json=""
-          while (($#)); do
-            case $1 in
-              --publish)
-                publish=''${2:?--publish requires a store URL}
-                shift 2
-                ;;
-              --attrs)
-                attrs_json=''${2:?--attrs requires a JSON array of attr paths}
-                shift 2
-                ;;
-              *)
-                printf 'ci-build: unknown argument: %s\n' "$1" >&2
-                exit 2
-                ;;
-            esac
-          done
-
-          ${workerBudgetScript}
-          slots=''${ nix config show max-jobs; }
-          attrs=0
-          [[ -z $attrs_json ]] || attrs=''${ jq length <<<"$attrs_json"; }
-          attr_jobs=$((attrs && attrs < slots ? attrs : slots))
-          ((attr_jobs)) || attr_jobs=1
-          build_jobs=$((slots / attr_jobs))
-
-          args=(
-            --flake "$flake"
-            --skip-cached
-            --eval-workers "$workers"
-            --eval-max-memory-size "$mem"
-            --max-jobs "$attr_jobs"
-            --option max-jobs "$build_jobs"
-          )
-          if ((attrs)); then
-            select_expr=''${ jq -rn --argjson paths "$attrs_json" '
-              "root: builtins.listToAttrs (map (p: { name = builtins.concatStringsSep \".\" p; value = builtins.foldl\u0027 (acc: k: acc.''${k}) root p; }) ["
-              + ($paths | map("[" + (map(tojson) | join(" ")) + "]") | join(" "))
-              + "])"
-            '; }
-            args+=(--select "$select_expr")
-          fi
-          [[ -z $publish ]] || args+=(
-            --copy-to "$publish"
-            --option http3 false
-            --option http-connections ${toString config.flake.lib.ciNixConf.private.publishHttpConnections}
-          )
-
-          exec nix-fast-build "''${args[@]}"
         '';
       };
       legacyPackages.ci-tools =

@@ -6,7 +6,9 @@ workflows:
     '.github/workflows/build-cache.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.4.0'
+        - 'actions/download-artifact@v8'
         - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
+        - 'actions/upload-artifact@v7'
         - 'nixos/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78'
     '.github/workflows/update-pins.yml':
         - 'actions/checkout@v7.0.1'

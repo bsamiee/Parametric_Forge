@@ -99,22 +99,26 @@ Open a new shell and run `secrets-refresh --reauth` to initialize the managed cr
 
 ## [04]-[HOST_OPERATIONS]
 
-Use `redeploy --help` to list commands and `redeploy switch -- --help` for NH switch options. [Command definitions](modules/system/redeploy.nix)
+Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` for NH switch options. [Command definitions](modules/system/redeploy.nix)
 
 | [INDEX] | [COMMAND]                   | [PURPOSE]                                    |
 | :-----: | :-------------------------- | :------------------------------------------- |
-|  [01]   | `redeploy build`            | Build local host configuration               |
-|  [02]   | `redeploy switch`           | Activate and clean the local host            |
-|  [03]   | `redeploy switch --upgrade` | Activate macOS, upgrade apps, and clean      |
+|  [01]   | `redeploy switch`           | Switch this host and all declared servers    |
+|  [02]   | `redeploy switch HOST...`   | Switch only the named hosts                  |
+|  [03]   | `redeploy switch --upgrade` | Also upgrade every Mac app after activation  |
 |  [04]   | `redeploy upgrade`          | Upgrade macOS apps and clean                 |
-|  [05]   | `redeploy clean --dry`      | Preview store, generation, and cache cleanup |
+|  [05]   | `redeploy clean --dry`      | Preview generation and cache cleanup         |
 |  [06]   | `redeploy clean`            | Apply cleanup                                |
-|  [07]   | `redeploy deploy HOST`      | Activate and clean a remote host             |
+|  [07]   | `redeploy build`            | Build this host without activating it        |
 |  [08]   | `redeploy repl`             | Inspect local host configuration             |
 
-`nh` builds and activates each host and prints package changes. Remote hosts build, activate, and clean on their own machines. Reboot to start a new kernel with `ssh root@<host> reboot`. Mac switches upgrade casks that Homebrew stops by signal and reopen their apps in the background.
+`redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac, Derby and Lucky. From a server it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
 
-Successful switches retire inactive profile generations, clean tool caches, and collect unreferenced store paths. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. Servers also clean daily. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+Derby builds both x86-64 Linux systems in one store. Lucky substitutes cached paths before copying the rest. The Mac’s Linux VM builds ARM64 paths. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
+
+A Mac switch upgrades casks that Homebrew stops by signal alone and reopens changed apps in the background. Homebrew handles cleanup during package operations.
+
+Successful switches retire inactive profile generations and clean tool caches. Nix collects unreferenced store paths when free space falls below `min-free`. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 

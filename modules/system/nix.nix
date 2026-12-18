@@ -156,6 +156,7 @@ in
 
   config._module.args = {
     nixFor = pkgs: pkgs.nixVersions.git;
+    nhCleanArgs = "--keep 0 --no-gcroots --no-gc";
     inherit publicNixSettings;
   };
 
@@ -293,10 +294,6 @@ in
       config.programs.nh = {
         enable = true;
         flake = lib.mkIf host.homeManager host.flakeRoot;
-        clean = {
-          enable = lib.mkDefault (!host.homeManager);
-          extraArgs = "--keep 0 --no-gcroots";
-        };
       };
       config.environment.variables = {
         NH_NO_CHECKS = "1";
@@ -434,12 +431,6 @@ in
           protocol = "ssh-ng";
           trusted = true;
           keys = sshAuthorizedKeys config.local;
-        };
-        programs.nh.clean.dates = "daily";
-        systemd.services.nh-clean.serviceConfig = lib.mkIf config.programs.nh.clean.enable {
-          Nice = 19;
-          CPUSchedulingPolicy = "idle";
-          IOSchedulingClass = "idle";
         };
         systemd.services.nix-daemon.serviceConfig = {
           Delegate = true;

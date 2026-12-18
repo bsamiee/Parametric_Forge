@@ -33,14 +33,14 @@ jobs:
         permissions:
             contents: read
         outputs:
+            derivations: ${{ steps.upload.outputs.artifact-id }}
             builders: ${{ steps.plan.outputs.builders }}
             linux: ${{ steps.plan.outputs.linux }}
             darwin: ${{ steps.plan.outputs.darwin }}
             owner: ${{ steps.plan.outputs.owner }}
             downstream: ${{ steps.plan.outputs.downstream }}
         steps:
-            - &checkout
-              name: Checkout repository
+            - name: Checkout repository
               uses: actions/checkout@v7.0.1
               timeout-minutes: 5
               with:
@@ -54,14 +54,25 @@ jobs:
             - name: Evaluate jobs and plan cache matrix
               id: plan
               timeout-minutes: 10
-              run: nix run --no-update-lock-file .#ci-plan >>"$GITHUB_OUTPUT"
+              run: nix run --no-update-lock-file .#ci-plan -- "$RUNNER_TEMP/derivations" >>"$GITHUB_OUTPUT"
+            - name: Upload missing derivations
+              id: upload
+              if: ${{ !cancelled() && (steps.plan.outputs.builders || steps.plan.outputs.linux || steps.plan.outputs.darwin) }}
+              uses: actions/upload-artifact@v7
+              timeout-minutes: 5
+              with:
+                  name: derivations-${{ github.run_attempt }}
+                  path: ${{ runner.temp }}/derivations
+                  if-no-files-found: error
+                  retention-days: 1
+                  compression-level: 0
 
     # --- [BUILDERS]
 
     builders:
         name: Build ${{ matrix.system }} guest
         needs: plan
-        if: ${{ !cancelled() && (needs.plan.outputs.builders || '[]') != '[]' }}
+        if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.builders || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: &cache-env
@@ -74,7 +85,6 @@ jobs:
             matrix:
                 include: ${{ fromJSON(needs.plan.outputs.builders) }}
         steps: &linux-build
-            - *checkout
             - &nix-env
               name: Set up Nix environment
               id: nix
@@ -85,20 +95,39 @@ jobs:
                   cache-access-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
                   cache-secret-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
                   cache-signing-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
+            - &derivations
+              name: Download missing derivations
+              uses: actions/download-artifact@v8
+              timeout-minutes: 5
+              with:
+                  artifact-ids: ${{ needs.plan.outputs.derivations }}
+                  path: ${{ runner.temp }}/derivations
             - &build
               name: Build and publish missing targets
               timeout-minutes: ${{ matrix.timeout }}
               env:
-                  ATTRS: ${{ toJSON(matrix.attrs) }}
+                  JOB: ${{ matrix.job }}
+                  CONNECTIONS: ${{ steps.nix.outputs.publish-connections }}
                   PUBLISH: ${{ steps.nix.outputs.publish-store }}
-              run: nix run --no-update-lock-file .#ci-build -- .#hydraJobs --attrs "$ATTRS" ${PUBLISH:+--publish "$PUBLISH"}
+              run: |
+                  plan="$RUNNER_TEMP/derivations"
+                  status=0
+                  jq -r '.[$ENV.JOB][].installable' "$plan/jobs.json" |
+                    nix build --eval-store "file://$plan/store" --stdin --out-link "$RUNNER_TEMP/result" || status=$?
+                  if [[ -n $PUBLISH ]]; then
+                    jq -r '.[$ENV.JOB][].paths[]' "$plan/jobs.json" |
+                      nix path-info --stdin --json --json-format 1 |
+                      jq -r 'to_entries[] | select(.value != null) | .key' |
+                      nix copy --stdin --to "$PUBLISH" --option http3 false --option http-connections "$CONNECTIONS"
+                  fi
+                  exit "$status"
 
     # --- [BUILD_LINUX]
 
     build-linux:
         name: Build ${{ matrix.system }}
         needs: plan
-        if: ${{ !cancelled() && (needs.plan.outputs.linux || '[]') != '[]' }}
+        if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.linux || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: *cache-env
@@ -115,7 +144,7 @@ jobs:
     build-darwin:
         name: Build & assemble ${{ matrix.system }}
         needs: [plan, builders]
-        if: ${{ !cancelled() && (needs.plan.outputs.darwin || '[]') != '[]' }}
+        if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.darwin || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: *cache-env
@@ -126,7 +155,6 @@ jobs:
             matrix:
                 include: ${{ fromJSON(needs.plan.outputs.darwin) }}
         steps:
-            - *checkout
             - id: simulators
               name: Release simulator storage
               if: ${{ runner.environment == 'github-hosted' }}
@@ -135,6 +163,7 @@ jobs:
               background: true
               run: "! command -v xcrun >/dev/null || xcrun simctl runtime delete all"
             - *nix-env
+            - *derivations
             - wait: simulators
             - *build
 
@@ -156,6 +185,7 @@ jobs:
             contents: write
         steps:
             - name: Create pins App token
+              if: ${{ needs.plan.outputs.downstream != '[]' }}
               id: app-token
               uses: actions/create-github-app-token@v3.4.0
               timeout-minutes: 5

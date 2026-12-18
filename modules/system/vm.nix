@@ -1,5 +1,6 @@
 {
   aspects,
+  nhCleanArgs,
   nixFor,
   publicNixSettings,
   sshLoginKeys,
@@ -28,9 +29,15 @@
 
       # --- [OPTIONS]
 
-      options.local.linuxBuilder.address = lib.mkOption {
-        type = lib.types.str;
-        default = "192.168.64.2";
+      options.local.linuxBuilder = {
+        address = lib.mkOption {
+          type = lib.types.str;
+          default = "192.168.64.2";
+        };
+        connectTimeout = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 90;
+        };
       };
 
       # --- [LINUX_BUILDER]
@@ -58,6 +65,7 @@
         environment.etc."ssh/ssh_config.d/095-linux-builder.conf".text = ''
           Host linux-builder
             Hostname 127.0.0.1
+            ConnectTimeout ${toString config.local.linuxBuilder.connectTimeout}
             Ciphers ^aes128-gcm@openssh.com
         '';
         environment.etc.bootptab.text = ''
@@ -125,14 +133,9 @@
                   ];
                 };
               };
-              nix.gc = {
-                automatic = true;
-                dates = "daily";
-                options = "--delete-old";
-              };
               services.fstrim.interval = "daily";
               systemd.services = lib.mkMerge [
-                (lib.genAttrs [ "nix-gc" "docker-prune" "fstrim" ] (_: {
+                (lib.genAttrs [ "docker-prune" "fstrim" ] (_: {
                   serviceConfig = {
                     Nice = 19;
                     CPUSchedulingPolicy = "idle";
@@ -184,7 +187,6 @@
         User = config.home.username;
         IdentitiesOnly = true;
         IdentityFile = config.local.ssh.identityFile;
-        ConnectTimeout = 60;
       };
       home.sessionVariables.TESTCONTAINERS_HOST_OVERRIDE = osConfig.local.linuxBuilder.address;
     };
@@ -196,7 +198,7 @@
     # --- [VZ]
 
     vz-guest =
-      { config, lib, ... }:
+      { config, lib, pkgs, ... }:
       let
         inherit (config.virtualisation) rosetta vz;
         hash = builtins.hashString "sha256" config.networking.hostName;
@@ -257,6 +259,7 @@
           [[ $(</proc/cmdline) =~ regInfo=([^ ]*) ]] || exit 0
           regInfo=''${BASH_REMATCH[1]} stamp=/nix/var/nix/db/reg-info
           if [[ ! -e $stamp || $(<"$stamp") != "$regInfo" ]] && ${lib.getExe' config.nix.package.out "nix-store"} --verify; then
+            ${lib.getExe pkgs.nh} clean all ${nhCleanArgs}
             printf '%s' "$regInfo" >"$stamp"
           fi
         '';

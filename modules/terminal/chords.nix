@@ -398,7 +398,7 @@ let
         (sheetOf layers.super.chip superRows)
         (sheetOf (glyphOf "left_command") normalRows)
         {
-          deploy = "redeploy build / switch";
+          deploy = "redeploy switch";
           http = "xh GET <url> / xh POST <url> / xh PUT <url>";
         }
         (lib.optionalAttrs isDarwin {

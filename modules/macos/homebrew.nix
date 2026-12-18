@@ -40,7 +40,7 @@ in
         ''
           substitute ${./Casks}/${name}@daily.rb.in "$out/${name}@daily.rb" \
             --replace-fail @version@ ${lib.escapeShellArg version} \
-            --replace-fail @sha256@ ${sha256} --replace-fail @url@ ${lib.escapeShellArg url}
+            --replace-fail @sha256@ ${sha256} --replace-fail @url@ file://${pkgs.fetchurl { inherit url hash; }}
         '';
       tapCasks = pkgs.runCommandLocal "homebrew-casks" { } ''
         mkdir "$out"
@@ -79,7 +79,6 @@ in
         HOMEBREW_NO_UPDATE_REPORT_NEW = 1;
         HOMEBREW_NO_EMOJI = 1;
         HOMEBREW_NO_ASK = 1;
-        HOMEBREW_NO_INSTALL_CLEANUP = 1;
         HOMEBREW_AUTO_UPDATE_QUIET = 1;
         HOMEBREW_NO_PATH_SHADOW_CHECK = 1;
         HOMEBREW_CLEANUP_MAX_AGE_DAYS = 7;

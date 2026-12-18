@@ -129,7 +129,7 @@ let
         HostKeyAlias = "${name}-builder";
         Port = guest.virtualisation.darwin-builder.hostPort;
         User = hosts.${name}.user;
-        ConnectTimeout = 60;
+        ConnectTimeout = self.darwinConfigurations.${name}.config.local.linuxBuilder.connectTimeout;
       };
     }) (removeAttrs guests [ source.name ])
     ++ [

@@ -168,7 +168,6 @@ let
         buckets = {
           nixCache = mkDefault "nix-cache";
           nxCache = mkDefault "nx-cache";
-          ciCache = mkDefault "ci-cache";
         };
       };
       tailnet = {
