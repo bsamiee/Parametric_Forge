@@ -1,4 +1,12 @@
-{ lib, siteOptions, ... }:
+{
+  config,
+  lib,
+  siteOptions,
+  ...
+}:
+let
+  rhinoMajor = lib.versions.major config.local.manifest.pins.rhino-mac.version;
+in
 {
 
   # --- [CATALOG] ------------------------------------------------------------------------
@@ -331,8 +339,8 @@
       cask = "inkscape";
     };
     rhino = {
-      id = "com.mcneel.rhinoceros.9";
-      path = "/Applications/Rhino 9.app";
+      id = "com.mcneel.rhinoceros.${rhinoMajor}";
+      path = "/Applications/Rhino ${rhinoMajor}.app";
       cask = "rhino@daily";
       defaults.NSAppSleepDisabled = true;
       extensions = [
@@ -443,7 +451,6 @@
         inherit (config.local) theme;
         inherit (pkgs.local) hops;
         home = config.home.homeDirectory;
-        rhinoMajor = lib.versions.major config.local.manifest.pins.rhino-mac.version;
         hopsDirectory = "${home}/Library/Application Support/McNeel/Rhinoceros/packages/${rhinoMajor}.0/Hops";
       in
       {
