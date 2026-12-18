@@ -55,6 +55,10 @@
           "--pdf-engine" = lib.getExe pkgs.typst;
           "--wrap" = "none";
         };
+        # Both names run the same binary as other programs, which reject pandoc's flags.
+        wrapperVariants = lib.genAttrs [ "pandoc-lua" "pandoc-server" ] (_: {
+          flags = { };
+        });
       };
 
     pango-view =
