@@ -696,33 +696,32 @@ in
             "; }")
             previous=''${previous//[[:space:]]/}
             [[ $previous =~ ^[0-9]+$ ]]
+            completion=''${ encode "
+              \$ErrorActionPreference = 'Stop'
+              \$run = Get-ScheduledTaskInfo -TaskName '$share' -TaskPath '\'
+              \$ended = \$run.LastRunTime.Ticks -ne $previous -and (Get-ScheduledTask -TaskName '$share' -TaskPath '\').State -in 'Ready','Disabled'
+              \$exitFile = '${state}\exit'
+              \$code = if ([IO.File]::Exists(\$exitFile)) { [IO.File]::ReadAllText(\$exitFile).Trim() }
+              if (\$code) { \$code }
+              elseif (\$ended) { 'task:' + \$run.LastTaskResult }
+            "; }
             deadline=$((SECONDS + ${toString timeouts.apply}))
-            exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ $code =~ ^-?[0-9]+$ ]]; }
-            ended() {
-              result=$(guest powershell -NoProfile -EncodedCommand "''${ encode "
-                \$task = Get-ScheduledTask -TaskName '$share' -ErrorAction Stop
-                \$task | Get-ScheduledTaskInfo |
-                  Where-Object { \$task.State -eq 'Ready' -and \$_.LastRunTime.Ticks -ne $previous } |
-                  Select-Object -ExpandProperty LastTaskResult
-              "; }") && result=''${result//[[:space:]]/} && [[ $result =~ ^-?[0-9]+$ ]] && ! exited
-            }
-            until exited; do
+            code=
+            until [[ -n $code ]]; do
               ((SECONDS < deadline)) || exit 69
-              ! ended || {
-                printf '%s: guest task ended without an exit code (Task Scheduler result %s)\n' "$share" "$result" >&2
-                exit 1
-              }
-              sleep 5
+              code=$(guest powershell -NoProfile -EncodedCommand "$completion") || code=
+              code=''${code//[[:space:]]/}
+              [[ -n $code ]] || sleep 5
             done
             guest cmd /d /c type '${state}\setup.log' || :
-            [[ $code != 3010 ]] || {
-              printf '%s: guest apply converged; restart %s to apply pending rename or updates\n' "$share" "$vm" >&2
-              code=0
-            }
-            [[ $code == 0 ]] || {
-              printf '%s: guest apply exited %s\n' "$share" "$code" >&2
-              exit 1
-            }
+            case $code in
+              0) ;;
+              3010) printf '%s: guest apply converged; restart %s to apply pending rename or updates\n' "$share" "$vm" >&2 ;;
+              task:*)
+                printf '%s: guest task ended without an exit code (Task Scheduler result %s)\n' "$share" "''${code#task:}" >&2
+                exit 1 ;;
+              *) printf '%s: guest apply exited %s\n' "$share" "$code" >&2; exit 1 ;;
+            esac
             guest --current-user powershell -NoProfile -EncodedCommand "''${ encode "\$null = @(Get-Process PowerToys -ErrorAction Ignore).Count -or (Start-Process ([Environment]::ExpandEnvironmentVariables('${powertoys.executable}')))"; }"
 
             # shellcheck disable=SC2016
