@@ -169,10 +169,6 @@ let
         userSettings = {
           inherit providerInstances defaultModelSelection;
           environmentName = host.name;
-          # A new thread starts on the second Codex account once the first's usage window is spent.
-          fallbackModelSelection = defaultModelSelection // {
-            instanceId = accounts.behyadehto.codex;
-          };
           addProjectBaseDirectory = host.devRoot;
           worktreesDirectory = "${host.devRoot}/.worktrees/t3";
           defaultThreadEnvMode = "worktree";
