@@ -1,7 +1,5 @@
-{ lib, modelGateway, ... }:
+{ lib, ... }:
 let
-  hasGateway = modelGateway != null;
-
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
   # Threads, model preferences and sign-ins follow the original instance IDs.
@@ -29,15 +27,7 @@ let
     design.claudeAgent = "claude_design";
     construction.claudeAgent = "claude_construction";
     realty.claudeAgent = "claude_realty";
-    # One entry for every Colab account: the launcher picks the one holding a fitting machine, then the fullest balance.
     colab.pi = "pi_colab";
-  }
-  // lib.optionalAttrs hasGateway {
-    api = {
-      label = "API credit";
-      claudeAgent = "claude_api";
-      pi = "pi_api";
-    };
   };
 
   homeFor =
@@ -54,19 +44,9 @@ let
       # --- [PROVIDERS] ------------------------------------------------------------------
 
       drivers = {
-        claudeAgent =
-          account:
-          {
-            config.homePath = "${host.homeDir}/.claude-t3/${account}";
-          }
-          // lib.optionalAttrs (account == "api") {
-            environment = lib.mapAttrsToList lib.nameValuePair {
-              ANTHROPIC_BASE_URL = "${modelGateway}/anthropic";
-              ANTHROPIC_API_KEY = "gateway";
-              # Claude Code disables tool search on custom endpoints.
-              ENABLE_TOOL_SEARCH = "true";
-            };
-          };
+        claudeAgent = account: {
+          config.homePath = "${host.homeDir}/.claude-t3/${account}";
+        };
         codex = account: {
           config.shadowHomePath = "${host.homeDir}/.codex-t3/${account}";
         };
@@ -75,19 +55,9 @@ let
           # The macOS keychain otherwise gives every profile the same sign-in.
           environment = [ (lib.nameValuePair "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" "1") ];
         };
-        pi = account: {
+        pi = _: {
           enabled = true;
-          config =
-            {
-              colab.binaryPath = "${config.home.profileDirectory}/bin/pi-colab";
-              api.launchArgs =
-                config.programs.pi-coding-agent.models.providers
-                |> lib.filterAttrs (_: provider: lib.hasPrefix "${modelGateway}/" provider.baseUrl)
-                |> lib.attrNames
-                |> lib.concatMapStringsSep "," (name: "${name}/*")
-                |> (models: "--models ${models}");
-            }
-            .${account};
+          config.binaryPath = "${config.home.profileDirectory}/bin/pi-colab";
         };
       };
       providerInstances =
@@ -110,16 +80,6 @@ let
 
       # --- [SETTINGS] -------------------------------------------------------------------
 
-      defaultModelSelection = {
-        instanceId = accounts.personal.codex;
-        model = "gpt-6.3-astra";
-        options = [
-          {
-            id = "reasoningEffort";
-            value = "xhigh";
-          }
-        ];
-      };
       deviceHosts = lib.optional (host.iosSimulatorSsh != null) {
         id = host.iosSimulatorSsh;
         label = host.iosSimulatorSsh;
@@ -128,11 +88,10 @@ let
 
       # --- [ACCOUNT_HOMES] --------------------------------------------------------------
 
-      homes =
-        driver: field:
+      claudeHomes =
         providerInstances
-        |> lib.filterAttrs (_: instance: instance.driver == driver && instance ? config.${field})
-        |> lib.mapAttrsToList (_: instance: instance.config.${field});
+        |> lib.filterAttrs (_: instance: instance.driver == "claudeAgent" && instance ? config.homePath)
+        |> lib.mapAttrsToList (_: instance: instance.config.homePath);
       claudeEntries = [
         "CLAUDE.md"
         "settings.json"
@@ -143,20 +102,6 @@ let
       ];
     in
     {
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      # Enrollment asks the account owner once. A home switch must never replace a pending code.
-      home.packages = [
-        (pkgs.writeShellApplication {
-          name = "t3-enroll";
-          text = ''
-            cli="$HOME/.local/bin/t3"
-            "$cli" connect --for "''${1:?Pass the verified T3 Connect email}"
-            "$cli" connect publish
-          '';
-        })
-      ];
-
       # --- [T3CODE] ---------------------------------------------------------------------
 
       programs.t3code = {
@@ -167,7 +112,7 @@ let
           loadBalancingEnabled = true;
         };
         userSettings = {
-          inherit providerInstances defaultModelSelection;
+          inherit providerInstances;
           environmentName = host.name;
           addProjectBaseDirectory = host.devRoot;
           worktreesDirectory = "${host.devRoot}/.worktrees/t3";
@@ -177,22 +122,10 @@ let
           autoResumeLimitedThreads = true;
           autoUpdateProviders = true;
           backgroundCompactionEnabled = true;
-          # Idle Claude threads compact while their history is still cached, so a return resumes at once. T3 writes both keys.
           idleCompaction = "beforeCacheExpires";
-          compactIdleThreads = true;
           sidebarAutoSettleKeepPullRequests = true;
           snoozeLimitedThreads = true;
           threadGroupsEnabled = true;
-          # The agent starts while setup runs.
-          defaultProjectScripts = [
-            {
-              id = "setup";
-              name = "Setup";
-              command = "[[ ! -f flake.nix ]] || nix run .#setup";
-              icon = "configure";
-              runOnWorktreeCreate = true;
-            }
-          ];
           # Merged, deleted and unchanged threads give their worktrees back. Uncommitted work keeps one
           worktreeCleanup = {
             mode = "custom";
@@ -219,18 +152,6 @@ let
         // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
           # Nobody edits a server's primary checkouts, which seed each worktree's caches
           defaultAutoPull = true;
-        }
-        // lib.optionalAttrs hasGateway {
-          textGenerators.gateway = {
-            kind = "openaiCompatible";
-            label = "Gateway";
-            baseUrl = "${modelGateway}/v1";
-          };
-          # A new worktree thread waits for its branch name, which a model without thinking returns fastest.
-          textGenerationModelSelection = {
-            instanceId = "gateway";
-            model = "gemini/gemini-3.5-flash-lite";
-          };
         }
         // lib.optionalAttrs (host.iosSimulator || deviceHosts != [ ]) {
           enableDeviceSupport = true;
@@ -263,20 +184,12 @@ let
               }
             ''}
             ${
-              homes "claudeAgent" "homePath"
+              claudeHomes
               |> lib.concatMapStringsSep "\n" (
                 home:
                 lib.concatMapStrings (entry: ''
                   [[ ! -e $HOME/.claude/${entry} ]] || link_missing "$HOME/.claude/${entry}" ${lib.escapeShellArg "${home}/${entry}"}
                 '') claudeEntries
-              )
-            }
-            # T3 rejects a shadow with its own copy of a shared marker (pingdotgg/t3code#5817).
-            ${
-              homes "codex" "shadowHomePath"
-              |> lib.concatMapStringsSep "\n" (
-                home:
-                ''link_missing "$HOME/.codex/.sandbox_migration" ${lib.escapeShellArg "${home}/.sandbox_migration"}''
               )
             }
           '';
