@@ -11,7 +11,7 @@ from datetime import date
 from enum import auto, StrEnum
 from functools import partial
 from http import HTTPStatus
-from itertools import count
+from itertools import count, groupby
 import os
 from pathlib import Path
 import re
@@ -717,7 +717,7 @@ async def duckdb(r: Resolver, source: DuckDBSource, old: Pin | None, /) -> Pin:
 
 
 async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> Pin:
-    """Pin the newest Windows build no later than the Mac daily, as each platform numbers its own build of one daily."""
+    """Pin the newest published Windows build through the Mac daily, starting with the newest index."""
     match re.search(source.regex, (await r.content(source.url)).decode()):
         case None:
             raise LookupError(f"{source.url} lists no Rhino daily")
@@ -725,13 +725,20 @@ async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> 
             daily = version_match[1]
     major, minor, stamp, _ = daily.split(".")
     built = date.strptime(stamp, "%y%j")
-    listing = await r.content(source.index.format(day=f"{built:%Y%m%d}", month=f"{built:%Y%m}", line=f"{major}.{minor}", series=major + minor))
-    candidates = (
-        (version, path)
-        for path, version in re.findall(r"<Key>([^<]+_([0-9.]+)\.(?:exe|msi))</Key>", listing.decode())
-        if version.startswith(f"{major}.{minor}.") and precedence(version) <= precedence(daily)
-    )
-    match max(candidates, key=lambda pair: precedence(pair[0]), default=None):
+    pinned = date.strptime(old.version.split(".")[2], "%y%j") if old is not None else built
+    days = map(date.fromordinal, range(built.toordinal(), min(pinned, built).toordinal() - 1, -1))
+    line = f"{major}.{minor}"
+    indexes = (source.index.format(day=f"{day:%Y%m%d}", month=f"{day:%Y%m}", line=line, series=major + minor) for day in days)
+
+    async def latest(index: str, /) -> tuple[str, str] | None:
+        listing = (await r.content(index)).decode()
+        return max(
+            ((version, path) for path, version in re.findall(r"<Key>([^<]+_([0-9.]+)\.(?:exe|msi))</Key>", listing) if version.startswith(f"{line}.") and precedence(version) <= precedence(daily)),
+            key=lambda pair: precedence(pair[0]),
+            default=None,
+        )
+
+    match await anext((candidate for index, _ in groupby(indexes) if (candidate := await latest(index)) is not None), None):
         case None:
             raise LookupError(f"McNeel lists no Windows build up to {daily}")
         case version, path:
