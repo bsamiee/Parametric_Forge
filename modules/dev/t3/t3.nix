@@ -50,6 +50,7 @@ let
     }:
     let
       inherit (config.local) host;
+      # A checkout like its siblings: T3 joins a project across machines by its git remote.
       studio = "${host.devRoot}/Studio";
 
       # --- [PROVIDERS] ------------------------------------------------------------------
@@ -144,8 +145,6 @@ let
       ];
     in
     {
-      local.directories."755" = [ studio ];
-
       # --- [PACKAGES] -------------------------------------------------------------------
 
       # Enrollment asks the account owner once. A home switch must never replace a pending code.
@@ -157,8 +156,8 @@ let
             cli="$HOME/.local/bin/t3"
             "$cli" connect --for "''${1:?Pass the verified T3 Connect email}"
             "$cli" connect publish
-            # The project follows every checkout the host holds, so no file names them.
-            mapfile -t tracked < <(fd -HI --exact-depth 2 --glob .git --format $'--track\n{//}' ${lib.escapeShellArg host.devRoot})
+            # The project tracks every other checkout the host holds, so no file names them.
+            mapfile -t tracked < <(fd -HI --exact-depth 2 --glob .git --exclude ${lib.escapeShellArg (baseNameOf studio)} --format $'--track\n{//}' ${lib.escapeShellArg host.devRoot})
             "$cli" project add ${lib.escapeShellArg studio} "''${tracked[@]}"
           '';
         })
@@ -194,7 +193,7 @@ let
           sidebarAutoSettleKeepPullRequests = true;
           snoozeLimitedThreads = true;
           threadGroupsEnabled = true;
-          # T3 lays out tracked repositories beside the plain project folder. The agent starts while setup runs.
+          # T3 lays out tracked repositories beside the Studio checkout. The agent starts while setup runs.
           defaultProjectScripts = [
             {
               id = "setup";

@@ -41,11 +41,13 @@
       };
       # rclone lists each RCLONE_CONFIG_<NAME>_TYPE variable as a remote, so a shell_type key would add a <peer>_shell
       # remote; a Windows peer aliases an on-the-fly sftp remote that carries it
-      connection = options: ":sftp,${
-        lib.concatMapAttrsStringSep "," (
-          key: value: "${key}=\"${lib.replaceStrings [ "\"" ] [ "\"\"" ] value}\""
-        ) options
-      }:";
+      connection =
+        options:
+        ":sftp,${
+          lib.concatMapAttrsStringSep "," (
+            key: value: "${key}=\"${lib.replaceStrings [ "\"" ] [ "\"\"" ] value}\""
+          ) options
+        }:";
       remotes =
         lib.genAttrs host.peers (
           name:
