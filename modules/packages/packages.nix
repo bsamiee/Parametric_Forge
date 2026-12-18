@@ -122,6 +122,12 @@ in
             rhino =
               let
                 cpp = rhino-sdk-cpp.assets.${hostPlatform.system};
+                revision = "5278f4bcb0b9655c39737173bbf486ccf18c7ea6";
+                license = pkgs.fetchurl {
+                  url = "https://raw.githubusercontent.com/mcneel/developer.rhino3d.com/${revision}/content/en/license/index.md";
+                  hash = "sha256-TfuJm1ZvuwOYI1YEuQStIx9rNlHpdRchh74HXY8Q6QA=";
+                };
+                year = "20${builtins.substring 0 2 (lib.versions.patch rhino-mac.version)}";
                 major = lib.versions.major rhino-mac.version;
                 resources = lib.escapeShellArg "*/Rhino ${major}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources";
               in
@@ -138,8 +144,14 @@ in
                   mv RhinoCommon.{dll,xml} Rhino.UI.dll Eto.dll "$out/rhino/managed/"
                   mv {Grasshopper2,GrasshopperIO}.{dll,xml} "$out/gh2/"
                   ln -s ${pkgs.local.rhino-sdk-cpp} "$out/rhino/cpp"
-                  cp ${pkgs.fetchzip { inherit (rhino-xcode) url hash; }}/LICENSE.txt "$out/"
+                  sed -n -e 's/^title = "\(.*\)"$/\1/p' -e '1,/^+++$/d' -e 's/{{< year >}}/${year}/g' -e p ${license} > "$out/LICENSE.txt"
                   ${provenance [
+                    {
+                      file = "LICENSE.txt";
+                      inherit (license) url;
+                      inherit revision;
+                      title = "Rhino SDK and API license";
+                    }
                     {
                       file = "rhino/cpp";
                       inherit (cpp) url;
@@ -173,14 +185,16 @@ in
           let
             name = "${sdk}-sdk-reference";
           in
-          lib.nameValuePair name (pkgs.writeShellApplication {
-            inherit name;
-            meta.description = "Replace the supplied directory with the ${sdk} SDK reference";
-            runtimeInputs = [ pkgs.rsync ];
-            text = ''
-              exec rsync -rcL --chmod=u+w --mkpath --delete -- ${reference}/ "''${1:?supply the reference directory}/"
-            '';
-          })
+          lib.nameValuePair name (
+            pkgs.writeShellApplication {
+              inherit name;
+              meta.description = "Replace the supplied directory with the ${sdk} SDK reference";
+              runtimeInputs = [ pkgs.rsync ];
+              text = ''
+                exec rsync -rcL --chmod=u+w --mkpath --delete -- ${reference}/ "''${1:?supply the reference directory}/"
+              '';
+            }
+          )
         ) references;
 
       # --- [OUTPUTS]
