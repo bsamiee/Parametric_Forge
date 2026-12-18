@@ -389,12 +389,8 @@
         config.local.redeploy.cleaners.temporary.reap = {
           "." = {
             age = "10min";
-            when = "[[ -S $path && ! -v bound[$path] ]]";
-          };
-          "^pty-proxy-.*\\.sock$" = {
-            age = "10min";
             maxDepth = 2;
-            when = "[[ -S $path && ! -v bound[$path] && \${path%/*} == */atuin-* ]]";
+            when = "[[ -S $path && ! -v bound[$path] ]]";
           };
           "^(dotnet-diagnostic|clr-debug-pipe|metal-analyzer)-([0-9]+)" = {
             age = "1min";
