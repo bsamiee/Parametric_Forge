@@ -198,6 +198,7 @@ in
           ''
           + lib.optionalString (builderHosts != [ ]) ''
             Match localuser root originalhost ${lib.concatStringsSep "," builderHosts}
+              ControlPath none
               ServerAliveInterval 5
           ''
         );
