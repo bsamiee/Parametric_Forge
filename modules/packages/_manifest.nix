@@ -27,6 +27,7 @@ let
       ""
       "archive/"
     ];
+    archive = "https://github.com/blender/blender/archive/{hash}.tar.gz";
     followPointer = true;
   };
 

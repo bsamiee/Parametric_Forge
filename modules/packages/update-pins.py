@@ -112,13 +112,14 @@ class Asset(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class Pin(msgspec.Struct, frozen=True, omit_defaults=True, forbid_unknown_fields=True):
-    """Resolved release pin supporting flat, per-platform, and DuckDB-extension layouts."""
+    """Resolved release pin supporting flat, per-platform, DuckDB-extension, and source-archive layouts."""
 
     version: str
     url: str | None = None
     hash: str | None = None
     assets: Mapping[str, Asset] | None = None
     extensions: Mapping[str, Mapping[str, Asset]] | None = None
+    archive: Asset | None = None
 
     def cached_assets(self, version: str, /) -> Mapping[str, Asset]:
         """Return reusable assets when this pin matches the target version."""
@@ -185,9 +186,10 @@ class PyPISource(SourceBase, frozen=True, rename="camel", tag="pypi", kw_only=Tr
 
 
 class BlenderDailySource(SourceBase, frozen=True, rename="camel", tag="blender-daily", kw_only=True):
-    """Blender daily feeds requiring a common alpha build across the declared platforms."""
+    """Blender daily feeds requiring a common alpha build across the declared platforms, with that build's source archive."""
 
     feeds: tuple[str, ...]
+    archive: str
     platforms: Mapping[str, str]
     builds: Mapping[str, tuple[str, str]]
 
@@ -632,7 +634,7 @@ async def templated(r: Resolver, source: IndexSource | GitSource, versions: Iter
 
 
 async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None, /) -> Pin:
-    """Pin the newest alpha whose commit is published for every platform the source names."""
+    """Pin the newest alpha whose commit is published for every platform the source names, with that commit's source archive."""
     feeds = await gather_map(tuple((url, partial(r.content, url)) for url in source.feeds))
     builds = tuple(
         row for feed in feeds.values() for row in DECODE_BLENDER(feed) if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
@@ -643,7 +645,9 @@ async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None
             raise LookupError("Blender daily publishes no alpha/main commit on every platform")
         case latest:
             published = {row.platform: row.url for row in builds if row.hash == latest.hash}
-            return await r.pin(source, f"{latest.version}-alpha+main.{latest.hash}", {system: published[platform] for system, platform in source.platforms.items()}, old)
+            build = await r.pin(source, f"{latest.version}-alpha+main.{latest.hash}", {system: published[platform] for system, platform in source.platforms.items()}, old)
+            archive = await r.asset(msgspec.structs.replace(source, unpack=True), source.archive.format(hash=latest.hash), old.archive if old is not None else None, None)
+            return msgspec.structs.replace(build, archive=archive)
 
 
 async def duckdb(r: Resolver, source: DuckDBSource, old: Pin | None, /) -> Pin:

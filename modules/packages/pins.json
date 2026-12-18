@@ -40,6 +40,10 @@
         "version": "3.0.5"
     },
     "blender-daily-linux": {
+        "archive": {
+            "hash": "sha256-Bh7Vf7CWIz+/mDYxtFRyK8RdioBSthqWhSO/41U29bw=",
+            "url": "https://github.com/blender/blender/archive/91c0add11407.tar.gz"
+        },
         "assets": {
             "x86_64-linux": {
                 "hash": "sha256-WVPdmP9kY84i3G3JVB7deBIeJ3rDa7iMRSDa6Qhpbn4=",
@@ -59,6 +63,10 @@
         "version": "5.3.1"
     },
     "blender-mac": {
+        "archive": {
+            "hash": "sha256-D6ThYGc6PI4k6Um823JGReqMFWPHuheIfzC0a81rPnE=",
+            "url": "https://github.com/blender/blender/archive/e7f0c6a48a81.tar.gz"
+        },
         "hash": "sha256-O34ltKUNrp+hOOQ6iAFIcIMuWArZRkGItgrbp81sUxA=",
         "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.e7f0c6a48a81-darwin.arm64-release.dmg",
         "version": "5.4.0-alpha+main.e7f0c6a48a81"
