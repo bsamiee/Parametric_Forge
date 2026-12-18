@@ -250,6 +250,8 @@ in
           };
           script = unit "PowerShellScript";
           scoopfile = "\\\\Mac\\${share}\\scoopfile.json";
+          rhino = manifest.pins.rhino-sdk-dotnet;
+          rhinoInstaller = rhino.assets.${pkgs.stdenv.hostPlatform.system};
           debloat = import ./_debloat.nix { inherit lib; };
           debloatStamp = "$os = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'; $stamp = '${builtins.hashString "sha256" "${manifest.pins.win11debloat.hash}${builtins.toJSON debloat}"} {0}.{1}' -f $os.CurrentBuildNumber, $os.UBR";
           configuration = {
@@ -283,6 +285,19 @@ in
               (script "openssh-client" [ "Microsoft.OpenSSH.Preview" ]
                 "[bool]((Dism.exe /Online /English /Get-CapabilityInfo /CapabilityName:${openSshClient}) -match '^State : Not Present')"
                 "Dism.exe /Online /English /Quiet /NoRestart /Remove-Capability /CapabilityName:${openSshClient}"
+              )
+              (unit "WindowsPowerShellScript" "rhino" [ ]
+                "[version](Get-ItemPropertyValue 'HKLM:\\SOFTWARE\\McNeel\\Rhinoceros\\${lib.versions.major rhino.version}.0\\Install' Version -ErrorAction Ignore) -ge [version]'${rhino.version}'"
+                ''
+                  $ProgressPreference = 'SilentlyContinue'
+                  $stage = [IO.Directory]::CreateDirectory((Join-Path $env:TEMP ([IO.Path]::GetRandomFileName())))
+                  try {
+                    $installer = Join-Path $stage.FullName '${baseNameOf rhinoInstaller.url}'
+                    Invoke-WebRequest -UseBasicParsing '${rhinoInstaller.url}' -OutFile $installer
+                    $run = Start-Process $installer -Wait -PassThru -ArgumentList '-quiet -norestart'
+                    $null = $run.ExitCode -in 0,3010 -or $(throw "Rhino installer exited $($run.ExitCode)")
+                  } finally { $stage.Delete($true) }
+                ''
               )
               (script "cua-driver" [ ]
                 "[bool](Get-Command cua-driver.exe -ErrorAction Ignore) -and [bool](Get-ScheduledTask -TaskName cua-driver-serve -ErrorAction Ignore)"
