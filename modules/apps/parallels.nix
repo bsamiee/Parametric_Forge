@@ -2,13 +2,10 @@
 
   # --- [CATALOG] ------------------------------------------------------------------------
 
-  # Cask runs Parallels' installer, which owns the service and CLI links
   local.applications.parallels = {
     id = "com.parallels.desktop.console";
     path = "/Applications/Parallels Desktop.app";
     cask = "parallels";
-    # VM bundles change on every guest write, and their disk images hold nothing Spotlight can search
-    spotlightExclude = [ "Parallels" ];
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
@@ -39,7 +36,6 @@
 
         # --- [ACTIVATION]
 
-        # Server preferences rerun only when the flags change
         local.activationStamps.parallelsServer.key = builtins.toJSON {
           inherit serverSettings;
           inherit (app) path;

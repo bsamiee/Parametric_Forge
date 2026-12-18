@@ -3,7 +3,6 @@
 
   # --- [DARWIN] -------------------------------------------------------------------------
 
-  # A socket activation boots the guest on demand. No tunnel holds it awake between requests.
   flake.modules.darwin.linux-builder.launchd.daemons.docker-socket.serviceConfig = {
     ProgramArguments = [
       "/usr/bin/ssh"
@@ -18,7 +17,6 @@
     inetdCompatibility.Wait = false;
     Sockets.Listeners = {
       SockPathName = "/var/run/docker.sock";
-      # Property lists take the mode in decimal, 0666 here.
       SockPathMode = 438;
     };
     StandardErrorPath = "/var/log/docker-socket.log";
@@ -39,7 +37,6 @@
       # --- [MAGICDNS]
 
       virtualisation.docker.daemon.settings = lib.mkIf config.services.tailscale.enable {
-        # Quad100 can return SERVFAIL for public names before the tailnet has global resolvers.
         dns = lib.mkIf (uplink != null) (
           [ "100.100.100.100" ] ++ map (server: lib.head (lib.splitString "#" server)) link.dns
         );
@@ -48,7 +45,6 @@
 
       # --- [NFTABLES]
 
-      # Docker DNAT bypasses the input firewall. Drop new uplink traffic before Docker's forward chain.
       networking.nftables.tables.docker-uplink =
         lib.mkIf
           (config.virtualisation.docker.enable && config.networking.nftables.enable && uplink != null)
@@ -63,7 +59,6 @@
           };
     };
 
-  # Agents run the Testcontainers suites and docker:serve targets of the repositories they work in
   flake.modules.nixos.role-agent-host =
     { config, ... }:
     {
@@ -82,9 +77,7 @@
 
       # --- [DOCKER]
 
-      # Daily pruning selects unused images created over 24 hours ago and handles anonymous volumes separately.
       virtualisation.docker = {
-        # linux-builder guest evaluates on plain nixpkgs without the local scope
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
         logDriver = lib.mkDefault "local";
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;
@@ -95,7 +88,6 @@
             "--all"
             "--filter=until=24h"
           ];
-          # system prune refuses --volumes beside the until filter, and the anonymous label narrows allVolumes' --all back to unnamed volumes
           allVolumes = {
             enable = lib.mkDefault true;
             flags = [ "--filter=label=com.docker.volume.anonymous" ];
@@ -105,7 +97,6 @@
           live-restore = true;
           userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
-          # One least-recently-used rule under the cap; the default policy cuts cache mounts, contexts and git checkouts to 512 MB after two unused days
           builder.gc.policy = lib.mkDefault [
             {
               all = true;
@@ -120,7 +111,6 @@
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-  # Mac Docker engine is the linux-builder guest from modules/system/vm.nix
   flake.modules.homeManager.dev =
     {
       config,
@@ -164,7 +154,6 @@
 
       # --- [CONFIG_FILES]
 
-      # docker login writes registry entries and the detected credential store into config.json
       home.file."${config.programs.docker-cli.configDir}/config.json".enable = false;
     };
 }

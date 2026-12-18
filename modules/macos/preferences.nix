@@ -7,7 +7,6 @@
 
       # --- [READERS] --------------------------------------------------------------------
 
-      # Processes that cache a domain restart only when the values they read change
       readers = {
         Dock = [
           "com.apple.dock"
@@ -43,7 +42,6 @@
         ActuateDetents = false;
         ForceSuppressed = true;
         TrackpadThreeFingerTapGesture = 0;
-        # Horizontal swipes move between Spaces, the VM's full-screen Space included
         TrackpadThreeFingerHorizSwipeGesture = 2;
         TrackpadFourFingerHorizSwipeGesture = 2;
       };
@@ -137,12 +135,10 @@
 
         # --- [SPACES]
 
-        # Each display keeps its own Spaces, which full-screen apps on other displays need; applies at next login
         "com.apple.spaces".spans-displays = false;
 
         # --- [MENU_BAR]
 
-        # Settings' popup state and AppKit's keys agree on "Never" hide
         "com.apple.controlcenter".AutoHideMenuBarOption = 3;
 
         "com.apple.menuextra.clock" = {
@@ -164,7 +160,6 @@
         # --- [GLOBAL_DOMAIN]
 
         NSGlobalDomain = {
-          # AppleInterfaceStyle exists only in dark mode; light leaves the key to the user
           AppleInterfaceStyle = { dark = "Dark"; }.${config.local.theme.polarity} or null;
           AppleIconAppearanceTheme = "Regular${lib.strings.toSentenceCase config.local.theme.polarity}";
           AppleICUForce24HourTime = true;
@@ -242,7 +237,6 @@
 
       targets.darwin.currentHostDefaults = {
         "com.apple.controlcenter".AirplayReceiverEnabled = false;
-        # Per-host copies the Trackpad settings pane pairs with the driver keys
         NSGlobalDomain = {
           "com.apple.trackpad.threeFingerHorizSwipeGesture" = trackpad.TrackpadThreeFingerHorizSwipeGesture;
           "com.apple.trackpad.fourFingerHorizSwipeGesture" = trackpad.TrackpadFourFingerHorizSwipeGesture;

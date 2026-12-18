@@ -28,11 +28,9 @@
             1;
           '';
         };
-        # ExifTool reads EXIFTOOL_HOME in place of HOME, so this config loads the user's own after its shortcuts
         envDefault.EXIFTOOL_HOME = dirOf config.constructFiles.shortcuts.path;
       };
 
-    # diffenator3 and diff3proof write their HTML templates to $HOME/.diffenator3 with no other setting, so their home is a cache folder
     diffenator3 =
       { lib, pkgs, ... }:
       {
@@ -55,7 +53,6 @@
           "--pdf-engine" = lib.getExe pkgs.typst;
           "--wrap" = "none";
         };
-        # Both names run the same binary as other programs, which reject pandoc's flags.
         wrapperVariants = lib.genAttrs [ "pandoc-lua" "pandoc-server" ] (_: {
           flags = { };
         });
@@ -211,7 +208,6 @@
         defaultProfiles = [ "high-quality" ];
         config.hwdec = "auto";
       };
-      # force replaces the mpv.conf an earlier seed left
       xdg.configFile."mpv/mpv.conf".force = true;
     };
 }

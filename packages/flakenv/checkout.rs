@@ -41,7 +41,6 @@ const USED_FILE: &str = "used";
 const CAPTURE_MARKER: &str = "_FLAKENV_CAPTURE";
 const ROUTES_ENV: &str = "_FLAKENV_ROUTES";
 
-// Default retention and refresh durations, overridable via FLAKENV_* environment variables
 const DEFAULT_RENEW: Duration = Duration::from_hours(24);
 const DEFAULT_RETRY: Duration = Duration::from_mins(5);
 const DEFAULT_IDLE: Duration = Duration::from_hours(24 * 14);
@@ -49,11 +48,9 @@ const USED_TOUCH_INTERVAL: Duration = Duration::from_hours(1);
 
 const CAPTURE: &str = r#"source "$1" </dev/null >&2 && exec env -0"#;
 
-// Capture starts from the user and their XDG homes alone, so its result holds for every caller
 const INHERITED: &[&str] = &["HOME", "LANG", "LOGNAME", "TERM", "USER"];
 const DEFAULT_HOST_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin";
 
-// Nix mkDerivation and shell bookkeeping variables no project means to export
 const BOOKKEEPING: &[&str] = &[
     "CONFIG_SHELL",
     "HOST_PATH",
@@ -171,7 +168,6 @@ impl fmt::Display for ShellState {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-// Runtime timing and path policy decoded once at process entry
 #[derive(Debug)]
 pub(crate) struct Policy {
     pub(crate) renew: Duration,
@@ -206,14 +202,12 @@ impl Policy {
     }
 }
 
-// One flake checkout and its cache folder, which holds a folder per shell
 #[derive(Debug)]
 pub(crate) struct Checkout {
     pub(crate) root: PathBuf,
     cache: PathBuf,
 }
 
-// Flake output `lib.devEnvRoutes`: folders served by a shell other than the default, and files evaluation reads
 #[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 struct RouteTable {
@@ -264,7 +258,6 @@ struct Failure {
     sources: Sources,
 }
 
-// RAII scratch directory removed even when shell capture exits early on error
 #[derive(Debug)]
 struct ScratchDir(PathBuf);
 
@@ -299,7 +292,6 @@ fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-// Unique per-process temp file + atomic rename publishes a whole file without cross-shell races
 fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(at(parent))?;
@@ -382,7 +374,6 @@ fn output(command: &mut Command) -> Result<Vec<u8>, Error> {
         Ok(output) if output.status.success() => Ok(output.stdout),
         Ok(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            // Nix prints its trace first and the cause last
             let cause = stderr
                 .rsplit_once("error:")
                 .map_or(&*stderr, |(_, cause)| cause);
@@ -396,7 +387,6 @@ fn output(command: &mut Command) -> Result<Vec<u8>, Error> {
 }
 
 fn clean_env(env: &EnvMap) -> impl Iterator<Item = (&String, &String)> {
-    // Git hooks point these at their own repository and a temporary index
     env.iter().filter(|(key, _)| !key.starts_with("GIT_"))
 }
 
@@ -429,7 +419,6 @@ impl Failure {
 // --- [CHECKOUT] ------------------------------------------------------------------------
 
 impl Checkout {
-    // Nearest locked flake at or above a folder, no higher than the folder automatic activation stays within
     pub(crate) fn find(cwd: &Path, within: Option<&Path>, cache: &Path) -> Option<Self> {
         let root = cwd
             .ancestors()
@@ -450,7 +439,6 @@ impl Checkout {
         _ = (!marker.exists()).then(|| write_bytes(&marker, self.root.as_os_str().as_bytes()));
     }
 
-    // Evaluates `lib.devEnvRoutes` when needed ahead of a cold routed build or for flakes without `_FLAKENV_ROUTES`
     fn fetch_routes(&self, env: &EnvMap) -> RouteTable {
         self.record_root();
         let routes = output(self.command(NIX, env).args([
@@ -466,7 +454,6 @@ impl Checkout {
         routes
     }
 
-    // Longest route prefix holding the folder names its shell
     fn attr_in(&self, table: &RouteTable, cwd: &Path) -> String {
         let relative = cwd
             .strip_prefix(&self.root)
@@ -500,7 +487,6 @@ impl Checkout {
             .map_err(at(&lock))
     }
 
-    // Collected profile leaves nothing to run, so its record counts as missing
     fn built(&self, attr: &str) -> Option<Built> {
         let folder = self.folder(attr);
         folder
@@ -509,27 +495,23 @@ impl Checkout {
             .then(|| read(&folder.join("shell.json")))?
     }
 
-    // Shells never wait on Nix: a stale environment serves while one detached refresh prepares its successor
-    pub(crate) fn serve(&self, attr: &str, env: &EnvMap, policy: &Policy) -> Result<Shell, Error> {
-        match self.built(attr) {
-            Some(built) if built.current(policy.renew) => {
-                touch_used(&self.folder(attr));
-                Ok(built.shell)
-            }
-            built => {
+    fn cached(&self, attr: &str, env: &EnvMap, policy: &Policy) -> Option<Shell> {
+        self.built(attr).map(|built| {
+            if !built.current(policy.renew) {
                 self.detach(attr, env, policy.retry);
-                built.map_or_else(
-                    || Err(self.missing(attr, policy.retry)),
-                    |built| {
-                        touch_used(&self.folder(attr));
-                        Ok(built.shell)
-                    },
-                )
             }
-        }
+            touch_used(&self.folder(attr));
+            built.shell
+        })
     }
 
-    // Explicit commands resolve routes first on cold subfolders so routed folders never build default first
+    pub(crate) fn serve(&self, attr: &str, env: &EnvMap, policy: &Policy) -> Result<Shell, Error> {
+        self.cached(attr, env, policy).ok_or_else(|| {
+            self.detach(attr, env, policy.retry);
+            self.missing(attr, policy.retry)
+        })
+    }
+
     pub(crate) fn wait(
         &self,
         cwd: &Path,
@@ -548,23 +530,16 @@ impl Checkout {
             },
             str::to_owned,
         );
-        if self.built(&attr).is_some() {
-            self.serve(&attr, env, policy).map(|shell| (attr, shell))
-        } else {
+        let Some(shell) = self.cached(&attr, env, policy) else {
             let shell = self.build(&attr, false, env, policy)?;
-            match choice {
-                None => {
-                    let next = self.attr(cwd);
-                    if next == attr {
-                        Ok((attr, shell))
-                    } else {
-                        self.build(&next, false, env, policy)
-                            .map(|routed| (next, routed))
-                    }
-                }
-                Some(_) => Ok((attr, shell)),
-            }
-        }
+            return match choice.is_none().then(|| self.attr(cwd)) {
+                Some(next) if next != attr => self
+                    .build(&next, false, env, policy)
+                    .map(|routed| (next, routed)),
+                _ => Ok((attr, shell)),
+            };
+        };
+        Ok((attr, shell))
     }
 
     pub(crate) fn failure(&self, attr: &str, retry: Duration) -> Option<String> {
@@ -591,7 +566,6 @@ impl Checkout {
 
     // --- [REFRESH]
 
-    // Child inherits the held lock as its standard input, so two hundred shells start one refresh
     fn detach(&self, attr: &str, env: &EnvMap, retry: Duration) {
         _ = self
             .failure(attr, retry)
@@ -645,7 +619,6 @@ impl Checkout {
         }
     }
 
-    // Caller holds the lock, whose file keeps the last error and its time
     pub(crate) fn refresh(
         &self,
         attr: &str,
@@ -658,7 +631,6 @@ impl Checkout {
         let lock = folder.join("lock");
         fs::write(&lock, "").map_err(at(&lock))?;
         let routes = self.routes();
-        // Sources are stamped once before evaluation, so an edit made during it leaves the result stale
         let sources = self.sources(&routes, env);
         let built = match self.built(attr) {
             Some(built)
@@ -688,7 +660,6 @@ impl Checkout {
         retire(&folder).map(|()| built.shell)
     }
 
-    // Coalesces evaluation into one `nix print-dev-env` call; `_FLAKENV_ROUTES` carries updated route metadata from the same evaluation
     fn evaluate(
         &self,
         attr: &str,
@@ -731,7 +702,6 @@ impl Checkout {
         }
     }
 
-    // One replay turns the shell hook into values, so no caller runs project code to enter
     fn capture(
         &self,
         folder: &Path,
@@ -807,7 +777,6 @@ impl Checkout {
         command
     }
 
-    // Watch flake entrypoints, tracked toolchain files, and declared route_watches (never every *.nix in the repo)
     fn sources(&self, routes: &RouteTable, env: &EnvMap) -> Sources {
         let tracked =
             output(
@@ -883,7 +852,6 @@ fn latest_activity(folder: &Path) -> Option<Duration> {
         .min()
 }
 
-// `--profile` roots every generation it writes, and Nix drops all but the current one
 fn retire(folder: &Path) -> Result<(), Error> {
     output(
         Command::new(NIX)
@@ -893,7 +861,6 @@ fn retire(folder: &Path) -> Result<(), Error> {
     .map(drop)
 }
 
-// Refreshes retire replaced generations, and the generation a failed capture leaves roots the environment still served
 pub(crate) fn prune(cache: &Path, policy: &Policy) -> Result<(), Error> {
     let remove = |path: &Path| fs::remove_dir_all(path).map_err(at(path)).err();
     let failures = folders(cache)

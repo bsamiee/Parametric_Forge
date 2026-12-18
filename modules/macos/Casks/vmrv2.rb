@@ -19,7 +19,6 @@ cask "vmrv2" do
   depends_on macos: :monterey
 
   app "vmrv2.app"
-  # Bundle launcher resolves its folder without following symlinks, so the binary links mrv2.sh, which follows them
   binary "#{appdir}/vmrv2.app/Contents/Resources/bin/mrv2.sh", target: "vmrv2"
 
   zap trash: [

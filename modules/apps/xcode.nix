@@ -5,7 +5,6 @@
   flake.modules.darwin.base =
     { pkgs, ... }:
     let
-      # xcodes --latest skips prereleases and --latest-prerelease skips releases, so Xcode Releases' own order picks the flag
       installer = pkgs.writeShellApplication {
         name = "xcode-latest";
         runtimeInputs = [
@@ -38,11 +37,9 @@
 
       # --- [XCODE]
 
-      # Expose the Nix-managed Swift toolchain to Xcode's picker without overriding the default toolchain
       targets.darwin.defaults."com.apple.dt.Xcode" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         DVTExternalToolchainsDir = "${pkgs.local.swift-toolchain}";
       };
-      # xcrun keeps resolving a rebuilt toolchain of the same bundle id to the store path it saw first
       local.activationStamps.xcrunCache = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         key = "${pkgs.local.swift-toolchain}";
       };

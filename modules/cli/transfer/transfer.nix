@@ -36,11 +36,8 @@
       ];
       sftp = name: {
         ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oControlPath=none ${name}";
-        # External ssh verifies the host against the system file.
         known_hosts_file = "none";
       };
-      # rclone lists each RCLONE_CONFIG_<NAME>_TYPE variable as a remote, so a shell_type key would add a <peer>_shell
-      # remote; a Windows peer aliases an on-the-fly sftp remote that carries it
       connection =
         options:
         ":sftp,${
@@ -101,7 +98,6 @@
             )
             // {
               RCLONE_CACHE_DIR = "${config.xdg.cacheHome}/rclone";
-              # Environment remotes cannot save sftp detection, and sha256 detection probes the wrong command
               RCLONE_SFTP_SHELL_TYPE = "unix";
               RCLONE_SFTP_HASHES = lib.concatStringsSep "," sftpHashes;
               RCLONE_VFS_CACHE_MODE = "full";
@@ -119,7 +115,6 @@
 
       # --- [CONFIG_FILES]
 
-      # Archive transfers skip FileProvider trees under a parent source, so placeholders never hydrate
       home.file.".popt".text = "rsync alias -a -a ${
         lib.escapeShellArgs (map (dir: "--exclude=${baseNameOf dir}/") fileProviderDirectories)
       }\n";

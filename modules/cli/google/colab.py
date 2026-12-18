@@ -82,7 +82,6 @@ def owned(directories: Iterable[Path], specs: list[dict[str, str]], /) -> Genera
 STOP_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 PREFIX = "pi-"
 SITE = "https://colab.research.google.com/#create=true"
-# Colab's own search for a machine ends within about 30 seconds, so six waits cover a slow grant
 WAITS = 6
 
 
@@ -276,7 +275,6 @@ def serve(directories: Iterable[Path], program: str, catalog_path: str, model: s
     with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as control, owned(directories, row["specs"]) as directory, tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch:
         use(state, directory)
         print(f"[colab] {directory.name} pays for this runtime", flush=True)
-        # A launcher that died left its runtime in the store
         for abandoned in filter(lambda name: name.startswith(PREFIX), state.store.list()):
             release(abandoned)
         identity = Path(scratch, "identity")
@@ -288,7 +286,6 @@ def serve(directories: Iterable[Path], program: str, catalog_path: str, model: s
                 message = f"The Colab API has no {machines} free now. The Colab site is granted machines the API is refused: connect one at {SITE} and send again, or switch to {others}."
                 print(f"error {message}", file=sys.__stdout__, flush=True)
                 raise RuntimeError(message)
-            # Input that is readable before the tunnel opens is Pi closing its side
             if not select.select([control], [], [], 0)[0]:
                 tunnel(control, Path(program), model, identity, session)
 
@@ -319,10 +316,8 @@ def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
         case "cli", _:
             directory = root / accounts[0]
             os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(directory / "adc.json")
-            # Options given on the command line win over these defaults
             app(prog_name="colab", args=list(args), default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}})
         case "pi", _:
-            # The SSH bridge is a fresh CLI process, which must look the runtime up through the same API
             os.environ["COLAB_CLI_PUBLIC_API"] = "true"
             for stop_signal in STOP_SIGNALS:
                 signal.signal(stop_signal, halt)

@@ -25,7 +25,6 @@ async function waitFor<T>(result: Promise<T>, signal?: AbortSignal): Promise<T> 
     return await Promise.race([result, interrupted]);
 }
 
-// The detached owner can finish releasing the GPU after Pi exits.
 function connect(model: string, context: ExtensionContext | undefined, inTurn: () => boolean) {
     const owner = spawn("@runtime@", [model], { detached: true });
     const { promise: address, resolve: announce } = Promise.withResolvers<string | Error>();
@@ -91,7 +90,6 @@ function connect(model: string, context: ExtensionContext | undefined, inTurn: (
     const idle = () => {
         if (active === 0 && !inTurn()) activity(false);
     };
-    // A stopped turn keeps the machine for its idle window, since Colab may not grant the same GPU twice
     const retain = () => {
         active += 1;
         return () => {
@@ -151,7 +149,6 @@ export default function colab(pi: ExtensionAPI) {
         if (runtime && runtime.model === model) return runtime;
         const active = connect(model, context, () => inTurn);
         runtime = active;
-        // Pi may continue a failed run before it emits agent_settled.
         void active.closed.then((closedFailure) => {
             if (!closedFailure || !inTurn) forget(active);
         });
@@ -185,7 +182,6 @@ export default function colab(pi: ExtensionAPI) {
     pi.on("session_compact", ({ reason }) => (reason === "manual" ? release() : undefined));
     pi.on("session_compact_failed", ({ reason }) => (reason === "manual" ? release() : undefined));
 
-    // Models, auth, compat and thinking effort maps live in ~/.pi/agent/models.json; this extension supplies the ephemeral runtime and plain-reply cap.
     pi.registerProvider(provider, {
         api: "openai-completions",
         streamSimple: (model, transcript, options) => {

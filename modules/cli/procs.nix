@@ -61,13 +61,11 @@
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      # procs reads ~/.config/procs/config.toml on every platform
       xdg.configFile."procs/config.toml".source = (pkgs.formats.toml { }).generate "procs-config.toml" {
         inherit columns;
         style = {
           unit = "Blue|Black";
           tree = "Cyan|Black";
-          # by_percentage and by_state have no per-key defaults: each table lists every key
           by_percentage = {
             color_000 = "BrightGreen|Green";
             color_025 = "Green|Green";
@@ -89,7 +87,6 @@
         };
         display.show_footer = true;
         sort = {
-          # procs excludes unused insertion slots from the built column indices
           column = lib.lists.findFirstIndex (c: c.kind == "UsageCpu") null columns;
           order = "Descending";
         };

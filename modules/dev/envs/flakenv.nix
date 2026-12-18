@@ -7,7 +7,6 @@ in
 
   # --- [CODEX] --------------------------------------------------------------------------
 
-  # Codex reads /etc/codex/config.toml beneath the user file and counts its project trust
   flake.modules.generic = lib.genAttrs [ "role-workstation" "role-agent-host" ] (
     _:
     { config, pkgs, ... }:
@@ -24,7 +23,6 @@ in
           });
         }
         // lib.optionalAttrs host.homeManager {
-          # Codex's core subprocess environment omits BASH_ENV
           shell_environment_policy.set.BASH_ENV =
             config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
         }
@@ -52,12 +50,10 @@ in
         tool:
         map (repo: "${host.devRoot}/${repo}/${checkoutCache}/${tool}") (lib.attrNames user.repositories);
       agentEnvSh = "${config.home.profileDirectory}/etc/profile.d/agent-env.sh";
-      # Open shells follow the selected generation after the previous one is collected
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
 
       # --- [HOOKS]
 
-      # Bash and Zsh share it: plugin hooks run on the host toolchain, and `_flakenv_path` is what a later profile's PATH reset loses
       hook = ''
         _flakenv_sync() {
           [[ -z ''${IN_NIX_SHELL-}''${CLAUDE_PLUGIN_ROOT-}''${PLUGIN_ROOT-} && -x ${flakenv} ]] || return 0
@@ -69,7 +65,6 @@ in
 
       # --- [BASH_AGENT_ENV]
 
-      # Only command shells follow directory changes. Scripts inherit the caller's tools even in a build directory.
       agentEnv = pkgs.writeTextDir "etc/profile.d/agent-env.sh" ''
         # shellcheck shell=bash
         [[ $- == *c* && -z ''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
@@ -91,7 +86,6 @@ in
         [[ $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || _flakenv_sync
       '';
 
-      # Claude runs this after its shell snapshot, whose static PATH drops the project entries BASH_ENV added
       claudeEnv = pkgs.writeText "claude-env.sh" ''
         if [[ -n ''${_flakenv_path-} && $PATH != "$_flakenv_path" ]]; then
           _flakenv_merged=$_flakenv_path
@@ -104,7 +98,6 @@ in
         fi
       '';
 
-      # Agent state files list the trusted repositories; a concurrent rewrite by a running agent defers to the next activation
       trustInto =
         path: jqOperation:
         lib.hm.dag.entryAfter [ "linkGeneration" ] ''
@@ -125,7 +118,6 @@ in
 
       config.local.redeploy.cleaners = {
         flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
-        # Cargo build folders key a unit folder per settings hash and never drop one; a build reads the fingerprint of each unit it plans
         cargo-build-dir = {
           unlessRunning = "cargo";
           reap = {
@@ -145,20 +137,17 @@ in
             };
           };
         };
-        # Package restores read each version's metadata in place and never drop a superseded one
         nuget-packages.reap."^[0-9]" = {
           age = "14d";
           clock = "accessed";
           dirs = [ "${config.xdg.cacheHome}/nuget/packages" ] ++ repoCache "nuget/packages";
           maxDepth = 2;
         };
-        # Pulumi installs a plugin per provider release and executes it in place
         pulumi-plugins.reap."^resource-.+-v[0-9]" = {
           age = "7d";
           clock = "accessed";
           dirs = [ "${config.home.sessionVariables.PULUMI_HOME}/plugins" ];
         };
-        # Environments key a folder per toolchain, package selection, and dependency group, rebuilt from the uv cache
         uv-environments.reap."." = {
           age = "7d";
           clock = "accessed";
@@ -166,7 +155,6 @@ in
           maxDepth = 3;
           when = "[[ \${path%/*/*/*} == */uv/envs ]]";
         };
-        # Xcode keys a module folder per set of compiler flags and never drops one
         xcode-modules.reap."." = {
           age = "2d";
           clock = "accessed";
@@ -183,7 +171,6 @@ in
             }
           );
         };
-        # vcpkg writes a binary archive per port ABI and never evicts one; a restore reads the archive in place
         vcpkg-archives.reap."\\.zip$" = {
           age = "30d";
           clock = "accessed";
@@ -196,12 +183,10 @@ in
         enable = true;
         package = null;
         mutableSettings = true;
-        # Native install keeps its state in ~/.claude
         configDir = "${homeDir}/.claude";
         settings.env = {
           CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
           CLAUDE_ENV_FILE = "${claudeEnv}";
-          # Remote and multiplexed MCP servers connect at first tool use, not at every session start
           MCP_DISCOVERY_CACHE = "1";
           USE_BUILTIN_RIPGREP = "0";
         };
@@ -242,7 +227,6 @@ in
 
       # --- [ZSH_INIT]
 
-      # Non-interactive Zsh follows `cd` within one command, and a prompt after no sync picks up a finished refresh
       config.programs.zsh = {
         envExtra = lib.mkOrder zshOrder.env.flakenv ''
           ${hook}

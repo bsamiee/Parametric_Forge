@@ -83,7 +83,6 @@
         themes.${theme.name}.src = tmTheme;
       };
 
-      # Man pages arrive as backspace overstrikes, which sanitizing would replace
       home.sessionVariables.MANPAGER = "bat -plman --sanitize=never";
     };
 }

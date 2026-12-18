@@ -22,7 +22,6 @@ globalThis.run = ([domain, retry, seedFile]) => {
         $.CFPreferencesSetValue(root, updated, ...scope);
         return $.CFPreferencesSynchronize(...scope) || $.exit(1);
     };
-    // Held entries win over seeded ones, so a seed adds only the keys Acrobat lacks
     const seeded = (existing) => {
         const err = Ref();
         const js = $.NSMutableDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(seedFile), err);
@@ -33,7 +32,6 @@ globalThis.run = ([domain, retry, seedFile]) => {
         updated.setObjectForKey(js, "JSPrefs");
         return updated;
     };
-    // Acrobat populates the DC root on first use, so a running app or an absent root retries without consuming the stamp
     const dc = settled() ? read() : undefined;
     const existing = table(dc) ? dc.objectForKey("JSPrefs") : undefined;
     const js = table(dc) && (nil(existing) || table(existing)) ? seeded(existing) : undefined;

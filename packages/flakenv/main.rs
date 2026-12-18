@@ -121,7 +121,6 @@ fn cache_dir() -> Result<PathBuf, Error> {
         .map(|root| root.join(env!("CARGO_PKG_NAME")))
 }
 
-// Shells go on with what they have, so a missing environment costs one message and no failure
 fn sync(cwd: &Path, within: &Path, cache: &Path) {
     let within = within
         .canonicalize()
@@ -160,7 +159,6 @@ fn sync(cwd: &Path, within: &Path, cache: &Path) {
     print!("{}", patch.render());
 }
 
-// Explicit `nix develop` sessions keep their own environment
 fn project_patch(
     env: &EnvMap,
     layer: Option<&Layer>,
@@ -185,7 +183,6 @@ fn project_patch(
 fn run() -> Result<(), Error> {
     let action = Action::parse();
     let cache = cache_dir()?;
-    // Removed working folder belongs to no project
     let cwd = std::env::current_dir().unwrap_or_default();
     let checkout = || Checkout::find(&cwd, None, &cache).ok_or_else(|| Error::NoFlake(cwd.clone()));
     match action {
@@ -276,7 +273,6 @@ fn run() -> Result<(), Error> {
     }
 }
 
-// A detached refresh keeps no descriptor of the shell that started it beyond the lock on stdin, so no reader of an inherited pipe waits on Nix
 #[expect(
     unsafe_code,
     reason = "closes inherited descriptors this process never owns"

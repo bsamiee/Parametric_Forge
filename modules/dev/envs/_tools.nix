@@ -1,5 +1,3 @@
-# Tool rows a project config file or slice package turns on: hk, the lint baseline, ast-grep custom languages, the
-# emscripten cache, the uv cache of shells without a Python row
 { lib }:
 {
   pkgs,
@@ -26,13 +24,11 @@ let
 
   # --- [AST_GREP] -----------------------------------------------------------------------
 
-  # sgconfig.yml libraryPath entries `<dir>/<language>.so` name each custom language and the directory holding it
   libraries = lib.filter lib.isList (
     builtins.split "([^[:space:]]+)/([A-Za-z0-9_-]+)[.]so" (
       lib.optionalString (exists "sgconfig.yml") (builtins.readFile (file "sgconfig.yml"))
     )
   );
-  # Grammar source `<language>.js` regenerates the nixpkgs grammar; a pinned release wins over the nixpkgs build
   regenerated = lib.mapAttrs' (
     name: _:
     let
@@ -80,9 +76,7 @@ let
     )
   );
 in
-# hk evaluates its configuration with its own Pkl evaluator
 lib.optional hk { packages = [ pkgs.local.hk ]; }
-# Python and PowerShell linters read the baseline of the locked platform revision at `.cache/lint`
 ++
   lib.optional
     (
@@ -95,7 +89,6 @@ lib.optional hk { packages = [ pkgs.local.hk ]; }
     {
       links.".cache/lint" = "${lintHome}/.config";
     }
-# ast-grep trust command requires a TTY, even for approved paths
 ++ lib.optional (has "ast-grep" && libraries != [ ]) {
   variables.AST_GREP_TRUST_DIR = "${root}/${libraryDir}";
   roots.ast-grep-grammars = languageLibraries;
@@ -106,8 +99,6 @@ lib.optional hk { packages = [ pkgs.local.hk ]; }
     ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
   '';
 }
-# emcc creates EM_CACHE and builds system libraries into it on first use, one folder per emscripten store path, as nixpkgs
-# drops the sanity check clearing a cache another release built
 ++ lib.optional (emscripten != null) {
   caches.emscripten = {
     variable = "EM_CACHE";
@@ -116,7 +107,6 @@ lib.optional hk { packages = [ pkgs.local.hk ]; }
     remove = ''rm -rf -- "$1"'';
   };
 }
-# uv without a Python row resolves interpreters and compilers from outside the shell, an ABI of its own
 ++ lib.optional (languages.python == null && has "uv") {
   caches = uvCache (find "uv") variables (abiOf { });
 }

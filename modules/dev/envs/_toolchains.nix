@@ -1,5 +1,3 @@
-# Language rows: `resolve` completes a slice spec from project manifests, `render` turns a shell's merged spec into fragments
-# Variables are strings or `{ command }`, whose output in the checkout root sets them and whose empty output leaves them unset
 {
   checkoutCache,
   inputs,
@@ -11,12 +9,10 @@ let
   at = dir: name: lib.removePrefix "./" "${dir}/${name}";
   when = condition: value: if condition then value else null;
 
-  # Major a manifest range names, as nixpkgs carries one release per major
   major = range: lib.mapNullable lib.head (builtins.match "[^0-9]*([0-9]+).*" range);
 
   # --- [RUST] ---------------------------------------------------------------------------
 
-  # Read-only rustup home of every selected toolchain, queried by rustup-driven tools such as Dylint
   mkRustToolchains =
     pkgs: rows:
     let
@@ -30,7 +26,6 @@ let
           name = "${lib.removeSuffix "-${host}" channel}-${host}";
           manifest = rustBin._internal.selectManifest { inherit channel; };
           dist = rustBin._internal.toolchainFromManifest manifest;
-          # rustup adds target standard libraries; Dylint loads one host compiler
           selected =
             ((rustBin.fromRustupToolchain selection).override { enableLibsecret = false; }).overrideAttrs
               (old: {
@@ -96,7 +91,6 @@ let
       );
     in
     {
-      # rustc links through `cc`, which Linux hosts take from the Nix compiler wrapper and macOS from Xcode
       packages = [
         pkgs.rustup
         (lib.lowPrio default.toolchain)
@@ -124,11 +118,8 @@ let
 
   # --- [PYTHON] -------------------------------------------------------------------------
 
-  # Build ABI a uv cache serves: the interpreter release and wheel build variables a shell holds, empty where it holds neither
   abiOf = attrs: builtins.substring 0 24 (builtins.hashString "sha256" (builtins.toJSON attrs));
 
-  # A slice's UV_CACHE_DIR names the folder holding one uv cache per ABI; uv's clean of a retired ABI waits until no uv
-  # process reads it, then the folder its lock file leaves goes
   uvCache =
     uv: variables: key:
     lib.optionalAttrs (builtins.isString (variables.UV_CACHE_DIR or null)) {
@@ -140,7 +131,6 @@ let
       };
     };
 
-  # Source-built wheels retain compiler and native library store paths, so each build ABI owns its interpreter, uv cache and uv
   mkPython =
     pkgs:
     {
@@ -193,7 +183,6 @@ let
           MACOSX_DEPLOYMENT_TARGET = deploymentTarget;
         };
       build = native || spec.compiler != null || spec.sdk != null || spec.variables != { };
-      # Shells building no wheels key their ABI by interpreter release alone
       abi = abiOf (
         { python = interpreter.pythonVersion; } // lib.optionalAttrs build { inherit buildVariables; }
       );
@@ -242,7 +231,6 @@ let
       venv = "${root}/${at spec.project ".venv"}";
     in
     {
-      # Every uv root of the checkout finds its interpreter in this shell, others under their versioned names alone
       packages = [
         python
         (lib.hiPrio uv)
@@ -270,7 +258,6 @@ let
         } =
           python;
       };
-      # GC root for the linked interpreter lives in the coalesced `.cache/dev-roots`
       setup = lib.optionalAttrs sync {
         ${{ "." = "uv"; }.${spec.project} or (baseNameOf spec.project)} = {
           dir = spec.project;
@@ -311,7 +298,6 @@ in
 
   # --- [ROWS] ---------------------------------------------------------------------------
 
-  # `exists rel` tests and `file rel` locates a project file, and `uvRoots` names the routed folders holding a uv lock
   rows =
     {
       pkgs,
@@ -324,7 +310,6 @@ in
       json = rel: lib.optionalAttrs (exists rel) (lib.importJSON (file rel));
       toml = rel: lib.optionalAttrs (exists rel) (lib.importTOML (file rel));
       text = rel: lib.optionalString (exists rel) (builtins.readFile (file rel));
-      # Packages of the numbered family `prefix<N>`, newest first, probed by name
       family =
         set: prefix:
         lib.concatMap (n: lib.optional (set ? "${prefix}${toString n}") set."${prefix}${toString n}") (
@@ -332,7 +317,6 @@ in
         );
       pythons = family pkgs "python3";
       packageJson = json "package.json";
-      # package.json `devEngines` rows hold one object or a list of alternatives
       devEngine =
         field: name:
         (lib.findFirst (row: row.name or null == name) { } (
@@ -344,7 +328,6 @@ in
         (devEngine "packageManager" "pnpm")
         (packageJson.engines.pnpm or null)
       ];
-      # Strip line comments and block-comment lines so commented `.macOS(...)` entries never mis-match
       packageSwiftCode =
         lib.splitString "\n" (text "Package.swift")
         |> map (line: builtins.head (lib.splitString "//" line))
@@ -356,7 +339,6 @@ in
           !(lib.hasPrefix "/*" trimmed || lib.hasPrefix "*" trimmed)
         )
         |> lib.concatStringsSep "\n";
-      # SwiftPM platforms entry `.macOS(.v27)` or `.macOS("27.1")` states the macOS deployment target
       deploymentTarget = lib.mapNullable (
         m:
         lib.versions.pad 2 (
@@ -426,7 +408,6 @@ in
             nativeLibs = [ ];
             variables = { };
             compiler = null;
-            # Newest Apple SDK only when native wheels build; pure-Python shells skip Apple SDK / clang closures
             sdk = when (
               isDarwin && ((spec.nativeLibs or [ ]) != [ ] || (spec.compiler or null) != null)
             ) (lib.head (family pkgs "apple-sdk_")).sdkroot;
@@ -478,7 +459,6 @@ in
         };
       };
 
-      # Every JVM tool of the shell runs on its JDK, so tools parse the language level JAVA_HOME compiles
       java = {
         resolve =
           spec:
@@ -521,7 +501,6 @@ in
             DOTNET_ROOT = "${spec.sdk}/share/dotnet";
             DOTNET_CLI_TELEMETRY_OPTOUT = "1";
             DOTNET_NOLOGO = "1";
-            # DOTNET_CLI_HOME matches the Home Manager session and holds userlocal workloads and NuGet's default packages folder
             DOTNET_CLI_HOME.command = ''printf %s "''${DOTNET_CLI_HOME:-''${XDG_DATA_HOME:-$HOME/.local/share}/dotnet}"'';
           }
           // lib.optionalAttrs isDarwin {
@@ -531,8 +510,6 @@ in
         };
       };
 
-      # Native C and C++ builds: CMake, Ninja, optional vcpkg and sccache, and on macOS the clang of the selected Swift toolchain
-      # `environmentPackages` are the compilers, sysroots, and libraries the shell holds, which key port and CMake ABIs
       cpp = {
         resolve =
           spec:
@@ -569,14 +546,12 @@ in
                 // {
                   VCPKG_ROOT = pkgs.local.vcpkg.root;
                   VCPKG_FORCE_SYSTEM_BINARIES = "1";
-                  # Compiler and sysroot packages alone key port ABIs, so CMake, Ninja, sccache, and vcpkg releases keep binary caches
                   VCPKG_ABI_ENVIRONMENT_ID = builtins.hashString "sha256" (toString spec.environmentPackages);
                 }
               )
               // lib.optionalAttrs useSccache {
                 SCCACHE_DIR = "${cacheRoot}/sccache";
               }
-              # CMake refreshes its cached system environment when the C/C++ tools or the Apple SDK change
               // lib.optionalAttrs (exists "CMakePresets.json") {
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                 CMAKE_SYSTEM_ENVIRONMENT_ID =
@@ -591,12 +566,10 @@ in
                 {
                   CC = "/usr/bin/clang";
                   CXX = "/usr/bin/clang++";
-                  # Nixpkgs LLVM tools find no macOS SDK without SDKROOT, and CMake seeds CMAKE_OSX_SYSROOT from it
                   SDKROOT.command = "/usr/bin/xcrun --sdk macosx --show-sdk-path 2>/dev/null";
                 }
                 // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; }
               );
-            # vcpkg refuses a binary or registries cache folder that does not exist
             setup = lib.optionalAttrs spec.vcpkg {
               vcpkg = "mkdir -p -- ${
                 lib.concatMapStringsSep " " (name: ''"''$${name}"'') (lib.attrNames vcpkgCaches)
@@ -605,7 +578,6 @@ in
           };
       };
 
-      # Swift toolchain bundle that xcrun, xcodebuild and the /usr/bin/swift shim select over Xcode's own on macOS
       swift = {
         resolve = spec: { toolchain = pkgs.local.swift-toolchain; } // spec;
         render =

@@ -7,7 +7,6 @@
     id = "com.epicgames.EpicGamesLauncher";
     path = "/Applications/Epic Games Launcher.app";
     cask = "epic-games";
-    spotlightExclude = [ "Library/Application Support/Epic" ];
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -59,7 +58,6 @@
 
       xdg.dataFile."unreal/python".source = unpackDebugpy "unreal-debugpy";
 
-      # Unreal and UnrealBuildTool read these layers and never write them; force replaces copies an earlier seed left
       home.file =
         lib.mapAttrs'
           (

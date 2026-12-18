@@ -17,10 +17,6 @@ in
       id = "com.adobe.AfterEffectsBeta.application";
       path = aePath;
       appBins.aerender = "${dirOf aePath}/aerender";
-      spotlightExclude = [
-        "${adobeSupport}/CEP/extensions"
-        "${adobeSupport}/UXP"
-      ];
     };
     indesign = {
       id = "com.adobe.InDesign";
@@ -116,7 +112,6 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  # UXP Developer Tool of Creative Cloud owns its first-run Developer Mode prompt
   config.flake.modules.homeManager.darwin =
     {
       config,
@@ -127,9 +122,7 @@ in
     let
       inherit (config.local.applications.acrobat) id;
       acrobatPlist = "${config.home.homeDirectory}/Library/Preferences/${id}.plist";
-      # EX_TEMPFAIL, as sysexits states it
       retry = 75;
-      # JSPrefs rows hold [type, value], and entries Acrobat already holds stay
       jsPrefsData = {
         EnableDebugger = [
           0
@@ -148,7 +141,6 @@ in
 
       # --- [ACTIVATION]
 
-      # Stamp hashes the declarative seed plist and script; skips spawning JXA while Acrobat prefs are absent
       local.activationStamps.seedAcrobatJsPrefs.key = builtins.toJSON {
         inherit id retry jsPrefsData;
         script = builtins.readFile ./acrobat.js;

@@ -1,6 +1,5 @@
 { lib, siteOptions, ... }:
 let
-  onedriveData = "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite";
 in
 {
 
@@ -54,14 +53,12 @@ in
     arc = {
       id = "company.thebrowser.Browser";
       path = "/Applications/Arc.app";
-      spotlightExclude = [ "Library/Application Support/Arc/User Data" ];
     };
     chrome = {
       id = "com.google.Chrome";
       path = "/Applications/Google Chrome.app";
       cask = "google-chrome";
       schemes = [ "http" ];
-      spotlightExclude = [ "Library/Application Support/Google" ];
     };
     torBrowser = {
       id = "org.torproject.torbrowseralpha";
@@ -76,7 +73,6 @@ in
       path = "/Applications/Tailscale.app";
       cask = "tailscale-app";
       appBins.tailscale = "Contents/MacOS/Tailscale";
-      # System policy keys the app reads from user defaults, https://tailscale.com/kb/1315/mdm-keys
       defaults = {
         TailscaleStartOnLogin = true;
         HideDockIcon = true;
@@ -115,11 +111,6 @@ in
       path = "/Applications/Superhuman.app";
       cask = "superhuman";
       schemes = [ "mailto" ];
-      spotlightExclude = [
-        "Library/Application Support/Superhuman/Cache"
-        "Library/Application Support/Superhuman/Code Cache"
-        "Library/Application Support/Superhuman/Service Worker"
-      ];
     };
     whatsapp = {
       id = "net.whatsapp.WhatsApp";
@@ -133,20 +124,16 @@ in
       id = "com.google.drivefs";
       path = "/Applications/Google Drive.app";
       cask = "google-drive";
-      spotlightExclude = [ "Library/Application Support/Google" ];
     };
     onedrive = {
       id = "com.microsoft.OneDrive";
       path = "/Applications/OneDrive.app";
       cask = "onedrive";
-      spotlightExclude = [ onedriveData ];
     };
-    # MEGAsync materializes ~/MEGA, which stays Spotlight-indexed for Raycast while its caches do not
     megasync = {
       id = "mega.mac";
       path = "/Applications/MEGAsync.app";
       cask = "megasync";
-      spotlightExclude = [ "Library/Application Support/Mega Limited" ];
     };
     megacmd = {
       id = "megacmd.mac";
@@ -159,7 +146,6 @@ in
         "mega-sync-ignore"
         "mega-sync-issues"
       ] (bin: "Contents/MacOS/${bin}");
-      spotlightExclude = [ ".megaCmd" ];
     };
 
     # --- [DEVELOPMENT]
@@ -217,7 +203,6 @@ in
 
     # --- [MEDIA]
 
-    # Figma owns canvas preferences, its macOS plist holds administration settings alone
     figma = {
       id = "com.figma.Desktop";
       path = "/Applications/Figma.app";
@@ -258,7 +243,6 @@ in
         spotify_cli = "Contents/MacOS/spotify_cli";
         save-to-spotify = "Contents/MacOS/save-to-spotify";
       };
-      spotlightExclude = [ "Library/Application Support/Spotify/PersistentCache" ];
     };
     vmrv2 = {
       id = "com.vmrv2.vmrv2";
@@ -370,7 +354,6 @@ in
         "3mf"
         "dgn"
       ];
-      spotlightExclude = [ "Library/Application Support/McNeel" ];
     };
 
     # --- [3D_PRINTING]
@@ -441,7 +424,6 @@ in
 
     # --- [DARWIN]
 
-    # Standalone OneDrive reads its free-space floor from machine preferences
     darwin.base =
       { config, ... }:
       {
@@ -474,7 +456,6 @@ in
 
         # --- [RHINO]
 
-        # Each fix replaces only the exact Mac binary the active Yak installed, and reruns when Yak or the fix changes
         local.activationStamps.hops.paths = [
           "${hopsDirectory}/manifest.txt"
           "${hopsDirectory}/${hops.version}/rhino.compute/rhino.compute.dll"
@@ -499,7 +480,6 @@ in
 
         # --- [CONFIG_FILES]
 
-        # Syntax Highlight edits its themes in place, so the theme seeds once
         local.initialFiles.syntaxHighlightTheme =
           let
             inherit (theme) roles;
@@ -527,7 +507,6 @@ in
                 PreProcessor = style syntax.keyword;
                 BlockComment = comment;
                 LineComment = comment;
-                # highlight's language files keep keywords in group 1, types in group 2, and function calls in group 4
                 Keywords = map style [
                   syntax.keyword
                   syntax.type

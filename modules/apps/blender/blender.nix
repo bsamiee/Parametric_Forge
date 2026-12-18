@@ -7,7 +7,6 @@
     path = "/Applications/Blender.app";
     cask = "blender@daily";
     extensions = [ "blend" ];
-    spotlightExclude = [ "Library/Application Support/Blender" ];
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -29,13 +28,11 @@
 
       # --- [DEFINITIONS]
 
-      # Blender processes exiting without cleanup leave debug_endpoint.py records behind
       local.redeploy.cleaners = {
         blender-debug.reap."^([0-9]+)\\.(arming|stacks|listening|port)$" = {
           dirs = [ "blender-debug" ];
           when = "[[ ! -v alive[\${BASH_REMATCH[1]}] ]]";
         };
-        # Blender on macOS writes file browser thumbnails under $HOME/.thumbnails, with no XDG or environment override
         blender-cache = {
           unlessRunning = "Blender";
           prune = {
@@ -47,7 +44,6 @@
 
       # --- [BLENDER]
 
-      # Blender loads startup before modules within each script root.
       home.sessionVariables.BLENDER_SYSTEM_SCRIPTS = "${scripts}/python:${scripts}";
 
       # --- [SCRIPTS]

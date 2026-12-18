@@ -28,7 +28,6 @@ in
         |> lib.mapAttrs' (
           file: _: lib.nameValuePair (lib.removeSuffix ".rb" (lib.removeSuffix ".in" file)) file
         );
-      # Share the signed desktop image with the native SDK's link stubs.
       tapCasks =
         pkgs.runCommandLocal "homebrew-casks"
           {
@@ -112,10 +111,6 @@ in
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Bundle reruns when its command, local casks, or settings change, or when the Caskroom gains
-      # or loses a cask after the last bundle wrote the stamp; redeploy --force clears the stamp.
-      # nix-darwin's checks abort activation before this point when brew is missing. A failed bundle
-      # leaves the stamp stale and fails activation only after Home Manager and /run/current-system land.
       config.system.activationScripts.homebrew.text =
         let
           bundle = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
@@ -138,6 +133,5 @@ in
         '';
     };
 
-  # Keep homebrew.stamp in the activation stamp directory across Home Manager's pruneActivationStamps pass
   flake.modules.homeManager.darwin.local.activationStamps.homebrew = { };
 }

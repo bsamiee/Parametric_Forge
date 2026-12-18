@@ -19,7 +19,6 @@
 
       # --- [CONFIG_DIR] -----------------------------------------------------------------
 
-      # DOPPLER_CONFIG_DIR prints a stderr banner on every call; the default ~/.doppler links to XDG
       home.file.".doppler".source = config.lib.file.mkOutOfStoreSymlink dopplerDir;
     };
 }

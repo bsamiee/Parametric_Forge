@@ -40,7 +40,6 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  # The native configurations bind these names to emails and projects at sign-in.
   config.local.google.slots = {
     personal = {
       priority = 1;
@@ -61,7 +60,6 @@ in
   };
   config.local.secrets.signIns = {
     GOOGLE_ADC = cfg: "${cfg.xdg.configHome}/gcloud/application_default_credentials.json";
-    # The Antigravity command's own profile, whichever account holds it
     ANTIGRAVITY_OAUTH =
       cfg: "${cfg.home.homeDirectory}/.gemini/antigravity-cli/antigravity-oauth-token";
   }
@@ -89,7 +87,6 @@ in
   config.flake.modules.homeManager.base =
     { config, pkgs, ... }:
     let
-      # FastMCP 3 in nixpkgs uses the 1.x SDK, as does nixpkgs' mcp-proxy.
       python = pkgs.python3.withPackages (p: [
         (p.overrideScope (final: _: { mcp = final.mcp_1; })).fastmcp
         p.google-auth
@@ -143,12 +140,10 @@ in
 
       # --- [ENVIRONMENT]
 
-      # Overrides the config.json switch `gwscli logging` writes
       home.sessionVariables.GWSCLI_TELEMETRY_ENABLED = "false";
 
       # --- [ACTIVATION]
 
-      # Workspace sign-in uses GAM's desktop OAuth client. Setup asks before logging out, and with no client yet no session exists
       home.activation.seedGwscliClient = lib.hm.dag.entryAfter [ "injectSecretsFromVault" ] ''
         [[ -e ${lib.escapeShellArg gwscliClient} || ! -r ${lib.escapeShellArg gamClient} || ! -x ${lib.escapeShellArg gwscli} ]] ||
           run --quiet ${lib.escapeShellArg gwscli} auth setup --oauth_client_file=${lib.escapeShellArg gamClient} <<<Y

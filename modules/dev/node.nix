@@ -19,14 +19,12 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.redeploy.cleaners = {
-        # Node keys compile cache folders by release and binary and never evicts an entry
         node.prune.${compileCache} = 14;
         npm.prune.${config.programs.npm.settings.cache} = 14;
         swc-native.reap."^swc-native-" = {
           age = "14d";
           dirs = [ xdg.cacheHome ];
         };
-        # pnpm's global config names the home store
         pnpm.command = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
       };
 
@@ -81,7 +79,6 @@
 
       xdg.configFile = {
         "pnpm/nix-auth.ini".text = "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN?}\n";
-        # chrome-devtools-mcp reads its global config and never writes it; force replaces the earlier seeded copy
         "cd4a/config.json" = {
           text = builtins.toJSON {
             usageStatistics = false;
@@ -93,14 +90,12 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # pnpm ranks its global config beneath each pnpm-workspace.yaml, which a PNPM_CONFIG_STORE_DIR variable would outrank
       local.activationStamps.pnpmStore.existPaths = [ "${xdg.configHome}/pnpm/config.yaml" ];
       home.activation.pnpmStore = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         run env XDG_CONFIG_HOME=${lib.escapeShellArg xdg.configHome} ${pnpm} \
           config set --location global store-dir ${lib.escapeShellArg storeDir}
       '';
 
-      # m365 cli config set rewrites its configstore file
       local.initialFiles.m365 = {
         target = "${xdg.configHome}/configstore/cli-m365-config.json";
         source = (pkgs.formats.json { }).generate "cli-m365-config.json" {

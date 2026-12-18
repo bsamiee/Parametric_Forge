@@ -2,7 +2,6 @@
 let
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
-  # Threads, model preferences and sign-ins follow the original instance IDs.
   accounts = {
     personal = {
       label = "Primary";
@@ -52,7 +51,6 @@ let
         };
         antigravity = _: {
           enabled = true;
-          # The macOS keychain otherwise gives every profile the same sign-in.
           environment = [ (lib.nameValuePair "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" "1") ];
         };
         pi = _: {
@@ -126,7 +124,6 @@ let
           sidebarAutoSettleKeepPullRequests = true;
           snoozeLimitedThreads = true;
           threadGroupsEnabled = true;
-          # Merged, deleted and unchanged threads give their worktrees back. Uncommitted work keeps one
           worktreeCleanup = {
             mode = "custom";
             rules = {
@@ -136,9 +133,7 @@ let
               worktreeUnchanged = true;
             };
           };
-          # Rotated logs and browser captures last one week.
           storageCleanup = lib.genAttrs [ "browserArtifactsAfterDays" "logsAfterDays" ] (_: 7);
-          # Credential fields and secret cards read 1Password through the service account, which ignores the sign-in address.
           secretProviders.onepassword = {
             kind = "one_password";
             label = "1Password";
@@ -146,11 +141,9 @@ let
           };
         }
         // lib.optionalAttrs (host.class == "darwin") {
-          # New worktrees clone the project's cached checkout through APFS.
           fastWorktreeCheckout = true;
         }
         // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
-          # Nobody edits a server's primary checkouts, which seed each worktree's caches
           defaultAutoPull = true;
         }
         // lib.optionalAttrs (host.iosSimulator || deviceHosts != [ ]) {
@@ -162,7 +155,6 @@ let
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # The server can start new providers as soon as it sees the settings change.
       home.activation.t3Homes =
         lib.hm.dag.entryBetween
           [ "t3codeSettingsActivation" ]
@@ -194,7 +186,6 @@ let
             }
           '';
 
-      # A reinstalled host keeps the ID its clients and peers already know.
       home.activation.t3Environment =
         lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "t3codeSettingsActivation" ]
           (
@@ -209,7 +200,6 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  # T3 names each Antigravity profile by the SHA-256 of its instance ID.
   local.secrets.signIns =
     accounts
     |> lib.filterAttrs (_: row: row ? antigravity)
@@ -225,7 +215,6 @@ in
 
   flake.modules.homeManager = {
     darwin = homeFor { };
-    # The servers keep these two accounts signed in under the terminal's own homes.
     role-agent-host = homeFor {
       claudeAgent = "info";
       codex = "personal";

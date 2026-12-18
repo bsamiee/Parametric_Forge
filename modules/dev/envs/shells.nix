@@ -9,14 +9,12 @@ let
   inherit (config.local.manifest) pins;
   inherit (config.flake.lib) mkLintHome treefmt;
   option = type: default: mkOption { inherit type default; };
-  # Xcode opens every folder below a root Package.swift except ones named `.build`, so checkout caches sit in one
   checkoutCache = ".cache/.build";
   toolchains = import ./_toolchains.nix { inherit checkoutCache inputs lib; };
   tools = import ./_tools.nix { inherit lib; };
   inherit (toolchains) cacheRoot root when;
   repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues config.local.users));
 
-  # Manifests a toolchain row or tool row reads, watched in the root and every route prefix, existing or not
   manifests = [
     ".config/hk.pkl"
     ".python-version"
@@ -40,7 +38,6 @@ let
     lib.replaceStrings [ root "@cache@" ] [ "\${dev_root}" "\${XDG_CACHE_HOME:-$HOME/.cache}" ] (
       lib.escape [ "\\" "\"" "$" "`" ] s
     );
-  # Command output sets its variable, and an empty or failed one leaves it unset
   renderVar =
     name: value:
     {
@@ -64,12 +61,10 @@ let
     }:
     let
       top = config.devEnvs;
-      # Project files travel as root-relative strings, so evaluated watches carry no store path context
       file = rel: "${self}/${rel}";
       exists = rel: builtins.pathExists (file rel);
       relative = path: lib.removePrefix "${toString self.outPath}/" (toString path);
       normalize = rel: lib.removePrefix "/" (toString (/. + "/${rel}"));
-      # Route prefix holding a uv workspace also routes the folders its member globs name
       members =
         prefix:
         map (member: normalize (lib.head (lib.splitString "/*" "${prefix}/${member}"))) (
@@ -98,7 +93,6 @@ let
               .${builtins.readFileType path} or [ path ]
             ) (top.watch ++ lib.optional (top.grammars != null) top.grammars)
           )
-          # Xcode and xcode-select updates move the SDK that C, C++ and Swift environments name
           ++ [
             "/Applications/Xcode.app/Contents/version.plist"
             "/var/db/xcode_select_link"
@@ -121,9 +115,7 @@ let
       options.devEnvs = {
         routes = option (types.attrsOf (types.listOf types.str)) { };
         watch = option (types.listOf types.path) [ ];
-        # Directory of tree-sitter `<language>.js` grammars that ast-grep custom languages build from
         grammars = option (types.nullOr types.path) null;
-        # Platform user data row naming this project, whose Doppler scope every shell exports
         repository = option (types.nullOr (types.enum (lib.attrNames repositories))) null;
       };
       options.perSystem = flake-parts-lib.mkPerSystemOption (
@@ -141,7 +133,6 @@ let
               requires = option (types.listOf types.str) [ ];
               packages = option (types.listOf types.package) [ ];
               path = option (types.listOf types.str) [ ];
-              # Root-relative symlinks to store paths that every shell entry writes, rooted by the shell's own profile
               links = option (types.attrsOf types.str) { };
               variables = option (types.attrsOf (
                 types.nullOr (types.either types.str (types.attrTag { command = mkOption { type = types.str; }; }))
@@ -169,7 +160,6 @@ let
             inherit (top) grammars;
             lintHome = mkLintHome pkgs;
           };
-          # Slices merge per language: lists take the union, bools OR, attrsets merge, other values the last stated
           merge = lib.zipAttrsWith (
             _: values:
             let
@@ -181,14 +171,12 @@ let
               bool = lib.any lib.id present;
               set = merge (lib.filter lib.isAttrs present);
             }
-            # Packages are sets that merge whole
             .${builtins.typeOf last + lib.optionalString (lib.isDerivation last) " package"} or last
           );
           bash = lib.getExe pkgs.bashInteractive;
 
           # --- [ENVIRONMENT]
 
-          # `live` maps each keyed cache folder to the keys every shell of the flake holds in it
           mkShell =
             live: name: requested:
             let
@@ -221,7 +209,6 @@ let
                   )
                 ) languages
               );
-              # Tool rows read every package a slice or language row adds
               fragments =
                 rendered
                 ++ toolRows {
@@ -231,7 +218,6 @@ let
                 };
               field = key: lib.concatMap (part: part.${key} or [ ]);
               packages = lib.unique (field "packages" (slices ++ fragments));
-              # Each keyed cache points its variable at this shell's own child folder
               variables = lib.filterAttrs (_: value: value != null) (
                 lib.mergeAttrsList (
                   [ sliceVariables ]
@@ -245,8 +231,6 @@ let
                 ++ [ "${profile}/bin" ];
               roots = lib.mergeAttrsList (map (part: part.roots or { }) (slices ++ fragments));
               gcRoots = pkgs.linkFarm "${name}-roots" roots;
-              # Keyed cache folders `{ variable, dir, key, remove }` hold one child per key, and each cache's setup step removes
-              # every child no shell of the flake keys through its own command on `$1`
               caches = lib.mergeAttrsList (map (part: part.caches or { }) fragments);
               steps = lib.mergeAttrsList (
                 map (part: part.setup or { }) (slices ++ fragments)
@@ -260,7 +244,6 @@ let
                 ]
               );
               referenced = lib.concatLists (lib.filter lib.isList (lib.attrValues steps));
-              # Editors outside any shell run the default shell's executables at `.cache/editor-tools/bin`
               links = lib.mergeAttrsList (
                 map (part: part.links or { }) (slices ++ fragments)
                 ++ lib.optional (name == "default") { ".cache/editor-tools" = "${editorTools}"; }
@@ -268,8 +251,6 @@ let
 
               profile = pkgs.buildEnv {
                 name = "${name}-env";
-                # First declared provider wins among packages of equal priority; merging meta keeps the
-                # outputsToInstall that lib.setPrio's overrideAttrs resets to out (shellcheck's binary is in bin)
                 paths = lib.imap0 (
                   index: package:
                   package
@@ -289,8 +270,6 @@ let
                 derivationArgs.allowSubstitutes = true;
               };
               routesFile = (pkgs.formats.json { }).generate "${name}-routes.json" devEnvRoutes;
-              # Project root is the nearest locked flake above the working folder, unless the caller names it; commands run
-              # once every literal value is set
               activate = pkgs.writeText "${name}-activate" ''
                 [[ -v dev_root ]] || {
                   dev_root=$(pwd -P)
@@ -303,7 +282,6 @@ let
                 ${lib.concatLines (lib.mapAttrsToList renderVar (lib.filterAttrs (_: builtins.isString) variables))}
                 ${lib.concatLines (lib.mapAttrsToList renderVar (lib.filterAttrs (_: builtins.isAttrs) variables))}
               '';
-              # Editors start servers from any folder, and each runs in the environment flakenv holds for this shell
               editorTools =
                 let
                   devExec = pkgs.writeShellScript "dev-exec" ''
@@ -311,7 +289,6 @@ let
                       */.cache/*) root=(--root "''${0%/.cache/*}") ;;
                       *) root=() ;;
                     esac
-                    # One language server can serve several uv workspaces with different interpreters
                     exec ${lib.getExe pkgs.local.flakenv} exec "''${root[@]}" --dev-shell ${name} -- ${lib.getExe' pkgs.coreutils "env"} -u VIRTUAL_ENV ${profile}/bin/"''${0##*/}" "$@"
                   '';
                 in
@@ -319,7 +296,6 @@ let
                   mkdir -p "$out/bin"
                   for exe in ${profile}/bin/*; do ln -s ${devExec} "$out/bin/''${exe##*/}"; done
                 '';
-              # One clonefile call copies a whole APFS folder at once, btrfs and XFS share each file's blocks
               cloneTree =
                 if pkgs.stdenv.hostPlatform.isDarwin then
                   lib.getExe (
@@ -336,12 +312,10 @@ let
                   )
                 else
                   "${lib.getExe' pkgs.coreutils "cp"} --archive --reflink=always --";
-              # Each step is a function: a command runs in its folder, a group calls its members in order; independent top-level steps run in parallel
               setup = pkgs.writeShellScriptBin "dev-setup" ''
                 set -Eeuo pipefail
                 shopt -s array_expand_once
                 source ${activate}
-                # A linked worktree starts from its primary checkout's caches
                 primary=$(git -C "$dev_root" rev-parse --path-format=absolute --git-common-dir)/..
                 [[ -e $dev_root/${checkoutCache} || ! -d $primary/${checkoutCache} ]] || {
                   mkdir -p -- "$dev_root/${dirOf checkoutCache}"
@@ -383,7 +357,6 @@ let
                   "step.$step" >"$logs/$step.log" 2>&1 &
                   jobs[$!]=$step
                 done
-                # Each step reports as it finishes, so a long one holds back no finished step's output
                 while (( ''${#jobs[@]} )); do
                   status=0
                   wait -n -p pid "''${!jobs[@]}" || status=$?
@@ -411,7 +384,6 @@ let
               '';
               passthru = {
                 inherit languages editorTools caches;
-                # Release of each executable, which runners outside Nix install to match the shell
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
                     lib.filter (p: p ? version) packages
@@ -420,7 +392,6 @@ let
                 inherit setup;
               };
             in
-            # Output links the environment through bash's own ln, as coreutils ln closes the log pipe before exit and Nix kills a builder whose log ends
             builtins.derivation {
               inherit name;
               inherit (pkgs.stdenv.hostPlatform) system;
@@ -430,7 +401,6 @@ let
                 ''enable ln && ln -s ${entry} "$out"''
               ];
               outputs = [ "out" ];
-              # Nix's own bookkeeping goes, and its temporary folder too, which `nix develop` leaves behind
               shellHook = ''
                 PATH=$nix_saved_PATH
                 [[ ''${NIX_BUILD_TOP-} != */nix-shell.* ]] || { rmdir -- "$NIX_BUILD_TOP"; export TMPDIR=''${NIX_BUILD_TOP%/*}; }
@@ -474,7 +444,6 @@ let
               devShells = shells;
               apps =
                 setupApps // lib.optionalAttrs (setupApps ? default-setup) { setup = setupApps.default-setup; };
-              # hk formats every other language of a project holding its configuration
               formatter = lib.mkIf hk pkgs.nixfmt-tree;
               treefmt = {
                 imports = [ treefmt ];
@@ -486,7 +455,6 @@ let
 
       # --- [OUTPUTS]
 
-      # flakenv routes folders and watches files from this row alone, so evaluating it needs no system
       config.flake.lib.devEnvRoutes = devEnvRoutes;
     };
 in

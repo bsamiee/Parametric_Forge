@@ -67,10 +67,6 @@ let
             type = lib.types.attrsOf lib.types.anything;
             default = { };
           };
-          spotlightExclude = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-          };
         };
       }
     );
@@ -126,7 +122,6 @@ in
         pkgs.runCommandLocal "bundled-cli" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
           ''
             mkdir -p "$out/bin"
-            # Wrapped CLIs live in app installs outside the store, absent from the build sandbox
             assertExecutable() { :; }
             ${lib.concatMapAttrsStringSep "\n" (
               name: bin:
@@ -180,7 +175,6 @@ in
               (( ''${#args[@]} )) || return 0
               registered=''${ utiluti app for-id "''${ids[$1]}"; } || return
               [[ -d "''${registered%%$'\n'*}" ]] || { printf 'Skipping unregistered app %s\n' "''${ids[$1]}" >&2; return 0; }
-              # utiluti manage reports row failures in its output and exits successfully
               report=''${ utiluti manage "''${args[@]}"; } &&
                 [[ $report != ERROR:* && $report != *$'\n'ERROR:* ]] && return 0
               printf 'Could not apply handlers for %s\n%s\n' "$1" "$report" >&2
@@ -273,10 +267,8 @@ in
 
       # --- [ACTIVATION]
 
-      # Stamp-gate copyApps on the applications store path and target dir so no-op switches skip rsync --checksum
       config.local.activationStamps.copyApps.paths = [ copyAppsRoot ];
 
-      # Existing profiles keep their Launch Services selections, and scheme changes can need consent
       config.home.activation.setDefaultApplications =
         lib.hm.dag.entryAfter [ "writeBoundary" "copyApps" ]
           ''

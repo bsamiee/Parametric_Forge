@@ -35,7 +35,6 @@ in
 
         # --- [DEFINITIONS]
 
-        # parallel caches under XDG only when the directory already exists, else under ~/.parallel
         local.directories."755" = [ "${config.xdg.cacheHome}/parallel" ];
 
         # --- [PACKAGES]
@@ -118,7 +117,6 @@ in
 
         # --- [RIPGREP]
 
-        # Darwin negative cloud-storage globs keep --follow off so ~/OneDrive* and ~/* - Google Drive symlinks never hydrate
         programs.ripgrep = {
           enable = true;
           arguments = [
@@ -130,8 +128,6 @@ in
 
         # --- [XH]
 
-        # xh reads any stdin that is no terminal as a request body: an empty one turns a bare GET into POST, an open pipe blocks,
-        # and request items abort, in every script and agent shell. Callers piping a body pass --no-ignore-stdin
         xdg.configFile."xh/config.json".text = builtins.toJSON {
           default_options = [
             "--follow"

@@ -45,7 +45,6 @@ def watch(reader: int, /) -> None:
 
 def register() -> None:
     """Arms the dumps and the SIGUSR2 endpoint, then holds a `BLENDER_DEBUGPY_PORT` launch until a client attaches."""
-    # Blender reloads startup modules in place, and the handlers stay armed through that reload
     if "_debug_resources" in globals():
         return
     raw_port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")

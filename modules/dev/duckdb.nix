@@ -54,19 +54,16 @@ in
         [
           ".startup_text none"
           ".auto_format on"
-          # Writable XDG dir at [0] takes ad-hoc INSTALL, read-only Nix store at [1] serves offline autoload
           (set "extension_directories" [
             "${dataDir}/extensions"
             "${extensions}"
           ])
-          # Spatial is absent from DuckDB's autoloadable set, so neither its functions nor geometry_always_xy resolve until loaded
           "LOAD spatial;"
         ]
         ++ lib.mapAttrsToList set settings
       );
       r2Secret = "CREATE SECRET r2 (TYPE r2, KEY_ID getenv('R2_ACCESS_KEY_ID'), SECRET getenv('R2_SECRET_ACCESS_KEY'), ACCOUNT_ID ${sql site.network.cloudflare.accountId});";
       githubSecret = "CREATE SECRET github (TYPE http, BEARER_TOKEN getenv('GITHUB_TOKEN'), SCOPE 'https://api.github.com');";
-      # Credential key the wrapper derives from the environment, each naming the secrets its rc creates
       rcFiles =
         lib.mapAttrs
           (
@@ -87,7 +84,6 @@ in
               githubSecret
             ];
           };
-      # Guard CREATE SECRET behind non-empty credentials so unset environments skip httpfs autoload and empty secrets; a later -init overrides it
       duckdbWrapped = pkgs.writeShellScriptBin "duckdb" ''
         declare -A rc=(${lib.concatMapAttrsStringSep " " (key: rc: "[${key}]=${rc}") rcFiles})
         key=''${R2_ACCESS_KEY_ID:+''${R2_SECRET_ACCESS_KEY:+r2}}''${GITHUB_TOKEN:+gh}
@@ -99,7 +95,6 @@ in
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      # Extensions INSTALL fetched for an earlier DuckDB build never load again
       local.redeploy.cleaners.duckdb.reap."." = {
         dirs = [ "${dataDir}/extensions" ];
         when = "[[ \${path##*/} != v${pin.version} ]]";

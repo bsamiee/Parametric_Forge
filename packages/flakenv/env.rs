@@ -12,11 +12,8 @@ use siphasher::sip128::SipHasher24;
 
 pub(crate) const PATH: &str = "PATH";
 pub(crate) const STATE: &str = "_FLAKENV_STATE";
-// Root and shell attr whose missing environment was already reported, so nested shells stay silent
 pub(crate) const REPORTED: &str = "_FLAKENV_REPORTED";
-// Session entries that stay ahead of every project's tools
 const PRIORITY: &str = "SESSION_PATH_PRIORITY";
-// Session reload overwrites variables a project also sets, so its stamp is part of a layer's identity
 const SESSION: &str = "SESSION_ENV_STAMP";
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -83,7 +80,6 @@ impl EnvPatch {
         Self(BTreeMap::new())
     }
 
-    // Plain values for programs, which keep no layer of their own
     pub(crate) fn plain(self) -> Self {
         Self(
             self.0
@@ -116,14 +112,12 @@ impl FromIterator<(String, Option<String>)> for EnvPatch {
     }
 }
 
-// Everything a development shell adds to its caller
 #[derive(Debug, Hash, Deserialize, Serialize)]
 pub(crate) struct Shell {
     pub(crate) variables: EnvMap,
     pub(crate) path: Vec<String>,
 }
 
-// What entering changed, carried in the environment so any descendant can undo it
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(crate) struct Layer {
     id: u64,
@@ -162,7 +156,6 @@ fn absent(env: &EnvMap, path: &[String]) -> Vec<String> {
         .collect()
 }
 
-// Session priority entries lead wherever the caller's PATH holds them, the project's follow, and the rest keeps its order
 fn prepended(env: &EnvMap, added: &[String]) -> Option<(String, String)> {
     let priority = env
         .get(PRIORITY)
@@ -195,7 +188,6 @@ fn stripped_path(env: &EnvMap, added: &[String]) -> Option<String> {
     })
 }
 
-// Hash of what entering applies, so a shell whose layer matches re-enters without a diff
 fn layer_id(root: &Path, attr: &str, session: Option<&String>, shell: &Shell) -> u64 {
     let mut hasher = SipHasher24::new();
     (root, attr, session, shell).hash(&mut hasher);
@@ -217,7 +209,6 @@ impl Layer {
     }
 }
 
-// Values changed since entry stay, and PATH loses the added entries alone
 pub(crate) fn leave_with(env: &EnvMap, layer: Option<&Layer>) -> EnvMap {
     let restored_path = layer.and_then(|held| stripped_path(env, &held.path));
     env.iter()
@@ -233,7 +224,6 @@ pub(crate) fn leave_with(env: &EnvMap, layer: Option<&Layer>) -> EnvMap {
         .collect()
 }
 
-// Direct diff for leaving the active layer with zero full-env clones
 pub(crate) fn leave_patch(env: &EnvMap, layer: Option<&Layer>) -> EnvPatch {
     let unset_meta = [STATE, REPORTED]
         .into_iter()
@@ -254,7 +244,6 @@ pub(crate) fn leave_patch(env: &EnvMap, layer: Option<&Layer>) -> EnvPatch {
         .collect()
 }
 
-// Fresh layer diff over what the shell held before any project
 fn layered_patch(
     env: &EnvMap,
     layer: Option<&Layer>,
@@ -326,7 +315,6 @@ fn layered_patch(
         .collect()
 }
 
-// Entering again only restores PATH order a profile or snapshot changed, so later exports hold with zero clones
 pub(crate) fn enter_patch(
     env: &EnvMap,
     layer: Option<&Layer>,

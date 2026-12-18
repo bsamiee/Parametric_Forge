@@ -2,7 +2,6 @@ let
 
   # --- [SHELL_INTEGRATION] --------------------------------------------------------------
 
-  # ShellFish's Install writes this file with the phone's push key, one host publishes it, and every other host seeds it
   integrationFile = cfg: "${cfg.home.homeDirectory}/.shellfishrc";
 in
 {
@@ -25,7 +24,6 @@ in
 
       # --- [PACKAGES]
 
-      # notify and widget hex-decode their key and IV with xxd
       home.packages = [ pkgs.xxd ];
 
       # --- [ZSH_INIT]

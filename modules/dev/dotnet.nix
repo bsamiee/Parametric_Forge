@@ -58,7 +58,6 @@ in
 
         # --- [TESTING_PLATFORM]
 
-        # dotnet test and Microsoft.Testing.Platform bind IPC sockets here, the cleaner reaps the hang dump server socket the test host never unlinks
         testingPipes = "${xdg.cacheHome}/dotnet/pipes";
 
         # --- [DOTNET_TOOLS]
@@ -75,7 +74,6 @@ in
 
         local.redeploy.cleaners = {
           nuget.command = "[[ ! -d ${lib.escapeShellArg nugetHttpCache} ]] || DOTNET_EnableDiagnostics=0 NUGET_HTTP_CACHE_PATH=${lib.escapeShellArg nugetHttpCache} ${lib.getExe dotnetSdk} nuget locals http-cache --clear >/dev/null";
-          # Workload updates leave superseded packs in the user-local install beside the read-only SDK
           workloads.command = "[[ ! -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null";
           testing-pipes.reap = {
             "." = {
@@ -83,7 +81,6 @@ in
               dirs = [ testingPipes ];
               when = "[[ -S $path && ! -v bound[$path] ]]";
             };
-            # Folder one test run made for its sockets, once no process listens on any of them
             "^t-" = {
               age = "1min";
               dirs = [ testingPipes ];
@@ -92,7 +89,6 @@ in
           };
         };
 
-        # NuGet merges additional user-wide configs beneath the NuGet.Config it writes and beneath each repository NuGet.config naming its own package folder
         home.file."${cliHome}/.nuget/NuGet/config/packages-folder.config".source =
           (pkgs.formats.xml { }).generate "packages-folder.config"
             {
@@ -119,9 +115,7 @@ in
           TESTINGPLATFORM_PIPE_DIRECTORY = testingPipes;
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          # MSBuild node reuse leaves orphaned processes and sockets on macOS
           MSBUILDDISABLENODEREUSE = "1";
-          # Workers run as threads of one process in place of a process per core
           MSBUILDENABLEMULTITHREADED = "1";
         };
       };

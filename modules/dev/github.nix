@@ -34,7 +34,6 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # gh config set edits a writable copy seeded from the Home Manager settings
       local.initialFiles.gh = {
         target = "${config.xdg.configHome}/gh/config.yml";
         inherit (config.xdg.configFile."gh/config.yml") source;

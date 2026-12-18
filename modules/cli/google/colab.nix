@@ -16,7 +16,6 @@ let
   # --- [MODELS] -------------------------------------------------------------------------
 
   provider = "colab";
-  # The notebook holds the single model catalog so browser runs, Nix, the launcher and Pi read the same rows
   notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
   servingCell = lib.findFirst (
     cell: cell.cell_type == "code" && (cell.id or null) == "chat"
@@ -28,7 +27,6 @@ let
       builtins.fromJSON (lib.head (lib.splitString ''"""'' (lib.elemAt catalogParts 1)))
     else
       throw "Colab_Private_LLM.ipynb must define CATALOG";
-  # Pi compacts while a full plain reply still fits
   compaction = lib.genAttrs' models (
     model:
     lib.nameValuePair "${provider}/${model.id}" {

@@ -119,7 +119,6 @@ def authorization(adc: Path, url: str, /) -> dict[str, str]:
 
 
 def serve(service: str, profiles: dict[str, Path], /) -> None:
-    # FastMCP takes 220 ms to import, which only this command pays. Python 3.15 states it as `lazy from` at the top.
     # ruff: disable[import-outside-top-level]
     from fastmcp import FastMCP
     from fastmcp.client.transports.http import StreamableHttpTransport

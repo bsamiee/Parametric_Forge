@@ -25,7 +25,6 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Git reads this after the Home Manager XDG file and writes global edits here
       local.initialFiles.git = {
         target = "${config.home.homeDirectory}/.gitconfig";
         source = pkgs.writeText "gitconfig" "";
@@ -81,7 +80,6 @@
 
             init = {
               defaultBranch = "main";
-              # Nix's libgit2 fetcher and starship's gitoxide read no reftable repositories
               defaultRefFormat = "files";
             };
 
@@ -97,7 +95,6 @@
             };
             fsck.zeroPaddedFilemode = "ignore";
 
-            # Git 2.56.1 swaps the documented reachable and unreachable reflog expiry defaults
             gc = {
               reflogExpire = "90.days";
               reflogExpireUnreachable = "30.days";

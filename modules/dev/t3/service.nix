@@ -57,9 +57,6 @@ let
     T3CODE_TELEMETRY_ENABLED = "false";
   };
 
-  # The PATH the Mac's LaunchAgent records at install, ahead of the entry T3 appends for its app.
-  servicePath = shell: lib.concatStringsSep ":" (shell.prependPath ++ shell.pathEntries);
-
   installer =
     pkgs: shell:
     let
@@ -80,7 +77,7 @@ let
       text = ''
         [[ -x $HOME/.local/bin/t3 ]] || curl -fsSL https://t3.codes/install.sh | T3CODE_CHANNEL=nightly sh
         ${lib.optionalString isDarwin ''
-          export PATH=${lib.escapeShellArg (servicePath shell)}
+          export PATH=${lib.escapeShellArg shell.session.PATH}
         ''}
         exec "$HOME/.local/bin/t3" service install
       '';
@@ -109,7 +106,6 @@ in
           )
         );
         plist = "${config.home.homeDirectory}/Library/LaunchAgents/${config.local.applications.t3Code.id}.service.plist";
-        path = lib.escapeShellArg (servicePath config.local.shell);
       in
       {
         # --- [ENVIRONMENT]
@@ -118,7 +114,6 @@ in
 
         # --- [ACTIVATION]
 
-        # Only the background service can own this T3 home while the desktop is open.
         home.activation.t3Service = lib.hm.dag.entryAfter [ "t3Environment" ] ''
           ${lib.hm.generators.mkImpureConfigMerger {
             inherit pkgs;
@@ -126,12 +121,11 @@ in
             empty = "{}";
             mode = "600";
             path = "${config.home.homeDirectory}/.t3/userdata/desktop-settings.json";
-            jqOperation = "($dynamic | del(.tailscaleServeEnabled)) * $static";
+            jqOperation = "$dynamic * $static";
             staticSettings = (pkgs.formats.json { }).generate "t3-desktop-settings.json" {
               localEnvironmentEnabled = false;
             };
           }}
-          # T3 writes its own network settings here on install and on 't3 up'.
           ${lib.concatMapAttrsStringSep "\n" (
             name: value:
             ''run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set ${
@@ -141,12 +135,9 @@ in
               ]
             }''
           ) variables}
-          # T3's 1Password provider runs op under the service account this session already holds
           [[ ! -s ${lib.escapeShellArg config.local.secrets.serviceAccount} ]] ||
             run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set OP_SERVICE_ACCOUNT_TOKEN "$(<${lib.escapeShellArg config.local.secrets.serviceAccount})"
-          # A missing service, or one whose recorded PATH predates the session's, installs again
-          recorded=$(/usr/bin/plutil -extract EnvironmentVariables.PATH raw -o - ${lib.escapeShellArg plist} 2>/dev/null) || recorded=
-          [[ $recorded == ${path} || $recorded == ${path}:* ]] ||
+          [[ -f ${lib.escapeShellArg plist} ]] ||
             run ${lib.getExe (installer pkgs config.local.shell)}
         '';
       };
@@ -168,7 +159,6 @@ in
 
         # --- [SECRETS]
 
-        # T3's 1Password provider runs op under the service account; the file outlives a reboot, so the user unit never waits on opnix
         services.onepassword-secrets = {
           secrets.opServiceAccountToken.reference = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
           templates.t3code = {
@@ -180,7 +170,6 @@ in
 
         # --- [BROWSER]
 
-        # T3 downloads chrome-headless-shell for streamed tabs and HTML renders; project shells download Playwright Chromium and Firefox.
         programs.nix-ld.libraries = [
           pkgs.alsa-lib
           pkgs.at-spi2-core
@@ -210,9 +199,7 @@ in
           pkgs.nss
           pkgs.pango
         ];
-        # Playwright checks libraries through ldd, which never sees the ones nix-ld supplies.
         environment.variables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
-        # Headless Chrome draws text only from the fonts fontconfig lists.
         fonts = {
           fontconfig.enable = true;
           enableDefaultPackages = true;
@@ -220,7 +207,6 @@ in
 
         # --- [MEMORY]
 
-        # NixOS owns the /etc drop-ins that 't3 service protect' would write.
         systemd = {
           slices = {
             user.sliceConfig.MemoryLow = "2G";
@@ -248,7 +234,6 @@ in
 
         # --- [USER_SERVICES]
 
-        # T3 owns the unit and its update cycle. Keep the user manager's provider paths across switches.
         systemd.user.services.t3code = {
           overrideStrategy = "asDropin";
           enableDefaultPath = false;
@@ -278,7 +263,6 @@ in
           Service = {
             Type = "exec";
             ExecStart = lib.getExe (installer pkgs config.local.shell);
-            # The user manager starts ahead of the network on boot.
             Restart = "on-failure";
             RestartSec = 30;
           };
