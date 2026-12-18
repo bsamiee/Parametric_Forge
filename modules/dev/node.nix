@@ -10,7 +10,6 @@
     let
       inherit (config) xdg;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      compileCache = "${xdg.cacheHome}/node";
       storeDir = "${xdg.cacheHome}/pnpm/store";
       pnpm = lib.getExe config.programs.pnpm.package;
     in
@@ -18,15 +17,7 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.redeploy.cleaners = {
-        node.prune.${compileCache} = 14;
-        npm.prune.${config.programs.npm.settings.cache} = 14;
-        swc-native.reap."^swc-native-" = {
-          age = "14d";
-          dirs = [ xdg.cacheHome ];
-        };
-        pnpm.command = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
-      };
+      local.redeploy.cleaners.pnpm.command = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
@@ -45,7 +36,7 @@
 
       home.sessionVariables = {
         CF_SEND_TELEMETRY = "false";
-        NODE_COMPILE_CACHE = compileCache;
+        NODE_COMPILE_CACHE = "${xdg.cacheHome}/node";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";

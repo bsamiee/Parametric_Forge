@@ -7,6 +7,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local.manifest) pins;
+  inherit (config.local.applications) blender;
   inherit (config.flake.lib) mkLintHome treefmt;
   option = type: default: mkOption { inherit type default; };
   checkoutCache = ".cache/.build";
@@ -28,6 +29,7 @@ let
     "pyproject.toml"
     "rust-toolchain.toml"
     "sgconfig.yml"
+    "uv.lock"
     "vcpkg.json"
   ];
 
@@ -64,6 +66,12 @@ let
       file = rel: "${self}/${rel}";
       exists = rel: builtins.pathExists (file rel);
       relative = path: lib.removePrefix "${toString self.outPath}/" (toString path);
+      watched =
+        path:
+        [ (relative path) ]
+        ++ lib.optionals (builtins.readFileType path == "directory") (
+          lib.concatMap (name: watched (path + "/${name}")) (lib.attrNames (builtins.readDir path))
+        );
       normalize = rel: lib.removePrefix "/" (toString (/. + "/${rel}"));
       members =
         prefix:
@@ -84,19 +92,7 @@ let
           lib.concatMap (prefix: map (name: normalize "${prefix}/${name}") manifests) (
             [ "." ] ++ lib.concatLists (lib.attrValues top.routes)
           )
-          ++ map relative (
-            lib.concatMap (
-              path:
-              {
-                directory = lib.filesystem.listFilesRecursive path;
-              }
-              .${builtins.readFileType path} or [ path ]
-            ) (top.watch ++ lib.optional (top.grammars != null) top.grammars)
-          )
-          ++ [
-            "/Applications/Xcode.app/Contents/version.plist"
-            "/var/db/xcode_select_link"
-          ]
+          ++ lib.concatMap watched (top.watch ++ lib.optional (top.grammars != null) top.grammars)
         );
       };
     in
@@ -229,8 +225,6 @@ let
                 field "path" fragments
                 ++ lib.concatLists (lib.reverseList (map (s: s.path) slices))
                 ++ [ "${profile}/bin" ];
-              roots = lib.mergeAttrsList (map (part: part.roots or { }) (slices ++ fragments));
-              gcRoots = pkgs.linkFarm "${name}-roots" roots;
               caches = lib.mergeAttrsList (map (part: part.caches or { }) fragments);
               steps = lib.mergeAttrsList (
                 map (part: part.setup or { }) (slices ++ fragments)
@@ -269,7 +263,15 @@ let
                 ];
                 derivationArgs.allowSubstitutes = true;
               };
-              routesFile = (pkgs.formats.json { }).generate "${name}-routes.json" devEnvRoutes;
+              routesFile = (pkgs.formats.json { }).generate "${name}-routes.json" {
+                inherit routes;
+                route_watches =
+                  devEnvRoutes.route_watches
+                  ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (
+                    field "watch" fragments
+                    ++ lib.optional (variables ? BLENDER_BUILD_HASH) "${blender.path}/Contents/MacOS/Blender"
+                  );
+              };
               activate = pkgs.writeText "${name}-activate" ''
                 [[ -v dev_root ]] || {
                   dev_root=$(pwd -P)
@@ -321,10 +323,6 @@ let
                   mkdir -p -- "$dev_root/${dirOf checkoutCache}"
                   ${cloneTree} "$primary/${checkoutCache}" "$dev_root/${checkoutCache}"
                 }
-                ${lib.optionalString (roots != { }) ''
-                  mkdir -p -- "$dev_root/.cache"
-                  nix build --out-link "$dev_root/.cache/dev-roots" ${gcRoots}
-                ''}
                 ${lib.concatMapAttrsStringSep "\n" (
                   step: row:
                   {
@@ -463,7 +461,6 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  _module.args = { inherit checkoutCache; };
   flake.flakeModules.envs = envsFlakeModule;
   flake.lib.envs = { inherit (toolchains) fetchRustcSource; };
 }

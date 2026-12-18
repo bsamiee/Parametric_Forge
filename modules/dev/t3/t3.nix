@@ -129,6 +129,7 @@ let
             mode = "custom";
             rules = {
               worktreeAfterDays = null;
+              worktreeSettledAfterDays = 0;
               worktreeOnMerge = true;
               worktreeOnDelete = true;
               worktreeUnchanged = true;

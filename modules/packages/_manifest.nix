@@ -839,9 +839,14 @@ let
 
   # --- [DOTNET_TOOLS] -------------------------------------------------------------------
 
-  dotnetTools = {
-    binlog-mcp.nugetName = "Microsoft.AITools.BinlogMcp";
-    roslyn-codelens-mcp.nugetName = "RoslynCodeLens.Mcp";
+  dotnetTools = lib.mapAttrs (_: nugetName: {
+    inherit nugetName;
+    runtimeDefaults.DOTNET_EnableDiagnostics = "0";
+  }) {
+    binlog-mcp = "Microsoft.AITools.BinlogMcp";
+    roslyn-codelens-mcp = "RoslynCodeLens.Mcp";
+  }
+  // {
     ilspycmd = {
       nugetName = "ilspycmd.any";
       envOnly = true;

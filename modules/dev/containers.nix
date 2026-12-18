@@ -8,7 +8,6 @@
       "/usr/bin/ssh"
       "-T"
       "-oConnectionAttempts=30"
-      "-oConnectTimeout=5"
       "linux-builder"
       "docker"
       "system"

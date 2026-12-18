@@ -188,6 +188,9 @@ let
           false = dotnetSdk;
         }
         .${lib.boolToString runtimeOnly};
+      makeWrapperArgs = lib.concatLists (
+        lib.mapAttrsToList (name: value: [ "--set-default" name value ]) (row.runtimeDefaults or { })
+      );
     }).overrideAttrs
       (old: {
         useDotnetFromEnv = false;
@@ -626,13 +629,14 @@ let
                 -maxdepth 1 -iname "$(basename "$file")" -print -quit)" "$file"
             done
             find ${id} -type f -exec chmod 644 {} + -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-            (cd ${id} && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "$out/${id}.${version}-daily.nupkg")
+            (cd ${id} && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "../feed/${id}.${version}-daily.nupkg")
           '';
       in
       {
         nativeBuildInputs = [
           bp.cabextract
           bp.msitools
+          bp.nuget
           bp.unzip
           bp.zip
         ];
@@ -642,13 +646,13 @@ let
           msiextract a0 > /dev/null
           app="PFiles64/Rhino ${lib.versions.major version}"
           declare -A runtimes=([net48]="" [net8.0]=netcore)
-          mkdir "$out"
+          mkdir feed
           ${lib.concatMapStrings package [
             "grasshopper"
             "grasshopper2"
             "rhinocommon"
           ]}
-          cp ${final.local.language-ext}/*.nupkg "$out/"
+          HOME="$TMPDIR" nuget init feed "$out" -Expand
         '';
       };
   };

@@ -26,22 +26,6 @@
     in
     {
 
-      # --- [DEFINITIONS]
-
-      local.redeploy.cleaners = {
-        blender-debug.reap."^([0-9]+)\\.(arming|stacks|listening|port)$" = {
-          dirs = [ "blender-debug" ];
-          when = "[[ ! -v alive[\${BASH_REMATCH[1]}] ]]";
-        };
-        blender-cache = {
-          unlessRunning = "Blender";
-          prune = {
-            "${config.xdg.cacheHome}/cycles" = 60;
-            "${config.home.homeDirectory}/.thumbnails" = 60;
-          };
-        };
-      };
-
       # --- [BLENDER]
 
       home.sessionVariables.BLENDER_SYSTEM_SCRIPTS = "${scripts}/python:${scripts}";

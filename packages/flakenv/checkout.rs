@@ -1,6 +1,6 @@
 // --- [IMPORTS] -------------------------------------------------------------------------
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -10,7 +10,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,6 @@ const USED_FILE: &str = "used";
 const CAPTURE_MARKER: &str = "_FLAKENV_CAPTURE";
 const ROUTES_ENV: &str = "_FLAKENV_ROUTES";
 
-const DEFAULT_RENEW: Duration = Duration::from_hours(24);
 const DEFAULT_RETRY: Duration = Duration::from_mins(5);
 const DEFAULT_IDLE: Duration = Duration::from_hours(24 * 14);
 const USED_TOUCH_INTERVAL: Duration = Duration::from_hours(1);
@@ -170,34 +169,34 @@ impl fmt::Display for ShellState {
 
 #[derive(Debug)]
 pub(crate) struct Policy {
-    pub(crate) renew: Duration,
-    pub(crate) retry: Duration,
-    pub(crate) idle: Duration,
-    pub(crate) host_path: String,
+    retry: Duration,
+    idle: Duration,
+    input: EnvMap,
 }
 
 impl Policy {
     pub(crate) fn from_env(env: &EnvMap) -> Self {
-        Self::from_lookup(|key| env.get(key).cloned())
-    }
-
-    pub(crate) fn from_process() -> Self {
-        Self::from_lookup(|key| std::env::var(key).ok())
-    }
-
-    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let secs = |key: &str, default: Duration| {
-            lookup(key)
+            env.get(key)
                 .and_then(|raw| raw.parse::<u64>().ok())
                 .map_or(default, Duration::from_secs)
         };
+        let host_path = env
+            .get("FLAKENV_HOST_PATH")
+            .filter(|path| !path.is_empty())
+            .map_or(DEFAULT_HOST_PATH, String::as_str);
         Self {
-            renew: secs("FLAKENV_RENEW_SECS", DEFAULT_RENEW),
             retry: secs("FLAKENV_RETRY_SECS", DEFAULT_RETRY),
             idle: secs("FLAKENV_IDLE_SECS", DEFAULT_IDLE),
-            host_path: lookup("FLAKENV_HOST_PATH")
-                .filter(|path| !path.is_empty())
-                .unwrap_or_else(|| DEFAULT_HOST_PATH.to_owned()),
+            input: env
+                .iter()
+                .filter(|(key, _)| {
+                    INHERITED.contains(&key.as_str())
+                        || key.starts_with("XDG_") && key.ends_with("_HOME")
+                })
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .chain([(PATH.to_owned(), host_path.to_owned())])
+                .collect(),
         }
     }
 }
@@ -234,20 +233,15 @@ impl FileStamp {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
-struct Watch {
-    path: PathBuf,
-    stamp: Option<FileStamp>,
-}
-
 #[derive(Debug, Deserialize, Serialize)]
 struct Sources {
-    files: Vec<Watch>,
+    input: EnvMap,
+    files: BTreeMap<PathBuf, Option<FileStamp>>,
+    watches: BTreeMap<PathBuf, Option<FileStamp>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Built {
-    captured: SystemTime,
     sources: Sources,
     shell: Shell,
 }
@@ -392,27 +386,40 @@ fn clean_env(env: &EnvMap) -> impl Iterator<Item = (&String, &String)> {
 
 // --- [FRESHNESS] -----------------------------------------------------------------------
 
-impl Watch {
-    fn new(path: PathBuf) -> Self {
-        let stamp = FileStamp::read(&path);
-        Self { path, stamp }
-    }
-}
-
 impl Sources {
-    fn current(&self) -> bool {
-        self.files
-            .iter()
-            .all(|watch| watch.stamp == FileStamp::read(&watch.path))
+    fn routed(self, root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        let watches = paths
+            .into_iter()
+            .map(|path| root.join(path))
+            .filter(|path| !self.files.contains_key(path))
+            .map(|path| {
+                let stamp = self
+                    .watches
+                    .get(&path)
+                    .copied()
+                    .unwrap_or_else(|| FileStamp::read(&path));
+                (path, stamp)
+            })
+            .collect();
+        Self { watches, ..self }
+    }
+
+    fn current(&self, policy: &Policy) -> bool {
+        self.input == policy.input
+            && self
+                .files
+                .iter()
+                .chain(&self.watches)
+                .all(|(path, stamp)| *stamp == FileStamp::read(path))
     }
 }
 
 impl Failure {
-    fn held(folder: &Path, retry: Duration) -> Option<Self> {
+    fn held(folder: &Path, policy: &Policy) -> Option<Self> {
         let lock = folder.join("lock");
-        (age(&lock) < retry)
+        (age(&lock) < policy.retry)
             .then(|| read::<Self>(&lock))?
-            .filter(|failure| failure.sources.current())
+            .filter(|failure| failure.sources.current(policy))
     }
 }
 
@@ -497,8 +504,8 @@ impl Checkout {
 
     fn cached(&self, attr: &str, env: &EnvMap, policy: &Policy) -> Option<Shell> {
         self.built(attr).map(|built| {
-            if !built.current(policy.renew) {
-                self.detach(attr, env, policy.retry);
+            if !built.sources.current(policy) && self.failure(attr, policy).is_none() {
+                self.detach(attr, env);
             }
             touch_used(&self.folder(attr));
             built.shell
@@ -507,8 +514,14 @@ impl Checkout {
 
     pub(crate) fn serve(&self, attr: &str, env: &EnvMap, policy: &Policy) -> Result<Shell, Error> {
         self.cached(attr, env, policy).ok_or_else(|| {
-            self.detach(attr, env, policy.retry);
-            self.missing(attr, policy.retry)
+            let reason = self.failure(attr, policy).map_or_else(
+                || {
+                    self.detach(attr, env);
+                    MissingReason::Building
+                },
+                MissingReason::Failed,
+            );
+            self.missing(attr, reason)
         })
     }
 
@@ -530,35 +543,35 @@ impl Checkout {
             },
             str::to_owned,
         );
-        let Some(shell) = self.cached(&attr, env, policy) else {
-            let shell = self.build(&attr, false, env, policy)?;
-            return match choice.is_none().then(|| self.attr(cwd)) {
-                Some(next) if next != attr => self
-                    .build(&next, false, env, policy)
-                    .map(|routed| (next, routed)),
-                _ => Ok((attr, shell)),
-            };
-        };
-        Ok((attr, shell))
-    }
-
-    pub(crate) fn failure(&self, attr: &str, retry: Duration) -> Option<String> {
-        Failure::held(&self.folder(attr), retry).map(|failure| failure.error)
-    }
-
-    fn missing(&self, attr: &str, retry: Duration) -> Error {
-        Error::Missing {
-            root: self.root.clone(),
-            attr: attr.to_owned(),
-            reason: self
-                .failure(attr, retry)
-                .map_or(MissingReason::Building, MissingReason::Failed),
+        match self.cached(&attr, env, policy) {
+            Some(shell) => Ok((attr, shell)),
+            None => {
+                let shell = self.build(&attr, false, env, policy)?;
+                match choice.is_none().then(|| self.attr(cwd)) {
+                    Some(next) if next != attr => self
+                        .build(&next, false, env, policy)
+                        .map(|routed| (next, routed)),
+                    _ => Ok((attr, shell)),
+                }
+            }
         }
     }
 
-    pub(crate) fn status(&self, attr: &str, renew: Duration) -> ShellState {
+    pub(crate) fn failure(&self, attr: &str, policy: &Policy) -> Option<String> {
+        Failure::held(&self.folder(attr), policy).map(|failure| failure.error)
+    }
+
+    fn missing(&self, attr: &str, reason: MissingReason) -> Error {
+        Error::Missing {
+            root: self.root.clone(),
+            attr: attr.to_owned(),
+            reason,
+        }
+    }
+
+    pub(crate) fn status(&self, attr: &str, policy: &Policy) -> ShellState {
         match self.built(attr) {
-            Some(built) if built.current(renew) => ShellState::Current,
+            Some(built) if built.sources.current(policy) => ShellState::Current,
             Some(_) => ShellState::Stale,
             None => ShellState::Missing,
         }
@@ -566,12 +579,10 @@ impl Checkout {
 
     // --- [REFRESH]
 
-    fn detach(&self, attr: &str, env: &EnvMap, retry: Duration) {
+    fn detach(&self, attr: &str, env: &EnvMap) {
         _ = self
-            .failure(attr, retry)
-            .is_none()
-            .then(|| self.lock(attr).ok())
-            .flatten()
+            .lock(attr)
+            .ok()
             .filter(|lock| lock.try_lock().is_ok())
             .map(|lock| {
                 Command::new(std::env::current_exe()?)
@@ -607,16 +618,7 @@ impl Checkout {
             Err(TryLockError::Error(error)) => Err(error),
         }
         .map_err(at(&self.folder(attr)))?;
-        match self
-            .built(attr)
-            .filter(|built| !force && built.current(policy.renew))
-        {
-            Some(built) => {
-                touch_used(&self.folder(attr));
-                Ok(built.shell)
-            }
-            None => self.refresh(attr, force, env, policy),
-        }
+        self.refresh(attr, force, env, policy)
     }
 
     pub(crate) fn refresh(
@@ -626,78 +628,69 @@ impl Checkout {
         env: &EnvMap,
         policy: &Policy,
     ) -> Result<Shell, Error> {
+        match self.built(attr) {
+            Some(built) if !force && built.sources.current(policy) => {
+                touch_used(&self.folder(attr));
+                Ok(built.shell)
+            }
+            previous => (!force).then(|| self.failure(attr, policy)).flatten().map_or_else(
+                || self.rebuild(attr, previous.map(|built| built.sources), env, policy),
+                |error| Err(self.missing(attr, MissingReason::Failed(error))),
+            ),
+        }
+    }
+
+    fn rebuild(
+        &self,
+        attr: &str,
+        previous: Option<Sources>,
+        env: &EnvMap,
+        policy: &Policy,
+    ) -> Result<Shell, Error> {
         self.record_root();
         let folder = self.folder(attr);
         let lock = folder.join("lock");
         fs::write(&lock, "").map_err(at(&lock))?;
-        let routes = self.routes();
-        let sources = self.sources(&routes, env);
-        let built = match self.built(attr) {
-            Some(built)
-                if !force && built.young(policy.renew) && built.sources.files == sources.files =>
-            {
-                Built { sources, ..built }
-            }
-            _ => {
-                eprintln!(
-                    "flakenv: building environment of {} ({attr})",
-                    self.root.display()
-                );
-                self.evaluate(attr, &routes, sources, env, policy)
-                    .map_err(|(error, stamped)| {
-                        _ = serde_json::to_vec(&Failure {
-                            error: error.to_string(),
-                            sources: stamped,
-                        })
-                        .ok()
-                        .map(|bytes| fs::write(&lock, bytes));
-                        error
-                    })?
-            }
-        };
-        write(&folder.join("shell.json"), &built)?;
-        touch_used(&folder);
-        retire(&folder).map(|()| built.shell)
-    }
-
-    fn evaluate(
-        &self,
-        attr: &str,
-        routes: &RouteTable,
-        sources: Sources,
-        env: &EnvMap,
-        policy: &Policy,
-    ) -> Result<Built, (Error, Sources)> {
-        let folder = self.folder(attr);
+        let watches = previous.map_or_else(
+            || self.routes().route_watches,
+            |sources| sources.watches.into_keys().collect(),
+        );
+        let sources = self.sources(watches, env, policy);
+        eprintln!(
+            "flakenv: building environment of {} ({attr})",
+            self.root.display()
+        );
         let result = output(
             self.command(NIX, env)
                 .args(["print-dev-env", "--no-update-lock-file", "--profile"])
                 .arg(folder.join("profile"))
                 .arg(format!(".#{attr}")),
         )
-        .and_then(|script| self.capture(&folder, &script, env, policy));
+        .and_then(|script| self.capture(&folder, &script, policy));
         match result {
-            Err(error) => Err((error, sources)),
-            Ok((shell, captured_routes)) => {
-                let next_routes = match captured_routes {
-                    Some(next) => {
-                        _ = write(&self.cache.join(ROUTES), &next);
-                        Some(next)
-                    }
-                    None if !self.cache.join(ROUTES).exists() => Some(self.fetch_routes(env)),
-                    None => None,
-                };
-                let sources = match next_routes {
-                    Some(next) if next.route_watches != routes.route_watches => {
-                        self.merge_watches(sources, &next)
-                    }
-                    _ => sources,
-                };
-                Ok(Built {
-                    captured: SystemTime::now(),
+            Err(error) => {
+                if let Ok(bytes) = serde_json::to_vec(&Failure {
+                    error: error.to_string(),
                     sources,
-                    shell,
-                })
+                }) {
+                    _ = fs::write(&lock, bytes);
+                }
+                Err(error)
+            }
+            Ok((shell, captured_routes)) => {
+                let next_routes = captured_routes
+                    .inspect(|next| {
+                        _ = write(&self.cache.join(ROUTES), next);
+                    })
+                    .or_else(|| (!self.cache.join(ROUTES).exists()).then(|| self.fetch_routes(env)));
+                let sources = match next_routes {
+                    Some(next) => sources.routed(&self.root, next.route_watches),
+                    None => sources,
+                };
+                let built = Built { sources, shell };
+                write(&folder.join("shell.json"), &built)?;
+                touch_used(&folder);
+                retire(&folder).map(|()| built.shell)
             }
         }
     }
@@ -706,30 +699,19 @@ impl Checkout {
         &self,
         folder: &Path,
         script: &[u8],
-        env: &EnvMap,
         policy: &Policy,
     ) -> Result<(Shell, Option<RouteTable>), Error> {
         let scratch = ScratchDir::create(folder.join("scratch"))?;
         let hook = scratch.path().join("hook");
         fs::write(&hook, script).map_err(at(&hook))?;
-        let input = env
-            .iter()
-            .filter(|(key, _)| {
-                INHERITED.contains(&key.as_str())
-                    || key.starts_with("XDG_") && key.ends_with("_HOME")
-            })
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .chain([
-                (PATH.to_owned(), policy.host_path.clone()),
-                ("TMPDIR".to_owned(), scratch.path().display().to_string()),
-                (CAPTURE_MARKER.to_owned(), "1".to_owned()),
-            ])
-            .collect::<EnvMap>();
+        let input = &policy.input;
         let exported = output(
             Command::new(BASH)
                 .current_dir(&self.root)
                 .env_clear()
                 .envs(input.iter())
+                .env("TMPDIR", scratch.path())
+                .env(CAPTURE_MARKER, "1")
                 .args(["--noprofile", "--norc", "-c", CAPTURE, "bash"])
                 .arg(&hook),
         )?;
@@ -745,7 +727,11 @@ impl Checkout {
         let path = exported
             .get(PATH)
             .ok_or_else(|| Error::Hook(self.root.clone()))?;
-        let host_entries = policy.host_path.split(':').collect::<HashSet<_>>();
+        let host_entries = input
+            .get(PATH)
+            .into_iter()
+            .flat_map(|path| path.split(':'))
+            .collect::<HashSet<_>>();
         let shell = Shell {
             path: path
                 .split(':')
@@ -777,7 +763,7 @@ impl Checkout {
         command
     }
 
-    fn sources(&self, routes: &RouteTable, env: &EnvMap) -> Sources {
+    fn sources(&self, watches: Vec<PathBuf>, env: &EnvMap, policy: &Policy) -> Sources {
         let tracked =
             output(
                 self.command(GIT, env)
@@ -793,45 +779,17 @@ impl Checkout {
                     .into_iter()
                     .map(|path| self.root.join(path)),
             )
-            .chain(routes.route_watches.iter().map(|path| self.root.join(path)))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(Watch::new)
-            .collect();
-        Sources { files }
-    }
-
-    fn merge_watches(&self, existing: Sources, routes: &RouteTable) -> Sources {
-        let existing_map = existing
-            .files
-            .into_iter()
-            .map(|watch| (watch.path, watch.stamp))
-            .collect::<BTreeMap<_, _>>();
-        let merged = existing_map
-            .keys()
-            .cloned()
-            .chain(routes.route_watches.iter().map(|path| self.root.join(path)))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(|path| match existing_map.get(&path) {
-                Some(stamp) => Watch {
-                    path,
-                    stamp: *stamp,
-                },
-                None => Watch::new(path),
+            .map(|path| {
+                let stamp = FileStamp::read(&path);
+                (path, stamp)
             })
             .collect();
-        Sources { files: merged }
-    }
-}
-
-impl Built {
-    fn young(&self, renew: Duration) -> bool {
-        self.captured.elapsed().is_ok_and(|age| age < renew)
-    }
-
-    fn current(&self, renew: Duration) -> bool {
-        self.young(renew) && self.sources.current()
+        Sources {
+            input: policy.input.clone(),
+            files,
+            watches: BTreeMap::new(),
+        }
+        .routed(&self.root, watches)
     }
 }
 

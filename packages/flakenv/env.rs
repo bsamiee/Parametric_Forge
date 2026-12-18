@@ -246,18 +246,17 @@ pub(crate) fn leave_patch(env: &EnvMap, layer: Option<&Layer>) -> EnvPatch {
 
 fn layered_patch(
     env: &EnvMap,
-    layer: Option<&Layer>,
+    base: &EnvMap,
     id: u64,
     root: &Path,
     attr: &str,
     shell: &Shell,
 ) -> EnvPatch {
-    let base = leave_with(env, layer);
     let next = Layer {
         id,
         root: root.to_path_buf(),
         attr: attr.to_owned(),
-        path: absent(&base, &shell.path),
+        path: absent(base, &shell.path),
         changes: shell
             .variables
             .iter()
@@ -273,7 +272,7 @@ fn layered_patch(
             })
             .collect(),
     };
-    let final_path = prepended(&base, &next.path)
+    let final_path = prepended(base, &next.path)
         .map(|(_, path)| path)
         .or_else(|| base.get(PATH).cloned());
     let state = serde_json::to_string(&next).ok();
@@ -317,6 +316,7 @@ fn layered_patch(
 
 pub(crate) fn enter_patch(
     env: &EnvMap,
+    base: &EnvMap,
     layer: Option<&Layer>,
     root: &Path,
     attr: &str,
@@ -326,7 +326,7 @@ pub(crate) fn enter_patch(
     layer
         .filter(|held| held.id == id && held.is_resident(root, attr))
         .map_or_else(
-            || layered_patch(env, layer, id, root, attr, shell),
+            || layered_patch(env, base, id, root, attr, shell),
             |held| {
                 prepended(env, &held.path)
                     .map(|(key, value)| (key, Some(value)))

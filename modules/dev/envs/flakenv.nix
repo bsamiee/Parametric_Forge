@@ -1,4 +1,4 @@
-{ checkoutCache, lib, ... }:
+{ lib, ... }:
 let
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
@@ -46,9 +46,6 @@ in
       inherit (config.local.secrets) sessionCache;
       homeDir = config.home.homeDirectory;
       trusted = trustedDirs host user;
-      repoCache =
-        tool:
-        map (repo: "${host.devRoot}/${repo}/${checkoutCache}/${tool}") (lib.attrNames user.repositories);
       agentEnvSh = "${config.home.profileDirectory}/etc/profile.d/agent-env.sh";
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
 
@@ -116,68 +113,7 @@ in
 
       # --- [DEFINITIONS]
 
-      config.local.redeploy.cleaners = {
-        flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
-        cargo-build-dir = {
-          unlessRunning = "cargo";
-          reap = {
-            "^[0-9a-f]{16}$" = {
-              age = "2d";
-              clock = "accessed";
-              dirs = repoCache "cargo";
-              maxDepth = 5;
-              when = "[[ \${path%/*/*} == */build ]]";
-            };
-            "-[0-9a-z]{13}$" = {
-              age = "2d";
-              clock = "accessed";
-              dirs = repoCache "cargo";
-              maxDepth = 4;
-              when = "[[ \${path%/*} == */incremental ]]";
-            };
-          };
-        };
-        nuget-packages.reap."^[0-9]" = {
-          age = "14d";
-          clock = "accessed";
-          dirs = [ "${config.xdg.cacheHome}/nuget/packages" ] ++ repoCache "nuget/packages";
-          maxDepth = 2;
-        };
-        pulumi-plugins.reap."^resource-.+-v[0-9]" = {
-          age = "7d";
-          clock = "accessed";
-          dirs = [ "${config.home.sessionVariables.PULUMI_HOME}/plugins" ];
-        };
-        uv-environments.reap."." = {
-          age = "7d";
-          clock = "accessed";
-          dirs = repoCache "uv/envs";
-          maxDepth = 3;
-          when = "[[ \${path%/*/*/*} == */uv/envs ]]";
-        };
-        xcode-modules.reap."." = {
-          age = "2d";
-          clock = "accessed";
-          dirs = lib.concatMap repoCache (
-            lib.mapCartesianProduct ({ data, modules }: "xcode/${data}/${modules}") {
-              data = [
-                "Analysis"
-                "DerivedData"
-              ];
-              modules = [
-                "ModuleCache.noindex"
-                "SDKExplicitPrecompiledModules"
-              ];
-            }
-          );
-        };
-        vcpkg-archives.reap."\\.zip$" = {
-          age = "30d";
-          clock = "accessed";
-          dirs = repoCache "vcpkg/archives";
-          maxDepth = 2;
-        };
-      };
+      config.local.redeploy.cleaners.flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
 
       config.programs.claude-code = {
         enable = true;

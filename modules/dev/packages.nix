@@ -119,6 +119,14 @@
           RUSTUP_HOME = "${config.xdg.dataHome}/rustup";
           RUSTUP_AUTO_INSTALL = "0";
         };
+
+        # --- [GHIDRA]
+
+        home.sessionVariables.GHIDRA_PROJECT_DIR =
+          if isDarwin then
+            "${config.home.homeDirectory}/Library/Caches/ghidra/projects"
+          else
+            "${config.local.host.devRoot}/ghidra/projects";
       };
 
     # --- [WORKSTATION] ------------------------------------------------------------------

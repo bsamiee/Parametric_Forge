@@ -110,8 +110,12 @@
             zellij-statusbar = [ "packages/zellij-statusbar" ];
           };
           watch = [
+            ./modules/packages/_manifest.nix
+            ./modules/packages/_overlay.nix
+            ./modules/packages/nixpkgs.nix
             ./modules/packages/pins.json
             ./modules/dev/envs
+            ./packages/flakenv
           ];
         };
         perSystem =

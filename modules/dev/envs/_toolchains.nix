@@ -251,13 +251,6 @@ let
       // lib.optionalAttrs (sync && spec.project != ".") { UV_PROJECT = "${root}/${spec.project}"; };
       path = lib.optional sync "${venv}/bin";
       caches = uvCache uv variables abi;
-      roots = lib.optionalAttrs sync {
-        ${
-          "python-"
-          + ({ "." = "root"; }.${spec.project} or (lib.replaceStrings [ "/" "." ] [ "-" "-" ] spec.project))
-        } =
-          python;
-      };
       setup = lib.optionalAttrs sync {
         ${{ "." = "uv"; }.${spec.project} or (baseNameOf spec.project)} = {
           dir = spec.project;
@@ -540,6 +533,12 @@ in
           in
           {
             packages = spec.environmentPackages ++ cppPackages;
+            watch = [
+              "/Applications/Xcode.app/Contents/version.plist"
+              "/var/db/xcode_select_link"
+              "/var/db/xcode_select_link/../version.plist"
+              "/var/db/xcode_select_link/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.plist"
+            ];
             variables =
               lib.optionalAttrs spec.vcpkg (
                 vcpkgCaches

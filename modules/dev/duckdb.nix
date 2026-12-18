@@ -93,13 +93,6 @@ in
     {
       imports = [ siteOptions ];
 
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      local.redeploy.cleaners.duckdb.reap."." = {
-        dirs = [ "${dataDir}/extensions" ];
-        when = "[[ \${path##*/} != v${pin.version} ]]";
-      };
-
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [ duckdbWrapped ];

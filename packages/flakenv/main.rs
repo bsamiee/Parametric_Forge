@@ -134,13 +134,15 @@ fn sync(cwd: &Path, within: &Path, cache: &Path) {
     }
     let env = EnvMap::from_process();
     let layer = Layer::of(&env);
-    let policy = Policy::from_env(&env);
     let patch = match checkout {
         None => env::leave_patch(&env, layer.as_ref()),
         Some(checkout) => {
             let attr = checkout.attr(cwd);
-            match checkout.serve(&attr, &env, &policy) {
-                Ok(shell) => env::enter_patch(&env, layer.as_ref(), &checkout.root, &attr, &shell),
+            let base = env::leave_with(&env, layer.as_ref());
+            match checkout.serve(&attr, &base, &Policy::from_env(&base)) {
+                Ok(shell) => {
+                    env::enter_patch(&env, &base, layer.as_ref(), &checkout.root, &attr, &shell)
+                }
                 Err(_)
                     if layer
                         .as_ref()
@@ -165,15 +167,14 @@ fn project_patch(
     cwd: &Path,
     cache: &Path,
     choice: Option<&str>,
-    policy: &Policy,
 ) -> Result<EnvPatch, Error> {
     match Checkout::find(cwd, None, cache) {
         _ if choice.is_none() && env.contains_key("IN_NIX_SHELL") => Ok(EnvPatch::empty()),
         Some(checkout) => {
             let base = env::leave_with(env, layer);
             checkout
-                .wait(cwd, choice, &base, policy)
-                .map(|(attr, shell)| env::enter_patch(env, layer, &checkout.root, &attr, &shell))
+                .wait(cwd, choice, &base, &Policy::from_env(&base))
+                .map(|(attr, shell)| env::enter_patch(env, &base, layer, &checkout.root, &attr, &shell))
         }
         None if choice.is_some() => Err(Error::NoFlake(cwd.to_path_buf())),
         None => Ok(env::leave_patch(env, layer)),
@@ -197,17 +198,9 @@ fn run() -> Result<(), Error> {
         } => {
             let env = EnvMap::from_process();
             let layer = Layer::of(&env);
-            let policy = Policy::from_env(&env);
             let folder =
                 root.map_or_else(|| cwd.clone(), |root| root.canonicalize().unwrap_or(root));
-            let patch = project_patch(
-                &env,
-                layer.as_ref(),
-                &folder,
-                &cache,
-                dev_shell.as_deref(),
-                &policy,
-            )?;
+            let patch = project_patch(&env, layer.as_ref(), &folder, &cache, dev_shell.as_deref())?;
             let target = env.apply(patch);
             let (program, args) = command.split_first().map_or_else(
                 || (OsStr::new(""), [].as_slice()),
@@ -228,48 +221,44 @@ fn run() -> Result<(), Error> {
         } => {
             let env = EnvMap::from_process();
             let layer = Layer::of(&env);
-            let policy = Policy::from_env(&env);
-            let patch = project_patch(&env, layer.as_ref(), &cwd, &cache, None, &policy)?.plain();
+            let patch = project_patch(&env, layer.as_ref(), &cwd, &cache, None)?.plain();
             println!("{}", serde_json::to_string(&patch)?);
             Ok(())
         }
         Action::Reload => {
             let env = EnvMap::from_process();
             let layer = Layer::of(&env);
-            let policy = Policy::from_env(&env);
             let checkout = checkout()?;
             let base = env::leave_with(&env, layer.as_ref());
             checkout
-                .build(&checkout.attr(&cwd), true, &base, &policy)
+                .build(&checkout.attr(&cwd), true, &base, &Policy::from_env(&base))
                 .map(|_| ())
         }
         Action::Refresh { attr } => {
             released();
-            let env = EnvMap::from_process();
-            let layer = Layer::of(&env);
-            let policy = Policy::from_env(&env);
-            let base = env::leave_with(&env, layer.as_ref());
+            let base = EnvMap::from_process();
             checkout()?
-                .refresh(&attr, false, &base, &policy)
+                .refresh(&attr, false, &base, &Policy::from_env(&base))
                 .map(|_| ())
         }
         Action::Status => {
-            let policy = Policy::from_process();
+            let env = EnvMap::from_process();
+            let policy = Policy::from_env(&env::leave_with(&env, Layer::of(&env).as_ref()));
             let checkout = checkout()?;
             let attr = checkout.attr(&cwd);
             println!(
                 "root: {}\nshell: {attr}\nstate: {}\ncache: {}",
                 checkout.root.display(),
-                checkout.status(&attr, policy.renew),
+                checkout.status(&attr, &policy),
                 checkout.folder(&attr).display()
             );
             checkout
-                .failure(&attr, policy.retry)
+                .failure(&attr, &policy)
                 .into_iter()
                 .for_each(|error| println!("refresh: {error}"));
             Ok(())
         }
-        Action::Prune => checkout::prune(&cache, &Policy::from_process()),
+        Action::Prune => checkout::prune(&cache, &Policy::from_env(&EnvMap::from_process())),
     }
 }
 

@@ -91,7 +91,6 @@ lib.optional hk { packages = [ pkgs.local.hk ]; }
     }
 ++ lib.optional (has "ast-grep" && libraries != [ ]) {
   variables.AST_GREP_TRUST_DIR = "${root}/${libraryDir}";
-  roots.ast-grep-grammars = languageLibraries;
   setup.ast-grep = ''
     mkdir -p -- "$AST_GREP_TRUST_DIR" && cd -- "$AST_GREP_TRUST_DIR"
     ln -sfn ${languageLibraries} grammars

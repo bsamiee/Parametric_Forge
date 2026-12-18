@@ -413,17 +413,6 @@ in
         key = builtins.toJSON grants;
         existPaths = [ permissionsFile ];
       };
-      config.local.redeploy.cleaners.zellij.reap = {
-        "." = {
-          dirs = [ "zellij-resurrect" ];
-          age = "10min";
-          when = ''
-            [[ -d $path ]] && {
-              sock="''${path%/zellij-resurrect/*}/zellij-$UID/contract_version_1/''${path##*/}"
-              [[ ! -S $sock || ! -v bound[$sock] ]]
-            }'';
-        };
-      };
 
       # --- [ZELLIJ]
 

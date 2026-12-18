@@ -3,6 +3,7 @@
   fetchFromGitHub,
   fetchurl,
   lib,
+  nuget,
   stdenvNoCC,
   unzip,
   zip,
@@ -29,6 +30,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   ];
   nativeBuildInputs = [
     dotnetCorePackages.sdk_10_0-bin
+    nuget
     unzip
     zip
   ];
@@ -47,8 +49,9 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     substituteInPlace package/*.nuspec --replace-fail "<version>${finalAttrs.version}</version>" "<version>${finalAttrs.version}.2</version>"
     cp built/LanguageExt.Core.dll package/lib/net10.0/
     find package -type f -exec chmod 644 {} + -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-    mkdir "$out"
-    (cd package && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "$out/languageext.core.${finalAttrs.version}.2.nupkg")
+    mkdir feed
+    (cd package && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "../feed/languageext.core.${finalAttrs.version}.2.nupkg")
+    HOME="$TMPDIR" nuget init feed "$out" -Expand
     runHook postInstall
   '';
 
