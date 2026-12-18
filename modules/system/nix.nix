@@ -29,9 +29,6 @@ let
     max-substitution-jobs = 32;
     narinfo-cache-negative-ttl = 60;
     narinfo-cache-positive-ttl = 3600;
-    connect-timeout = 5;
-    filetransfer-retry-attempts = 3;
-    filetransfer-retry-max-delay = 5000;
     max-silent-time = 1800;
     builders-use-substitutes = true;
     warn-dirty = false;
