@@ -266,7 +266,7 @@ in
       options.local.nix = {
         keepGenerations = lib.mkOption {
           type = lib.types.ints.positive;
-          default = 2;
+          default = 1;
           description = "Generations to keep in the boot menu and during scheduled or manual nh cleanup.";
         };
         # Hosts whose secrets-refresh writes the daemon's credentials read the private cache from that file, so no daemon queries it without them
