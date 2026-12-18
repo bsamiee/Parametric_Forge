@@ -763,9 +763,9 @@
         "version": "1.77.0-beta.10908.193e9b5ce"
     },
     "rhino-mac": {
-        "hash": "sha256-ePaVoXYsGlybN1UsLqJf1riMUzhsCVERF507mYK4tBk=",
-        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26351.22002.dmg",
-        "version": "9.4.26351.22002"
+        "hash": "sha256-sIYntHca3WJwb0Bul2JJZVakmW/CyQPHbBAFjtetc7A=",
+        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26352.02002.dmg",
+        "version": "9.4.26352.02002"
     },
     "rhino-sdk-cpp": {
         "assets": {
