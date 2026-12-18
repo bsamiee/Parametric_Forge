@@ -109,6 +109,6 @@ Run each build, install, cleanup, and prune in its own background terminal.
 |  [03]   | CI jobs and cache   | `nix run .#ci-plan`                                     |
 |  [04]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                    |
 
-On macOS, `nix run .#sdk-reference -- <directory>` replaces the Rhino and Blender references in that directory. Blender generates its own Python stubs and API pages. Rhino’s installed assemblies stay local.
+On macOS, `nix run .#sdk-reference -- <directory>` replaces the Rhino and Blender references in that directory. The pinned Rhino disk image supplies the managed references. The declared Blender app generates Python stubs and API pages with Blender’s own tools.
 
 [Cache workflow](.github/workflows/build-cache.yml) selects the runners for each system.
