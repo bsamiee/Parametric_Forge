@@ -255,6 +255,7 @@
           "/var/lib/systemd/timers"."L+".argument = "/nix/var/lib/systemd/timers";
           ${cache}.d = { };
         };
+        systemd.services.register-nix-paths.path = [ config.nix.package ];
         systemd.services.register-nix-paths.postStart = ''
           [[ $(</proc/cmdline) =~ regInfo=([^ ]*) ]] || exit 0
           regInfo=''${BASH_REMATCH[1]} stamp=/nix/var/nix/db/reg-info
