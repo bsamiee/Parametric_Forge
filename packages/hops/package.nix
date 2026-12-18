@@ -93,16 +93,14 @@ stdenvNoCC.mkDerivation (finalAttrs: {
         "rhino.compute/rhino.compute.dll"
         "rhino.compute/rhino.compute.pdb"
       ];
-      archive = runCommandLocal "hops-yak-${version}"
-        { nativeBuildInputs = [ zip ]; }
-        ''
-          install -Dm644 ${yak} "$out/${yak.name}"
-          ${lib.concatMapStringsSep "\n" (
-            path: "install -Dm644 ${finalAttrs.finalPackage}/${baseNameOf path} ${path}"
-          ) payload}
-          touch -r ${yak} ${lib.escapeShellArgs payload}
-          zip -X "$out/${yak.name}" ${lib.escapeShellArgs payload}
-        '';
+      archive = runCommandLocal "hops-yak-${version}" { nativeBuildInputs = [ zip ]; } ''
+        install -Dm644 ${yak} "$out/${yak.name}"
+        ${lib.concatMapStringsSep "\n" (
+          path: "install -Dm644 ${finalAttrs.finalPackage}/${baseNameOf path} ${path}"
+        ) payload}
+        touch -r ${yak} ${lib.escapeShellArgs payload}
+        zip -X "$out/${yak.name}" ${lib.escapeShellArgs payload}
+      '';
     in
     {
       inherit payload;
