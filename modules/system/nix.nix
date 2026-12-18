@@ -98,42 +98,41 @@ let
         runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         text = ''
           shopt -s array_expand_once inherit_errexit nullglob
-          enable mkdir mktemp rm
+          enable rm
           trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
           batch=(${lib.escapeShellArg publishQueue}/[^.]*)
           (( ''${#batch[@]} )) || exit 0
-          work=''${ mktemp -d; }
-          trap 'rm -rf -- "$work"' EXIT
 
-          sort -u -- "''${batch[@]}" >"$work/paths"
-
-          nix path-info -r --json --json-format 1 --stdin <"$work/paths" >"$work/info.json"
-
-          jq -r \
-            --argjson skip ${lib.escapeShellArg (builtins.toJSON skipKeyPrefixes)} \
-            --argjson exclude ${lib.escapeShellArg (builtins.toJSON excludePatterns)} '
-            [to_entries[] | select(.value != null)] as $entries
-            | INDEX($entries[].key | . as $path | select(any($exclude[]; . as $pattern | $path | test($pattern))); .) as $seed
-            | [$seed, $seed]
-            | until(.[1] == {};
-                .[0] as $ex
-                | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
-                | [$ex + $more, $more])
-            | .[0] as $excluded
-            | $entries[]
-            | select($excluded[.key] == null)
-            | select(any(.value.signatures[]?; startswith($skip[])) | not)
-            | .key
-          ' "$work/info.json" >"$work/candidates"
-
-          if [[ -s $work/candidates ]]; then
+          (
+            candidates=''${
+              sort -u -- "''${batch[@]}" |
+                nix path-info -r --json --json-format 1 --stdin |
+                jq -r \
+                  --argjson skip ${lib.escapeShellArg (builtins.toJSON skipKeyPrefixes)} \
+                  --argjson exclude ${lib.escapeShellArg (builtins.toJSON excludePatterns)} '
+                  [to_entries[] | select(.value != null)] as $entries
+                  | INDEX($entries[].key | . as $path | select(any($exclude[]; . as $pattern | $path | test($pattern))); .) as $seed
+                  | [$seed, $seed]
+                  | until(.[1] == {};
+                      .[0] as $ex
+                      | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
+                      | [$ex + $more, $more])
+                  | .[0] as $excluded
+                  | $entries[]
+                  | select($excluded[.key] == null)
+                  | select(any(.value.signatures[]?; startswith($skip[])) | not)
+                  | .key
+                ';
+            }
+            [[ -n $candidates ]] || exit 0
             nix copy --stdin \
               --option http-connections ${toString publishHttpConnections} \
               --option http3 false \
-              --to ${lib.escapeShellArg writeTarget} <"$work/candidates"
+              --to ${lib.escapeShellArg writeTarget} <<<"$candidates"
             printf 'nix-publish: processed %d queue files in %ds\n' "''${#batch[@]}" "$SECONDS"
-          fi
+          ) &
+          wait "$!"
           rm -f -- "''${batch[@]}"
           rm -rf -- "''${batch[@]/#*\//${publishRoots}/}"
         '';
@@ -373,7 +372,6 @@ in
           QueueDirectories = [ publishQueue ];
           ProcessType = "Background";
           ThrottleInterval = 30;
-          ExitTimeOut = 120;
           StandardOutPath = "/var/log/nix-publish.log";
           StandardErrorPath = "/var/log/nix-publish.log";
         };
