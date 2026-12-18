@@ -28,7 +28,7 @@
         xcodebuild = ''
           zparseopts -E -a queries list showBuildSettings showdestinations showTestPlans \
             derivedDataPath:=derived clonedSourcePackagesDirPath:=cloned xctestrun:=testrun
-          (( $#queries )) || trees=( ''${derived[-1,-1]:a} ''${cloned[-1,-1]:a} ''${testrun[-1,-1]:a:h:h:h} )
+          (( $#queries )) || trees=( ''${derived[-1]:+''${derived[-1]:a}} ''${cloned[-1]:+''${cloned[-1]:a}} ''${testrun[-1]:+''${testrun[-1]:a:h:h:h}} )
         '';
       };
 
@@ -39,7 +39,7 @@
         zmodload zsh/system zsh/files
         setopt err_exit extended_glob
         tool=''${0:t}
-        path=( ''${path:#''${0:h}} )
+        path=( ''${path[''${path[(I)''${0:h}]}+1,-1]} )
         trees=()
         case $tool in
         ${lib.concatMapAttrsStringSep "\n" (tool: body: "(${tool})\n${body};;") trees}
