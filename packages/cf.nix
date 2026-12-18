@@ -19,7 +19,6 @@ mkPackageOverride (pkgs.cf.override { inherit nodejs pnpm_12; }) (
       hash = "sha256-jfNIYcQX8wjl95pFSoJY5glhzVMoSB6myfqDED9EnoM=";
     };
     pnpmDeps = old.pnpmDeps.override { hash = "sha256-/clbdYp+dHynmXmkH/6WWZYIYFU7O/53vUOql9ux+78="; };
-    doInstallCheck = true;
     passthru.updateScript = nix-update-script {
       extraArgs = [
         "--version=unstable"

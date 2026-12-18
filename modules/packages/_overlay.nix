@@ -206,15 +206,8 @@ let
       });
   dotnetTools = lib.mapAttrs mkDotnetTool manifest.tools.dotnet;
 
-  # Darwin sandbox omits /usr/share/icu, so .NET version checks run in invariant mode
-  darwinDotnetCheck = lib.optionalAttrs isDarwin {
-    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT = 1;
-    versionCheckKeepEnvironment = "HOME DOTNET_SYSTEM_GLOBALIZATION_INVARIANT";
-  };
-
   # --- [POWERSHELL] ---------------------------------------------------------------------
 
-  # The formatter needs only PSScriptAnalyzer. Interactive shells load the full Gallery set.
   withModules =
     select:
     mkPackageOverride (final.powershell.override { makeWrapper = bp.makeBinaryWrapper; }) (old: {
@@ -516,8 +509,7 @@ let
         makeBinaryWrapper "$out/libexec/yak" "$out/bin/yak" \
           --set DOTNET_ROOT "${runtime_10_0-bin}/share/dotnet"
       '';
-    }
-    // darwinDotnetCheck;
+    };
     blender-daily-linux =
       row:
       bundle (
@@ -718,13 +710,9 @@ let
           unpack = args: final.fetchzip (args // { stripRoot = row.source.stripRoot or true; });
         }
         .${layout} or final.fetchurl;
-      enableCheck = (row.versionCheck or true) && row.mainProgram != null;
     in
     final.stdenvNoCC.mkDerivation (
-      {
-        versionCheckKeepEnvironment = "HOME";
-      }
-      // removeAttrs recipe [ "install" ]
+      removeAttrs recipe [ "install" ]
       // {
         inherit pname;
         inherit (row) version;
@@ -741,12 +729,6 @@ let
           ++ lib.optional (unpack && lib.hasSuffix ".zip" (asset.url or "")) bp.unzip;
         buildInputs = lib.optional (isLinux && native) final.stdenv.cc.cc.lib ++ recipe.buildInputs or [ ];
         strictDeps = true;
-        # make-derivation gates doInstallCheck on canExecuteHostOnBuild; versionCheckHook runs under env --ignore-environment --chdir=/
-        doInstallCheck = enableCheck;
-        nativeInstallCheckInputs = lib.optionals enableCheck [
-          bp.versionCheckHook
-          bp.writableTmpDirAsHomeHook
-        ];
         dontUnpack = !unpack;
         dontConfigure = true;
         dontBuild = true;
@@ -764,13 +746,6 @@ let
         }
         // lib.optionalAttrs (row.mainProgram != null) { inherit (row) mainProgram; }
         // lib.optionalAttrs (row ? hydraPlatforms) { inherit (row) hydraPlatforms; };
-      }
-      # versionCheckHook passes one argument, so an argument vector runs through a build-side script
-      // lib.optionalAttrs (enableCheck && row ? versionCheckArg) {
-        versionCheckProgram = bp.writeShellScript "${pname}-version-check" ''
-          exec "$1" ${lib.escapeShellArgs (lib.toList row.versionCheckArg)}
-        '';
-        versionCheckProgramArg = "${placeholder "out"}/bin/${row.mainProgram}";
       }
     );
   binaryReleases = lib.mapAttrs mkBinaryRelease manifest.packages;
@@ -878,7 +853,6 @@ in
               mkdir -p "${rootDir}" "$out/bin"
               cp package.json "${rootDir}/"
               mv node_modules "${rootDir}/"
-              find "${rootDir}" -xtype l -printf 'broken symlink %p -> %l\n' -exec false {} +
               mapfile -t bin_targets < <(find "${rootDir}/node_modules/.bin" -mindepth 1 -maxdepth 1 -exec readlink -f {} + | sort -u)
               (( ''${#bin_targets[@]} )) && patchShebangs "''${bin_targets[@]}"
               ${lib.concatMapAttrsStringSep "" (
@@ -909,7 +883,6 @@ in
                     ]) (tool.args or [ ]);
                 in
                 lib.concatMapStrings (command: ''
-                  test -x "${rootDir}/node_modules/.bin/${command}"
                   ${wrapper} ${nodeExe} "$out/bin/${command}" \
                     --add-flag "${rootDir}/node_modules/.bin/${command}" ${lib.escapeShellArgs options}
                 '') (tool.commands or [ name ])

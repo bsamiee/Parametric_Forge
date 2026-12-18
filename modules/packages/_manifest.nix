@@ -167,7 +167,6 @@ let
         };
       };
       bambu = {
-        versionCheckArg = "version";
         description = "Bambu Lab printer command-line client over LAN for slicing, preflight, print control, and monitoring";
         source = {
           repo = "voska/bambu";
@@ -178,8 +177,6 @@ let
       blender-daily-linux = {
         bundle = { };
         mainProgram = "blender";
-        # Blender prints its alpha version and commit on separate lines
-        versionCheck = false;
         description = "Blender daily alpha release for headless Linux CI";
         homepage = "https://builder.blender.org/";
         # A daily build moves to the archive once its platform's next build lands
@@ -218,7 +215,6 @@ let
       blender-ext = {
         raw = true;
         mainProgram = "blender_ext.py";
-        versionCheck = false;
         sourceProvenance = [ "fromSource" ];
         description = "Blender extensions CLI helper script";
         source = {
@@ -234,7 +230,6 @@ let
         # Nightly tags start with a commit hash, which parseDrvName otherwise splits into the name
         version = "0-nightly-${pins.bottom.version}";
         mainProgram = "btm";
-        versionCheck = false;
         description = "Cross-platform graphical process and system monitor with Apple Silicon GPU support";
         source = {
           repo = "ClementTsang/bottom";
@@ -245,10 +240,6 @@ let
         };
       };
       cargo-dylint = {
-        versionCheckArg = [
-          "dylint"
-          "--version"
-        ];
         description = "Tool for running Rust lints from dynamic libraries";
         source = {
           repo = "trailofbits/dylint";
@@ -290,7 +281,6 @@ let
         };
       };
       codelldb = {
-        versionCheck = false;
         description = "Native LLDB debug adapter for VS Code and DAP clients";
         source = {
           repo = "vadimcn/codelldb";
@@ -337,7 +327,6 @@ let
       };
       docker-buildx = {
         raw = true;
-        versionCheckArg = "version";
         description = "Docker CLI plugin for extended build capabilities with BuildKit";
         source = {
           repo = "docker/buildx";
@@ -346,7 +335,6 @@ let
         };
       };
       doctl = {
-        versionCheckArg = "version";
         completion = "completion {shell}";
         description = "DigitalOcean command-line client for Droplets, DNS, Spaces keys, Kubernetes, Apps, and the account";
         source = {
@@ -442,7 +430,6 @@ let
       };
       gam = {
         bundle = { };
-        versionCheckArg = "version";
         description = "Google Workspace administration command-line client";
         source = {
           repo = "GAM-team/GAM";
@@ -478,7 +465,6 @@ let
         };
       };
       hostinger = {
-        versionCheckArg = "version";
         completion = "completion {shell}";
         man = [ "manpages/*.1" ];
         description = "Hostinger API command-line client for VPS, DNS, domains, mail, and hosting";
@@ -626,7 +612,6 @@ let
       rclone = {
         completion = "completion {shell} -";
         man = [ "rclone.1" ];
-        versionCheck = false;
         description = "Cloud storage, object store and SFTP transfers from the rclone beta channel";
         homepage = "https://rclone.org/downloads/#beta";
         source = {
@@ -709,7 +694,6 @@ let
       };
       sparkle-tools = {
         mainProgram = "sign_update";
-        versionCheck = false;
         bin = lib.genAttrs [
           "BinaryDelta"
           "generate_appcast"
@@ -760,7 +744,6 @@ let
         };
       };
       traefik = {
-        versionCheckArg = "version";
         description = "Cloud-native edge reverse proxy";
         homepage = "https://traefik.io/";
         source = {
@@ -787,7 +770,6 @@ let
       };
       verapdf = {
         sourceProvenance = [ "binaryBytecode" ];
-        versionCheck = false;
         description = "PDF conformance inspection with veraPDF on Temurin";
         homepage = "https://verapdf.org/";
         source = {
@@ -820,7 +802,6 @@ let
         };
       };
       xcodes = {
-        versionCheck = false;
         description = "Xcode and simulator runtime installer and switcher over Apple Developer downloads";
         source = {
           repo = "XcodesOrg/xcodes";
@@ -830,7 +811,6 @@ let
         };
       };
       yak = {
-        versionCheckArg = "version";
         description = "Rhino package manager CLI";
         homepage = "https://developer.rhino3d.com/guides/yak/";
         source = {

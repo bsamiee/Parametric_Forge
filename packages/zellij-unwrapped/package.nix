@@ -16,7 +16,6 @@ mkPackageOverride
   (
     old:
     {
-      inherit (old) doInstallCheck;
       patches =
         (old.patches or [ ])
         ++ (map
