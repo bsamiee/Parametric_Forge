@@ -123,7 +123,6 @@
           {
             devEnvs = {
               slices = {
-                # SDK-clean inspection; formatting and workflow lint run through `nix fmt`
                 default.packages = [
                   pkgs.jq
                   pkgs.nix-diff

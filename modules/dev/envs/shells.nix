@@ -479,7 +479,6 @@ let
               treefmt = {
                 imports = [ treefmt ];
                 flakeFormatter = !hk;
-                flakeCheck = !hk;
               };
             };
         }

@@ -143,42 +143,12 @@ jobs:
             - wait: simulators
             - *build
 
-    # --- [GATE]
-
-    gate:
-        name: CI
-        needs: [plan, builders, build-linux, build-darwin]
-        if: ${{ !cancelled() }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 1
-        steps:
-            - name: Summarize and gate pipeline
-              timeout-minutes: 1
-              env:
-                  NEEDS_JSON: ${{ toJSON(needs) }}
-              run: |
-                  mapfile -d "" -t parts < <(
-                    jq --raw-output0 '
-                      ([
-                        "### Pipeline Summary", "", "| Job | Result |", "| :--- | :---: |",
-                        (to_entries[] | "| `\(.key)` | `\(.value.result)` |")
-                      ] | join("\n")),
-                      ([to_entries[] | select(.value.result | IN("failure", "cancelled"))
-                        | "::error title=CI gate::Job \(.key) ended with \(.value.result)"] | join("\n"))
-                    ' <<<"$NEEDS_JSON"
-                  )
-                  printf '%s\n' "${parts[0]}" >>"$GITHUB_STEP_SUMMARY"
-                  if [[ -n ${parts[1]} ]]; then
-                    printf '%s\n' "${parts[1]}"
-                    exit 1
-                  fi
-
     # --- [RELEASE]
 
     release:
         name: Release
-        needs: [plan, gate]
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && needs.gate.result == 'success' }}
+        needs: [plan, builders, build-linux, build-darwin]
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && !failure() && !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment:
