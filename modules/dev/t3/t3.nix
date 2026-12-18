@@ -188,10 +188,13 @@ let
           autoResumeLimitedThreads = true;
           autoUpdateProviders = true;
           backgroundCompactionEnabled = true;
+          # Idle Claude threads compact while their history is still cached, so a return resumes at once. T3 writes both keys.
+          idleCompaction = "beforeCacheExpires";
+          compactIdleThreads = true;
           sidebarAutoSettleKeepPullRequests = true;
           snoozeLimitedThreads = true;
           threadGroupsEnabled = true;
-          # T3 lays out tracked repositories beside the plain project folder.
+          # T3 lays out tracked repositories beside the plain project folder. The agent starts while setup runs.
           defaultProjectScripts = [
             {
               id = "setup";
@@ -204,7 +207,6 @@ let
               ];
               icon = "configure";
               runOnWorktreeCreate = true;
-              async = false;
             }
           ];
           # Merged, deleted and unchanged threads give their worktrees back. Uncommitted work keeps one
@@ -240,9 +242,10 @@ let
             label = "Gateway";
             baseUrl = "${modelGateway}/v1";
           };
+          # A new worktree thread waits for its branch name, which a model without thinking returns fastest.
           textGenerationModelSelection = {
             instanceId = "gateway";
-            model = "gemini/gemini-3.8-flash";
+            model = "gemini/gemini-3.5-flash-lite";
           };
         }
         // lib.optionalAttrs (host.iosSimulator || deviceHosts != [ ]) {
