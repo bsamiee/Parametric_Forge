@@ -18,7 +18,6 @@
       inherit (config.local.site.network) reverseDns;
       logDir = "${config.local.host.logDir}/launchd";
       muxer = "${config.xdg.binHome}/mcp-muxer";
-      agy = "${config.xdg.binHome}/agy";
       agentBaseEnv = {
         PATH = lib.concatStringsSep ":" config.local.shell.pathEntries;
         inherit (config.local.shell.session) NIX_PROFILES;
@@ -37,9 +36,8 @@
       options.launchd.agents = lib.mkOption {
         type = lib.types.attrsOf (
           lib.types.submodule (
-            { name, config, ... }:
+            { name, ... }:
             {
-              config.waitForNixStore = lib.mkDefault (config.domain == "user");
               config.config = {
                 Label = lib.mkOverride 900 "${reverseDns}.${name}";
                 ProcessType = lib.mkDefault "Background";
@@ -64,20 +62,6 @@
           ProgramArguments = [ muxer ];
           ProcessType = "Standard";
           KeepAlive.PathState.${muxer} = true;
-        };
-      };
-
-      config.launchd.agents.antigravity-cli-daemon = {
-        enable = true;
-        config = {
-          Label = "com.google.antigravity-cli-daemon";
-          ProgramArguments = [
-            agy
-            "remote-control"
-            "serve"
-          ];
-          ProcessType = "Standard";
-          KeepAlive.SuccessfulExit = false;
         };
       };
     };
