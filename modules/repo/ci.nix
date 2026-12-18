@@ -199,7 +199,7 @@ in
                   ([$missing[]
                     | .kind = ((.attrPath | select(.[0] == "builders") | "builders") // (.attrPath[1] | split("-") | last))]
                     | group_by([.kind, .attrPath[1]])
-                    | map({kind: .[0].kind, system: .[0].attrPath[1], attrs: map(.attrPath)} + $plan.runners[.[0].attrPath[1]])
+                    | map({kind: .[0].kind, system: .[0].attrPath[1], attrs: (unique_by([.drvPath, .outputs]) | map(.attrPath))} + $plan.runners[.[0].attrPath[1]])
                     | group_by(.kind)[]
                     | "\(.[0].kind)=\(map(del(.kind)) | tojson)"),
                   "owner=\($plan.owner)",

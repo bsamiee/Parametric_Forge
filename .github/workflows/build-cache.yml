@@ -13,9 +13,7 @@ on:
                 type: string
 
 concurrency:
-    group: ${{ github.workflow }}
-    cancel-in-progress: false
-    queue: max
+    group: ${{ format('{0}-{1}', github.workflow, case(inputs.release != '', format('tag-{0}', inputs.release), github.ref)) }}
 
 permissions: {}
 
@@ -148,6 +146,9 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && !failure() && !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
+        concurrency:
+            group: ${{ github.workflow }}-publish
+            queue: max
         environment:
             name: pins
             deployment: false
