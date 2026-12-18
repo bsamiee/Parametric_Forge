@@ -208,14 +208,18 @@
             ${lib.optionalString isDarwin ''
               brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
               Casks.upgrade() {
-                local -i start=$EPOCHSECONDS rc=0
+                local -i rc=0
                 local -a scope=() reopen=()
-                local signalled='def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));'
-                (( ! $# )) || { mapfile -t scope < <(brew info --installed --cask --json=v2 | jq -r "$signalled .casks[] | select($1) | .full_token") && wait "$!"; } || return
-                (( $# && ! ''${#scope[@]} )) || brew upgrade --greedy-latest ''${scope[@]:+--cask} "''${scope[@]}" || rc=$?
+                local before signalled='def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));'
+                before=$(brew info --installed --cask --json=v2) || return
+                (( ! $# )) || { mapfile -t scope < <(jq -r "$signalled .casks[] | select($1) | .full_token" <<<"$before") && wait "$!"; } || return
+                (( $# && ! ''${#scope[@]} )) && return 0
+                brew upgrade --greedy-latest ''${scope[@]:+--cask} "''${scope[@]}" || rc=$?
                 mapfile -t reopen < <(
-                  brew info --installed --cask --json=v2 | jq -r --argjson start "$start" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} "$signalled"'
-                    .casks[] | select(.installed_time >= $start) | signalled | .signal[]?[1]
+                  { printf '%s\n' "$before" && brew info --installed --cask --json=v2; } | jq -nr --argjson background ${lib.escapeShellArg (builtins.toJSON background)} "$signalled"'
+                    INDEX(input.casks[]; .full_token) as $before
+                    | inputs | .casks[] | $before[.full_token].installed_time as $installed
+                    | select($installed and .installed_time and .installed_time != $installed) | signalled | .signal[]?[1]
                       | ["-g", "-b", .] + ($background[.] // [] | if . == [] then . else ["--args"] + . end) | @sh
                   '
                 )
