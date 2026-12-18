@@ -27,7 +27,18 @@ let
       ""
       "archive/"
     ];
-    archive = "https://github.com/blender/blender/archive/{hash}.tar.gz";
+    checkout = {
+      domain = "projects.blender.org";
+      owner = "blender";
+      repo = "blender";
+      sparseCheckout = [
+        "doc/python_api"
+        "release/license/spdx"
+        "scripts/templates_py"
+        "source/blender/bmesh/intern"
+      ];
+      fetchLFS = true;
+    };
     followPointer = true;
   };
 

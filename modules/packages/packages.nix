@@ -93,10 +93,10 @@ in
             }
             .${hostPlatform.parsed.kernel.name};
           references = available {
-            blender = pkgs.stdenvNoCC.mkDerivation {
+            blender = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
               pname = "blender-python-api";
               inherit (blender.pin) version;
-              src = pkgs.fetchzip { inherit (blender.pin.archive) url hash; };
+              src = pkgs.fetchFromGitea blender.pin.checkout;
               env.BLENDER_DOC_OFFLINE = 1;
               preBuild = ''export HOME="$TMPDIR"'';
               buildFlags = [ "python_stubs" ];
@@ -110,15 +110,15 @@ in
                 ${provenance [
                   {
                     file = ".";
-                    inherit (blender.pin.archive) url;
-                    revision = lib.last (lib.splitString "." blender.pin.version);
+                    url = finalAttrs.src.gitRepoUrl;
+                    revision = finalAttrs.src.rev;
                     title = "Blender Python API";
                   }
                 ]}
               '';
               dontFixup = true;
               meta.platforms = lib.platforms.darwin ++ pkgs.local.blender-daily-linux.meta.platforms;
-            };
+            });
             rhino =
               let
                 cpp = rhino-sdk-cpp.assets.${hostPlatform.system};

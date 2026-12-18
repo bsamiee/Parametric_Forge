@@ -111,15 +111,36 @@ class Asset(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     hash: str
 
 
+class GiteaCheckout(msgspec.Struct, frozen=True, rename="camel", forbid_unknown_fields=True):
+    """fetchFromGitea arguments selecting the repository paths a build reads, with or without their LFS content."""
+
+    domain: str
+    owner: str
+    repo: str
+    sparse_checkout: tuple[str, ...]
+    fetch_lfs: bool = msgspec.field(name="fetchLFS")
+
+    def commit(self, rev: str, /) -> str:
+        """Return the Gitea API route resolving an abbreviated revision to its full commit."""
+        return f"https://{self.domain}/api/v1/repos/{self.owner}/{self.repo}/git/commits/{rev}?stat=false&verification=false&files=false"
+
+
+class GiteaRevision(GiteaCheckout):
+    """One commit of a checkout with the hash fetchFromGitea yields for it."""
+
+    rev: str
+    hash: str
+
+
 class Pin(msgspec.Struct, frozen=True, omit_defaults=True, forbid_unknown_fields=True):
-    """Resolved release pin supporting flat, per-platform, DuckDB-extension, and source-archive layouts."""
+    """Resolved release pin supporting flat, per-platform, DuckDB-extension, and source-checkout layouts."""
 
     version: str
     url: str | None = None
     hash: str | None = None
     assets: Mapping[str, Asset] | None = None
     extensions: Mapping[str, Mapping[str, Asset]] | None = None
-    archive: Asset | None = None
+    checkout: GiteaRevision | None = None
 
     def cached_assets(self, version: str, /) -> Mapping[str, Asset]:
         """Return reusable assets when this pin matches the target version."""
@@ -186,10 +207,10 @@ class PyPISource(SourceBase, frozen=True, rename="camel", tag="pypi", kw_only=Tr
 
 
 class BlenderDailySource(SourceBase, frozen=True, rename="camel", tag="blender-daily", kw_only=True):
-    """Blender daily feeds requiring a common alpha build across the declared platforms, with that build's source archive."""
+    """Blender daily feeds requiring a common alpha build across the declared platforms, with that build's source checkout."""
 
     feeds: tuple[str, ...]
-    archive: str
+    checkout: GiteaCheckout
     platforms: Mapping[str, str]
     builds: Mapping[str, tuple[str, str]]
 
@@ -277,6 +298,12 @@ class BlenderBuild(msgspec.Struct, frozen=True):
     file_mtime: int | str
 
 
+class GiteaCommit(msgspec.Struct, frozen=True):
+    """Gitea commit payload field naming the full revision."""
+
+    sha: str
+
+
 class PyPIFile(msgspec.Struct, frozen=True):
     """One file entry in PyPI's project JSON."""
 
@@ -333,6 +360,7 @@ DECODE_CONFIG = msgspec.json.Decoder(Config).decode
 DECODE_PINS = msgspec.json.Decoder(dict[str, Pin]).decode
 DECODE_RELEASES = msgspec.json.Decoder(tuple[GitHubRelease, ...]).decode
 DECODE_BLENDER = msgspec.json.Decoder(tuple[BlenderBuild, ...]).decode
+DECODE_GITEA_COMMIT = msgspec.json.Decoder(GiteaCommit).decode
 DECODE_PYPI = msgspec.json.Decoder(PyPIProject).decode
 DECODE_FLAKE_LOCK = msgspec.json.Decoder(FlakeLock).decode
 DECODE_LIVECHECK = msgspec.json.Decoder(tuple[LivecheckEntry, ...]).decode
@@ -548,6 +576,20 @@ class Resolver:
         computed = await self.unpacked(url, strip_root=source.strip_root) if source.unpack else await self.stream_sri(url)
         return Asset(url=url, hash=computed)
 
+    async def checkout(self, checkout: GiteaCheckout, commit: str, cached: GiteaRevision | None, /) -> GiteaRevision:
+        """Resolve a commit's full revision, reuse a held pin of the same arguments, else hash the checkout as fetchFromGitea fetches it."""
+        arguments = msgspec.to_builtins(checkout) | {"rev": DECODE_GITEA_COMMIT(await self.content(checkout.commit(commit))).sha}
+        if cached is not None and msgspec.to_builtins(cached) == arguments | {"hash": cached.hash}:
+            return cached
+        if self.dry_run:
+            return msgspec.convert(arguments | {"hash": "<dry-run>"}, GiteaRevision)
+        with tempfile.NamedTemporaryFile(suffix=".json") as staged:
+            staged.write(msgspec.json.encode(arguments))
+            staged.flush()
+            async with self.limiter:
+                computed = await run("nurl", "--expr", f"(import {self.nixpkgs} {{ }}).fetchFromGitea (builtins.fromJSON (builtins.readFile {staged.name}))", env=self.env)
+        return msgspec.convert(arguments | {"hash": computed.strip()}, GiteaRevision)
+
     async def pin(self, source: SourceBase, version: str, urls: Mapping[str, str], old: Pin | None, /, *, digests: Mapping[str, str] = frozendict()) -> Pin:
         """Build one flat Pin or a per-platform Pin with concurrently hashed assets."""
         cached = {asset.url: asset for asset in old.cached_assets(version).values()} if old is not None else {}
@@ -634,7 +676,7 @@ async def templated(r: Resolver, source: IndexSource | GitSource, versions: Iter
 
 
 async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None, /) -> Pin:
-    """Pin the newest alpha whose commit is published for every platform the source names, with that commit's source archive."""
+    """Pin the newest alpha whose commit is published for every platform the source names, with that commit's source checkout."""
     feeds = await gather_map(tuple((url, partial(r.content, url)) for url in source.feeds))
     builds = tuple(
         row for feed in feeds.values() for row in DECODE_BLENDER(feed) if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
@@ -646,8 +688,7 @@ async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None
         case latest:
             published = {row.platform: row.url for row in builds if row.hash == latest.hash}
             build = await r.pin(source, f"{latest.version}-alpha+main.{latest.hash}", {system: published[platform] for system, platform in source.platforms.items()}, old)
-            archive = await r.asset(msgspec.structs.replace(source, unpack=True), source.archive.format(hash=latest.hash), old.archive if old is not None else None, None)
-            return msgspec.structs.replace(build, archive=archive)
+            return msgspec.structs.replace(build, checkout=await r.checkout(source.checkout, latest.hash, old.checkout if old is not None else None))
 
 
 async def duckdb(r: Resolver, source: DuckDBSource, old: Pin | None, /) -> Pin:
