@@ -7,8 +7,6 @@
     { lib, pkgs, ... }:
     {
 
-      # --- [PACKAGES]
-
       home.packages = [
         (pkgs.writeScriptBin "video-sheets" ''
           #!${lib.getExe (pythonFor pkgs)}

@@ -21,7 +21,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 |  [11]   | [`modules/terminal/`](modules/terminal/) | Terminal profiles, key chords, and multiplexers  |
 |  [12]   | [`modules/theme/`](modules/theme/)       | Theme colors and fonts                           |
 |  [13]   | [`modules/packages/`](modules/packages/) | Package sets, overlays, manifest, and pins       |
-|  [14]   | [`modules/repo/`](modules/repo/)         | Outputs, formatter, inventory, and CI    |
+|  [14]   | [`modules/repo/`](modules/repo/)         | Outputs, formatter, inventory, and CI            |
 |  [15]   | [`packages/`](packages/)                 | Local recipes and their sources                  |
 
 - Keep one subject per module. Declare typed `local` options in the scope of their consumer

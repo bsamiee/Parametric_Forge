@@ -32,7 +32,7 @@ from pydantic import BaseModel, PydanticUserError, ValidationError
 from requests.exceptions import RequestException
 from typer import Exit
 
-# --- [ACCOUNTS] --------------------------------------------------------------------------
+# --- [ACCOUNTS] -------------------------------------------------------------------------
 
 
 def use(account: State, directory: Path, /) -> State:
@@ -77,7 +77,7 @@ def owned(directories: Iterable[Path], specs: list[dict[str, str]], /) -> Genera
     raise RuntimeError("No Colab account is free with compute units left.")
 
 
-# --- [RUNTIME] ---------------------------------------------------------------------------
+# --- [RUNTIME] --------------------------------------------------------------------------
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 PREFIX = "pi-"
@@ -183,7 +183,7 @@ def runtime(specs: list[dict[str, str]], /) -> Generator[SessionState | None]:
             release(name)
 
 
-# --- [TUNNEL] ----------------------------------------------------------------------------
+# --- [TUNNEL] ---------------------------------------------------------------------------
 
 LOOPBACK = "127.0.0.1"
 SERVER_PORT = 18080
@@ -264,7 +264,7 @@ def tunnel(control: BinaryIO, program: Path, model: str, identity: Path, session
             server.terminate()
 
 
-# --- [COMMANDS] --------------------------------------------------------------------------
+# --- [COMMANDS] -------------------------------------------------------------------------
 
 
 def serve(directories: Iterable[Path], program: str, catalog_path: str, model: str, /) -> None:

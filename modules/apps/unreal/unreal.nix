@@ -44,7 +44,7 @@
     in
     {
 
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [PACKAGES]
 
       home.packages = lib.mapAttrsToList (
         name: binary:

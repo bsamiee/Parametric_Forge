@@ -37,14 +37,15 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [02]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
 |  [03]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
 
-The [development profile](modules/dev/packages.nix) supplies GitHub CLI and Zellij on the Mac and the agent hosts. The servers also get Codex, Claude Code and Antigravity from Nix. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
+[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. The servers also get Codex, Claude Code and Antigravity from Nix. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
 Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) connects each short name to the regular user over the tailnet with the calling machine's own key. The `-direct` alias reaches root at the public address.
 
-- Run a command with `ssh lucky <command>` or copy files with `rsync` using the same alias.
-- Attach to a terminal with `ssh -t lucky zellij attach --create main`. The WezTerm command palette offers the same connection. Within Zellij, open `zellij action new-tab --layout peers` and press Enter in the pane for the host.
+- Run a command with `ssh lucky <command>` or copy files with `rsync` using the same alias
+- Attach with `ssh -t lucky zellij attach --create main` or the WezTerm command palette
+- Run `zellij action new-tab --layout peers` and press Enter in the host pane
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. T3 threads stay in their own host's T3 state. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
@@ -52,7 +53,7 @@ New T3 threads default to a worktree under `.worktrees/t3` in the host's develop
 
 ### [02.2]-[T3]
 
-The [T3 service](modules/dev/t3/service.nix) runs in the user session on each host. T3 installs and updates its own runtime. The Mac desktop connects to the background service, so quit the desktop before switching an existing local environment to this setup. After activation, restart an existing service with `t3 service restart` to pick up its port and Tailscale Serve settings.
+[T3](modules/dev/t3/service.nix) runs in the user session on each host. T3 installs and updates its own runtime. The Mac desktop connects to the background service, so quit the desktop before switching an existing local environment to this setup. After activation, restart an existing service with `t3 service restart` to pick up its port and Tailscale Serve settings.
 
 Run `t3 connect --for <verified-email>` and `t3 connect publish` on each host. Use `t3 pair --tailscale` to add an environment or a route to an existing environment. Link hosts under Settings → Environments → Linked environments. [Remote access](https://t3.codes/docs/remote-access)
 
@@ -66,13 +67,14 @@ Run `google` to list accounts and services. Use the same name for the gcloud con
 
 Sign in on one host. `google <account> login` stores that host's Google, rclone, Antigravity and T3 Antigravity profile sign-in files in the vault, as `secrets-refresh --publish` does on its own, and `secrets-refresh` on every other host writes the files it lacks. [Secret refresh](modules/system/secrets.nix)
 
-- Run `google <account> notebooklm list` for notebooks or `google <account> open colab` for the browser. The latter opens the Drive copy when `$XDG_STATE_HOME/colab/notebook` holds its file ID.
-- Run `gemini-api` with credentials for the intended billing project. Keep the same project when resuming a job.
-- Run `google <account> colab usage --json` for available compute units and assignments.
+- List notebooks with `google <account> notebooklm list`
+- Run `google <account> open colab` to open the Drive copy identified by `$XDG_STATE_HOME/colab/notebook`
+- Run `gemini-api` with credentials for the intended billing project. Keep the same project when resuming a job
+- Run `google <account> colab usage --json` for available compute units and assignments
 
 Select a Colab account in T3 or run `google <account> pi-colab` in a project terminal. Plain `pi-colab` looks for a funded account with a matching runtime first, then favors idle accounts and higher balances. The [notebook](modules/cli/google/Colab_Private_LLM.ipynb) defines each model and its supported GPUs. Pi runs tools on the project host and sends model requests through SSH.
 
-**Save any open notebook work first.** The [launcher](modules/cli/google/colab.py) can reuse a matching runtime from the Colab site and request its release when Pi finishes. Setup and idle time consume units. Check Manage sessions in Colab if the connection ends unexpectedly.
+Save any open notebook work first. The [launcher](modules/cli/google/colab.py) can reuse a matching runtime from the Colab site and request its release when Pi finishes. Setup and idle time consume units. Check Manage sessions in Colab if the connection ends unexpectedly.
 
 ### [02.4]-[INVENTORY]
 
@@ -105,10 +107,10 @@ Use `redeploy --help` to list commands and `redeploy switch -- --help` for NH sw
 |  [02]   | `redeploy switch`           | Activate and clean the local host            |
 |  [03]   | `redeploy switch --upgrade` | Activate macOS, upgrade apps, and clean      |
 |  [04]   | `redeploy upgrade`          | Upgrade macOS apps and clean                 |
-|  [05]   | `redeploy clean --dry`       | Preview store, generation, and cache cleanup |
-|  [06]   | `redeploy clean`             | Apply cleanup                                |
-|  [07]   | `redeploy deploy HOST`       | Activate and clean a remote host             |
-|  [08]   | `redeploy repl`              | Inspect local host configuration             |
+|  [05]   | `redeploy clean --dry`      | Preview store, generation, and cache cleanup |
+|  [06]   | `redeploy clean`            | Apply cleanup                                |
+|  [07]   | `redeploy deploy HOST`      | Activate and clean a remote host             |
+|  [08]   | `redeploy repl`             | Inspect local host configuration             |
 
 `nh` builds and activates each host and prints package changes. Remote hosts build, activate, and clean on their own machines. Reboot to start a new kernel with `ssh root@<host> reboot`. Mac switches upgrade casks that Homebrew stops by signal and reopen their apps in the background.
 

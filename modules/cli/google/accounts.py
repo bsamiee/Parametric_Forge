@@ -15,7 +15,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 
-# --- [ACCOUNTS] --------------------------------------------------------------------------
+# --- [ACCOUNTS] -------------------------------------------------------------------------
 
 SITES = {
     "billing": "https://aistudio.google.com/billing",
@@ -101,7 +101,7 @@ def browse(name: str, service: str, state: Path, /) -> None:
         print(url)
 
 
-# --- [AUTHORIZATION] ---------------------------------------------------------------------
+# --- [AUTHORIZATION] --------------------------------------------------------------------
 
 
 @cache
@@ -115,7 +115,7 @@ def authorization(adc: Path, url: str, /) -> dict[str, str]:
     return headers
 
 
-# --- [MCP] -------------------------------------------------------------------------------
+# --- [MCP] ------------------------------------------------------------------------------
 
 
 def serve(service: str, profiles: dict[str, Path], /) -> None:
@@ -139,7 +139,7 @@ def serve(service: str, profiles: dict[str, Path], /) -> None:
     FastMCP(service, providers=providers).run()
 
 
-# --- [COMMANDS] --------------------------------------------------------------------------
+# --- [COMMANDS] -------------------------------------------------------------------------
 
 
 def main(settings: str, /, *args: str) -> None:

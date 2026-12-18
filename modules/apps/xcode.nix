@@ -35,8 +35,6 @@
     { lib, pkgs, ... }:
     {
 
-      # --- [XCODE]
-
       targets.darwin.defaults."com.apple.dt.Xcode" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         DVTExternalToolchainsDir = "${pkgs.local.swift-toolchain}";
       };

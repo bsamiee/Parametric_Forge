@@ -108,6 +108,7 @@ in
         plist = "${config.home.homeDirectory}/Library/LaunchAgents/${config.local.applications.t3Code.id}.service.plist";
       in
       {
+
         # --- [ENVIRONMENT]
 
         home.sessionVariables = { inherit (variables) T3CODE_TELEMETRY_ENABLED; };

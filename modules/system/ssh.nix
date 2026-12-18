@@ -59,7 +59,7 @@ let
     lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts |> lib.remove null |> lib.uniqueStrings;
   sshLoginKeys = local: sshAuthorizedKeys local ++ lib.attrValues local.user.sshClients;
 
-  # --- [SERVER_SETTINGS] -----------------------------------------------------------------
+  # --- [SERVER_SETTINGS] ----------------------------------------------------------------
 
   sshdSettings =
     { network, ... }:
@@ -172,7 +172,7 @@ in
 
   flake.modules = {
 
-    # --- [GENERIC] ----------------------------------------------------------------------
+    # --- [GENERIC]
 
     generic.base =
       { config, lib, ... }:
@@ -207,7 +207,7 @@ in
         services.openssh.enable = lib.mkDefault true;
       };
 
-    # --- [DARWIN] -----------------------------------------------------------------------
+    # --- [DARWIN]
 
     darwin.base =
       { config, ... }:
@@ -239,7 +239,7 @@ in
         nix.linux-builder.config.services.openssh.settings = sshdSettings config.local.site;
       };
 
-    # --- [NIXOS] ------------------------------------------------------------------------
+    # --- [NIXOS]
 
     nixos = {
 
@@ -311,7 +311,7 @@ in
         };
     };
 
-    # --- [HOME_MANAGER] -----------------------------------------------------------------
+    # --- [HOME_MANAGER]
 
     homeManager.base =
       {

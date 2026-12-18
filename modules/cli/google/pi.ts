@@ -10,7 +10,7 @@ const provider = "@provider@";
 const catalog: { id: string; reply: number }[] = JSON.parse(readFileSync("@models@", "utf8"));
 const replies = new Map(catalog.map((model) => [model.id, model.reply]));
 
-// --- [RUNTIME] ---------------------------------------------------------------------------
+// --- [RUNTIME] -------------------------------------------------------------------------
 
 const progress = (context: ExtensionContext | undefined, message?: string) =>
     context?.mode === "rpc" ? context.ui.setStatus(provider, message) : context?.ui.setWorkingMessage(message);
@@ -123,7 +123,7 @@ async function* relay(
     }
 }
 
-// --- [PROVIDER] --------------------------------------------------------------------------
+// --- [PROVIDER] ------------------------------------------------------------------------
 
 export default function colab(pi: ExtensionAPI) {
     const transport = openAICompletionsApi();

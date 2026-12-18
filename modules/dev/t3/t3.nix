@@ -1,5 +1,6 @@
 { lib, ... }:
 let
+
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
   accounts = {
@@ -40,7 +41,7 @@ let
     let
       inherit (config.local) host;
 
-      # --- [PROVIDERS] ------------------------------------------------------------------
+      # --- [PROVIDERS]
 
       drivers = {
         claudeAgent = account: {
@@ -76,7 +77,7 @@ let
         )
         |> lib.foldl' lib.attrsets.unionOfDisjoint { };
 
-      # --- [SETTINGS] -------------------------------------------------------------------
+      # --- [SETTINGS]
 
       deviceHosts = lib.optional (host.iosSimulatorSsh != null) {
         id = host.iosSimulatorSsh;
@@ -84,7 +85,7 @@ let
         target = host.iosSimulatorSsh;
       };
 
-      # --- [ACCOUNT_HOMES] --------------------------------------------------------------
+      # --- [ACCOUNT_HOMES]
 
       claudeHomes =
         providerInstances
@@ -100,7 +101,8 @@ let
       ];
     in
     {
-      # --- [T3CODE] ---------------------------------------------------------------------
+
+      # --- [T3CODE]
 
       programs.t3code = {
         enable = true;
@@ -153,7 +155,7 @@ let
         // lib.optionalAttrs (deviceHosts != [ ]) { inherit deviceHosts; };
       };
 
-      # --- [ACTIVATION] -----------------------------------------------------------------
+      # --- [ACTIVATION]
 
       home.activation.t3Homes =
         lib.hm.dag.entryBetween
