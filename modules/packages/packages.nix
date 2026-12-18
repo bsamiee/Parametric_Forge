@@ -168,17 +168,20 @@ in
                 '';
           };
         in
-        lib.optionalAttrs (references != { }) {
-          sdk-reference = pkgs.writeShellApplication {
-            name = "sdk-reference";
-            meta.description = "Replace the supplied directory with one generated SDK reference";
+        lib.mapAttrs' (
+          sdk: reference:
+          let
+            name = "${sdk}-sdk-reference";
+          in
+          lib.nameValuePair name (pkgs.writeShellApplication {
+            inherit name;
+            meta.description = "Replace the supplied directory with the ${sdk} SDK reference";
             runtimeInputs = [ pkgs.rsync ];
             text = ''
-              reference="${pkgs.linkFarm "sdk-references" references}/''${1:?name one of: ${lib.concatStringsSep " " (lib.attrNames references)}}"
-              rsync -rcL --chmod=u+w --mkpath --delete "$reference/" "''${2:?supply the reference directory}/"
+              exec rsync -rcL --chmod=u+w --mkpath --delete -- ${reference}/ "''${1:?supply the reference directory}/"
             '';
-          };
-        };
+          })
+        ) references;
 
       # --- [OUTPUTS]
 
