@@ -54,7 +54,7 @@ New T3 threads default to a worktree under `.worktrees/t3` in the host's develop
 
 The [T3 service](modules/dev/t3/service.nix) runs in the user session on each host. T3 installs and updates its own runtime. The Mac desktop connects to the background service, so quit the desktop before switching an existing local environment to this setup. After activation, restart an existing service with `t3 service restart` to pick up its port and Tailscale Serve settings.
 
-Run `t3-enroll <verified-email>` on each host to enroll it in T3 Connect and publish the environment. On the Mac, run `t3-pair macbook`, `t3-pair derby` or `t3-pair lucky` to open that environment in the desktop app. The [link service](modules/dev/t3/links.nix) renews links between servers and the Mac. [Remote access](https://t3.codes/docs/remote-access)
+Run `t3 connect --for <verified-email>` and `t3 connect publish` on each host. Use `t3 pair --tailscale` to add an environment or a route to an existing environment. Link hosts under Settings → Environments → Linked environments. [Remote access](https://t3.codes/docs/remote-access)
 
 Home Manager merges [provider instances and thread defaults](modules/dev/t3/t3.nix) into T3 settings on each switch. Change declared settings there. Sign in to each instance that needs it under Settings → Providers. On the servers, the primary Codex account and the info Claude account share their respective terminal homes. Other Codex and Claude accounts use separate homes under `~/.codex-t3` and `~/.claude-t3`. Supply `~/.codex/AGENTS.md` privately on each server for the Claude and Gemini instruction links.
 
@@ -67,7 +67,7 @@ Run `google` to list accounts and services. Use the same name for the gcloud con
 Sign in on one host. `google <account> login` stores that host's Google, rclone, Antigravity and T3 Antigravity profile sign-in files in the vault, as `secrets-refresh --publish` does on its own, and `secrets-refresh` on every other host writes the files it lacks. [Secret refresh](modules/system/secrets.nix)
 
 - Run `google <account> notebooklm list` for notebooks or `google <account> open colab` for the browser. The latter opens the Drive copy when `$XDG_STATE_HOME/colab/notebook` holds its file ID.
-- Run `google <account> gemini-api <arguments>` to select the payer at the [model gateway](modules/services/model-gateway.nix).
+- Run `gemini-api` with credentials for the intended billing project. Keep the same project when resuming a job.
 - Run `google <account> colab usage --json` for available compute units and assignments.
 
 Select a Colab account in T3 or run `google <account> pi-colab` in a project terminal. Plain `pi-colab` looks for a funded account with a matching runtime first, then favors idle accounts and higher balances. The [notebook](modules/cli/google/Colab_Private_LLM.ipynb) defines each model and its supported GPUs. Pi runs tools on the project host and sends model requests through SSH.
@@ -76,7 +76,7 @@ Select a Colab account in T3 or run `google <account> pi-colab` in a project ter
 
 ### [02.4]-[INVENTORY]
 
-Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin, Nx Cache and the [model gateway](modules/services/model-gateway.nix) and runs the Unreal GitHub Actions runner. Bifrost holds the provider keys. Clients reach its Anthropic, OpenAI and Gemini routes over the tailnet. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
+Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin and Nx Cache and runs the Unreal GitHub Actions runner. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
 
 ## [03]-[MAC_BOOTSTRAP]
 

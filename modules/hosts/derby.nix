@@ -13,7 +13,6 @@
       "traefik"
       "atuin"
       "nx-cache"
-      "model-gateway"
       "github-runner"
     ];
     stateVersion = "27.05";

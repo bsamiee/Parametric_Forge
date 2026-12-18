@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  modelGateway,
   ...
 }:
 let
@@ -11,18 +10,8 @@ let
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
   accounts = lib.mapAttrs (
-    _: slot:
-    [ "drive" ]
-    ++ lib.optional slot.colab "colab"
-    ++ lib.optional slot.notebook "notebook"
-    ++ lib.optional (slot.geminiKeyEnv != null) "gemini"
+    _: slot: [ "drive" ] ++ lib.optional slot.colab "colab" ++ lib.optional slot.notebook "notebook"
   ) slots;
-  ranked =
-    slots
-    |> lib.filterAttrs (_: slot: slot.geminiKeyEnv != null)
-    |> lib.attrNames
-    |> lib.partition (name: slots.${name}.priority != null);
-  payers = lib.sortOn (name: slots.${name}.priority) ranked.right ++ ranked.wrong;
 in
 {
 
@@ -34,10 +23,6 @@ in
         options = {
           priority = mkOption {
             type = types.nullOr types.ints.positive;
-            default = null;
-          };
-          geminiKeyEnv = mkOption {
-            type = types.nullOr types.str;
             default = null;
           };
           colab = mkOption {
@@ -59,19 +44,16 @@ in
   config.local.google.slots = {
     personal = {
       priority = 1;
-      geminiKeyEnv = "GEMINI_API_KEY";
       colab = true;
       notebook = true;
     };
     behyadehto = {
       priority = 2;
-      geminiKeyEnv = "GEMINI_API_KEY_BEHYADEHTO";
       colab = true;
       notebook = true;
     };
     asghar = {
       priority = 3;
-      geminiKeyEnv = "GEMINI_API_KEY_ASGHAR";
       colab = true;
       notebook = true;
     };
@@ -121,25 +103,15 @@ in
         makeBinaryWrapper ${lib.getExe python} "$out/bin/google" \
           --add-flag -I --add-flag ${./accounts.py} --add-flag ${settings}
       '';
-      gemini = pkgs.writeShellApplication {
-        name = "gemini-api";
-        text = ''
-          account=''${GOOGLE_SLOT-${lib.head payers}}
-          case "$account" in
-            ${lib.concatMapStringsSep "|" lib.escapeShellArg payers}) ;;
-            *) printf 'No Gemini payer named %s\n' "$account" >&2; exit 2 ;;
-          esac
-          unset GEMINI_ACCESS_TOKEN GEMINI_API_KEY GOOGLE_API_KEY GEMINI_USER_PROJECT
-          exec ${lib.getExe pkgs.local.gemini-api} --no-keyring --api-key gateway \
-            --server-url ${modelGateway}/genai_passthrough --header "x-bf-api-key: $account" "$@"
-        '';
-      };
     in
     {
 
       # --- [PACKAGES]
 
-      home.packages = [ google ] ++ lib.optional (modelGateway != null && payers != [ ]) gemini;
+      home.packages = [
+        google
+        pkgs.local.gemini-api
+      ];
 
       # --- [COMPLETION]
 

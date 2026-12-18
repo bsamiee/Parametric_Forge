@@ -9,13 +9,10 @@
     }:
     let
       inherit (config) xdg;
-      inherit (config.local) host user;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       compileCache = "${xdg.cacheHome}/node";
       storeDir = "${xdg.cacheHome}/pnpm/store";
-      engineStore = "${config.programs.pnpm.pnpmHome}/package-manager-store";
       pnpm = lib.getExe config.programs.pnpm.package;
-      flakenv = lib.getExe pkgs.local.flakenv;
     in
     {
 
@@ -31,20 +28,7 @@
         };
         # pnpm's global config names the home store
         pnpm.command = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
-        # Engines a version pin switches to register only their deleted install folders, so each prune drops every engine
-        pnpm-engines.command = "[[ ! -d ${lib.escapeShellArg engineStore} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --store-dir ${lib.escapeShellArg engineStore} --reporter=append-only";
-      }
-      # A workspace naming its own store prunes it through the pnpm its environment pins, so a foreign release fetches no engine
-      // lib.mapAttrs' (
-        name: _:
-        lib.nameValuePair "pnpm-${lib.toLower name}" {
-          command = ''
-            cd ${lib.escapeShellArg "${host.devRoot}/${name}"} 2>/dev/null && [[ -f pnpm-workspace.yaml ]] || exit 0
-            store=''${ ${flakenv} exec -- pnpm store path;}
-            [[ ''${store%/*} == ${lib.escapeShellArg storeDir} ]] || ${flakenv} exec -- pnpm store prune --reporter=append-only
-          '';
-        }
-      ) user.repositories;
+      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

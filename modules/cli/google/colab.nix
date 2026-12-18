@@ -12,12 +12,6 @@ let
   ranks = lib.partition (name: slots.${name}.priority != null) (lib.attrNames slots);
   orderedSlots = lib.sortOn (name: slots.${name}.priority) ranks.right ++ ranks.wrong;
   colabSlots = lib.filter (name: slots.${name}.colab) orderedSlots;
-  apiKeyVariables =
-    slots
-    |> lib.attrValues
-    |> lib.catAttrs "geminiKeyEnv"
-    |> lib.filter (variable: variable != null)
-    |> lib.unique;
 
   # --- [MODELS] -------------------------------------------------------------------------
 
@@ -93,7 +87,7 @@ in
         makeBinaryWrapper ${lib.getExe pi} "$out/bin/pi-colab" \
           --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
           --unset AWS_BEARER_TOKEN_BEDROCK \
-          ${lib.concatMapStringsSep " " (name: "--unset ${lib.escapeShellArg name}") apiKeyVariables} \
+          --unset GEMINI_API_KEY --unset GOOGLE_API_KEY \
           --add-flag --model --add-flag ${lib.escapeShellArg "${provider}/${(lib.head models).id}"} \
           --add-flag --models --add-flag ${lib.escapeShellArg "${provider}/*"}
       '';
