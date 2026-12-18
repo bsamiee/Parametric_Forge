@@ -4,10 +4,61 @@
   # --- [DARWIN] -------------------------------------------------------------------------
 
   flake.modules.darwin.base =
-    { config, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      inherit (config.local.site.network) reverseDns;
+      launcherDir = "/usr/local/libexec/${reverseDns}";
+      shellCommand =
+        { serviceConfig, ... }:
+        let
+          args = serviceConfig.ProgramArguments;
+        in
+        lib.optionalString (builtins.isList args && lib.length args == 3 && lib.take 2 args == [ "/bin/sh" "-c" ]) (
+          lib.last args
+        );
+      launchers = pkgs.linkFarm "launchd-scripts" (
+        config.launchd.daemons
+        |> lib.filterAttrs (name: daemon: daemon.serviceConfig.Program == "${launcherDir}/${name}")
+        |> lib.mapAttrsToList (
+          name: daemon: {
+            inherit name;
+            path = pkgs.writeScript name ''
+              #!/bin/sh
+              ${shellCommand daemon}
+            '';
+          }
+        )
+      );
+    in
     {
       imports = [ siteOptions ];
-      launchd.labelPrefix = config.local.site.network.reverseDns;
+
+      # --- [OPTIONS]
+
+      options.launchd.daemons = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.submodule (
+            { name, config, ... }:
+            {
+              serviceConfig.Program = lib.mkIf (shellCommand config != "") (
+                lib.mkDefault "${launcherDir}/${name}"
+              );
+            }
+          )
+        );
+      };
+
+      # --- [LAUNCHD]
+
+      config.launchd.labelPrefix = reverseDns;
+      config.system.activationScripts.launchd.text = lib.mkBefore ''
+        ${lib.getExe pkgs.rsync} -rLpc --mkpath --delete-after ${launchers}/ ${lib.escapeShellArg "${launcherDir}/"}
+      '';
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -36,8 +87,9 @@
       options.launchd.agents = lib.mkOption {
         type = lib.types.attrsOf (
           lib.types.submodule (
-            { name, ... }:
+            { name, config, ... }:
             {
+              config.waitForNixStore = lib.mkDefault (config.domain == "user");
               config.config = {
                 Label = lib.mkOverride 900 "${reverseDns}.${name}";
                 ProcessType = lib.mkDefault "Background";
@@ -62,6 +114,19 @@
           ProgramArguments = [ muxer ];
           ProcessType = "Standard";
           KeepAlive.PathState.${muxer} = true;
+        };
+      };
+
+      config.launchd.agents.antigravity-cli-daemon = {
+        enable = true;
+        config = {
+          Label = "com.google.antigravity-cli-daemon";
+          ProgramArguments = [
+            "${config.xdg.binHome}/agy"
+            "remote-control"
+            "serve"
+          ];
+          KeepAlive.SuccessfulExit = false;
         };
       };
     };
