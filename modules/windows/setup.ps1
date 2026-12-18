@@ -119,7 +119,6 @@ $devVolume = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? (
 $names = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
 @($setup.hostname).Where({ $_ -ne (Get-ItemProperty $names).ComputerName }).ForEach({ Rename-Computer -NewName $_ -Force -WarningAction SilentlyContinue })
 
-$setup.desktops.ForEach({ Remove-Item -Path (Join-Path $shell.Namespace($_).Self.Path '*.lnk') -Force -ErrorAction Ignore })
 $setup.knownFolders.GetEnumerator() | ForEach-Object {
     Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name $_.Key -Value $shell.Namespace($_.Value).Self.Path
 }

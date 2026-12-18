@@ -412,10 +412,6 @@ in
                 ];
               }
             ];
-            desktops = [
-              "shell:Desktop"
-              "shell:Common Desktop"
-            ];
             knownFolders."{B7BEDE81-DF94-4682-A7D8-57A52620B86F}" = "shell:Downloads";
           };
           files =
@@ -493,11 +489,10 @@ in
             | ($vm.Hardware | has("cdrom0", "hdd1") | tostring),
               (($vm."Host Shared Folders" | del(.enabled)) as $hosted
                 | ($ARGS.positional | INDEX(split("/")[-1])) as $declared
-                | (($declared | to_entries[] | .key as $name | .value as $path | $hosted[$name] as $held
+                | ($declared | to_entries[] | .key as $name | .value as $path | $hosted[$name] as $held
                     | (select($held == null) | ["--shf-host-add", $name, "--path", $path, "--mode", "rw"])
                       // (select($held | .path != $path or (.enabled | not) or .mode != "rw")
-                        | ["--shf-host-set", $name, "--path", $path, "--mode", "rw", "--enable"])),
-                  ($hosted | keys[] | select(. != $share and $declared[.] == null) | ["--shf-host-del", .]))
+                        | ["--shf-host-set", $name, "--path", $path, "--mode", "rw", "--enable"]))
                 | (length | tostring), .[])
           '';
           document = pkgs.writeText "document.jq" ''
@@ -567,12 +562,18 @@ in
             guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
             encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64 --wrap=0; }
             stage=''${ mktemp -d; }
-            attached=0
+            attached=0 scheduled=0
             cleanup() {
               local status=$?
-              if (( attached )); then
-                prl set "$vm" --shf-host-del "$share" >/dev/null || status=1
-              fi
+              (( ! scheduled )) || guest powershell -NoProfile -EncodedCommand "''${ encode "
+                \$ErrorActionPreference = 'Stop'
+                Get-ScheduledTask -TaskName '$share' -ErrorAction Ignore | ForEach-Object {
+                  \$_ | Where-Object State -in Running,Queued | Stop-ScheduledTask
+                  \$_ | Unregister-ScheduledTask -Confirm:\$false
+                }
+                Remove-Item -LiteralPath '${state}\exit' -ErrorAction Ignore
+              "; }" >/dev/null || status=1
+              (( ! attached )) || prl set "$vm" --shf-host-del "$share" >/dev/null || status=1
               rm -rf -- "$stage" || status=1
               exit "$status"
             }
@@ -611,7 +612,7 @@ in
             for d in ${lib.concatMapStringsSep " " expandFolder vm.folders}; do
               [[ ! -d $d ]] || folders+=("''${d%/}")
             done
-            mapfile -t -d "" plan < <(prl list -i -j "$vm" | jq --raw-output0 --arg share "$share" -f ${shares} --args "''${folders[@]}")
+            mapfile -t -d "" plan < <(prl list -i -j "$vm" | jq --raw-output0 -f ${shares} --args "''${folders[@]}")
             wait "$!"
             [[ ''${plan[0]} != true ]] || configure --device-del cdrom0
             [[ ''${plan[1]} == true ]] ||
@@ -670,15 +671,20 @@ in
               ''
             ) (lib.attrNames sshKeys)}
 
+            scheduled=1
             guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
               \$null = New-Item -ItemType Directory -Force '${state}'
               Remove-Item '${state}\exit' -ErrorAction Ignore
-              Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\setup.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
+              Register-ScheduledTask -TaskName '$share' -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\setup.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds ${toString timeouts.apply})) | Start-ScheduledTask
             "; }" >/dev/null
             deadline=$((SECONDS + ${toString timeouts.apply}))
             exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ $code =~ ^-?[0-9]+$ ]]; }
-            ended() { [[ $code == running && $(guest schtasks /query /tn "$share" /fo csv /nh 2>/dev/null) == *'"Ready"'* ]] && ! exited; }
+            ended() {
+              [[ $code == running ]] && guest powershell -NoProfile -EncodedCommand "''${ encode "
+                exit [int]((Get-ScheduledTask -TaskName '$share' -ErrorAction Stop).State -ne 'Ready')
+              "; }" && ! exited
+            }
             until exited; do
               ((SECONDS < deadline)) || exit 69
               ! ended || {
