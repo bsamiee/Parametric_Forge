@@ -131,7 +131,12 @@ in
             ${lib.concatMapAttrsStringSep "\n" (
               name: bin:
               "makeBinaryWrapper ${lib.escapeShellArg bin.path} \"$out/bin\"/${lib.escapeShellArg name} ${
-                lib.concatMapStringsSep " " (flag: "--add-flag ${lib.escapeShellArg flag}") bin.flags
+                lib.concatStringsSep " " (
+                  map (flag: "--add-flag ${lib.escapeShellArg flag}") bin.flags
+                  ++ lib.mapAttrsToList (
+                    variable: value: "--set ${lib.escapeShellArg variable} ${lib.escapeShellArg value}"
+                  ) bin.environment
+                )
               }"
             ) (lib.concatMapAttrs (_: app: app.bins) hmApps)}
           '';
@@ -216,6 +221,10 @@ in
                           flags = lib.mkOption {
                             type = lib.types.listOf lib.types.str;
                             default = [ ];
+                          };
+                          environment = lib.mkOption {
+                            type = lib.types.attrsOf lib.types.str;
+                            default = { };
                           };
                         };
                       }

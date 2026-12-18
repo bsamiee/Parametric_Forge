@@ -133,5 +133,10 @@ in
           [[ ! -d ${dirOf envFile} ]] || install -m 0644 ${pkgs.writeText "tailscaled-env.txt" "TS_NO_LOGS_NO_SUPPORT=true\n"} ${envFile}
         '';
       };
+
+    # --- [HOME_MANAGER]
+
+    # The app's binary starts its GUI when TERM is unset, as under launchd, so T3's Serve checks time out after 10 s
+    homeManager.darwin.local.applications.tailscale.bins.tailscale.environment.TAILSCALE_BE_CLI = "1";
   };
 }
