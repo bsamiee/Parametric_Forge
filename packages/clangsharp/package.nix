@@ -12,7 +12,6 @@
 }:
 let
   llvm = llvmPackages_23;
-  # Release SDK of the net11.0 target keeps the offline restore on its own packs and the build off the daily SDK
   dotnet-sdk = dotnetCorePackages.sdk_11_0-bin;
   shlib = stdenv.hostPlatform.extensions.sharedLibrary;
 
@@ -45,7 +44,6 @@ let
       "-DLLVM_DIR=${llvm.llvm.dev}/lib/cmake/llvm"
       "-DCMAKE_INSTALL_LIBDIR=lib"
     ]
-    # ClangSharp also locates libLTO for the Darwin linker under this prefix
     ++ lib.optional stdenv.hostPlatform.isDarwin "-DPATH_TO_LLVM=${llvm.llvm.lib}";
   };
 in
@@ -62,7 +60,6 @@ mkDotnetModule {
   projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
   nugetDeps = ./deps.json;
   dotnet-runtime = dotnet-sdk.runtime;
-  # The libraries also target net10.0, which the executable never loads, so they build its framework alone
   dotnetFlags = [
     "-mt"
     "-p:PublishAot=false"

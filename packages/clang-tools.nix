@@ -1,8 +1,8 @@
 {
   lib,
   llvm23-sysroot,
-  mkPackageOverride,
   stdenv,
+  symlinkJoin,
 }:
 let
   inherit (llvm23-sysroot.llvmPackages) clang-tools;
@@ -11,11 +11,13 @@ in
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 if stdenv.hostPlatform.isDarwin then
-  mkPackageOverride clang-tools {
-    # The compile command selects libc++ and the Apple SDK. The nixpkgs wrappers inject a second set of headers.
-    postInstall = ''
-      tools=("$out"/bin/*-unwrapped)
-      printf '%s\0' "''${tools[@]%-unwrapped}" | xargs -0 -I{} ln -f {}-unwrapped {}
+  symlinkJoin {
+    inherit (clang-tools) pname version meta passthru;
+    paths = [ clang-tools ];
+    postBuild = ''
+      for tool in "$out"/bin/*-unwrapped; do
+        ln -sfn "''${tool##*/}" "''${tool%-unwrapped}"
+      done
     '';
   }
 else

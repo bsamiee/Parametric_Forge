@@ -13,7 +13,6 @@ on:
                 type: string
 
 concurrency:
-    # Runs queue in push order and finish, as consumers lock any main revision and each build starts from the paths earlier runs published
     group: ${{ github.workflow }}
     cancel-in-progress: false
     queue: max
@@ -64,7 +63,6 @@ jobs:
     builders:
         name: Build ${{ matrix.system }} guest
         needs: plan
-        # Jobs that evaluated build beside a plan that failed on another job's evaluation error
         if: ${{ !cancelled() && (needs.plan.outputs.builders || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
@@ -118,7 +116,6 @@ jobs:
 
     build-darwin:
         name: Build & assemble ${{ matrix.system }}
-        # Builders finish first so assembly substitutes their guests, and a failed guest stops only the assembly reading it
         needs: [plan, builders]
         if: ${{ !cancelled() && (needs.plan.outputs.darwin || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
@@ -155,7 +152,7 @@ jobs:
             name: pins
             deployment: false
         permissions:
-            contents: write # Publishes the GitHub release of the tag
+            contents: write
         steps:
             - name: Create pins App token
               id: app-token
@@ -186,7 +183,6 @@ jobs:
                   }
                   gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
                     || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-                  # Repositories without a repository_dispatch workflow receive the event and run nothing
                   dispatched=()
                   failed=()
                   while IFS= read -r repo; do

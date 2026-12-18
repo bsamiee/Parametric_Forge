@@ -2,7 +2,6 @@
   fetchzip,
   lib,
   lndir,
-  # services.github-runners overrides the package with its nodeRuntimes option
   nodeRuntimes ? [ "node24" ],
   pins,
   pkgs,
@@ -16,7 +15,6 @@ let
 
   upstream = pkgs.github-runner.override { inherit nodeRuntimes; };
   replaceNode = isLinux && lib.elem "node24" nodeRuntimes;
-  # Container jobs mount externals into the job container, where a /nix/store symlink dangles
   node = fetchzip {
     inherit (pins.github-runner-node24.assets.${system}) url hash;
   };
@@ -48,7 +46,6 @@ in
       ''
         mkdir -p "$out/bin" "$out/lib/github-runner" "$out/lib/externals"
         lndir -silent "${upstream}/lib/github-runner" "$out/lib/github-runner"
-        # Copy apphosts and scripts so CoreCLR resolves WellKnownDirectory.Externals to $out/lib/externals without rebuilding C#
         ${lib.concatMapStrings (bin: ''
           rm -f "$out/lib/github-runner/${bin}"
           cp "${upstream}/lib/github-runner/${bin}" "$out/lib/github-runner/${bin}"

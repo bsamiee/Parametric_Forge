@@ -18,7 +18,6 @@ mkPackageOverride pkgs.sqlite-vec (
       tag = "v${finalAttrs.version}";
       hash = "sha256-fnu+cyu26MVLfeMnKR9Tt9XHxo8caOndqMY0piaccnM=";
     };
-    # Makefile picks SIMD from the builder's uname and /proc/cpuinfo, so the host platform decides it here
     makeFlags = old.makeFlags ++ [ "OMIT_SIMD=1" ];
     env.NIX_CFLAGS_COMPILE = toString (
       [ "-DSQLITE_VEC_EXPERIMENTAL_IVF_ENABLE=1" ]

@@ -7,8 +7,6 @@
   unzip,
 }:
 let
-  # Match the Mac Yak's Source Link revision and the net48 reference assemblies
-  # from its Hops project. Each patch can retire independently at a Yak upgrade.
   version = "9.0.2";
   yak = fetchurl {
     url = "https://files.mcneel.com/yak/packages/Hops-${version}-rh9_0-mac.yak";
@@ -48,8 +46,6 @@ stdenvNoCC.mkDerivation {
     unzip
   ];
 
-  # Keep the Yak apphost, worker and dependency binaries. Resolve the two managed
-  # targets offline so a newer NuGet dependency cannot leak into the running host.
   buildPhase = ''
     runHook preBuild
     export DOTNET_CLI_HOME=$TMPDIR

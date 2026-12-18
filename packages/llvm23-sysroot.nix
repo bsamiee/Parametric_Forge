@@ -19,7 +19,6 @@ let
     }
   );
 
-  # nixpkgs clang drops its host loader default (purity.patch); links on FHS hosts restore upstream's path
   loader = "${
     { x86_64 = "/lib64"; }.${hostPlatform.parsed.cpu.name} or "/lib"
   }/${baseNameOf stdenv.cc.bintools.dynamicLinker}";
@@ -50,7 +49,6 @@ symlinkJoin {
     llvm.libunwind.dev
   ];
   nativeBuildInputs = [ makeBinaryWrapper ];
-  # Drivers run as libexec/bin links so headers and libraries resolve beside them; cc1 re-executes the bare link
   postBuild = ''
     resource_dir="$out/lib/clang/${major}"
     rm -rf "$resource_dir"

@@ -7,7 +7,6 @@ in
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   _module.args = {
-    # Local build where the package set holds one for its platform, else the nixpkgs build
     packageFor =
       pkgs: name:
       lib.findFirst (lib.meta.availableOn pkgs.stdenv.hostPlatform) pkgs.${name} (
@@ -21,12 +20,10 @@ in
     { config, pkgs, ... }:
     let
       available = lib.filterAttrs (_: lib.meta.availableOn pkgs.stdenv.hostPlatform);
-      # Overlay scopes recipes per platform, so the scope's recipes are this system's local packages
       localPackages = available (lib.intersectAttrs manifest.recipes pkgs.local);
       transitiveDeps =
         builtins.genericClosure {
           startSet = lib.mapAttrsToList (key: _: { inherit key; }) localPackages;
-          # Recipe arguments naming local packages are its local dependencies
           operator =
             { key }:
             lib.attrNames (pkgs.local.${key}.override.__functionArgs or { })

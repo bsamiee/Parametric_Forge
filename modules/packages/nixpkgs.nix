@@ -19,7 +19,6 @@
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  # Repository Python scripts run on the overlay's newest CPython release
   config._module.args.pythonFor = pkgs: pkgs.local.python;
   config.perSystem =
     { system, ... }:

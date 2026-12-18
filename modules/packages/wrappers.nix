@@ -37,7 +37,6 @@ let
       };
     };
 
-  # Self-contained exported wrapper module: evaluable externally via .wrap with zero site closure capture
   exportModule =
     mod:
     wlib.wrapModule (

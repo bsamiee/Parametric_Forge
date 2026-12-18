@@ -22,7 +22,7 @@ on:
                 type: boolean
                 default: true
             dry-run:
-                description: Resolve and format without updating update/pins or its pull request
+                description: Resolve updates without publishing a patch or updating its pull request
                 type: boolean
                 default: true
 
@@ -61,7 +61,7 @@ jobs:
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
-            - name: Resolve and format non-cask pins
+            - name: Resolve non-cask pins
               id: resolve
               timeout-minutes: 35
               env:
@@ -70,25 +70,16 @@ jobs:
                   FLAKE: ${{ case(inputs.flake != false, 'true', '') }}
                   DRY_RUN: ${{ case(inputs.dry-run == true, 'true', 'false') }}
               run: |
-                  SECONDS=0
-                  # Stages that resolved keep their writes, so the patch carries them beside a failed stage
                   rc=0
                   nix run .#update-pins -- --cadence="${CADENCE}" --actions --packages --pins --tools ${FLAKE:+--flake} || rc=$?
-                  nix fmt || rc=$?
-                  git diff --binary >"$RUNNER_TEMP/linux.patch"
-                  git status --short | jq -Rs --argjson duration "$SECONDS" --arg cadence "$CADENCE" --arg flake "${FLAKE:-false}" --arg dry "$DRY_RUN" '
-                    (split("\n") | map(select(length > 0))) as $files
-                    | "### Update Pins Telemetry (Linux)",
-                      "",
-                      "| Duration | Cadence | Flake Inputs | Dry Run | Changed Files |",
-                      "| :---: | :---: | :---: | :---: | :---: |",
-                      "| \($duration)s | `\($cadence)` | \($flake) | \($dry) | \($files | length) |",
-                      (select(($files | length) > 0) | "", "```text", ($files[]), "```")
-                  ' >>"$GITHUB_STEP_SUMMARY"
+                  git diff --stat
+                  if [[ $DRY_RUN != true ]]; then
+                    git diff --binary >"$RUNNER_TEMP/linux.patch"
+                  fi
                   exit "$rc"
             - name: Upload non-cask patch
               id: upload
-              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' }}
+              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' && inputs.dry-run != true }}
               uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
@@ -119,17 +110,18 @@ jobs:
               env:
                   GITHUB_TOKEN: ${{ github.token }}
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+                  DRY_RUN: ${{ case(inputs.dry-run == true, 'true', 'false') }}
               run: |
-                  SECONDS=0
                   rc=0
                   nix run .#update-pins -- --casks || rc=$?
-                  git diff --binary >"$RUNNER_TEMP/casks.patch"
-                  printf '### Update Casks Telemetry\n\n| Duration | Patch Bytes |\n| :---: | :---: |\n| %ss | %s |\n' \
-                    "$SECONDS" "$(wc -c <"$RUNNER_TEMP/casks.patch" | tr -d ' ')" >>"$GITHUB_STEP_SUMMARY"
+                  git diff --stat
+                  if [[ $DRY_RUN != true ]]; then
+                    git diff --binary >"$RUNNER_TEMP/casks.patch"
+                  fi
                   exit "$rc"
             - name: Upload casks patch
               id: upload
-              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' }}
+              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' && inputs.dry-run != true }}
               uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
@@ -143,7 +135,6 @@ jobs:
     pull-request:
         name: Refresh pins pull request
         needs: [update-linux, update-casks]
-        # Patches of a job that failed in one stage still carry the stages that resolved, and a job that captured none leaves the open pull request as it stands
         if: ${{ !cancelled() && needs.update-linux.outputs.patch != '' && needs.update-casks.outputs.patch != '' && inputs.dry-run != true && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
@@ -179,7 +170,6 @@ jobs:
               timeout-minutes: 5
               with:
                   token: ${{ steps.app-token.outputs.token }}
-                  # Commits go through the API as the App, so no bot identity is configured
                   sign-commits: true
                   branch: update/pins
                   commit-message: "chore(pins): refresh dependencies"

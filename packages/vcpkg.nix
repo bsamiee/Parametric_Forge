@@ -7,8 +7,6 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-# vcpkg-tool reports and writes into SBOMs the release VCPKG_BASE_VERSION states, which nixpkgs leaves at a development
-# placeholder; shells set the cache folders the unwrapped tool reads
 mkPackageOverride
   (pkgs.vcpkg.override {
     makeWrapper = makeBinaryWrapper;

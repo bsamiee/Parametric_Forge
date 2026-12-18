@@ -10,10 +10,8 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 let
-  # Checkouts of the release's Package.resolved, laid out where SwiftPM reads them
   generated = swiftpm2nix.helpers ./nix;
 in
-# Release archives ship a prebuilt binary, so the patched compiler-log parser and unused declaration rule build from the tagged source
 mkPackageOverride (pkgs.swiftlint.override { stdenvNoCC = pkgs.stdenv; }) (
   finalAttrs: old: {
     version = "0.65.1";
@@ -32,7 +30,6 @@ mkPackageOverride (pkgs.swiftlint.override { stdenvNoCC = pkgs.stdenv; }) (
       ./unused-declaration-implicit-reads.patch
       ./unused-import-uses.patch
     ];
-    # Plugin targets download the release's artifact bundle, which the executable product never reads
     postPatch = ''
       substituteInPlace Package.swift --replace-fail '#if !os(Windows) && (compiler(>=6) || compiler(<5.10) || !os(Linux))' '#if false'
     '';
@@ -41,7 +38,6 @@ mkPackageOverride (pkgs.swiftlint.override { stdenvNoCC = pkgs.stdenv; }) (
       swiftpm
     ];
     configurePhase = generated.configure;
-    # The compiler's host folder holds its own resilient SwiftSyntax modules, which shadow the swift-syntax checkout built here
     preBuild = ''
       swiftpmFlags=$(sed -E 's#-Xswiftc -I -Xswiftc [^ ]+/lib/swift/host( |$)##g' <<<"$swiftpmFlags")
     '';

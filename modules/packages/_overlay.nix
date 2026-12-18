@@ -6,7 +6,6 @@ let
   inherit (hostPlatform) isDarwin isLinux system;
   bp = final.buildPackages;
   manifest = packageManifest;
-  # Release series with the highest nixpkgs number, prereleases included, so a new major arrives with the flake update
   newest =
     set: pattern:
     lib.attrNames set
@@ -17,7 +16,6 @@ let
   node = lib.genAttrs [ "nodejs" "nodejs-slim" ] (
     name: lib.addMetaAttrs { hydraPlatforms = [ ]; } final."${name}_${newest prev "nodejs_([0-9]+)"}"
   );
-  # Newest CPython release in nixpkgs, so a new minor arrives with the flake update
   python =
     lib.filterAttrs (
       name: interpreter:
@@ -48,7 +46,6 @@ let
         components = lib.subtractLists ideComponents (spec.components or [ ]);
       }
     );
-  # crane-utils compiles from source for each toolchain, while remarshal substitutes from the binary cache
   craneBase = (flakeInputs.crane.mkLib final).overrideScope (
     this: _: {
       writeTOML = this.writeTOMLViaRemarshal;
@@ -77,7 +74,6 @@ let
         inherit (crate) version;
         inherit src cargoVendorDir;
         strictDeps = true;
-        # Vendored source paths stay out of the binary and its runtime closure
         CARGO_BUILD_RUSTFLAGS = "--remap-path-prefix=${cargoVendorDir}=/vendor";
       };
     in
@@ -103,7 +99,6 @@ let
       // {
         doCheck = attrs.doCheck or false;
         doInstallCheck = attrs.doInstallCheck or false;
-        # Upstream update scripts target nixpkgs files, so a local source updates through nix-update
         passthru =
           removeAttrs (prevAttrs.passthru or { }) [ "updateScript" ]
           // lib.optionalAttrs (attrs ? src) { updateScript = final.nix-update-script { }; }
@@ -114,7 +109,6 @@ let
   # --- [DOTNET] -------------------------------------------------------------------------
 
   sdkDir = sdk: "/share/dotnet/sdk/${sdk.version}";
-  # WorkloadFileBasedInstall looks up userlocal by numeric feature band even for prerelease SDKs
   featureBand =
     { version, ... }:
     "${lib.versions.majorMinor version}.${
@@ -123,7 +117,6 @@ let
   inherit (final.dotnetCorePackages) sdk_10_0-bin runtime_10_0-bin;
   dailyPin = manifest.pins.dotnet-sdk;
   dailyMajor = lib.toInt (lib.versions.major dailyPin.version);
-  # Pinned daily SDK in place of the nixpkgs release of its major, or of the newest release before nixpkgs carries that major, keeping its fixups and wrapper
   dailySdk =
     let
       release =
@@ -141,7 +134,6 @@ let
         inherit unwrapped;
       };
     });
-  # Prior major's release serves global.json pins of that major and tools whose newest payload targets it without roll-forward
   combinedSdk = final.dotnetCorePackages.combinePackages (
     [ dailySdk ]
     ++ lib.unique [
@@ -149,7 +141,6 @@ let
       sdk_10_0-bin
     ]
   );
-  # The CLI, MSBuild and its native task host must resolve the same SDK root.
   dotnetSdk = combinedSdk.override {
     buildEnv =
       args:
@@ -166,9 +157,7 @@ let
         }
       );
   };
-  # Binary wrappers suffice because every local consumer sets useDotnetFromEnv = false
   dotnetModule = final.buildDotnetModule.override { makeWrapper = bp.makeBinaryWrapper; };
-  # Sandbox builds keep MSBuild nodes, build servers and diagnostic sockets inside the launching process
   mkDotnetModule =
     args:
     (dotnetModule args).overrideAttrs (old: {
@@ -224,7 +213,6 @@ let
               -d "${dir}" -x "_rels/*" "package/*" "[[]Content_Types].xml" "*.nuspec"
           ''
         ) (select manifest.tools.powershell)
-        # MSAL's Linux broker requires a desktop session. The browser and device flows work without it.
         + lib.optionalString isLinux ''find "$out/share/powershell/Modules" -name libmsalruntime.so -delete'';
       passthru = { inherit withModules; };
     });
@@ -264,7 +252,6 @@ let
       );
     }
     // lib.optionalAttrs canComplete {
-      # Linux release binaries run only after autoPatchelfHook fixes their interpreter
       postPhases = [ "completionPhase" ];
       completionPhase = "installShellCompletion --cmd ${row.mainProgram} ${complete "bash"} ${complete "fish"} ${complete "zsh"}";
     }
@@ -281,7 +268,6 @@ let
     in
     {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
-      # Linux libraries the bundle's executables and loadable modules link
       buildInputs = lib.optionals isLinux ([ final.zlib ] ++ row.bundle.libs or [ ]);
       install = ''
         shopt -s extglob
@@ -368,7 +354,6 @@ let
       chmod -R u+w "$out"
     '';
     pkl = zlibCli;
-    # Scene capture renders through EGL and GLES on an X11 or Wayland surface
     rive-cli =
       row:
       cli row
@@ -386,26 +371,21 @@ let
       row:
       bundle row
       // {
-        # fetchPnpmDeps builds its store normalizer with this Node, and the nixpkgs default substitutes that build from the binary cache
         passthru.nodejs-slim = bp.nodejs-slim;
       };
     single-file-cli =
       row:
       cli row
       // {
-        # Deno-compiled executable carries its module data alongside the runtime
         dontStrip = true;
         dontPatchELF = true;
       };
     sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${hostPlatform.extensions.sharedLibrary}'';
-    # Toolchains folder holding the installer's bundle, the layout EXTERNAL_TOOLCHAINS_DIR names
     swift-toolchain =
       row:
       let
         sources = manifest.pins.swift-host-sources;
-        # Host libraries rebuilt from the snapshot's patched sources, each with its folder under usr/lib/swift/host and its links
         rebuilt = {
-          # Observation's generated withMutation rethrows an untyped closure, which UntypedThrows refuses in every @Observable class
           ObservationMacros = {
             folder = "plugins";
             links = [
@@ -416,7 +396,6 @@ let
             ];
             rpaths = [ ];
           };
-          # SourceKit expands macros from concurrent requests through one shared handler whose caches serve one message at a time
           SwiftInProcPluginServer = {
             folder = ".";
             links = [
@@ -437,17 +416,14 @@ let
           bp.xcbuild
           bp.jq
         ];
-        # Fixup would rewrite the signed Mach-O files and scripts of the bundle
         dontFixup = true;
         install = ''
           bundle="$out/swift-${row.version}.xctoolchain"
           xar -xf "$src"
           mkdir -p "$bundle"
           gzip -dc ./*.pkg/Payload | cpio -idm --quiet -D "$bundle"
-          # Xcode links package manifests in an empty environment, where the bundle's clang finds ld only beside itself
           printf '%s\n' '#!/bin/sh' 'exec "$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld)" "$@"' > "$bundle/usr/bin/ld"
           chmod 555 "$bundle/usr/bin/ld"
-          # Assertion builds of dsymutil verify each input's DWARF unasked and warn on base types its name index leaves out
           mv "$bundle/usr/bin/dsymutil" "$bundle/usr/bin/llvm-dsymutil"
           printf '%s\n' '#!/bin/sh' 'exec "''${0%/*}/llvm-dsymutil" --verify-dwarf=none "$@"' > "$bundle/usr/bin/dsymutil"
           chmod 555 "$bundle/usr/bin/dsymutil"
@@ -456,7 +432,6 @@ let
             file: asset: ''install -D -m 644 ${final.fetchurl asset} "$TMPDIR/host-sources/${file}"''
           ) sources.assets}
           patch -d "$TMPDIR/host-sources" -p1 -i ${./patches/swift-toolchain-host.patch}
-          # Synchronization's Mutex sets the deployment floor
           ${lib.concatMapAttrsStringSep "\n" (module: library: ''
             "$bundle/usr/bin/swiftc" -sdk ${bp.apple-sdk_27.sdkroot} -target arm64-apple-macos15.0 -swift-version 5 -O \
               -module-cache-path "$TMPDIR/module-cache" -ld-path=${bp.ld64}/bin/ld \
@@ -466,7 +441,6 @@ let
               -Xlinker -install_name -Xlinker @rpath/lib${module}.dylib \
               "$TMPDIR/host-sources/${module}"/*.swift -o "$host/${library.folder}/lib${module}.dylib"
           '') rebuilt}
-          # Bundle identifier TOOLCHAINS names, read from the bundle once
           plutil -extract CFBundleIdentifier json -o - "$bundle/Info.plist" | jq -jr . > "$out/bundle-id"
         '';
       };
@@ -474,7 +448,6 @@ let
       row:
       cli row
       // {
-        # GNU strip corrupts the upstream Linux release before completion generation
         dontStrip = isLinux;
       };
     utiluti = {
@@ -502,7 +475,6 @@ let
     yak = {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
       sourceRoot = ".";
-      # .NET single-file payload follows the executable
       dontStrip = true;
       install = ''
         install -Dm755 yak "$out/libexec/yak"
@@ -514,7 +486,6 @@ let
       row:
       bundle (
         lib.recursiveUpdate row {
-          # Mesa's CPU drivers follow any hardware driver, so Blender opens a GPU context on a machine without a GPU
           bundle.wrap = [
             "--suffix"
             "VK_ADD_DRIVER_FILES"
@@ -549,9 +520,7 @@ let
         }
       )
       // {
-        # The OpenGL backend opens libEGL.so.1 by name, which no linked library names as a dependency
         runtimeDependencies = [ final.libglvnd ];
-        # SDL probes PowerVR and Steam, and Open Image Denoise loads HIP and CUDA on demand
         autoPatchelfIgnoreMissingDeps = [
           "libGLES_CM.so.1"
           "libamdhip64.so.7"
@@ -570,10 +539,8 @@ let
         unzip -q "$src" -d "$out/opt/codelldb"
         makeBinaryWrapper "$out/opt/codelldb/extension/adapter/codelldb" "$out/bin/codelldb"
       '';
-      # Bundled LLDB links zlib on Linux
       buildInputs = lib.optional isLinux final.zlib;
     };
-    # EnergyPlus API links X11, and the bundled Python standard library modules link their system libraries
     energyplus =
       row:
       bundle (
@@ -597,7 +564,6 @@ let
           ];
         }
       );
-    # OCCT exchange and visualization libraries link libglvnd, and geometry serializers link SQLite
     ifcconvert =
       row:
       bundle (
@@ -614,7 +580,6 @@ let
         dmg = bp.fetchurl { inherit (rhino-mac) url hash; };
         project = bp.fetchzip { inherit (rhino-xcode) url hash; };
         major = lib.versions.major rhino-mac.version;
-        # McNeel's three SDK frameworks plus the RhCommon bridge used by native drawing.
         stub = name: ''
           tapi stubify "Rhino ${major}.app/Contents/Frameworks/${name}.framework/Versions/A/${name}" -o "$out/lib/${name}.tbd"
         '';
@@ -639,7 +604,6 @@ let
           ]}
         '';
       };
-    # nuget.org carries McNeel's release candidates alone, so each package it publishes takes the assemblies the daily installs
     rhino-sdk-dotnet =
       { version, ... }:
       let
@@ -815,7 +779,6 @@ in
               pnpm_config_trust_lockfile = "true";
               pnpm_config_reporter = "append-only";
               pnpm_config_package_import_method = "clone-or-copy";
-              # The fixed-output hash of pnpmDeps already proves every store file
               pnpm_config_verify_store_integrity = "false";
               npm_config_arch = hostPlatform.node.arch;
               pnpm_config_arch = hostPlatform.node.arch;
@@ -826,13 +789,9 @@ in
             dontBuild = true;
             dontPatchShebangs = true;
             dontStrip = true;
-            # pnpm links the tree through relative symlinks, so the stdenv hooks that fork per link to relativize and
-            # resolve them give way to one find pass over the finished tree
             dontRewriteSymlinks = true;
             dontCheckForBrokenSymlinks = true;
-            # audit-tmpdir reads ELF RPATHs through patchelf, a Linux-only check that walks every file on Darwin for nothing
             noAuditTmpdir = isDarwin;
-            # Bypass pnpmConfigHook's unconditional patchShebangs across all of node_modules and autoPatchelfHook's full-tree walk
             installPhase = ''
               runHook preInstall
               store=$(mktemp -d)
@@ -858,7 +817,6 @@ in
               ${lib.concatMapAttrsStringSep "" (
                 name: tool:
                 let
-                  # XDG defaults expand at launch, which only a shell wrapper runs
                   wrapper =
                     {
                       true = "makeShellWrapper";
@@ -892,7 +850,6 @@ in
             inherit meta;
           });
         callRecipe = self.newScope {
-          # Swift compiler driver for vzvm
           swiftForBuild = bp.swift.override {
             enableRepl = false;
             enableSourceKitLSP = false;
@@ -911,18 +868,14 @@ in
       // dotnetTools
       // node
       // {
-        # Docker follows nixpkgs, with the local buildx release as its plugin
         docker = final.docker.override { inherit (self) docker-buildx; };
         docker-client = self.docker.override { clientOnly = true; };
         dotnet-sdk = dotnetSdk;
         powershell = withModules lib.attrValues;
-        # Java runtime shared by every local consumer
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
-        # Player resolving URLs through the local yt-dlp where this platform holds one, else the nixpkgs build
         mpv = final.mpv.override { yt-dlp = self.yt-dlp or final.yt-dlp; };
         inherit python;
       }
-      # Darwin workstation recipes stay out of other platforms' scope, where consumers resolve the nixpkgs build
       // lib.mapAttrs (_: path: callRecipe path { }) (
         removeAttrs manifest.recipes (lib.optionals (!isDarwin) manifest.darwinOnlyPackages)
       );
@@ -930,14 +883,10 @@ in
 
   # --- [PYTHON_PACKAGES] ----------------------------------------------------------------
 
-  # nixpkgs builds and tests the package set of its default interpreter alone, so a newer CPython's set builds here from
-  # source: its packages skip their upstream suites, whose test-only inputs (pandas, mypy, sphinx) would build with
-  # every consumer and fail on interpreter changes the packages' next releases address
   pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
     (
       _pyFinal: pyPrev:
       let
-        # Builders keep their functor arguments and their own override, which callers such as deepspeed use to swap stdenv
         skipChecks =
           build:
           build

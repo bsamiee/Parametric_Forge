@@ -10,8 +10,6 @@
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-# The published package with one assembly rebuilt, as its resolver throws in a host that loads an assembly without its references, and reading
-# a concatenated `Seq` as a span recurses until the stack ends
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "language-ext";
   version = "5.0.0-beta-78";
@@ -35,7 +33,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     zip
   ];
 
-  # NuGet locks hash the package, so every host builds the same bytes
   buildPhase = ''
     runHook preBuild
     export DOTNET_CLI_HOME=$TMPDIR

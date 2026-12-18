@@ -41,14 +41,12 @@ let
       '';
     });
   buildSystemsOverlay = final: _prev: {
-    # Prebuilt wheels skip the uncached darwin-deployment-target-hook, and wheelStdenv still selects macOS 27 wheels
     darwinMinVersionHook = null;
     hatch-vcs = prebuiltBuildSystem final python313Packages.hatch-vcs;
     hatchling = prebuiltBuildSystem final python313Packages.hatchling;
     setuptools = prebuiltBuildSystem final python313Packages.setuptools;
     wheel = prebuiltBuildSystem final python313Packages.wheel;
   };
-  # uv.lock owns each git revision, and update-pins hashes it so a fixed-output fetch replaces uv2nix's evaluation-time builtins.fetchGit
   gitHashes = lib.importJSON ./git-hashes.json;
   gitSourcesOverlay =
     root: _: prev:
@@ -66,14 +64,12 @@ let
             rev = lib.last locked;
             hash = gitHashes.${source.git} or (throw "uv-tools: run update-pins --tools to hash ${source.git}");
           };
-          # Fixed-output fetchgit strips .git, so VCS-versioned build backends read the locked version instead
           SETUPTOOLS_SCM_PRETEND_VERSION = old.version;
         })
       )
     )
     |> lib.listToAttrs;
   workstationOverlay = final: prev: {
-    # Both wheels ship MkDocs overrides/main.html, which collides in the virtual environment
     ipsw-parser = prev.ipsw-parser.overrideAttrs (old: {
       postInstall = (old.postInstall or "") + ''
         rm -f "$out/${final.python.sitePackages}/overrides/main.html"
@@ -150,7 +146,6 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir -p "$headless/bin" "$out"
-    # cp stats each source before linking it, so a command the environment lacks fails the build
     cp -s -t "$headless/bin" ${
       lib.escapeShellArgs (map (cmd: "${headlessEnv}/bin/${cmd}") headlessBins)
     }

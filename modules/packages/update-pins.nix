@@ -6,7 +6,6 @@
 }:
 let
   repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../.. path);
-  # Lock files inside each recipe folder, as rows naming the recipe and the folder holding the lock
   recipeLocks =
     lib.filterAttrs (_: path: baseNameOf path == "package.nix") config.local.manifest.recipes
     |> lib.mapAttrsToList (
@@ -70,7 +69,6 @@ in
 
       # --- [OUTPUTS] --------------------------------------------------------------------
 
-      # Host nix and brew come from PATH
       local.apps.update-pins =
         let
           python = pkgs.local.python.withPackages (p: [

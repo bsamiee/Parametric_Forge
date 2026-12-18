@@ -838,7 +838,7 @@ async def update_tools(
 
     async def uv_update(uv_root: str) -> tuple[StageFailure, ...]:
         uv_rows = tuple(row for row in rows[LockKind.UV] if row.root == uv_root)
-        lock_failures = await collect_failures(tuple((f"tools:{row.dir}", partial(_run_effect, ("uv", "lock", "--no-config", "--upgrade"), root / row.dir, env, dry_run)) for row in uv_rows))
+        lock_failures = await collect_failures(tuple((f"tools:{row.dir}", partial(_run_effect, ("uv", "lock", "--no-config", "--upgrade"), root / row.dir, env, dry_run=dry_run)) for row in uv_rows))
         hash_failures = await collect_failures(((f"tools:{uv_root}:git", partial(git_hashes, uv_root)),))
         return (*lock_failures, *hash_failures)
 
@@ -892,9 +892,7 @@ async def update_actions(root: Path, cfg: Config, env: Mapping[str, str], /, *, 
     lock = root / cfg.actions_lock
     with tempfile.TemporaryDirectory(prefix="update-actions-") as staging:
         staged = Path(staging)
-        # jactionlint holds back every ref of a workflow the lock lists, so the copy omits the lock and gh-actions-lock writes it afresh
         shutil.copytree(github, staged / github.name, ignore=lambda directory, _names: [lock.name] if Path(directory) == lock.parent else [])
-        # Both tools find their project at the enclosing Git repository
         await run("git", "init", "--quiet", cwd=staged, env=env)
         await run("jactionlint", "update", "--diff" if dry_run else "--apply", cwd=staged, env=env, capture=False)
         if not dry_run:
@@ -975,7 +973,6 @@ async def updated(args: argparse.Namespace, /) -> int:
     env = frozendict(os.environ | ({"GITHUB_TOKEN": token} if token else {}))
     limiter = anyio.CapacityLimiter(REQUEST_CONCURRENCY)
 
-    # Avoid double cargo update when a linked recipe runs in Mode.PACKAGES during the same invocation
     selected_recipes = (
         frozenset(name for name in args.packages if name in cfg.recipes)
         if args.packages

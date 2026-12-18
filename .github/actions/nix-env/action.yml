@@ -46,7 +46,6 @@ runs:
           env:
               STRICT: ${{ inputs.strict-eval }}
           run: |
-              # The installer runs under sudo, which keeps only the variables sudoers names
               printf 'Defaults env_keep += "NIX_INSTALLER_NIX_BUILD_USER_COUNT"\n' >"$RUNNER_TEMP/nix-installer.sudoers"
               sudo install -m 0440 "$RUNNER_TEMP/nix-installer.sudoers" /etc/sudoers.d/nix-installer
               jq -r --arg users "$(getconf _NPROCESSORS_ONLN)" '
@@ -64,7 +63,6 @@ runs:
           if: ${{ inputs.install == 'auto' }}
           uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
           env:
-              # Build users match max-jobs = auto: on macOS the installer's 32 users took 9 s
               NIX_INSTALLER_NIX_BUILD_USER_COUNT: ${{ steps.settings.outputs.users }}
           with:
               installer-version: ${{ steps.settings.outputs.version }}
@@ -89,7 +87,6 @@ runs:
               credentials=$RUNNER_TEMP/nix-cache-credentials
               printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$ACCESS" "$SECRET" >"$credentials"
               printf 'AWS_SHARED_CREDENTIALS_FILE=%s\n' "$credentials" >>"$GITHUB_ENV"
-              # Root-owned uploads read credentials with mode 0600 on default-branch write jobs alone
               sudo sh -c 'mkdir -p -m 0700 ~root/.aws && install -m 0600 "$1" ~root/.aws/credentials' sh "$credentials"
               printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
               jq -r --arg key "$RUNNER_TEMP/nix-cache.key" '.nixConf.private |
@@ -135,7 +132,6 @@ runs:
                   core.setOutput('duration', String(Math.round((Date.now() - startedAt) / 1000)));
         - name: Publish development shell
           if: ${{ steps.shell.outputs.path != '' && inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-          # The runner resolves bash through the PATH the shell step prepended, so the upload runs on the shell's bash
           shell: bash
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
@@ -146,7 +142,6 @@ runs:
           run: |
               SECONDS=0
               store=(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION nix)
-              # A shell the store already holds costs one lookup, where a copy asks about every path of its closure
               "${store[@]}" path-info --store "$STORE" -- "$ROOT" &>/dev/null ||
                 "${store[@]}" copy --option http-connections "$CONNECTIONS" --option http3 false --to "$STORE" -- "$ROOT"
               [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -nr \

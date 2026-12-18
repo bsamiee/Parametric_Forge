@@ -179,7 +179,6 @@ let
         mainProgram = "blender";
         description = "Blender daily alpha release for headless Linux CI";
         homepage = "https://builder.blender.org/";
-        # A daily build moves to the archive once its platform's next build lands
         mirrors =
           url:
           lib.unique [
@@ -193,7 +192,6 @@ let
             "archive/"
           ];
           platforms.x86_64-linux = "linux";
-          # Commits count once every platform Blender runs on here holds a build
           builds = {
             darwin = [
               "arm64"
@@ -227,7 +225,6 @@ let
         };
       };
       bottom = {
-        # Nightly tags start with a commit hash, which parseDrvName otherwise splits into the name
         version = "0-nightly-${pins.bottom.version}";
         mainProgram = "btm";
         description = "Cross-platform graphical process and system monitor with Apple Silicon GPU support";
@@ -582,7 +579,6 @@ let
       inherit pnpm;
       pnpm_12 = pnpm // {
         mainProgram = "pnpm";
-        # Projects and recipe lockfiles naming pnpm 12 resolve this release line while `pnpm` follows prereleases
         source = pnpm.source // {
           tagRegex = "^v12\\.";
         };
@@ -842,7 +838,6 @@ let
     ilspycmd = {
       nugetName = "ilspycmd.any";
       envOnly = true;
-      # ilspycmd ships as a standalone net10.0 application
       runtimeOnly = true;
     };
   }
@@ -862,7 +857,6 @@ let
 
   # --- [DOTNET_SDK] ---------------------------------------------------------------------
 
-  # Daily pointer of the pinned major names its newest feature band build, since the feed CDN serves one cached listing for every query
   dotnetSdk = {
     kind = "index";
     url = "https://aka.ms/dotnet/${lib.versions.major pins.dotnet-sdk.version}.0/daily/productCommit-${targets.dotnet.aarch64-darwin}.json";
@@ -883,7 +877,6 @@ let
     assetUrl = "https://files.mcneel.com/dujour/dmg/rhino_{ver}.dmg";
   };
 
-  # McNeel publishes its Xcode settings separately from the daily SDK.
   rhinoProject = {
     kind = "git";
     url = "https://github.com/mcneel/rhino_sdk_cpp.git";
@@ -897,13 +890,11 @@ let
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
 
   extensionSources = {
-    # Apple publishes the Pkl extension on GitHub alone, outside the Marketplace and Open VSX
     pkl-vscode = {
       repo = "apple/pkl-vscode";
       tagPrefix = "";
       asset = "pkl-vscode-{ver}.vsix";
     };
-    # The Pkl extension falls back to its bundled server or downloads newer ones under ~/.pkl, where no setting moves them
     pkl-lsp = {
       repo = "apple/pkl-lsp";
       tagPrefix = "";
@@ -924,7 +915,6 @@ let
       pkg = "debugpy";
       wheel = "cp311-cp311-macosx_15_0_universal2.whl";
     };
-    # Official Node build container jobs run from the runner's externals, which a /nix/store link cannot reach
     github-runner-node24 = {
       kind = "index";
       url = "https://nodejs.org/dist/index.json";
@@ -939,7 +929,6 @@ let
 
   # --- [GRAMMAR_SOURCES] ----------------------------------------------------------------
 
-  # Released grammar tarballs carry generated parsers ahead of nixpkgs grammars
   grammarSources = lib.genAttrs' [ "c-sharp" ] (
     language:
     lib.nameValuePair "tree-sitter-${language}" {
@@ -952,14 +941,12 @@ let
 
   # --- [GUEST_SOURCES] ------------------------------------------------------------------
 
-  # Windows guest installers staged by the VM apply
   guestSources = {
     win11debloat = {
       repo = "Raphire/Win11Debloat";
       tagPrefix = "";
       asset = "Win11Debloat.zip";
     };
-    # Scoop publishes its installer on the default branch alone, so the pin follows the branch head
     scoop-installer = {
       kind = "git";
       url = "https://github.com/ScoopInstaller/Install.git";
@@ -972,9 +959,7 @@ let
 
   # --- [MODEL_SOURCES] ------------------------------------------------------------------
 
-  # Hugging Face model repositories whisper-cpp loads from share/whisper
   modelSources = {
-    # The turbo quantization keeps one file name across revisions, so the pin follows the repository head
     whisper-large-v3-turbo = {
       kind = "index";
       url = "https://huggingface.co/api/models/ggerganov/whisper.cpp";
@@ -982,7 +967,6 @@ let
       followPointer = true;
       assetUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/{ver}/ggml-large-v3-turbo-q5_0.bin";
     };
-    # Silero releases add a versioned file beside earlier ones
     whisper-vad = {
       kind = "index";
       url = "https://huggingface.co/api/models/ggml-org/whisper-vad";
@@ -994,7 +978,6 @@ let
 
   # --- [SWIFT_SNAPSHOT] -----------------------------------------------------------------
 
-  # Nightly snapshot of one Swift branch, read once for the toolchain installer and the host library sources it rebuilds
   swiftBranch = "6.5.x";
   swiftSnapshot = {
     kind = "index";
@@ -1002,7 +985,6 @@ let
     url = "https://www.swift.org/api/v1/install/dev/${swiftBranch}/macos.json";
     regex = ''"dir":"swift-(${lib.escapeRegex swiftBranch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z])"'';
   };
-  # Host library sources at the snapshot's tag, one asset per file, keyed by module folder and file name
   swiftHostSources = swiftSnapshot // {
     assetUrl = "https://raw.githubusercontent.com/swiftlang/swift/swift-{ver}/{plat}";
     platforms = {
@@ -1041,7 +1023,6 @@ let
     // modelSources
     // {
       dotnet-sdk = dotnetSdk;
-      # Repository scripts match Ok and Error as classes, which the nixpkgs release declares as functions
       expression = {
         kind = "pypi";
         pkg = "expression";
@@ -1058,7 +1039,6 @@ let
     ] nugetSource
     // lib.mapAttrs (_: tool: nugetSource (lib.toLower tool.nugetName)) dotnetTools
   );
-  # Media, typography, and workstation recipes scoped to Darwin workstations
   darwinOnlyPackages = [
     "aio-cli"
     "fontheight-cli"

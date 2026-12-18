@@ -7,7 +7,6 @@
 let
   inherit (stdenv.hostPlatform) isDarwin node;
 
-  # Match the Keytar package in the pnpm lock. macOS MSAL requires its native Keychain binding.
   keytarVersion = "7.9.0";
   keytarBinding = fetchurl {
     url = "https://github.com/atom/node-keytar/releases/download/v${keytarVersion}/keytar-v${keytarVersion}-napi-v3-darwin-${node.arch}.tar.gz";
@@ -59,12 +58,10 @@ in
   (old: {
     postInstall =
       (old.postInstall or "")
-      # m365 joins its connection and MSAL token files onto os.homedir() with no override
       + ''
         substituteInPlace "$out/lib/${old.pname}/node_modules/@pnp/cli-microsoft365/dist/auth/"{FileTokenStorage,msalCachePlugin}.js \
           --replace-fail "os.homedir(), '.cli-m365-" "process.env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'cli-m365-"
       ''
-      # The bundle installs offline with lifecycle scripts disabled.
       + lib.optionalString isDarwin ''
         tar -xzf "${keytarBinding}" \
           -C "$out/lib/${old.pname}/node_modules/.pnpm/keytar@${keytarVersion}/node_modules/keytar" \
