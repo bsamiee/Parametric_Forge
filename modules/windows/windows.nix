@@ -487,7 +487,7 @@ in
             bsdtar -xf ${
               pkgs.fetchurl { inherit (manifest.pins.win11debloat) url hash; }
             } -C $out/Win11Debloat --strip-components 1
-            # Task entry points; the exit file carries the full exit code prlctl exec truncates
+            # The exit file carries the full guest exit code
             cp ${
               crlf "setup.cmd" [
                 "@echo off"
@@ -495,18 +495,16 @@ in
                 # Scoop's pwsh leads PATH, so DSC script units and setup.ps1 take it once the pwsh unit installs it, the next pwsh until then
                 "set \"PATH=${pwsh.dir};%PATH%\""
                 "> ${state}\\exit echo running"
-                "call :apply %1 > ${state}\\setup.log 2>&1"
+                "call :apply > ${state}\\setup.log 2>&1"
                 "> ${state}\\exit echo %errorlevel%"
                 "exit /b"
                 ":apply"
-                "winget configure %1 --file %here%configuration.winget --accept-configuration-agreements --disable-interactivity"
-                "if not \"%1\"==\"\" exit /b %errorlevel%"
+                "winget configure --file %here%configuration.winget --accept-configuration-agreements --disable-interactivity"
                 "set configured=%errorlevel%"
                 "taskkill /f ${lib.concatMapStringsSep " " (exe: "/im ${exe}") powertoys.processes} >nul 2>&1"
                 "pwsh -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1 -Configured %configured%"
               ]
             } $out/setup.cmd
-            cp ${crlf "plan.cmd" [ "@call %~dp0setup.cmd test" ]} $out/plan.cmd
             cp ${fonts}/share/fonts/truetype/* ${fonts}/share/windows/fonts.json $out/fonts/
           '';
           # Repositories declaring a Windows toolchain each evaluate it as a flake attribute, merged in repository order
@@ -593,7 +591,7 @@ in
         in
         pkgs.writeShellApplication {
           name = share;
-          meta.description = "Apply the ${row.name} Parallels VM and guest configuration or run WinGet configuration test with --plan";
+          meta.description = "Apply the ${row.name} Parallels VM and guest configuration";
           runtimeInputs = [
             pkgs.coreutils
             pkgs.findutils
@@ -604,8 +602,7 @@ in
             set -Eeuo pipefail
             shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-            declare -A entries=([apply]=setup [--plan]=plan)
-            entry=''${entries[''${1:-apply}]:?usage: ${share} [--plan]}
+            (( ! $# )) || { printf 'usage: %s\n' ${share} >&2; exit 2; }
             vm=${lib.escapeShellArg row.name}
             share=${share}
             prl() { ${lib.escapeShellArg prlctl} "$@"; }
@@ -649,38 +646,31 @@ in
               esac
             }
             configure() { prl set "$vm" "$@" >/dev/null 2>&1 || { halt && prl set "$vm" "$@" >/dev/null; }; }
-            snapshots() { prl snapshot-list "$vm" -j | jq -r --arg name "$share" 'to_entries[] | select(.value.name == $name) | .key'; }
-            [[ $entry == plan ]] || {
-              # Rollback point for the whole apply, removed once it succeeds
-              mapfile -t snaps < <(snapshots)
-              wait "$!"
-              (( ''${#snaps[@]} )) || prl snapshot "$vm" -n "$share" -d "Rollback point taken by $share" >/dev/null
-              configure ${
-                lib.cli.toCommandLineShell (option: {
-                  option = "--${option}";
-                  sep = null;
-                  explicitBool = false;
-                }) vm.settings
-              }
-              # Existing directories alone; trailing slash matches directories under nullglob
-              folders=()
-              for d in ${lib.concatMapStringsSep " " expandFolder vm.folders}; do
-                [[ ! -d $d ]] || folders+=("''${d%/}")
-              done
-              mapfile -t -d "" plan < <(prl list -i -j "$vm" | jq --raw-output0 --arg share "$share" -f ${shares} --args "''${folders[@]}")
-              wait "$!"
-              [[ ''${plan[0]} != true ]] || configure --device-del cdrom0
-              [[ ''${plan[1]} == true ]] ||
-                configure --device-add hdd --type expand --size ${toString vm.devDrive.sizeMiB} --iface sata
-              i=2
-              while (( i < ''${#plan[@]} )); do
-                n=''${plan[i]}
-                prl set "$vm" "''${plan[@]:i+1:n}" >/dev/null
-                i+=$((n + 1))
-              done
-              jq '.pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]' "$stage/setup.json" --args "''${folders[@]}" > "$stage/setup.json.new"
-              mv "$stage/setup.json.new" "$stage/setup.json"
+            configure ${
+              lib.cli.toCommandLineShell (option: {
+                option = "--${option}";
+                sep = null;
+                explicitBool = false;
+              }) vm.settings
             }
+            # Existing directories alone; trailing slash matches directories under nullglob
+            folders=()
+            for d in ${lib.concatMapStringsSep " " expandFolder vm.folders}; do
+              [[ ! -d $d ]] || folders+=("''${d%/}")
+            done
+            mapfile -t -d "" plan < <(prl list -i -j "$vm" | jq --raw-output0 --arg share "$share" -f ${shares} --args "''${folders[@]}")
+            wait "$!"
+            [[ ''${plan[0]} != true ]] || configure --device-del cdrom0
+            [[ ''${plan[1]} == true ]] ||
+              configure --device-add hdd --type expand --size ${toString vm.devDrive.sizeMiB} --iface sata
+            i=2
+            while (( i < ''${#plan[@]} )); do
+              n=''${plan[i]}
+              prl set "$vm" "''${plan[@]:i+1:n}" >/dev/null
+              i+=$((n + 1))
+            done
+            jq '.pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]' "$stage/setup.json" --args "''${folders[@]}" > "$stage/setup.json.new"
+            mv "$stage/setup.json.new" "$stage/setup.json"
             prl set "$vm" --shf-host-add "$share" --path "$stage" --mode ro >/dev/null
             case ''${ prl status "$vm"; } in
               *stopped) prl start "$vm" >/dev/null ;;
@@ -705,40 +695,38 @@ in
 
             # Only public keys cross the shared folder. Tools writes each private key as its owner before sshd starts.
             ps_quote() { printf "'%s'" "''${1//\'/\'\'}"; }
-            [[ $entry == plan ]] || {
-              mapfile -d $'\f' -t secrets < <(op inject --no-warning --in-file ${credentials})
-              wait "$!"
-              ${lib.concatImapStringsSep "\n" (
-                index: kind:
-                let
-                  inherit (sshKeys.${kind}) path acl;
-                in
-                ''
-                  guest ${
-                    lib.optionalString (kind == "user") "--current-user "
-                  }powershell -NoProfile -EncodedCommand "''${ encode "
-                    \$ErrorActionPreference = 'Stop'
-                    \$path = [Environment]::ExpandEnvironmentVariables('${path}')
-                    \$directory = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName(\$path))
-                    \$pending = Join-Path \$directory.FullName ([IO.Path]::GetRandomFileName())
-                    try {
-                      \$null = New-Item -ItemType File -Path \$pending
-                      \$null = icacls.exe \$pending ${acl}
-                      if (\$LASTEXITCODE) { exit \$LASTEXITCODE }
-                      [IO.File]::WriteAllText(\$pending, ''${ ps_quote "''${secrets[${toString (index + 1)}]}"; } + [char]10)
-                      Move-Item -LiteralPath \$pending -Destination \$path -Force
-                    } finally { [IO.File]::Delete(\$pending) }
-                  "; }"
-                ''
-              ) (lib.attrNames sshKeys)}
-            }
+            mapfile -d $'\f' -t secrets < <(op inject --no-warning --in-file ${credentials})
+            wait "$!"
+            ${lib.concatImapStringsSep "\n" (
+              index: kind:
+              let
+                inherit (sshKeys.${kind}) path acl;
+              in
+              ''
+                guest ${
+                  lib.optionalString (kind == "user") "--current-user "
+                }powershell -NoProfile -EncodedCommand "''${ encode "
+                  \$ErrorActionPreference = 'Stop'
+                  \$path = [Environment]::ExpandEnvironmentVariables('${path}')
+                  \$directory = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName(\$path))
+                  \$pending = Join-Path \$directory.FullName ([IO.Path]::GetRandomFileName())
+                  try {
+                    \$null = New-Item -ItemType File -Path \$pending
+                    \$null = icacls.exe \$pending ${acl}
+                    if (\$LASTEXITCODE) { exit \$LASTEXITCODE }
+                    [IO.File]::WriteAllText(\$pending, ''${ ps_quote "''${secrets[${toString (index + 1)}]}"; } + [char]10)
+                    Move-Item -LiteralPath \$pending -Destination \$path -Force
+                  } finally { [IO.File]::Delete(\$pending) }
+                "; }"
+              ''
+            ) (lib.attrNames sshKeys)}
 
             # Elevated task in the signed-in session: no consent prompt, no stored password, no window, and it outlives any Tools drop
             guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
               \$null = New-Item -ItemType Directory -Force '${state}'
               Remove-Item '${state}\exit' -ErrorAction Ignore
-              Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\$entry.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
+              Register-ScheduledTask -TaskName $share -Force -Action (New-ScheduledTaskAction -Execute conhost.exe -Argument '--headless \\\\Mac\\$share\\setup.cmd') -Principal (New-ScheduledTaskPrincipal -UserId ${row.user} -LogonType Interactive -RunLevel Highest) | Start-ScheduledTask
             "; }" >/dev/null
             deadline=$((SECONDS + ${toString timeouts.apply}))
             exited() { code=$(guest cmd /d /c type '${state}\exit' 2>/dev/null) && code=''${code//[[:space:]]/} && [[ $code =~ ^-?[0-9]+$ ]]; }
@@ -753,16 +741,13 @@ in
               sleep 5
             done
             guest cmd /d /c type '${state}\setup.log' || :
-            [[ $entry == setup ]] || exit $((code != 0))
             # 3010: a computer rename or package install takes effect on the next restart without forcing a disruptive reboot
             [[ $code != 3010 ]] || {
               printf '%s: guest apply converged; restart %s to apply pending rename or updates\n' "$share" "$vm" >&2
               code=0
             }
-            mapfile -t snaps < <(snapshots)
-            wait "$!"
             [[ $code == 0 ]] || {
-              printf '%s: guest apply exited %s; snapshot kept for prlctl snapshot-switch %q -i %s\n' "$share" "$code" "$vm" "''${snaps[0]-}" >&2
+              printf '%s: guest apply exited %s\n' "$share" "$code" >&2
               exit 1
             }
             # PowerToys starts at sign-in; a second launch would only open its settings window
@@ -785,10 +770,6 @@ in
               timeout ${toString timeouts.tailscale} ${lib.escapeShellArg prlctl} exec "$vm" "$tailscale" up --reset --json |
                 jq --unbuffered -r '.AuthURL // empty' | xargs -r -L 1 open
             }
-
-            for snap in "''${snaps[@]}"; do
-              prl snapshot-delete "$vm" -i "$snap" >/dev/null
-            done
           '';
         };
     in
