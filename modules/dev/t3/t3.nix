@@ -50,8 +50,6 @@ let
     }:
     let
       inherit (config.local) host;
-      # A checkout like its siblings: T3 joins a project across machines by its git remote.
-      studio = "${host.devRoot}/Studio";
 
       # --- [PROVIDERS] ------------------------------------------------------------------
 
@@ -151,14 +149,10 @@ let
       home.packages = [
         (pkgs.writeShellApplication {
           name = "t3-enroll";
-          runtimeInputs = [ pkgs.fd ];
           text = ''
             cli="$HOME/.local/bin/t3"
             "$cli" connect --for "''${1:?Pass the verified T3 Connect email}"
             "$cli" connect publish
-            # The project tracks every other checkout the host holds, so no file names them.
-            mapfile -t tracked < <(fd -HI --exact-depth 2 --glob .git --exclude ${lib.escapeShellArg (baseNameOf studio)} --format $'--track\n{//}' ${lib.escapeShellArg host.devRoot})
-            "$cli" project add ${lib.escapeShellArg studio} "''${tracked[@]}"
           '';
         })
       ];
@@ -193,17 +187,12 @@ let
           sidebarAutoSettleKeepPullRequests = true;
           snoozeLimitedThreads = true;
           threadGroupsEnabled = true;
-          # T3 lays out tracked repositories beside the Studio checkout. The agent starts while setup runs.
+          # The agent starts while setup runs.
           defaultProjectScripts = [
             {
               id = "setup";
               name = "Setup";
-              command = lib.concatStringsSep " " [
-                ''case "$T3CODE_PROJECT_ROOT" in''
-                "${lib.escapeShellArg studio})"
-                "fd -HI -j 1 --exact-depth 2 -t f '^flake[.]nix$' .. -x env -C {//} nix run .#setup ;;"
-                "*) [[ ! -f flake.nix ]] || nix run .#setup ;; esac"
-              ];
+              command = "[[ ! -f flake.nix ]] || nix run .#setup";
               icon = "configure";
               runOnWorktreeCreate = true;
             }

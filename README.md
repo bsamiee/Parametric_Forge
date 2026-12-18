@@ -54,7 +54,7 @@ New T3 threads default to a worktree under `.worktrees/t3` in the host's develop
 
 The [T3 service](modules/dev/t3/service.nix) runs in the user session on each host. T3 installs and updates its own runtime. The Mac desktop connects to the background service, so quit the desktop before switching an existing local environment to this setup. After activation, restart an existing service with `t3 service restart` to pick up its port and Tailscale Serve settings.
 
-Run `t3-enroll <verified-email>` on each host to enroll it in T3 Connect, publish the environment and add the Studio project with its tracked repositories. On the Mac, run `t3-pair macbook`, `t3-pair derby` or `t3-pair lucky` to open that environment in the desktop app. The [link service](modules/dev/t3/links.nix) renews links between servers and the Mac. [Remote access](https://t3.codes/docs/remote-access)
+Run `t3-enroll <verified-email>` on each host to enroll it in T3 Connect and publish the environment. On the Mac, run `t3-pair macbook`, `t3-pair derby` or `t3-pair lucky` to open that environment in the desktop app. The [link service](modules/dev/t3/links.nix) renews links between servers and the Mac. [Remote access](https://t3.codes/docs/remote-access)
 
 Home Manager merges [provider instances and thread defaults](modules/dev/t3/t3.nix) into T3 settings on each switch. Change declared settings there. Sign in to each instance that needs it under Settings → Providers. On the servers, the primary Codex account and the info Claude account share their respective terminal homes. Other Codex and Claude accounts use separate homes under `~/.codex-t3` and `~/.claude-t3`. Supply `~/.codex/AGENTS.md` privately on each server for the Claude and Gemini instruction links.
 
