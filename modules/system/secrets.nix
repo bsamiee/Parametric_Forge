@@ -4,6 +4,7 @@
   inputs,
   lib,
   mkDerived,
+  pythonFor,
   siteOptions,
   ...
 }:
@@ -284,6 +285,8 @@ in
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
         serviceAccount = "${secretDir}/service-account";
+        t3Env = "${config.home.homeDirectory}/.t3/service.env";
+        t3OnMac = isDarwin && (config.programs.t3code.enable or false);
 
         # --- [SECRET_BUNDLE]
 
@@ -335,6 +338,7 @@ in
               ;
             seeds = lib.mapAttrs (_: inject) fileRows;
             account = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
+            t3 = lib.optionalString t3OnMac t3Env;
             cacheFormat = 6;
           }
           |> builtins.toJSON
@@ -343,6 +347,7 @@ in
         # --- [SECRETS_REFRESH]
 
         opBin = lib.getExe pkgs._1password-cli;
+        dotenvPython = lib.getExe ((pythonFor pkgs).withPackages (ps: [ ps.python-dotenv ]));
         serviceAccountFallback = osConfig.local.machineSecrets.opServiceAccount;
         refreshFlags = {
           "--reauth" = "Re-authenticate 1Password service account token";
@@ -505,6 +510,25 @@ in
                 }
               '') (lib.attrNames fileRows)}
             }
+            ${lib.optionalString t3OnMac ''
+              t3_env=${lib.escapeShellArg t3Env}
+              mkdir -p -- "''${t3_env%/*}"
+              t3_changed=$(${dotenvPython} -c '
+            from pathlib import Path
+            from sys import argv
+
+            from dotenv import dotenv_values, set_key
+
+            file, account = map(Path, argv[1:])
+            name = "OP_SERVICE_ACCOUNT_TOKEN"
+            token = account.read_text().strip()
+            print(dotenv_values(file, interpolate=False).get(name) != token and set_key(file, name, token, quote_mode="never")[0])
+            ' "$t3_env" "$token_file")
+              chmod 600 -- "$t3_env"
+              [[ ! -f ${lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents/${config.local.applications.t3Code.id}.service.plist"} ]] ||
+                { (( ! reauth )) && [[ $t3_changed != True ]]; } ||
+                "$HOME/.local/bin/t3" service restart
+            ''}
             commit ${lib.escapeShellArg "${manifestHash}\n"} ${lib.escapeShellArg opManifest}
           '';
         };
@@ -532,7 +556,6 @@ in
         options.local.secrets = {
           sessionCache = mkDerived lib.types.str opCache;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
-          serviceAccount = mkDerived lib.types.str serviceAccount;
           cacheNames = mkDerived (lib.types.listOf lib.types.str) (tokenNames ++ [ stampName ]);
         };
 
@@ -558,6 +581,7 @@ in
                     opCache
                     opManifest
                   ]
+                  ++ lib.optional t3OnMac t3Env
                   ++ lib.catAttrs "path" nixFiles
                   ++ lib.attrNames keys
                   ++ lib.attrNames fileRows

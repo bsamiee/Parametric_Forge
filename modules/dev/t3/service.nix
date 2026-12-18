@@ -115,7 +115,10 @@ in
 
         # --- [ACTIVATION]
 
-        home.activation.t3Service = lib.hm.dag.entryAfter [ "t3codeSettingsActivation" ] ''
+        home.activation.t3Service = lib.hm.dag.entryAfter [
+          "t3codeSettingsActivation"
+          "injectSecretsFromVault"
+        ] ''
           ${lib.hm.generators.mkImpureConfigMerger {
             inherit pkgs;
             format = "json";
@@ -136,8 +139,6 @@ in
               ]
             }''
           ) variables}
-          [[ ! -s ${lib.escapeShellArg config.local.secrets.serviceAccount} ]] ||
-            run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set OP_SERVICE_ACCOUNT_TOKEN "$(<${lib.escapeShellArg config.local.secrets.serviceAccount})"
           [[ -f ${lib.escapeShellArg plist} ]] ||
             run ${lib.getExe (installer pkgs config.local.shell)}
         '';
