@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  mkDerived,
   portOptions,
   pythonFor,
   ...
@@ -19,32 +18,12 @@ let
     {
       imports = [ portOptions ];
 
-      options.local.t3 = {
-        port = lib.mkOption {
-          type = lib.types.port;
-          default = 3773;
-          description = "Loopback port of the T3 user service.";
-        };
-        servePorts = lib.mkOption {
-          type = lib.types.nonEmptyListOf lib.types.port;
-          default = [
-            443
-            8443
-            10000
-          ];
-          description = "Tailscale Serve HTTPS ports in preference order.";
-        };
-        servePort = mkDerived (lib.types.nullOr lib.types.port) (
-          lib.findFirst (port: !(config.local.ports ? ${toString port})) null t3.servePorts
-        );
+      options.local.t3.port = lib.mkOption {
+        type = lib.types.port;
+        default = 3773;
+        description = "Loopback port of the T3 user service.";
       };
 
-      config.assertions = [
-        {
-          assertion = t3.servePort != null;
-          message = "t3: listeners claim every configured Serve port (${toString t3.servePorts})";
-        }
-      ];
       config.local.ports.${toString t3.port} = "t3code";
     };
 
@@ -53,7 +32,6 @@ let
   environment = local: {
     T3CODE_PORT = toString local.servicePorts.t3code;
     T3CODE_TAILSCALE_SERVE = "true";
-    T3CODE_TAILSCALE_SERVE_PORT = toString local.t3.servePort;
     T3CODE_TELEMETRY_ENABLED = "false";
   };
 
@@ -241,7 +219,6 @@ in
           enableDefaultPath = false;
           serviceConfig = {
             OOMScoreAdjust = -900;
-            ManagedOOMPreference = "avoid";
             EnvironmentFile = "-${opnix.templatePaths.t3code}";
           };
           environment =
