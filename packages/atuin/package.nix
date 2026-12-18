@@ -10,7 +10,6 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride pkgs.atuin (old: {
-  # Main carries PTY proxy and daemon improvements ahead of a release
   version = "18.28.0-unstable-2026-12-12";
   src = fetchFromGitHub {
     owner = "atuinsh";
@@ -21,11 +20,9 @@ mkPackageOverride pkgs.atuin (old: {
   cargoHash = "sha256-jStFR1P+qEoUj1ibrV0f6yn1j9zptkEq57o0EORx7dU=";
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
-  # A whole-workspace build compiles the wgpu shader player and Octavo client these features leave out and unifies Luau into the client; only the NixOS module runs the server
   cargoBuildFlags = map (crate: "--package=${crate}") (
     [ old.pname ] ++ lib.optional stdenv.hostPlatform.isLinux "atuin-server"
   );
-  # Codegen dominates the build: per-crate ThinLTO goes, and downstream crates link upstream generic instances in place of compiling their own
   env = old.env // {
     CARGO_PROFILE_RELEASE_LTO = "off";
     RUSTC_BOOTSTRAP = "1";

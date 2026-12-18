@@ -72,7 +72,6 @@
           identity="$pgid $harness/$quoted_id"
           shell=${lib.escapeShellArg host.shell}
           has_ended() { [[ -r $ended ]] && [[ $'\n'$(<"$ended")$'\n' == *$'\n'"$identity"$'\n'* ]]; }
-          # Pane session IDs win across renames and fail closed after exit
           action=(${lib.escapeShellArg zellij})
           [[ -n ''${ZELLIJ_SESSION_ID-} ]] || action+=(--session "$ZELLIJ_SESSION_NAME")
           action+=(action set-resurrect-command --pane-id "$ZELLIJ_PANE_ID")
@@ -81,7 +80,6 @@
             flock "$lock"
             case $event in
               SessionEnd)
-                # Delayed starts of this process must not recreate an ended session
                 has_ended || printf '%s\n' "$identity" >>"$ended"
                 [[ -f $stamp ]] || exit 0
                 current=$(<"$stamp")

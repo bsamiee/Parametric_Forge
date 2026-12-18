@@ -42,7 +42,6 @@ let
         |> lib.mapAttrs (
           name: runner: {
             inherit (runner) repository extraLabels;
-            # workDir holds systemd specifiers, which a single-instance runner expands in system cache unit github-runner-<name>
             tempDir =
               lib.replaceStrings [ "%C" "%N" ] [ "/var/cache" "github-runner-${name}" ]
                 "${runner.workDir}/_temp";
@@ -135,7 +134,6 @@ in
         |> lib.uniqueStrings
         |> lib.head;
       onePasswordVault = config.local.secrets.vault;
-      # Item titles and fields the stack writes and every op caller reads
       secretReferences = lib.mapAttrs (_: row: {
         inherit (row) item field ref;
       }) config.local.secrets.refs;
@@ -154,7 +152,6 @@ in
       ciRunners = self.lib.ciPlan.runners;
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
       nxCacheUrl = network.services.nx-cache.url;
-      # Port servers serve Tang advertisements on, which encrypted peers fetch over the tailnet at boot
       tangPort =
         lib.attrValues self.nixosConfigurations
         |> lib.filter (host: host.config.local ? disk)

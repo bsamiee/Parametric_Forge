@@ -60,7 +60,6 @@ unused_qualifications = "deny"
 
 [profile.release]
 opt-level = "z"
-# Full strip drops the target features section wasm-opt reads to enable bulk memory
 strip = "debuginfo"
 lto = "fat"
 codegen-units = 1

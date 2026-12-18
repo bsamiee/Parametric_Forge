@@ -36,13 +36,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # lib.mkRustBin builds Rust toolchains from rustup specs with no overlay on pkgs
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Keeps own nixpkgs so agent binaries substitute from cache.numtide.com
     llm-agents = {
       url = "github:numtide/llm-agents.nix";
       inputs.flake-parts.follows = "flake-parts";
@@ -71,14 +69,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Apple silicon machines boot NixOS on the Asahi kernel and firmware
     nixos-apple-silicon = {
       url = "github:nix-community/nixos-apple-silicon";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-compat.follows = "";
     };
 
-    # NixOS machine secrets resolve through one 1Password ResolveAll per run
     opnix = {
       url = "github:brizzbuzz/opnix";
       inputs.nixpkgs.follows = "nixpkgs";

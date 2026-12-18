@@ -73,7 +73,6 @@ mkPackageOverride
         ];
     }
     // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
-      # Darwin libz-sys's bundled zlib fails against the SDK's stdio.h
       buildInputs = lib.remove pkgs.curl old.buildInputs ++ [ (pkgs.zlib.override { shared = false; }) ];
       dontCargoUseSystemLibs = true;
       cargoBuildFeatures = old.cargoBuildFeatures ++ [ "isahc/static-curl" ];

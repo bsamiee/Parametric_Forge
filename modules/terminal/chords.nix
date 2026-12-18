@@ -158,7 +158,6 @@ let
       inherit actions;
     }
     // extra;
-  # One sheet line and ribbon hint list the head key of every row in a group
   group =
     {
       label,
@@ -333,7 +332,6 @@ let
     "." = ">";
     "/" = "?";
   };
-  # Shifted punctuation binds its glyph with and without Shift, since terminals report either form
   bindKeys =
     prefix: k:
     if lib.hasInfix "Shift" prefix && shiftedGlyph ? ${k} then
@@ -403,7 +401,6 @@ let
           deploy = "redeploy build / switch";
           http = "xh GET <url> / xh POST <url> / xh PUT <url>";
         }
-        # Editor CLI exists where its app does, while WezTerm keys act in the client terminal over SSH too
         (lib.optionalAttrs isDarwin {
           editor = "${editorCli} <path> / ${editorCli} -g <file>:<line>";
         })

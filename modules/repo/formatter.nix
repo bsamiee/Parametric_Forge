@@ -3,7 +3,6 @@ let
 
   # --- [LINT] ---------------------------------------------------------------------------
 
-  # Each shell entry links the locked baseline at `.cache/lint`; Python versions and product rules stay in each project
   lineLength = 200;
   lint = {
     ruff = {
@@ -17,9 +16,7 @@ let
       lint = {
         select = [ "ALL" ];
         ignore = [
-          # `skip-magic-trailing-comma` removes the commas COM812 adds
           "missing-trailing-comma"
-          # Counts push one-caller helper extraction
           "complex-structure"
           "too-many-branches"
           "too-many-locals"
@@ -29,31 +26,24 @@ let
           "too-many-return-statements"
           "too-many-statements"
           "too-many-statements-in-try-clause"
-          # Extraction into a local or class only one site reads
           "f-string-in-exception"
           "lambda-assignment"
           "magic-value-comparison"
           "raise-exception-with-message"
-          # Operator getters return untyped results where a lambda keeps its type
           "reimplemented-operator"
           "string-literal-in-exception"
-          # Fixes mark always-loaded modules lazy
           "typing-only-first-party-import"
           "typing-only-standard-library-import"
           "typing-only-third-party-import"
-          # Commands resolve tools on the shell's PATH through argument vectors
           "start-process-with-no-shell"
           "start-process-with-partial-path"
           "subprocess-without-shell-equals-true"
           "suspicious-subprocess-import"
-          # Nominal receiver types do not prove exact builtin mutation
           "check-and-remove-from-set"
           "for-loop-set-mutations"
           "repeated-append"
-          # Type checkers own these
           "any-type"
           "undefined-name"
-          # Constructed lengths, set membership, exact identity values, combinator closures, license headers, and symlink-free `..` folding
           "batched-without-explicit-strict"
           "zip-without-explicit-strict"
           "compare-with-tuple"
@@ -61,7 +51,6 @@ let
           "function-uses-loop-variable"
           "missing-copyright-notice"
           "os-path-abspath"
-          # Standalone scripts hold no package; package projects select it again
           "implicit-namespace-package"
         ];
         per-file-ignores = {
@@ -97,12 +86,10 @@ let
         pycodestyle.max-line-length = 300;
         pydoclint.ignore-one-line-docstrings = true;
         pydocstyle.convention = "google";
-        # Protocol properties type module attributes, which ty matches to a property alone
         pylint.allow-dunder-method-names = [
           "__name__"
           "__version__"
         ];
-        # `# --- [LABEL]` dividers open with a task tag, so commented-out-code skips them
         task-tags = [
           "---"
           "TODO"
@@ -120,7 +107,6 @@ let
       };
       rules.all = "error";
     };
-    # Every default rule runs; Invoke-Formatter applies the formatting rules listed here
     psscriptanalyzer.Rules =
       lib.genAttrs
         [
@@ -148,13 +134,11 @@ let
           Enable = true;
           NewLineAfter = false;
         };
-        # Comment-based help blocks break the one-line comment rule
         PSProvideCommentHelp.Enable = false;
         PSUseCompatibleSyntax = {
           Enable = true;
           TargetVersions = [ "7.0" ];
         };
-        # Analyzer default restated, as the VS Code formatter reads it against another default
         PSUseConsistentIndentation = {
           Enable = true;
           PipelineIndentation = "IncreaseIndentationForFirstPipeline";
@@ -167,7 +151,6 @@ let
         };
       };
   };
-  # PowerShell data-file literal, the one settings form PSScriptAnalyzer reads
   toPsd1 =
     value:
     {
@@ -205,11 +188,9 @@ let
 
   # --- [TREEFMT] ------------------------------------------------------------------------
 
-  # Formatter module of every project without hk.pkl
   treefmt =
     { pkgs, ... }:
     let
-      # Ruff resolves its baseline fallback from this home
       ruff =
         pkgs.runCommandLocal "ruff-lint-baseline"
           {
@@ -249,7 +230,6 @@ let
           ".gitattributes"
           ".gitignore"
           ".gitmodules"
-          # Templates a build fills in
           "*.rb.in"
           "LICENSE"
           "go.mod"

@@ -13,7 +13,6 @@
 
       # --- [OPTIONS] --------------------------------------------------------------------
 
-      # Hosts rendering inits with their own binaries (the Windows guest) read the same rows
       options.local.powershell.inits = lib.mkOption {
         type = lib.types.listOf (
           lib.types.submodule {
@@ -28,7 +27,6 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      # Atuin wraps the prompt Starship defines, so Starship renders first
       config.local.powershell.inits = [
         {
           program = "starship";
@@ -54,10 +52,8 @@
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      # Inits generate at build, so a shell skips a process spawn for each
       config.xdg.configFile = {
         "powershell/profile.ps1".source = ./profile.ps1;
-        # perl -i cannot place its temporary file beside $out in the store, so the inits stream through the filter
         "powershell/init.ps1".source = pkgs.runCommandLocal "init.ps1" { } ''
           {
           ${lib.concatMapStrings (

@@ -17,7 +17,6 @@
 
       # --- [ZSH_INIT_SCRIPT]
 
-      # Fill only missing _comps entries so all native 0ms Zsh completers stay intact; replace all 6 per-Tab forks with pure Zsh
       carapaceSubs =
         let
           oldExec = lib.concatStringsSep "\n" [

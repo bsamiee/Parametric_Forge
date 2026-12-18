@@ -87,7 +87,6 @@ impl Attention {
             .iter()
             .filter_map(|(&(tab, id), pane)| status(pane).map(|status| Item { id, tab, status }))
             .collect();
-        // Asks keep the order they were first seen in, newcomers following in pane order
         let ranks: HashMap<_, _> = self
             .asks()
             .enumerate()

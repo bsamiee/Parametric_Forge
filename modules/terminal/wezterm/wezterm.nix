@@ -216,7 +216,6 @@
           theme.hexOf {
             foreground = roles.text.primary;
             background = roles.surface.base;
-            # Low-contrast cells, composition, and unfocused windows skip reverse video and would draw WezTerm's built-in green
             cursor_bg = roles.focus.active;
             cursor_fg = roles.text.inverse;
             cursor_border = roles.focus.inactive;
@@ -268,7 +267,6 @@
       # --- [WEZTERM_LUA] ----------------------------------------------------------------
 
       eventOptions = {
-        # New children drop terminal, Zellij, Home Manager and agent state the GUI inherited, and each variable that makes zsh skip its prompt; attached sessions keep theirs
         launch_environment = ''
           unset -m ${
             lib.escapeShellArgs (
@@ -305,7 +303,6 @@
         local config = wezterm.config_builder()
         config:set_strict_mode(true)
         ${settings |> lib.mapAttrs' (k: lib.nameValuePair "config.${k}") |> toLua { asBindings = true; }}
-        -- overrides.lua is user-owned in the config dir or ~/.wezterm, and require watches it for reload
         for key, value in pairs(package.searchpath("overrides", package.path) and require("overrides") or {}) do
             config[key] = value
         end

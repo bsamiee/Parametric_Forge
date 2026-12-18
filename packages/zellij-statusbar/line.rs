@@ -46,9 +46,9 @@ pub struct Line {
 }
 
 impl Line {
+
     // --- [BUILD]
 
-    /// Appends trusted control-character-free text with zero intermediate allocation.
     pub fn push_raw(mut self, style: Style, text: &str) -> Self {
         let start = self.text.len();
         self.text.push_str(text);
@@ -119,7 +119,6 @@ impl Line {
             .fold(self, |line, (style, range)| line.run(*style, shift(range)))
     }
 
-    /// Joins the visible parts with `gap` blank cells between neighbours.
     pub fn joined(gap: usize, parts: impl IntoIterator<Item = Self>) -> Self {
         parts
             .into_iter()
@@ -211,7 +210,6 @@ impl Line {
     }
 
     pub fn at(&self, column: usize) -> Option<Hit> {
-        // Graphemes belong to the span containing their first byte
         let (offset, _) = graphemes::clusters(&self.text)
             .scan((0, 0), |(offset, col), (cluster, width)| {
                 let start = *offset;

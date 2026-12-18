@@ -407,10 +407,6 @@ in
     in
     {
 
-      # --- [OPTIONS]
-
-      options.local.zellij = lib.mkOption { type = lib.types.lazyAttrsOf lib.types.raw; };
-
       # --- [DEFINITIONS]
 
       config.local.activationStamps.zellijPluginGrants = {
@@ -418,7 +414,6 @@ in
         existPaths = [ permissionsFile ];
       };
       config.local.redeploy.cleaners.zellij.reap = {
-        # Dead session resurrect directories whose server socket is no longer bound
         "." = {
           dirs = [ "zellij-resurrect" ];
           age = "10min";
@@ -439,7 +434,6 @@ in
 
       # --- [CONFIG_FILES]
 
-      # Stable XDG paths keep defaults, plugin URLs and their permission grants valid across generations
       config.xdg.configFile = {
         "zellij/${defaultsFile}".source = "${zellijPkg.configDir}/config.kdl";
       }
@@ -453,7 +447,6 @@ in
 
       # --- [ACTIVATION]
 
-      # Zellij rewrites this cache on each prompt, so activation replaces only the managed plugin nodes
       config.home.activation.zellijPluginGrants = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         zellij_grants=${lib.escapeShellArg permissionsFile}
         zellij_granted=''${ sed ${
@@ -485,7 +478,7 @@ in
       '';
       config.local.initialFiles.zellij = {
         target = settingsFile;
-        source = pkgs.writeText "config.kdl" "// Settings here override ${defaultsFile}.\n";
+        source = pkgs.writeText "config.kdl" "";
       };
     };
 }

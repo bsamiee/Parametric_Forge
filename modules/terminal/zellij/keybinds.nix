@@ -253,7 +253,6 @@ let
         (hintAs "[ ]" "guest/host" (back [ "[" ] { FocusGuestSession = { }; }))
         (back [ "]" ] { FocusHostSession = { }; })
         (hint "zoom host" (back [ "f" ] { ToggleHostFullscreen = { }; }))
-        # Session rename stays unbound because WezTerm attaches each session by its workspace name
         (launch "s" "session-manager" "manager")
         (hint "detach" (row [ "d" ] [ { Detach = { }; } ]))
         (launch "l" "zellij:layout-manager" "layouts")

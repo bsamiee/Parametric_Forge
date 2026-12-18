@@ -15,7 +15,6 @@ in
       programs.zsh = {
         enableCompletion = false;
         promptInit = "";
-        # ZDOTDIR resolves once and stays unexported so a child shell picks up its own generation
         shellInit = lib.optionalString host.homeManager ''
           (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} && ( -z ''${ZDOTDIR-} || $ZDOTDIR == ${lib.escapeShellArg "${home.xdg.configHome}/zsh"} ) ]] &&
             typeset +x ZDOTDIR=''${''${:-${lib.escapeShellArg "${home.home.profileDirectory}/${startupDir}"}}:A}
@@ -65,7 +64,6 @@ in
       # --- [TERM_GUARD]
 
       zshHasEditor = "[[ -o zle && -t 0 && -t 1 ]]";
-      # zsh -ic runs one command and never draws a prompt
       zshTermGuard = "${zshHasEditor} && [[ -z \${ZSH_EXECUTION_STRING+x} && -n \${TERM-} && $TERM != (dumb|linux)${
         lib.optionalString (nonInteractiveGuard != "") " && -z ${nonInteractiveGuard}"
       } ]]";
@@ -195,7 +193,6 @@ in
           (lib.mkOrder zshOrder.fpathPreinit ''
             autoload -Uz add-zsh-hook
           '')
-          # bindkey loads zsh/zle, so keymaps bind only where a line gets edited, and -e stays explicit as an EDITOR path holding vi selects viins
           (lib.mkOrder zshOrder.keys ''
             if ${zshHasEditor} && [[ -z ''${ZSH_EXECUTION_STRING+x} ]]; then
               bindkey -e
@@ -249,7 +246,6 @@ in
             fi
           '')
           (lib.mkOrder zshOrder.sessionEnvRefresh ''
-            # Seed key comes from the generation embedded in .zshenv, even during a profile switch
             if zmodload -F zsh/stat b:zstat 2>/dev/null; then
               _session-env-key() { local -A st; zstat -H st -- $1 2>/dev/null && REPLY=$st[device]:$st[inode]:$st[mtime] }
               () { local REPLY=; _session-env-key "$_session_env_source"; typeset -g _session_env_key=$REPLY }
@@ -269,7 +265,6 @@ in
 
       config.home.shell.enableShellIntegration = false;
 
-      # Startup stays out of home.packages, which supplies its own completion paths
       config.home.extraProfileCommands = ''
         ln -s ${startup} "$out/${startupDir}"
       '';

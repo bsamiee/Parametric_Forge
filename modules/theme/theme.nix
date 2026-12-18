@@ -151,7 +151,6 @@ let
       border = palette.subtle;
       match = color "#5A4E1E";
     };
-    # Sync topology takes the accent so a commit distance never reads as a worktree file count
     git = {
       added = git roles.state.success "[+]";
       staged = git roles.state.success "[*]";
@@ -171,11 +170,9 @@ let
 
   # --- [FAMILIES] -----------------------------------------------------------------------
 
-  # Family rows pair a name with its font files or macOS cask; rows with neither ship with the platform
   from =
     package: paths: pkgs:
     map (path: "${package pkgs}/share/fonts/${path}") paths;
-  # Apple families license to Apple platforms alone, so macOS takes each from its cask
   apple = name: {
     inherit name;
     cask = "font-" + lib.toLower (lib.replaceStrings [ " " ] [ "-" ] name);
@@ -187,7 +184,6 @@ let
         "truetype/GeistMono[wght].ttf"
         "truetype/GeistMono-Italic[wght].ttf"
       ];
-      # OS/2 typo line height per em, the natural height WezTerm's line_height scales
       natural = 1.3;
     };
     sans = {
@@ -222,7 +218,6 @@ let
         }
       ];
     };
-    # Library families serve documents and design work, never a fallback chain
     library =
       map apple [
         "New York"
@@ -242,7 +237,6 @@ let
             "Reem Kufi" = "ReemKufi[wght]";
           };
     emoji.name = "Apple Color Emoji";
-    # System families cover the arrow, math, technical, shape, braille, and dingbat blocks the families above lack
     gaps =
       map (name: { inherit name; }) [
         "Apple Symbols"
@@ -286,10 +280,8 @@ let
     roles = nameOf families;
     chains = {
       mono = nameOf chain;
-      # Families the font package carries to every platform, for hosts without the Apple system set
       portable = nameOf (shipped chain);
     };
-    # Leading scales the natural line height (WezTerm); lineHeight scales the em (CSS, Windows Terminal)
     surfaces.terminal = rec {
       size = 13.0;
       leading = 0.95;
@@ -301,7 +293,6 @@ let
       serif = roles.scripts.naskh;
       emoji = [ roles.emoji ];
     };
-    # One derivation of every shipped font file, plus the Windows registry name of each file
     package =
       pkgs:
       pkgs.runCommandLocal "theme-fonts"
@@ -371,7 +362,6 @@ in
 
     nixos.base.console.colors = map (c: c.bare) (ansi.normal ++ ansi.bright);
 
-    # Linux desktops use shipped portable families plus native Linux fallbacks in place of Apple system fonts
     nixos.role-workstation =
       { pkgs, ... }:
       {
@@ -399,7 +389,6 @@ in
         };
 
         config.home.sessionVariables = {
-          # Foreground and background ANSI indexes, read by DuckDB, Vim, and other polarity probes
           COLORFGBG =
             {
               dark = "15;0";
@@ -446,7 +435,6 @@ in
           enable = true;
           inherit (fonts) defaultFonts;
         };
-        # Each fontconfig build on macOS defaults to its own prefix, never XDG
         home.sessionVariables.FONTCONFIG_FILE = "${config.xdg.configHome}/fontconfig/fonts.conf";
 
         # --- [CONFIG_FILES]

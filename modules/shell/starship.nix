@@ -61,7 +61,6 @@
           palette = theme.name;
           palettes.${theme.name} = colors;
           continuation_prompt = "[${pointer}](muted) ";
-          # Toolchain versions come from pinned project shells, so language modules show symbols without running compilers
           format = lib.concatStrings [
             "$hostname"
             "$container"
@@ -124,7 +123,6 @@
           };
           git_state.style = "attention";
           git_status = {
-            # Git reads its untracked cache where gitoxide walks every folder, halving the prompt in the largest repository
             use_git_executable = true;
             ignore_submodules = true;
             format = "([\\[ ](muted)$all_status$ahead_behind[\\]](muted) )";
@@ -184,7 +182,6 @@
           };
           nodejs = {
             symbol = "󰎙";
-            # $style runs node for the engines check, so the color stays literal
             format = "[$symbol](toolchain) ";
             detect_extensions = [ ];
           };
@@ -225,7 +222,6 @@
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
-      # Async render: placeholder keeps the final layout until starship answers, TRAPINT covers reads that skip zle-line-finish
       programs.zsh.initContent = lib.mkOrder zshOrder.starship ''
         if ${zshTermGuard}; then
           zmodload -F zsh/system p:sysparams 2>/dev/null || :

@@ -97,6 +97,7 @@ struct StatusBar {
 }
 
 impl StatusBar {
+
     // --- [LIFECYCLE]
 
     fn slot_added(&mut self, slot: &Slot) -> Result<Outcome, Error> {
@@ -189,7 +190,6 @@ impl StatusBar {
     }
 
     fn pipe(&self, config: &Config, message: &PipeMessage, context: EventContext) -> Outcome {
-        // CLI pipes name no client, so a sole attached client is their only reader
         let sole = (self.clients.len() == 1)
             .then(|| self.clients.first_key_value().map(|(&id, _)| id))
             .flatten();
@@ -238,7 +238,6 @@ impl StatusBar {
         }
     }
 
-    /// Stores `next` in each targeted client's `field`, rendering the clients it changed.
     fn refresh<T: PartialEq + Clone>(
         &mut self,
         context: EventContext,
@@ -301,7 +300,6 @@ impl StatusBar {
 
     // --- [POINTER]
 
-    /// Zellij reports the pointer leaving a bar as a hover past its last column, which clears the hit.
     fn track_mouse(&mut self, mouse: Mouse, context: EventContext) -> Outcome {
         context.slot_id.zip(context.client_id).map_or_else(
             Outcome::default,
@@ -347,7 +345,6 @@ impl StatusBar {
         }
     }
 
-    /// Focuses the target after the client's focused one, wrapping to the first.
     fn cycle_panes(
         &self,
         client_id: ClientId,
@@ -429,7 +426,6 @@ impl ZellijSharedPlugin for Plugin {
                 request_permission(&config.permissions);
                 subscribe(&[
                     EventType::ModeUpdate,
-                    // InitialKeybinds subscription keeps the full keymap out of every ModeUpdate payload
                     EventType::InitialKeybinds,
                     EventType::TabUpdate,
                     EventType::PaneUpdate,

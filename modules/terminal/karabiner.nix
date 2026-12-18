@@ -29,7 +29,6 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      # Chord rules stay declared in every profile while devices, other rules and profiles stay editable
       local.activationStamps.karabiner = {
         key = builtins.toJSON rules;
         existPaths = [ karabinerJson ];
@@ -57,7 +56,6 @@
             ];
           };
           staticSettings = generate "karabiner-rules.json" rules;
-          # jaq has no IN builtin, so rule descriptions compare through all
           jqOperation = "$dynamic | .profiles[].complex_modifications |= (. // {} | .rules = $static + ((.rules // []) | map(select(.description as $d | all($static[]; .description != $d)))))";
         }
       );

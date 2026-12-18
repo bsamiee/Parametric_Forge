@@ -389,7 +389,6 @@ fn readout(config: &Config, attention: &Attention, client: ClientView<'_>, hit: 
                 .iter()
                 .find(|tab| tab.tab_id == id)
                 .map_or_else(Line::default, |tab| {
-                    // Zellij's default names restate the tab number, a chosen name adds to it
                     let named = (!tab.name.is_empty()
                         && tab
                             .name

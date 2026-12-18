@@ -8,7 +8,6 @@
       ...
     }:
     let
-      # Init template reads these at generation and the binary at runtime; tmp roots cover both platforms
       zoxideVars = {
         _ZO_RESOLVE_SYMLINKS = "1";
         _ZO_EXCLUDE_DIRS =
@@ -50,7 +49,6 @@
 
       # --- [ZSH_INIT] -------------------------------------------------------------------
 
-      # Ranking writes run behind the prompt; :A resolves symlinks as _ZO_RESOLVE_SYMLINKS asks, without a pwd subshell
       programs.zsh.initContent = lib.mkOrder zshOrder.zoxide ''
         source ${zoxideInit}/init.zsh
         _zoxide-add() { \command zoxide add -- "''${PWD:A}" &! }
