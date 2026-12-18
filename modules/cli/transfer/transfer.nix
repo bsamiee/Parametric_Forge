@@ -34,18 +34,28 @@
         "sha1"
         "sha256"
       ];
+      sftp = name: {
+        ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oControlPath=none ${name}";
+        # External ssh verifies the host against the system file.
+        known_hosts_file = "none";
+      };
+      # rclone lists each RCLONE_CONFIG_<NAME>_TYPE variable as a remote, so a shell_type key would add a <peer>_shell
+      # remote; a Windows peer aliases an on-the-fly sftp remote that carries it
+      connection = options: ":sftp,${
+        lib.concatMapAttrsStringSep "," (
+          key: value: "${key}=\"${lib.replaceStrings [ "\"" ] [ "\"\"" ] value}\""
+        ) options
+      }:";
       remotes =
         lib.genAttrs host.peers (
           name:
-          {
-            type = "sftp";
-            ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oControlPath=none ${name}";
-            # External ssh verifies the host against the system file.
-            known_hosts_file = "none";
-          }
-          // lib.optionalAttrs (config.local.site.hosts.${name}.class == "windows") {
-            shell_type = "powershell";
-          }
+          if config.local.site.hosts.${name}.class == "windows" then
+            {
+              type = "alias";
+              remote = connection (sftp name // { shell_type = "powershell"; });
+            }
+          else
+            { type = "sftp"; } // sftp name
         )
         // {
           b2 = {
