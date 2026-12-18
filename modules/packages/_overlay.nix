@@ -586,7 +586,9 @@ let
           "RhMaterialEditor"
           "RhCommon"
         ];
-        binaries = map (name: "*/Rhino ${major}.app/Contents/Frameworks/${name}.framework/Versions/A/${name}") frameworks;
+        binaries = map (
+          name: "*/Rhino ${major}.app/Contents/Frameworks/${name}.framework/Versions/A/${name}"
+        ) frameworks;
         stub = name: ''
           tapi stubify ${name} -o "$out/lib/${name}.tbd"
         '';
@@ -601,7 +603,7 @@ let
           msiextract "$src" > /dev/null
           sdk="PFiles64/Rhino ${major} SDK"
           mkdir -p "$out/lib"
-          cp -R "$sdk"/{inc,openNURBS,Version.h,rhino_wip.h,LICENSE.txt} ${project}/XCConfig "$out/"
+          cp -R "$sdk"/. ${project}/XCConfig "$out/"
           7zz e -bso0 ${dmg} ${lib.escapeShellArgs binaries}
           ${lib.concatMapStrings stub frameworks}
         '';

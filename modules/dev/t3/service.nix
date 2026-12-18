@@ -93,33 +93,36 @@ in
 
         # --- [ACTIVATION]
 
-        home.activation.t3Service = lib.hm.dag.entryAfter [
-          "t3codeSettingsActivation"
-          "injectSecretsFromVault"
-        ] ''
-          ${lib.hm.generators.mkImpureConfigMerger {
-            inherit pkgs;
-            format = "json";
-            empty = "{}";
-            mode = "600";
-            path = "${config.home.homeDirectory}/.t3/userdata/desktop-settings.json";
-            jqOperation = "$dynamic * $static";
-            staticSettings = (pkgs.formats.json { }).generate "t3-desktop-settings.json" {
-              localEnvironmentEnabled = false;
-            };
-          }}
-          ${lib.concatMapAttrsStringSep "\n" (
-            name: value:
-            ''run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set ${
-              lib.escapeShellArgs [
-                name
-                value
-              ]
-            }''
-          ) variables}
-          [[ -f ${lib.escapeShellArg plist} ]] ||
-            run ${lib.getExe (installer pkgs config.local.shell)}
-        '';
+        home.activation.t3Service =
+          lib.hm.dag.entryAfter
+            [
+              "t3codeSettingsActivation"
+              "injectSecretsFromVault"
+            ]
+            ''
+              ${lib.hm.generators.mkImpureConfigMerger {
+                inherit pkgs;
+                format = "json";
+                empty = "{}";
+                mode = "600";
+                path = "${config.home.homeDirectory}/.t3/userdata/desktop-settings.json";
+                jqOperation = "$dynamic * $static";
+                staticSettings = (pkgs.formats.json { }).generate "t3-desktop-settings.json" {
+                  localEnvironmentEnabled = false;
+                };
+              }}
+              ${lib.concatMapAttrsStringSep "\n" (
+                name: value:
+                ''run --quiet ${python} -m dotenv -f "$HOME/.t3/service.env" -q never set ${
+                  lib.escapeShellArgs [
+                    name
+                    value
+                  ]
+                }''
+              ) variables}
+              [[ -f ${lib.escapeShellArg plist} ]] ||
+                run ${lib.getExe (installer pkgs config.local.shell)}
+            '';
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------

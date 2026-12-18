@@ -1,12 +1,12 @@
 # --- [CASK] -----------------------------------------------------------------------------
 
 cask "blender@daily" do
-  version :latest
-  sha256 :no_check
+  version "@version@"
+  sha256 "@sha256@"
 
-  url "https://builder.blender.org/download/daily/?action=download&platform=darwin&architecture=arm64&release_cycle=alpha"
+  url "@url@"
   name "Blender Daily"
-  desc "3D creation suite at the newest daily build of the main branch"
+  desc "3D creation suite on the daily channel"
   homepage "https://builder.blender.org/download/daily/"
 
   conflicts_with cask: [

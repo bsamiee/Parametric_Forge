@@ -1,6 +1,6 @@
 { config, siteOptions, ... }:
 let
-  inherit (config.local.manifest.pins) rhino-mac;
+  inherit (config.local.manifest) pins;
 in
 {
   flake.modules.darwin.base =
@@ -28,20 +28,28 @@ in
         |> lib.mapAttrs' (
           file: _: lib.nameValuePair (lib.removeSuffix ".rb" (lib.removeSuffix ".in" file)) file
         );
-      tapCasks =
-        pkgs.runCommandLocal "homebrew-casks"
-          {
-            inherit (rhino-mac) version url;
-            sha256 = builtins.convertHash {
-              inherit (rhino-mac) hash;
-              toHashFormat = "base16";
-            };
-          }
-          ''
-            mkdir "$out"
-            cp ${./Casks}/*.rb "$out/"
-            substitute ${./Casks}/rhino@daily.rb.in "$out/rhino@daily.rb" --subst-var version --subst-var sha256 --subst-var url
-          '';
+      dailyCask =
+        name:
+        let
+          inherit (pins."${name}-mac") version url hash;
+          sha256 = builtins.convertHash {
+            inherit hash;
+            toHashFormat = "base16";
+          };
+        in
+        ''
+          substitute ${./Casks}/${name}@daily.rb.in "$out/${name}@daily.rb" \
+            --replace-fail @version@ ${lib.escapeShellArg version} \
+            --replace-fail @sha256@ ${sha256} --replace-fail @url@ ${lib.escapeShellArg url}
+        '';
+      tapCasks = pkgs.runCommandLocal "homebrew-casks" { } ''
+        mkdir "$out"
+        cp ${./Casks}/*.rb "$out/"
+        ${lib.concatMapStrings dailyCask [
+          "rhino"
+          "blender"
+        ]}
+      '';
       caskApps = lib.filter (app: app.cask != null) (lib.attrValues siteApps);
       caskToken = app: app.cask.name or app.cask;
       caskEntry =

@@ -1028,6 +1028,10 @@ let
         pkg = "expression";
         wheel = "py3-none-any.whl";
       };
+      blender-mac = packageDefs.blender-daily-linux.source // {
+        platforms."" = "darwin";
+        unpack = false;
+      };
       rhino-mac = rhinoDaily;
       rhino-xcode = rhinoProject;
       swift-host-sources = swiftHostSources;

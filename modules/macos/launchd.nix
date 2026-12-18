@@ -18,9 +18,15 @@
         let
           args = serviceConfig.ProgramArguments;
         in
-        lib.optionalString (builtins.isList args && lib.length args == 3 && lib.take 2 args == [ "/bin/sh" "-c" ]) (
-          lib.last args
-        );
+        lib.optionalString (
+          builtins.isList args
+          && lib.length args == 3
+          &&
+            lib.take 2 args == [
+              "/bin/sh"
+              "-c"
+            ]
+        ) (lib.last args);
       launchers = pkgs.linkFarm "launchd-scripts" (
         config.launchd.daemons
         |> lib.filterAttrs (name: daemon: daemon.serviceConfig.Program == "${launcherDir}/${name}")

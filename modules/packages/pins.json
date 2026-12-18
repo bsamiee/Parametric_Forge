@@ -58,6 +58,11 @@
         "url": "https://raw.githubusercontent.com/blender/blender/v5.3.1/scripts/addons_core/bl_pkg/cli/blender_ext.py",
         "version": "5.3.1"
     },
+    "blender-mac": {
+        "hash": "sha256-O34ltKUNrp+hOOQ6iAFIcIMuWArZRkGItgrbp81sUxA=",
+        "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.e7f0c6a48a81-darwin.arm64-release.dmg",
+        "version": "5.4.0-alpha+main.e7f0c6a48a81"
+    },
     "bottom": {
         "assets": {
             "aarch64-darwin": {
