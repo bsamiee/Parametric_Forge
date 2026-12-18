@@ -115,7 +115,7 @@ in
 
         # --- [ACTIVATION]
 
-        home.activation.t3Service = lib.hm.dag.entryAfter [ "t3Environment" ] ''
+        home.activation.t3Service = lib.hm.dag.entryAfter [ "t3codeSettingsActivation" ] ''
           ${lib.hm.generators.mkImpureConfigMerger {
             inherit pkgs;
             format = "json";
@@ -262,7 +262,7 @@ in
             ConditionPathExists = "!%h/.config/systemd/user/t3code.service";
           };
           Service = {
-            Type = "exec";
+            Type = "oneshot";
             ExecStart = lib.getExe (installer pkgs config.local.shell);
             Restart = "on-failure";
             RestartSec = 30;

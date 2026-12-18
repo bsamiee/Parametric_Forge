@@ -35,7 +35,6 @@ let
     {
       config,
       lib,
-      pkgs,
       ...
     }:
     let
@@ -187,15 +186,6 @@ let
               )
             }
           '';
-
-      home.activation.t3Environment =
-        lib.hm.dag.entryBetween [ "reloadSystemd" ] [ "t3codeSettingsActivation" ]
-          (
-            lib.optionalString (host.t3Environment != null) ''
-              [[ -s $HOME/.t3/userdata/environment-id ]] || run install -Dm600 -T \
-                ${pkgs.writeText "t3-environment-id" "${host.t3Environment}\n"} "$HOME/.t3/userdata/environment-id"
-            ''
-          );
     };
 in
 {

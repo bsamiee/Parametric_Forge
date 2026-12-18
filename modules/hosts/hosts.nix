@@ -219,7 +219,6 @@ let
         homeDir = defaultOption directory "${spec.homePrefix}/${config.user}";
         devRoot = defaultOption directory "${config.homeDir}/Developer";
         flakeRoot = mkDerived types.str "${config.devRoot}/${users.${config.user}.flakeRepository}";
-        t3Environment = mkDerived (types.nullOr types.str) (identities.${name}.t3Environment or null);
         shell = mkDerived types.str "/run/current-system/sw/bin/zsh";
         fqdn = mkDerived types.str (
           name + lib.optionalString (magicDnsSuffix != null) ".${magicDnsSuffix}"
