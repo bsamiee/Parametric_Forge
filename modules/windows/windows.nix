@@ -567,21 +567,21 @@ in
             guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
             encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64 --wrap=0; }
             stage=''${ mktemp -d; }
-            toolchain=""
+            attached=0
             cleanup() {
-              [[ -z $toolchain ]] || kill -- "-$toolchain" 2>/dev/null || :
-              prl set "$vm" --shf-host-del "$share" >/dev/null 2>&1 || :
-              rm -rf -- "$stage"
+              local status=$?
+              if (( attached )); then
+                prl set "$vm" --shf-host-del "$share" >/dev/null || status=1
+              fi
+              rm -rf -- "$stage" || status=1
+              exit "$status"
             }
             trap cleanup EXIT
             cp -R --no-preserve=mode ${payload}/. "$stage"
 
             # --- [TOOLCHAIN]
 
-            set -m
-            ({ :; ${toolchain}} | jq -n -f ${rows} >"$stage/rows.json") &
-            toolchain=$!
-            set +m
+            { :; ${toolchain}} | jq -n -f ${rows} >"$stage/rows.json"
 
             # --- [HOST]
 
@@ -625,6 +625,7 @@ in
             jq '.pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]' "$stage/setup.json" --args "''${folders[@]}" > "$stage/setup.json.new"
             mv "$stage/setup.json.new" "$stage/setup.json"
             prl set "$vm" --shf-host-add "$share" --path "$stage" --mode ro >/dev/null
+            attached=1
             case ''${ prl status "$vm"; } in
               *stopped) prl start "$vm" >/dev/null ;;
               *suspended | *paused) prl resume "$vm" >/dev/null ;;
@@ -637,8 +638,6 @@ in
               ((SECONDS < deadline)) || exit 69
               sleep 5
             done
-            wait "$toolchain"
-            toolchain=""
             mapfile -t -d "" documents < <(jq -n --raw-output0 --slurpfile rows "$stage/rows.json" --slurpfile ledger "$stage/applied.json" -f ${document})
             wait "$!"
             printf '%s\n' "''${documents[0]}" >"$stage/configuration.winget"
