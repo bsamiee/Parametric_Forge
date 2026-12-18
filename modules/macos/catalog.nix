@@ -464,19 +464,24 @@ in
 
         home.activation.hops =
           let
-            replace = path: binary: symbols: ''
-              if ${lib.getExe' pkgs.diffutils "cmp"} -s "${hops}/stock/${binary}" "$hopsVersion/${path}${binary}"; then
-                run install -m644 ${hops}/${symbols} ${hops}/${binary} "$hopsVersion/${path}"
-              fi
-            '';
+            manifest = lib.escapeShellArg "${hopsDirectory}/manifest.txt";
+            installed = "${hopsDirectory}/${hops.version}";
+            yak = lib.escapeShellArg "${config.local.site.applications.rhino.path}/Contents/Resources/bin/yak";
+            unchanged = lib.concatMapStringsSep " &&\n                  " (
+              path:
+              "${lib.getExe' pkgs.diffutils "cmp"} -s ${hops}/${baseNameOf path} ${lib.escapeShellArg "${installed}/${path}"}"
+            ) hops.payload;
           in
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            hopsPackage=${lib.escapeShellArg hopsDirectory}
-            hopsVersion="$hopsPackage/${hops.version}"
-            if [[ -f "$hopsPackage/manifest.txt" && $(<"$hopsPackage/manifest.txt") == ${lib.escapeShellArg hops.version} ]]; then
-              ${replace "rhino.compute/" "rhino.compute.dll" "rhino.compute.pdb"}
-              ${replace "" "Hops.gha" "Hops.gha.pdb"}
-            fi
+            activeHops=
+            [[ ! -f ${manifest} ]] || activeHops=$(<${manifest})
+            case "$activeHops" in
+              ""|${lib.escapeShellArg hops.version})
+                [[ -n "$activeHops" ]] &&
+                  ${unchanged} ||
+                  run ${yak} install ${hops.yakArchive}
+                ;;
+            esac
           '';
 
         # --- [CONFIG_FILES]

@@ -3,8 +3,10 @@
   fetchFromGitHub,
   fetchurl,
   lib,
+  runCommandLocal,
   stdenvNoCC,
   unzip,
+  zip,
 }:
 let
   version = "9.0.2";
@@ -28,7 +30,7 @@ in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-stdenvNoCC.mkDerivation {
+stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "hops-compute";
   inherit version;
   src = fetchFromGitHub {
@@ -83,10 +85,34 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
 
+  passthru =
+    let
+      payload = [
+        "Hops.gha"
+        "Hops.gha.pdb"
+        "rhino.compute/rhino.compute.dll"
+        "rhino.compute/rhino.compute.pdb"
+      ];
+      archive = runCommandLocal "hops-yak-${version}"
+        { nativeBuildInputs = [ zip ]; }
+        ''
+          install -Dm644 ${yak} "$out/${yak.name}"
+          ${lib.concatMapStringsSep "\n" (
+            path: "install -Dm644 ${finalAttrs.finalPackage}/${baseNameOf path} ${path}"
+          ) payload}
+          touch -r ${yak} ${lib.escapeShellArgs payload}
+          zip -X "$out/${yak.name}" ${lib.escapeShellArgs payload}
+        '';
+    in
+    {
+      inherit payload;
+      yakArchive = "${archive}/${yak.name}";
+    };
+
   meta = {
     description = "Mac Hops worker discovery, typed function ports and per-endpoint solve caching";
     homepage = "https://github.com/mcneel/compute.rhino3d";
     license = lib.licenses.mit;
     platforms = [ "aarch64-darwin" ];
   };
-}
+})
