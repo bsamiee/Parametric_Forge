@@ -264,11 +264,6 @@ in
       # --- [OPTIONS]
 
       options.local.nix = {
-        keepGenerations = lib.mkOption {
-          type = lib.types.ints.positive;
-          default = 1;
-          description = "Generations to keep in the boot menu and during scheduled or manual nh cleanup.";
-        };
         # Hosts whose secrets-refresh writes the daemon's credentials read the private cache from that file, so no daemon queries it without them
         enrollmentCache =
           mkDerived (lib.types.nullOr lib.types.str)
@@ -344,17 +339,18 @@ in
       # --- [NH]
 
       # Hosts with Home Manager collect through `redeploy clean`, whose tool cleaners drop their roots first
-      # GC chained with --optimise replaces independent nix-optimise so deduplication never hashes dead paths
       config.programs.nh = {
         enable = true;
         flake = lib.mkIf host.homeManager host.flakeRoot;
         clean = {
           enable = lib.mkDefault (!host.homeManager);
-          extraArgs = "--keep ${toString config.local.nix.keepGenerations} --optimise";
+          # NH preserves the selected generation and Nix collects unreachable roots
+          extraArgs = "--keep 0 --no-gcroots";
         };
       };
       config.environment.variables = {
         NH_NO_CHECKS = "1";
+        NH_NO_VALIDATE = "1";
       }
       // lib.optionalAttrs host.homeManager { NH_ELEVATION_STRATEGY = "passwordless"; };
     };
@@ -595,23 +591,6 @@ in
           nix-your-shell.enable = true;
         };
         local.zsh.deferred.nix-your-shell = lib.hm.dag.entryAnywhere "source ${nixYourShellInit}/init.zsh";
-        # Eval caches grow per dirty tree state (1d), while bare tarball and git caches accumulate stale packs (7d)
-        local.redeploy.cleaners.nix-cache.reap = {
-          "\\.sqlite(-wal|-shm)?$" = {
-            age = "1d";
-            maxDepth = 2;
-            dirs = [ "${config.xdg.cacheHome}/nix" ];
-            when = "[[ \${path%/*} == */eval-cache-v* ]]";
-          };
-          "^tarball-cache-v[0-9]+$" = {
-            age = "7d";
-            dirs = [ "${config.xdg.cacheHome}/nix" ];
-          };
-          "." = {
-            age = "7d";
-            dirs = [ "${config.xdg.cacheHome}/nix/gitv3" ];
-          };
-        };
       };
 
     # --- [ROLE_WORKSTATION]

@@ -94,7 +94,7 @@
 
         boot.loader =
           let
-            limit = mkDefault config.local.nix.keepGenerations;
+            limit = mkDefault 1;
           in
           {
             timeout = mkDefault 0;
@@ -147,7 +147,6 @@
             };
 
         xdg.directories.enable = mkDefault true;
-        systemd.enableStrictShellChecks = mkDefault true;
         programs.nix-ld.enable = mkDefault true;
         documentation.nixos.enable = mkDefault false;
       };

@@ -229,9 +229,6 @@ in
             (lib.mkIf opnix.enable {
               # Watcher reruns the whole resolution after every write it makes
               systemd.paths.opnix-secrets-watcher.enable = false;
-              # Upstream unit scripts leave command substitutions unquoted, which strict checks refuse
-              systemd.services.opnix-secrets.enableStrictShellChecks = false;
-              systemd.services.opnix-secrets-poll.enableStrictShellChecks = false;
             })
           ];
         };

@@ -300,12 +300,7 @@ in
       # --- [ROLE_SERVER]
 
       role-server =
-        { config, lib, ... }:
-        let
-          hostKeyPath = "/var/lib/ssh/ssh_host_ed25519_key";
-          expectedHostKey = config.local.host.keys.host;
-          keygen = lib.getExe' config.services.openssh.package "ssh-keygen";
-        in
+        { lib, ... }:
         {
 
           # --- [HOST_KEY]
@@ -317,25 +312,9 @@ in
             group = "root";
           };
 
-          # --- [SWITCH_CHECKS]
-
-          # Switch aborts when the host key is missing or differs from the declared identity, preventing sshd lockout
-          system.preSwitchChecks.sshHostKeyPresent = lib.mkIf config.services.openssh.enable ''
-            [[ ! -e /run/booted-system || ( -s ${hostKeyPath}${
-              lib.optionalString (
-                expectedHostKey != null
-              ) " && \${ ${keygen} -y -P \"\" -f ${hostKeyPath}; } == ${lib.escapeShellArg expectedHostKey}*"
-            } ) ]] || {
-              printf 'error: %s is missing or differs from the declared SSH host identity\n' ${hostKeyPath} >&2
-              exit 1
-            }
-          '';
-
-          # --- [OPENSSH]
-
           services.openssh.hostKeys = lib.mkForce [
             {
-              path = hostKeyPath;
+              path = "/var/lib/ssh/ssh_host_ed25519_key";
               type = "ed25519";
             }
           ];

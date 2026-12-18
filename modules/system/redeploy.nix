@@ -16,7 +16,7 @@
       let
         inherit (lib) types;
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
-        inherit (config.local) host user;
+        inherit (config.local) host;
         inherit (config.local.site) hosts;
         nh = lib.getExe osConfig.programs.nh.package;
         nhVariables = lib.filterAttrs (name: _: lib.hasPrefix "NH_" name) osConfig.environment.variables;
@@ -27,16 +27,29 @@
         remoteHosts = lib.attrNames (
           removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: peer.deploy)
         );
+        cleanService = "redeploy-clean";
         # nh builds and activates a remote host on that host
-        targets = lib.genAttrs ([ host.name ] ++ remoteHosts) (name: {
-          os =
-            {
-              darwin = "darwin";
-              nixos = "os";
-            }
-            .${hosts.${name}.class};
-          remote = lib.optionalString (name != host.name) "root@${hosts.${name}.fqdn}";
-        });
+        targets = lib.genAttrs ([ host.name ] ++ remoteHosts) (
+          name:
+          let
+            peer = hosts.${name};
+          in
+          {
+            os =
+              {
+                darwin = "darwin";
+                nixos = "os";
+              }
+              .${peer.class};
+            remote = lib.optionalString (name != host.name) "root@${peer.fqdn}";
+            clean = "/run/current-system/sw/bin/systemctl ${
+              if peer.homeManager then
+                "--user --machine=${lib.escapeShellArg "${peer.user}@.host"} start ${cleanService}.service"
+              else
+                "start nh-clean.service"
+            }";
+          }
+        );
         table =
           field:
           lib.concatMapAttrsStringSep " " (
@@ -74,7 +87,7 @@
             '') c.reap}
             ${lib.optionalString (c.command != null) ''
               (( ! dry )) || { printf 'Would run cleaner %s\n' ${lib.escapeShellArg name}; exit "$rc"; }
-              ${c.command}
+              ${pkgs.runtimeShell} -euo pipefail -c ${lib.escapeShellArg c.command} || rc=1
             ''}
             exit "$rc"
           ) &
@@ -94,7 +107,7 @@
             completion.positionalany = lib.attrNames targets;
           };
           clean = {
-            description = "Run tool cleaners, retire generations and roots, collect the store";
+            description = "Clean tool caches, retire old profile generations, and collect the store";
             args = "[-n|--dry]";
             flags."-n, --dry" = "Print the plan without changing anything";
           };
@@ -125,6 +138,7 @@
             pkgs.flock
             pkgs.gawk
             pkgs.jq
+            pkgs.openssh
             config.programs.fd.package
           ]
           ++ lib.optional (!isDarwin) pkgs.procps;
@@ -138,15 +152,15 @@
               name: value: "export ${name}=\${${name}-${lib.escapeShellArg (toString value)}}"
             ) nhVariables}
             usage=${lib.escapeShellArg "usage: redeploy {${lib.concatStringsSep "|" (lib.attrNames commands)}|<nh ${targets.${host.name}.os} command>} [args]"}
-            declare -Ar os=(${table "os"}) remote=(${table "remote"}) \
+            declare -Ar os=(${table "os"}) remote=(${table "remote"}) clean=(${table "clean"}) \
               defaults=([switch]=${host.name} [deploy]=${lib.escapeShellArg (toString remoteHosts)})
             declare -a remove=(rm -rf --)
 
             # One run at a time switches or cleans
             lock() {
               [[ ! -v locked ]] || return 0
-              mkdir -p -- ${lib.escapeShellArg config.xdg.stateHome}
-              exec {locked}>>${lib.escapeShellArg "${config.xdg.stateHome}/redeploy.lock"}
+              mkdir -p -- ${lib.escapeShellArg config.xdg.stateHome} || return
+              exec {locked}>>${lib.escapeShellArg "${config.xdg.stateHome}/redeploy.lock"} || return
               flock -n "$locked" || { echo 'redeploy: waiting for another run' >&2; flock "$locked"; }
             }
 
@@ -191,9 +205,11 @@
             }
             clean_tools() {
               local -A jobs=()
-              local pid _
+              local pid
               ${lib.concatMapAttrsStringSep "\n" renderCleaner cleaners}
-              for _ in "''${!jobs[@]}"; do wait -n -p pid "''${!jobs[@]}" || failed+=("''${jobs[$pid]}"); unset 'jobs[$pid]'; done
+              for pid in "''${!jobs[@]}"; do
+                wait "$pid" || failed+=("''${jobs[$pid]}")
+              done
             }
 
             ${lib.optionalString isDarwin ''
@@ -212,48 +228,75 @@
                 )
                 wait "$!" && { (( ! ''${#reopen[@]} )) || printf '%s\n' "''${reopen[@]}" | xargs -L 1 /usr/bin/open; } && return "$rc"
               }
-              Cmd.upgrade() {
-                lock
+              Upgrade.apps() {
                 local -a failed=()
                 brew update --quiet || failed+=(update)
                 Casks.upgrade || failed+=(casks)
                 sudo ${lib.getExe pkgs.mas} upgrade || failed+=(mas)
                 /run/current-system/sw/bin/xcode-latest || failed+=(xcode)
-                Cmd.clean || failed+=(clean)
                 (( ! ''${#failed[@]} )) || { printf 'redeploy: upgrade failed: %s\n' "''${failed[*]}" >&2; return 1; }
+              }
+              Cmd.upgrade() {
+                lock
+                local rc=0
+                Upgrade.apps || rc=$?
+                Cmd.clean || rc=$?
+                return "$rc"
               }
             ''}
             # --- [COMMANDS]
 
-            Flag.--force() { rm -rf -- ${lib.escapeShellArg activationStampDir}; }
-            ${lib.optionalString isDarwin "Flag.--upgrade() { upgrade=(Cmd.upgrade); }"}
-
             Cmd.help() { printf '%s\n' "$usage"; }
             # Hosts and flags before --, nh arguments after it
             Cmd.switch() {
-              local h
-              local -a picked=() failed=() upgrade=(${lib.optionalString isDarwin "Casks.upgrade 'any(signalled; true) and all(.artifacts[].uninstall[]?; has(\"quit\") | not)'"})
-              lock
+              local arg h force=0 inspect=0
+              local -a picked=() failed=()
+              ${lib.optionalString isDarwin ''local -a upgrade=(Casks.upgrade 'any(signalled; true) and all(.artifacts[].uninstall[]?; has("quit") | not)')''}
               while (( $# )) && [[ $1 != -- ]]; do
-                if declare -F "Flag.$1" >/dev/null; then "Flag.$1"; elif [[ -v os[$1] ]]; then picked+=("$1"); else Cmd.help >&2; return 2; fi
+                case $1 in
+                  -h|--help) Cmd.help; return ;;
+                  --force) force=1 ;;
+                  ${lib.optionalString isDarwin "--upgrade) upgrade=(Upgrade.apps) ;;"}
+                  *) [[ -v os[$1] ]] || { Cmd.help >&2; return 2; }; picked+=("$1") ;;
+                esac
                 shift
               done
               (( ! $# )) || shift
+              for arg; do
+                case $arg in
+                  --) break ;;
+                  -n|--dry|-h|--help) inspect=1 ;;
+                esac
+              done
               (( ''${#picked[@]} )) || read -ra picked <<<"''${defaults[$cmd]}"
               for h in "''${picked[@]}"; do
-                ${nh} "''${os[$h]}" switch -H "$h" ''${remote[$h]:+--build-host "''${remote[$h]}" --target-host "''${remote[$h]}"} "$@" || failed+=("$h")
+                if [[ -n ''${remote[$h]} ]]; then
+                  ${nh} "''${os[$h]}" switch -H "$h" --build-host "''${remote[$h]}" --target-host "''${remote[$h]}" "$@" \
+                    || { failed+=("$h"); continue; }
+                  (( inspect )) || ssh -n "''${remote[$h]}" "''${clean[$h]}" || failed+=("$h (cleanup)")
+                else
+                  (
+                    (( inspect )) || lock || exit
+                    (( inspect || ! force )) || rm -rf -- ${lib.escapeShellArg activationStampDir} || exit
+                    ${nh} "''${os[$h]}" switch -H "$h" "$@" || exit
+                    (( ! inspect )) || exit 0
+                    rc=0
+                    ${lib.optionalString isDarwin ''"''${upgrade[@]}" || rc=$?''}
+                    Cmd.clean || rc=$?
+                    exit "$rc"
+                  ) || failed+=("$h")
+                fi
               done
               (( ! ''${#failed[@]} )) || { printf 'redeploy: switch failed: %s\n' "''${failed[*]}" >&2; return 1; }
-              [[ " ''${picked[*]} " != *" ${host.name} "* ]] || "''${upgrade[@]}"
             }
             Cmd.deploy() { Cmd.switch "$@"; }
             Cmd.clean() {
               local dry=$#
               [[ $# == 0 || $# == 1 && $1 == @(-n|--dry) ]] || { Cmd.help >&2; return 2; }
-              (( dry )) || lock
+              (( dry )) || lock || return
               (( ! dry )) || remove=(printf 'Would remove %s\n')
               mapfile -t temp < <(realpath -- "''${TMPDIR:-/tmp}" /tmp)
-              wait "$!"
+              wait "$!" || return
               # GC-rooted paths and their ancestors mark entries in use without whole-machine lsof
               local -a open=()
               if [[ -d /nix/var/nix/gcroots ]]; then
@@ -269,7 +312,7 @@
               # Live PIDs and command names read once, so cleaners never fork ps or pgrep per entry
               local -a processes=()
               mapfile -t processes < <(${if isDarwin then "/bin/ps" else "ps"} -eo pid=,comm=)
-              wait "$!"
+              wait "$!" || return
               processes=("''${processes[@]##+( )}")
               local -a commands=("''${processes[@]#* }")
               local pidPairs="" commPairs=""
@@ -293,7 +336,7 @@
                       mapfile -t boundSockets < <(
                         awk 'NR > 1 && NF >= 8 && $8 ~ /^\// && !seen[$8]++ { print $8 }' /proc/net/unix
                       )
-                      wait "$!"
+                      wait "$!" || return
                     fi
                   ''
               }
@@ -305,7 +348,7 @@
               clean_tools
               ${lib.optionalString isDarwin ''
                 brew autoremove ''${1:+--dry-run} || failed+=(brew-autoremove)
-                brew cleanup -s --prune=all ''${1:+--dry-run} || failed+=(brew-cleanup)
+                brew cleanup ''${1:+--dry-run} || failed+=(brew-cleanup)
               ''}
               ${nh} clean all ${osConfig.programs.nh.clean.extraArgs} "$@" || failed+=(nh-clean)
               (( ! ''${#failed[@]} )) || { printf 'redeploy: clean failed: %s\n' "''${failed[*]}" >&2; return 1; }
@@ -379,9 +422,7 @@
           "^(TemporaryDirectory\\.[[:alnum:]]{6}|swift-crash-reproducer\\..+|.+-[[:alnum:]]{6}\\.air|MSBuildTemp[[:alnum:]]+)$".age =
             "1h";
           "^cargo-mutants-.+\\.tmp$".when = "[[ ! -v alive_comm[cargo-mutants] ]]";
-          "^(instruments.+\\.ktrace|.+\\.nettrace(\\.etlx\\.new)?|ResultBundle_.+\\.xcresult|playwright_.+_profile-.+|nx-workspace-.+|update-coverage-.+|gate-(all-run|test).*|sr-proj.*|atuin-hook-(toolu|exec)[-_].+|_.+\\.lock|(shtmp|tmp)\\..+|\\.?com\\.openai\\.codex\\..+|pklr-pkg-.+|(${
-            lib.concatMapStringsSep "|" lib.toLower (lib.attrNames user.repositories)
-          })-.+)$" =
+          "^(instruments.+\\.ktrace|.+\\.nettrace(\\.etlx\\.new)?|ResultBundle_.+\\.xcresult|playwright_.+_profile-.+|nx-workspace-.+|atuin-hook-(toolu|exec)[-_].+|pklr-pkg-.+)$" =
             { };
         };
 
@@ -392,7 +433,7 @@
         # --- [SYSTEMD]
 
         config.systemd.user = lib.mkIf (!isDarwin) {
-          services.redeploy-clean = {
+          services.${cleanService} = {
             Unit.Description = commands.clean.description;
             Service = {
               Type = "oneshot";
@@ -402,7 +443,7 @@
               IOSchedulingClass = "idle";
             };
           };
-          timers.redeploy-clean = {
+          timers.${cleanService} = {
             Unit.Description = commands.clean.description;
             Timer = {
               OnCalendar = "daily";
@@ -452,6 +493,7 @@
               # Module cache entry unused for a week rebuilds on demand
               "." = {
                 age = "7d";
+                clock = "accessed";
                 dirs = [
                   "${derivedData}/ModuleCache.noindex"
                   "${derivedData}/SDKExplicitPrecompiledModules"
