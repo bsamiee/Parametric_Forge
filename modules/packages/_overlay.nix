@@ -580,28 +580,30 @@ let
         dmg = bp.fetchurl { inherit (rhino-mac) url hash; };
         project = bp.fetchzip { inherit (rhino-xcode) url hash; };
         major = lib.versions.major rhino-mac.version;
+        frameworks = [
+          "RhCore"
+          "OpenNURBS"
+          "RhMaterialEditor"
+          "RhCommon"
+        ];
+        binaries = map (name: "*/Rhino ${major}.app/Contents/Frameworks/${name}.framework/Versions/A/${name}") frameworks;
         stub = name: ''
-          tapi stubify "Rhino ${major}.app/Contents/Frameworks/${name}.framework/Versions/A/${name}" -o "$out/lib/${name}.tbd"
+          tapi stubify ${name} -o "$out/lib/${name}.tbd"
         '';
       in
       {
         nativeBuildInputs = [
           bp.libtapi
           bp.msitools
-          bp.undmg
+          bp._7zz
         ];
         install = ''
           msiextract "$src" > /dev/null
           sdk="PFiles64/Rhino ${major} SDK"
           mkdir -p "$out/lib"
           cp -R "$sdk"/{inc,openNURBS,Version.h,rhino_wip.h,LICENSE.txt} ${project}/XCConfig "$out/"
-          undmg ${dmg}
-          ${lib.concatMapStrings stub [
-            "RhCore"
-            "OpenNURBS"
-            "RhMaterialEditor"
-            "RhCommon"
-          ]}
+          7zz e -bso0 ${dmg} ${lib.escapeShellArgs binaries}
+          ${lib.concatMapStrings stub frameworks}
         '';
       };
     rhino-sdk-dotnet =
