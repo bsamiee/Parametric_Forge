@@ -74,6 +74,7 @@
     }:
     let
       inherit (config.virtualisation) docker;
+      pruneAbovePercent = 80;
     in
     {
 
@@ -113,9 +114,25 @@
 
       # --- [DOCKER_PRUNE]
 
+      # until= filters on image creation, not last use, so pulls survive only while the disk has room
       systemd.services.docker-prune = lib.mkIf (docker.enable && docker.autoPrune.enable) {
         requires = lib.mkForce [ ];
-        serviceConfig.ExecCondition = "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet ${config.systemd.services.docker.name}";
+        serviceConfig.ExecCondition = [
+          "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet ${config.systemd.services.docker.name}"
+          (lib.getExe (
+            pkgs.writeShellApplication {
+              name = "docker-storage-pressure";
+              runtimeInputs = [
+                docker.package
+                pkgs.coreutils
+              ];
+              text = ''
+                used=$(df --output=pcent "$(docker info --format '{{.DockerRootDir}}')" | tail -n 1)
+                (( ''${used//[!0-9]/} >= ${toString pruneAbovePercent} ))
+              '';
+            }
+          ))
+        ];
       };
     };
 
