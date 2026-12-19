@@ -432,7 +432,8 @@ in
             }
 
             [[ $mode != --publish ]] || {
-              declare -A titles="(''${ op item list --vault ${lib.escapeShellArg vault} --format json | jq -r 'map(.title, 1) | @sh'; })"
+              vault_titles=''${ op item list --vault ${lib.escapeShellArg vault} --format json | jq -r 'map(.title, 1) | @sh'; }
+              declare -A titles="($vault_titles)"
               store() {
                 local template
                 local -a verb=(create)
