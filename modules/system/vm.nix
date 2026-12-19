@@ -302,6 +302,7 @@
           aspects.nixos.limine
         ];
         services.qemuGuest.enable = true;
+        powerManagement.enable = false;
         services.udev.extraRules = ''
           ACTION=="add|change", SUBSYSTEM=="block", KERNEL!="zram*", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
         '';
