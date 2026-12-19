@@ -595,15 +595,34 @@ in
           spec: _:
           let
             program = pkgs.sccache.meta.mainProgram;
+            remoteBackends = [
+              "SCCACHE_AZURE_BLOB_CONTAINER"
+              "SCCACHE_BUCKET"
+              "SCCACHE_CONF"
+              "SCCACHE_COS_BUCKET"
+              "SCCACHE_GCS_BUCKET"
+              "SCCACHE_GHA_VERSION"
+              "SCCACHE_MEMCACHED"
+              "SCCACHE_MEMCACHED_ENDPOINT"
+              "SCCACHE_OSS_BUCKET"
+              "SCCACHE_REDIS"
+              "SCCACHE_REDIS_CLUSTER_ENDPOINTS"
+              "SCCACHE_REDIS_ENDPOINT"
+              "SCCACHE_WEBDAV_ENDPOINT"
+            ];
+            active.command = "[[ -z \${CI-} || \${SCCACHE_GHA_ENABLED-} =~ ^([Tt][Rr][Uu][Ee]|[Oo][Nn]|1)$ || -n ${
+              lib.concatMapStrings (name: "\${${name}-}") remoteBackends
+            } ]] && printf %s ${program}";
           in
           {
             packages = [ pkgs.sccache ];
             variables = {
-              RUSTC_WRAPPER = program;
+              RUSTC_WRAPPER = active;
+              SCCACHE_ALLOW_INCREMENTAL = "1";
               SCCACHE_BASEDIRS = root;
               SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
             }
-            // lib.genAttrs (map (language: "CMAKE_${language}_COMPILER_LAUNCHER") spec.languages) (_: program);
+            // lib.genAttrs (map (language: "CMAKE_${language}_COMPILER_LAUNCHER") spec.languages) (_: active);
           };
       };
 

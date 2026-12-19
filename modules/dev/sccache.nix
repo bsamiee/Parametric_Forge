@@ -13,7 +13,11 @@
         SCCACHE_START_SERVER = "1";
         SCCACHE_NO_DAEMON = "1";
         SCCACHE_IDLE_TIMEOUT = "0";
+        SCCACHE_CACHE_SIZE = "64G";
         inherit (config.home.sessionVariables) SCCACHE_DIR;
+      }
+      // lib.optionalAttrs isDarwin {
+        SCCACHE_CACHE_MULTIARCH = "1";
       };
     in
     {
