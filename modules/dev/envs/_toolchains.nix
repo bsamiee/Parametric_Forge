@@ -550,6 +550,7 @@ in
                 }
               )
               // lib.optionalAttrs (exists "CMakePresets.json") {
+                TOOLCHAIN_LTO_CACHE_DIR = "${userCache}/llvm/lto";
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                 CMAKE_SYSTEM_ENVIRONMENT_ID.command = ''
                   printf '%s' ${environmentId}${lib.optionalString isDarwin ''":$(/usr/bin/plutil -extract ProductBuildVersion raw "''${SDKROOT:?}/System/Library/CoreServices/SystemVersion.plist"):''${MACOSX_DEPLOYMENT_TARGET-}"''}":''${CMAKE_C_COMPILER_LAUNCHER-},''${CMAKE_CXX_COMPILER_LAUNCHER-},''${CMAKE_OBJC_COMPILER_LAUNCHER-},''${CMAKE_OBJCXX_COMPILER_LAUNCHER-}"
