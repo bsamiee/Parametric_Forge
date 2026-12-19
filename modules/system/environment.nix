@@ -529,66 +529,9 @@ in
 
       # --- [DARWIN]
 
-      darwin =
-        {
-          config,
-          lib,
-          pkgs,
-          ...
-        }:
-        let
-          inherit (config.local) secrets;
-          inherit (config.local.shell) session;
-
-          # --- [GUI_ENV]
-
-          allRowNames = lib.attrNames session ++ secrets.sessionNames;
-          rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
-          guiEnv = pkgs.writeShellApplication {
-            name = "gui-env";
-            runtimeInputs = [ pkgs.jq ];
-            text = ''
-              shopt -s array_expand_once
-              ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
-              pairs=(${
-                session
-                |> lib.concatMapAttrsStringSep " " (
-                  name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
-                )
-              })
-              declare -a cleared ledgered=()
-              unset ${lib.escapeShellArgs secrets.sessionNames}
-              # shellcheck source=/dev/null
-              [[ ! -f ${lib.escapeShellArg secrets.sessionFile} ]] || . ${lib.escapeShellArg secrets.sessionFile}
-              [[ ! -f $ledger ]] || mapfile -t ledgered <"$ledger"
-              eval "''${ jq -nr --argjson names ${lib.escapeShellArg (builtins.toJSON secrets.sessionNames)} \
-                --argjson rows ${lib.escapeShellArg (builtins.toJSON allRowNames)} '
-                  [$names[] | select($ENV[.] | length > 0)] as $live
-                  | "pairs+=(\([$live[] | ., $ENV[.]] | @sh))",
-                    "cleared=(\(($names - $live) + ($ARGS.positional - $rows) | @sh))"
-                ' --args "''${ledgered[@]}"; }"
-              /bin/launchctl setenv "''${pairs[@]}"
-              (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
-              [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"
-              /usr/bin/install -CS -m 0600 ${rowNames} "$ledger"
-            '';
-          };
-        in
-        {
-          disabledModules = [ "targets/darwin/terminfo.nix" ];
-
-          # --- [LAUNCHD]
-
-          config.launchd.agents.gui-env = {
-            enable = true;
-            config = {
-              ProgramArguments = [ (lib.getExe guiEnv) ];
-              RunAtLoad = true;
-              WatchPaths = [ secrets.sessionFile ];
-              ThrottleInterval = 1;
-            };
-          };
-        };
+      darwin = {
+        disabledModules = [ "targets/darwin/terminfo.nix" ];
+      };
     };
   };
 }

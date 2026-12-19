@@ -336,7 +336,6 @@ in
 
         options.local.secrets = {
           sessionFile = mkDerived lib.types.str sessionFile;
-          sessionNames = mkDerived (lib.types.listOf lib.types.str) sessionNames;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
         };
 
