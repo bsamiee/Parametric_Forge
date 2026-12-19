@@ -259,6 +259,10 @@ in
               index: block: lib.nameValuePair block.pattern (block.settings // { order = 100 * index; })
             )
             |> lib.listToAttrs;
+          programs.ssh.extraConfig = ''
+            Match localuser root
+              IdentityFile ${config.local.host.keys.identityFile}
+          '';
 
           # --- [OPENSSH]
 
