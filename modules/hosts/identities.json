@@ -14,5 +14,8 @@
     "windows": {
         "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJXlW86z76rXnc0fiinBKgNLJh5+sHM2kiVJPcsNFwUE",
         "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZV6ab7tpIsi1NFFsftnwK1Rn/Asty29lClyWmudU5s"
+    },
+    "iphone": {
+        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq9rlqfHxwvfkN+Bumgk2V6SW3byhcxg3gV7KyVFkDH"
     }
 }

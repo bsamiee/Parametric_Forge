@@ -72,11 +72,15 @@
       pkgs,
       ...
     }:
+    let
+      inherit (config.virtualisation) docker;
+    in
     {
 
       # --- [DOCKER]
 
       virtualisation.docker = {
+        enableOnBoot = lib.mkDefault false;
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
         logDriver = lib.mkDefault "local";
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;
@@ -105,6 +109,13 @@
             }
           ];
         };
+      };
+
+      # --- [DOCKER_PRUNE]
+
+      systemd.services.docker-prune = lib.mkIf (docker.enable && docker.autoPrune.enable) {
+        requires = lib.mkForce [ ];
+        serviceConfig.ExecCondition = "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet ${config.systemd.services.docker.name}";
       };
     };
 

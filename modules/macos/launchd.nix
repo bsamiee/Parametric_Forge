@@ -13,29 +13,27 @@
     let
       inherit (config.local.site.network) reverseDns;
       launcherDir = "/usr/local/libexec/${reverseDns}";
-      shellCommand =
-        { serviceConfig, ... }:
+
+      # A script that never reads the store runs inline, so it can run before the store volume mounts.
+      launch =
+        daemon:
         let
-          args = serviceConfig.ProgramArguments;
+          body =
+            if daemon.script != "" && !builtins.hasContext daemon.script then
+              daemon.script
+            else
+              "exec ${daemon.command}";
         in
-        lib.optionalString (
-          builtins.isList args
-          && lib.length args == 3
-          &&
-            lib.take 2 args == [
-              "/bin/sh"
-              "-c"
-            ]
-        ) (lib.last args);
+        lib.optionalString (builtins.hasContext body) "/bin/wait4path ${builtins.storeDir} && " + body;
       launchers = pkgs.linkFarm "launchd-scripts" (
         config.launchd.daemons
-        |> lib.filterAttrs (name: daemon: daemon.serviceConfig.Program == "${launcherDir}/${name}")
+        |> lib.filterAttrs (_: daemon: daemon.command != "")
         |> lib.mapAttrsToList (
           name: daemon: {
             inherit name;
             path = pkgs.writeScript name ''
               #!/bin/sh
-              ${shellCommand daemon}
+              ${launch daemon}
             '';
           }
         )
@@ -51,8 +49,8 @@
           lib.types.submodule (
             { name, config, ... }:
             {
-              serviceConfig.Program = lib.mkIf (shellCommand config != "") (
-                lib.mkDefault "${launcherDir}/${name}"
+              serviceConfig.ProgramArguments = lib.mkIf (config.command != "") (
+                lib.mkForce [ "${launcherDir}/${name}" ]
               );
             }
           )

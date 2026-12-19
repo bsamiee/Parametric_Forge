@@ -1,9 +1,10 @@
+{ mkDerived, ... }:
 {
 
   # --- [DARWIN] -------------------------------------------------------------------------
 
   flake.modules.darwin.base =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     let
       installer = pkgs.writeShellApplication {
         name = "xcode-latest";
@@ -26,7 +27,13 @@
     in
     {
 
-      environment.systemPackages = [ installer ];
+      # --- [OPTIONS]
+
+      options.local.xcode.installer = mkDerived lib.types.package installer;
+
+      # --- [PACKAGES]
+
+      config.environment.systemPackages = [ installer ];
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------

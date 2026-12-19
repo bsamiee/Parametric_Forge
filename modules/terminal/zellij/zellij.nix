@@ -371,6 +371,7 @@ in
     }:
     let
       inherit (config.local) host;
+      inherit (config.local.zellij) agentSessions defaultSession;
 
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
@@ -394,8 +395,8 @@ in
           ZELLIJ_DEFAULT_CONFIG_FILE = "${settingsDir}/${defaultsFile}";
         };
         defaultShell = host.shell;
-        peers = lib.unique (host.peers ++ lib.attrNames config.local.ssh.agentSessions);
-        peerSessions = config.local.ssh.agentSessions;
+        inherit (host) peers;
+        peerSessions = agentSessions;
         inherit chords;
       };
 
@@ -406,6 +407,34 @@ in
       ) zellijPkg.pluginPermissions;
     in
     {
+
+      # --- [OPTIONS]
+
+      options.local.zellij = {
+        defaultSession = lib.mkOption {
+          type = lib.types.str;
+          default = "main";
+          description = "Session that terminals and remote attaches open.";
+        };
+        agentSessions = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+          readOnly = true;
+          description = "OpenSSH arguments for attaching to each agent host's default Zellij session.";
+          default =
+            config.local.site.hosts
+            |> lib.filterAttrs (name: peer: name != host.name && lib.elem "agent-host" peer.roles)
+            |> lib.mapAttrs (
+              name: _: [
+                "-t"
+                name
+                config.programs.zellij.package.meta.mainProgram
+                "attach"
+                "--create"
+                defaultSession
+              ]
+            );
+        };
+      };
 
       # --- [DEFINITIONS]
 

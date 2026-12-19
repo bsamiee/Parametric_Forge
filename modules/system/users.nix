@@ -7,6 +7,7 @@
 }:
 let
   inherit (lib) mkOption types;
+  identities = lib.importJSON ../hosts/identities.json;
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
 
@@ -19,10 +20,13 @@ let
         personalEmail = mkOption { type = types.str; };
         workEmail = mkOption { type = types.str; };
         sshClients = mkOption {
-          type = types.attrsOf types.singleLineStr;
-          default = { };
-          description = "Public login keys for clients without an SSH server, such as an iPhone.";
+          type = types.listOf types.str;
+          default = [ ];
+          description = "Clients without an SSH server, such as an iPhone, whose login key `identity` records.";
         };
+        sshClientKeys = mkDerived (types.listOf types.singleLineStr) (
+          map (client: identities.${client}.user) config.sshClients
+        );
         repositories = mkOption {
           type = types.attrsOf (
             types.submodule {
@@ -73,7 +77,7 @@ in
     fullName = "Bardia Samiee";
     personalEmail = "b.samiee93@gmail.com";
     workEmail = "b.samiee@mzn-group.com";
-    sshClients.iphone = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq9rlqfHxwvfkN+Bumgk2V6SW3byhcxg3gV7KyVFkDH iphone";
+    sshClients = [ "iphone" ];
     repositories = {
       Parametric_Forge = {
         doppler = {
@@ -181,7 +185,7 @@ in
             isNormalUser = true;
             description = user.fullName;
             shell = config.programs.zsh.package;
-            extraGroups = [ "wheel" ];
+            extraGroups = [ config.users.groups.wheel.name ];
             linger = host.homeManager || lib.elem "agent-host" host.roles;
           };
           root = {

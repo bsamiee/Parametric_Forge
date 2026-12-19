@@ -11,7 +11,8 @@ in
       ...
     }:
     let
-      inherit (config.home-manager.users.${config.local.user.username}) xdg;
+      home = config.home-manager.users.${config.local.user.username};
+      inherit (home) xdg;
       siteApps = config.local.site.applications;
       cfg = config.homebrew;
 
@@ -28,17 +29,17 @@ in
         |> lib.mapAttrs' (
           file: _: lib.nameValuePair (lib.removeSuffix ".rb" (lib.removeSuffix ".in" file)) file
         );
-      dailyCask =
-        name:
+      templateCask =
+        token: file:
         let
-          inherit (pins."${name}-mac") version url hash;
+          inherit (pins."${lib.head (lib.splitString "@" token)}-mac") version url hash;
           sha256 = builtins.convertHash {
             inherit hash;
             toHashFormat = "base16";
           };
         in
         ''
-          substitute ${./Casks}/${name}@daily.rb.in "$out/${name}@daily.rb" \
+          substitute ${./Casks}/${file} "$out/${token}.rb" \
             --replace-fail @version@ ${lib.escapeShellArg version} \
             --replace-fail @sha256@ ${sha256} --replace-fail @url@ file://${
               pkgs.fetchurl { inherit url hash; }
@@ -47,10 +48,7 @@ in
       tapCasks = pkgs.runCommandLocal "homebrew-casks" { } ''
         mkdir "$out"
         cp ${./Casks}/*.rb "$out/"
-        ${lib.concatMapStrings dailyCask [
-          "rhino"
-          "blender"
-        ]}
+        ${lib.concatMapAttrsStringSep "" templateCask (lib.filterAttrs (_: lib.hasSuffix ".in") localCasks)}
       '';
       caskApps = lib.filter (app: app.cask != null) (lib.attrValues siteApps);
       caskToken = app: app.cask.name or app.cask;
@@ -124,16 +122,20 @@ in
         let
           bundle = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
           key = builtins.hashString "sha256" "${bundle}${tapCasks}${brewEnv}";
-          stamp = lib.escapeShellArg "${xdg.stateHome}/activation/homebrew.stamp";
+          stampFile = "${home.local.activationStampDir}/system/homebrew.stamp";
+          stamp = lib.escapeShellArg stampFile;
           asUser = "/usr/bin/sudo -u ${lib.escapeShellArg cfg.user}";
         in
         lib.mkForce ''
-          [[ ${lib.escapeShellArg tapDir} -ef /etc/${tapEtc} ]] ||
-            ${asUser} /bin/sh -c 'mkdir -p "''${1%/*}" && ln -sfh /etc/${tapEtc} "$1"' _ ${lib.escapeShellArg tapDir}
+          [[ ${lib.escapeShellArg tapDir} -ef /etc/${tapEtc} ]] || {
+            ${asUser} /bin/mkdir -p ${lib.escapeShellArg (dirOf tapDir)} &&
+              ${asUser} /bin/ln -sfh /etc/${tapEtc} ${lib.escapeShellArg tapDir}
+          }
           [[ -f ${stamp} && $(<${stamp}) == ${key} && ! ${lib.escapeShellArg "${cfg.prefix}/Caskroom"} -nt ${stamp} ]] || {
             echo >&2 "Homebrew bundle..."
             if ${bundle}; then
-              ${asUser} /bin/sh -c 'mkdir -p "''${1%/*}" && printf %s "$2" >"$1"' _ ${stamp} ${key}
+              ${asUser} /bin/mkdir -p ${lib.escapeShellArg (dirOf stampFile)} &&
+                printf %s ${key} | ${asUser} /usr/bin/tee ${stamp} >/dev/null
             else
               code=$?
               trap 'printf "\e[1;31merror: Homebrew bundle exited %d; the next activation reruns it\e[0m\n" "$code" >&2; exit 1' EXIT
@@ -141,6 +143,4 @@ in
           }
         '';
     };
-
-  flake.modules.homeManager.darwin.local.activationStamps.homebrew = { };
 }

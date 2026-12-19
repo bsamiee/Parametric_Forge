@@ -87,7 +87,6 @@ in
 
   flake.modules.homeManager.darwin =
     {
-      activationStampDir,
       config,
       lib,
       pkgFor,
@@ -404,7 +403,7 @@ in
           empty = "{}";
           path = settingsFile;
           staticSettings = (pkgs.formats.json { }).generate "vscode-machine-settings.json" machineSettings;
-          jqOperation = ''$dynamic * $static | ."settingsSync.ignoredSettings" |= ((. // []) + ($static | keys) | unique)'';
+          jqOperation = ''$dynamic * $static | ."settingsSync.ignoredSettings" |= (. + ($static | keys) | unique)'';
         }
       );
       local.activationStamps.installVSCodeExtensions.key = builtins.toJSON {
@@ -413,7 +412,7 @@ in
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "syncVSCodeMachineSettings" ] ''
         cli=${lib.escapeShellArg code-insiders}
         index=${lib.escapeShellArg extensionsFile}
-        stamp=${lib.escapeShellArg "${activationStampDir}/installVSCodeExtensions.stamp"}
+        stamp=${lib.escapeShellArg "${config.local.activationStampDir}/installVSCodeExtensions.stamp"}
         seen_file=${lib.escapeShellArg "${config.xdg.stateHome}/vscode/desired-extensions.json"}
         code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
           --user-data-dir ${lib.escapeShellArg userDataDir} --extensions-dir ${lib.escapeShellArg extensionsDir})

@@ -11,8 +11,7 @@ in
       ...
     }:
     let
-      inherit (config.local) activationStamps initialFiles;
-      stampDir = "${config.xdg.stateHome}/activation";
+      inherit (config.local) activationStampDir activationStamps initialFiles;
 
       # --- [STAMP_GATE] -----------------------------------------------------------------
 
@@ -25,18 +24,20 @@ in
         }:
         body:
         let
-          stamp = lib.escapeShellArg "${stampDir}/${name}.stamp";
-          files = lib.optionalString (paths != [ ]) "\${| _stamp_paths ${lib.escapeShellArgs paths}; }";
+          stamp = lib.escapeShellArg "${activationStampDir}/${name}.stamp";
+          files = lib.optionalString (
+            paths != [ ]
+          ) "\${| _stamp '%d:%i:%Y:%Z:%s' ${lib.escapeShellArgs paths}; }";
           exists = lib.optionalString (
             existPaths != [ ]
-          ) "\${| _stamp_exists ${lib.escapeShellArgs existPaths}; }";
+          ) "\${| _stamp %n ${lib.escapeShellArgs existPaths}; }";
         in
         ''
           _sig="${builtins.hashString "sha256" key}${files}${exists}"
           [[ -f ${stamp} && $(<${stamp}) == "$_sig" ]] || {
             _stamp_write=1
             ${body}
-            (( ! _stamp_write )) || [[ -v DRY_RUN ]] || { mkdir -p ${lib.escapeShellArg stampDir} && printf '%s' "$_sig" >${stamp}; }
+            (( ! _stamp_write )) || [[ -v DRY_RUN ]] || { mkdir -p ${lib.escapeShellArg activationStampDir} && printf '%s' "$_sig" >${stamp}; }
           }
         '';
 
@@ -59,6 +60,12 @@ in
       # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local = {
+        activationStampDir = lib.mkOption {
+          type = lib.types.str;
+          readOnly = true;
+          default = "${config.xdg.stateHome}/activation";
+          description = "Directory of activation stamps; Home Manager prunes the stamps at its top level, and system activations keep theirs in subdirectories.";
+        };
         activationStamps = lib.mkOption {
           type = lib.types.attrsOf (
             lib.types.submodule {
@@ -136,8 +143,6 @@ in
       # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
 
       config._module.args = {
-        activationStampDir = stampDir;
-
         pkgFor = packageFor pkgs;
 
         unpackDebugpy =
@@ -158,28 +163,11 @@ in
 
       config.home.activation = {
         initStampHelpers = lib.hm.dag.entryBefore [ "checkFilesChanged" ] ''
-          enable stat
-          _stamp_paths() {
-            local p _out=""
-            local -A _st=()
-            for p; do
-              if stat -A _st "$p" 2>/dev/null; then
-                _out+="''${_st[device]}:''${_st[inode]}:''${_st[mtime]}:''${_st[ctime]}:''${_st[size]}"$'\n'
-              fi
-            done
-            REPLY=$_out
-          }
-          _stamp_exists() {
-            local p _out=""
-            for p; do
-              [[ -e $p ]] && _out+=1 || _out+=0
-            done
-            REPLY=$_out
-          }
+          _stamp() { REPLY=''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf "$1\n" -- "''${@:2}" 2>/dev/null; } || (( $? == 1 )); }
         '';
         pruneActivationStamps = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          [[ -v DRY_RUN || ! -d ${lib.escapeShellArg stampDir} ]] ||
-            find ${lib.escapeShellArg stampDir} -mindepth 1 -depth \( -type d -empty -o -type f ${
+          [[ -v DRY_RUN || ! -d ${lib.escapeShellArg activationStampDir} ]] ||
+            find ${lib.escapeShellArg activationStampDir} -mindepth 1 -maxdepth 1 \( -type d -empty -o -type f ${
               lib.concatMapStringsSep " " (n: "! -name ${lib.escapeShellArg "${n}.stamp"}") (
                 lib.attrNames activationStamps
               )

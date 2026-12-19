@@ -27,37 +27,42 @@
       ];
     };
     jobs = 4;
-    encrypted = false;
     builder.speedFactor = 2;
     os = [
-      {
-        services.github-runners.unreal.repository = "Rasm";
-        virtualisation.docker.daemon.settings.cgroup-parent = "ci-heavy.slice";
-        systemd = {
-          slices.ci-heavy.sliceConfig = {
-            MemoryHigh = "18G";
-            MemoryMax = "22G";
-            CPUWeight = 50;
-            IOWeight = 50;
-          };
-          services = {
-            docker.serviceConfig = {
-              Slice = "ci-heavy.slice";
-              OOMScoreAdjust = 300;
-            };
-            atuin.serviceConfig = {
-              MemoryHigh = "1G";
-              MemoryMax = "2G";
+      (
+        { config, ... }:
+        let
+          ciSlice = config.systemd.slices.ci-heavy.name;
+        in
+        {
+          services.github-runners.unreal.repository = "Rasm";
+          virtualisation.docker.daemon.settings.cgroup-parent = ciSlice;
+          systemd = {
+            slices.ci-heavy.sliceConfig = {
+              MemoryHigh = "56%";
+              MemoryMax = "69%";
               CPUWeight = 50;
               IOWeight = 50;
             };
-            nix-daemon.serviceConfig = {
-              CPUWeight = 75;
-              IOWeight = 75;
+            services = {
+              docker.serviceConfig = {
+                Slice = ciSlice;
+                OOMScoreAdjust = 300;
+              };
+              atuin.serviceConfig = {
+                MemoryHigh = "3%";
+                MemoryMax = "6%";
+                CPUWeight = 50;
+                IOWeight = 50;
+              };
+              nix-daemon.serviceConfig = {
+                CPUWeight = 75;
+                IOWeight = 75;
+              };
             };
           };
-        };
-      }
+        }
+      )
     ];
   };
 }

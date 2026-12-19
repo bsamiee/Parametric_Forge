@@ -17,6 +17,10 @@ let
       name: _: self.darwinConfigurations.${name}.config.nix.linux-builder.package.nixosConfig
     );
 
+  # --- [DEPLOY_LOGIN] -------------------------------------------------------------------
+
+  deployUser = peer: self.nixosConfigurations.${peer.name}.config.users.users.root.name;
+
   # --- [KEYS] ---------------------------------------------------------------------------
 
   sshKnownHosts =
@@ -57,7 +61,7 @@ let
   sshAuthorizedKeys =
     { site, ... }:
     lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts |> lib.remove null |> lib.uniqueStrings;
-  sshLoginKeys = local: sshAuthorizedKeys local ++ lib.attrValues local.user.sshClients;
+  sshLoginKeys = local: sshAuthorizedKeys local ++ local.user.sshClientKeys;
 
   # --- [SERVER_SETTINGS] ----------------------------------------------------------------
 
@@ -111,7 +115,7 @@ let
             ++ peer.addresses
           );
           settings = {
-            User = "root";
+            User = deployUser peer;
           }
           // multiplex { ControlPath = "none"; };
         }
@@ -160,6 +164,7 @@ in
 
   _module.args = {
     inherit
+      deployUser
       renderKnownHosts
       renderSshConfig
       renderSshdConfig
@@ -296,15 +301,15 @@ in
       # --- [ROLE_SERVER]
 
       role-server =
-        { lib, ... }:
+        { config, lib, ... }:
         {
 
           # --- [HOST_KEY]
 
-          systemd.tmpfiles.settings.ssh."/var/lib/ssh".d = {
+          systemd.tmpfiles.settings.ssh.${dirOf (lib.head config.services.openssh.hostKeys).path}.d = {
             mode = "0755";
-            user = "root";
-            group = "root";
+            user = config.users.users.root.name;
+            group = config.users.groups.root.name;
           };
 
           services.openssh.hostKeys = lib.mkForce [
@@ -327,32 +332,14 @@ in
       }:
       let
         inherit (config.local) host;
-        inherit (config.local.site) hosts;
         inherit (config.local.site.network.tailnet) magicDnsSuffix;
-        agentPeers =
-          removeAttrs hosts [ host.name ] |> lib.filterAttrs (_: peer: lib.elem "agent-host" peer.roles);
       in
       {
         imports = [ siteOptions ];
 
         # --- [OPTIONS]
 
-        options.local.ssh = {
-          agentSessions = lib.mkOption {
-            type = lib.types.attrsOf (lib.types.listOf lib.types.str);
-            readOnly = true;
-            description = "OpenSSH arguments for attaching to each agent host's main Zellij session.";
-            default = lib.genAttrs (lib.attrNames agentPeers) (name: [
-              "-t"
-              name
-              "zellij"
-              "attach"
-              "--create"
-              "main"
-            ]);
-          };
-          identityFile = mkDerived lib.types.str host.keys.identityFile;
-        };
+        options.local.ssh.identityFile = mkDerived lib.types.str host.keys.identityFile;
 
         # --- [DEFINITIONS]
 

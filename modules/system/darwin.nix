@@ -81,19 +81,17 @@
 
       # --- [LAUNCHD] --------------------------------------------------------------------
 
-      config.launchd.daemons.sysctl-tuning.serviceConfig = {
-        ProgramArguments = [
-          "/bin/sh"
-          "-c"
-          ''
-            /usr/sbin/sysctl -w ${
-              sysctl |> lib.mapAttrsToList (k: v: "${k}=${toString v}") |> lib.escapeShellArgs
-            }
-            /bin/launchctl limit maxfiles ${toString maxfiles.soft} ${maxfiles.hard}
-          ''
-        ];
-        RunAtLoad = true;
-        StandardErrorPath = "/var/log/sysctl-tuning.log";
+      config.launchd.daemons.sysctl-tuning = {
+        script = ''
+          /usr/sbin/sysctl -w ${
+            sysctl |> lib.mapAttrsToList (k: v: "${k}=${toString v}") |> lib.escapeShellArgs
+          }
+          /bin/launchctl limit maxfiles ${toString maxfiles.soft} ${maxfiles.hard}
+        '';
+        serviceConfig = {
+          RunAtLoad = true;
+          StandardErrorPath = "/var/log/sysctl-tuning.log";
+        };
       };
     };
 }

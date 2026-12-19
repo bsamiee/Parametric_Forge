@@ -204,7 +204,7 @@
         animation_fps = 1;
         max_fps = 120;
 
-        default_workspace = "main";
+        default_workspace = config.local.zellij.defaultSession;
         quick_select_patterns = map (r: r.regex) quickSelectRows;
         quick_select_remove_styling = true;
         mux_enable_ssh_agent = false;
@@ -296,7 +296,7 @@
         remote_sessions = lib.mapAttrsToList (name: args: {
           inherit name;
           args = [ (lib.getExe' config.programs.ssh.package "ssh") ] ++ args;
-        }) config.local.ssh.agentSessions;
+        }) config.local.zellij.agentSessions;
       };
       weztermLua = pkgs.writeText "wezterm.lua" ''
         local wezterm = require("wezterm")

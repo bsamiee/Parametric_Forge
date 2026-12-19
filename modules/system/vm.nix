@@ -121,7 +121,6 @@
                 };
                 docker = {
                   enable = true;
-                  enableOnBoot = false;
                   daemon.settings.dns-search = config.networking.search;
                   daemon.settings.builder.gc.policy = [
                     {
@@ -208,6 +207,9 @@
         inherit (config.virtualisation) rosetta vz;
         hash = builtins.hashString "sha256" config.networking.hostName;
         cache = "/nix/var/cache/rosettad";
+        runtimeDirectory = "rosettad";
+        runtimePath = "/run/${runtimeDirectory}";
+        socket = "${cache}/uds/rosetta.sock";
       in
       {
         services.chrony = {
@@ -265,7 +267,7 @@
           [[ $(</proc/cmdline) =~ regInfo=([^ ]*) ]] || exit 0
           regInfo=''${BASH_REMATCH[1]} stamp=/nix/var/nix/db/reg-info
           if [[ ! -e $stamp || $(<"$stamp") != "$regInfo" ]] && ${lib.getExe' config.nix.package.out "nix-store"} --verify; then
-            ${lib.getExe pkgs.nh} clean all ${nhCleanArgs}
+            ${lib.getExe pkgs.nh} clean all ${lib.escapeShellArgs nhCleanArgs}
             printf '%s' "$regInfo" >"$stamp"
           fi
         '';
@@ -278,22 +280,22 @@
           ];
           serviceConfig = {
             ExecStart = "${rosetta.mountPoint}/rosettad daemon ${cache}";
-            RuntimeDirectory = "rosettad";
+            RuntimeDirectory = runtimeDirectory;
             RuntimeDirectoryMode = "0755";
           };
           postStart = ''
             enable chmod ln sleep
-            until [[ -S ${cache}/uds/rosetta.sock ]]; do
+            until [[ -S ${socket} ]]; do
               [[ -n ''${MAINPID-} ]] && kill -0 "$MAINPID" 2>/dev/null || exit 1
               sleep 0.1
             done
-            chmod 0666 ${cache}/uds/rosetta.sock
-            ln -sf ${cache}/uds/rosetta.sock /run/rosettad/rosetta.sock
+            chmod 0666 ${socket}
+            ln -sf ${socket} ${runtimePath}/${baseNameOf socket}
           '';
         };
         nix.settings.extra-sandbox-paths = lib.optionals rosetta.enable [
-          "/run/rosettad"
-          "${cache}/uds"
+          runtimePath
+          (dirOf socket)
         ];
       };
 
