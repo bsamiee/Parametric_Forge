@@ -165,8 +165,7 @@ in
     nixFor = pkgs: pkgs.nixVersions.git;
     nhCleanArgs = lib.cli.toCommandLineGNU { } {
       keep = 0;
-      no-gcroots = true;
-      no-gc = true;
+      optimise = true;
     };
     inherit publicNixSettings;
   };

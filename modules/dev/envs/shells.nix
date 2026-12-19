@@ -223,17 +223,13 @@ let
                 ++ lib.concatLists (lib.reverseList (map (s: s.path) slices))
                 ++ [ "${profile}/bin" ];
               caches = lib.mergeAttrsList (map (part: part.caches or { }) fragments);
-              steps = lib.mergeAttrsList (
-                map (part: part.setup or { }) (slices ++ fragments)
-                ++ [
-                  (lib.mapAttrs (
-                    _: cache:
-                    ''[[ ! -d "${cache.dir}" ]] || ${lib.getExe pkgs.fd} --max-depth 1 --type directory --hidden --no-ignore ${
-                      lib.concatMapStringsSep " " (key: "--exclude ${lib.escapeShellArg key}") live.${cache.dir}
-                    } . "${cache.dir}" -x ${bash} -c ${lib.escapeShellArg cache.remove} remove''
-                  ) caches)
-                ]
-              );
+              steps = lib.mergeAttrsList (map (part: part.setup or { }) (slices ++ fragments));
+              retire = lib.concatMapAttrsStringSep "\n" (
+                _: cache:
+                ''[[ ! -d "${quote cache.dir}" ]] || ${lib.getExe pkgs.fd} --max-depth 1 --type directory --hidden --no-ignore ${
+                  lib.concatMapStringsSep " " (key: "--exclude ${lib.escapeShellArg key}") live.${cache.dir}
+                } . "${quote cache.dir}" -x ${bash} -c ${lib.escapeShellArg cache.remove} remove''
+              ) caches;
               referenced = lib.concatLists (lib.filter lib.isList (lib.attrValues steps));
               links = lib.mergeAttrsList (
                 map (part: part.links or { }) (slices ++ fragments)
@@ -302,31 +298,10 @@ let
                   mkdir -p "$out/bin"
                   ${lib.getExe pkgs.fd} --max-depth 1 . ${profile}/bin -x ln -s ${devExec} "$out/bin/{/}"
                 '';
-              cloneTree =
-                if pkgs.stdenv.hostPlatform.isDarwin then
-                  lib.getExe (
-                    pkgs.writeCBin "clone-tree" ''
-                      #include <stdio.h>
-                      #include <sys/clonefile.h>
-
-                      int main(int argc, char **argv) {
-                        if (argc == 3 && clonefile(argv[1], argv[2], 0) == 0) return 0;
-                        perror("clonefile");
-                        return 1;
-                      }
-                    ''
-                  )
-                else
-                  "${lib.getExe' pkgs.coreutils "cp"} --archive --reflink=always --";
               setup = pkgs.writeShellScriptBin "dev-setup" ''
                 set -Eeuo pipefail
                 shopt -s array_expand_once
                 source ${activate}
-                primary=$(git -C "$dev_root" rev-parse --path-format=absolute --git-common-dir)/..
-                [[ -e $dev_root/${checkoutCache} || ! -d $primary/${checkoutCache} ]] || {
-                  mkdir -p -- "$dev_root/${dirOf checkoutCache}"
-                  ${cloneTree} "$primary/${checkoutCache}" "$dev_root/${checkoutCache}"
-                }
                 ${lib.concatMapAttrsStringSep "\n" (
                   step: row:
                   {
@@ -368,6 +343,7 @@ let
                     ''mkdir -p -- "${quote "${root}/${dirOf link}"}" && ln -sfn -- ${lib.escapeShellArg target} "${quote "${root}/${link}"}"''
                   ) links
                 )}
+                ${retire}
                 ${lib.optionalString (steps != { }) ''export PATH="${setup}/bin:$PATH"''}
               '';
               passthru = {

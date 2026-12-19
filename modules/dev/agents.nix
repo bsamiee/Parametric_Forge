@@ -13,6 +13,7 @@
         programs.claude-code.settings = {
           permissions.defaultMode = "bypassPermissions";
           skipDangerousModePermissionPrompt = true;
+          cleanupPeriodDays = 1;
         };
       })
     )

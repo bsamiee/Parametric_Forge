@@ -182,9 +182,7 @@ let
           MACOSX_DEPLOYMENT_TARGET = deploymentTarget;
         };
       build = native || spec.compiler != null || spec.sdk != null || spec.variables != { };
-      abi = abiOf (
-        { python = interpreter.pythonVersion; } // lib.optionalAttrs build { inherit buildVariables; }
-      );
+      abi = abiOf (lib.optionalAttrs build { inherit buildVariables; });
       loader = if isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH";
       wrap =
         py:
