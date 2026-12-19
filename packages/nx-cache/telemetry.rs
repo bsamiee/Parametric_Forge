@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, MeterProvider, ObservableGauge};
-use opentelemetry_otlp::{MetricExporter, Protocol, WithExportConfig};
+use opentelemetry_otlp::MetricExporter;
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::metrics::{SdkMeterProvider, Temporality};
+use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_semantic_conventions::attribute::{
     HTTP_REQUEST_METHOD, HTTP_RESPONSE_STATUS_CODE, HTTP_ROUTE, NETWORK_IO_DIRECTION,
     SERVICE_VERSION,
 };
+use opentelemetry_semantic_conventions::metric::HTTP_SERVER_REQUEST_DURATION;
 
 use crate::disk::DiskCache;
 use crate::error::CacheError;
@@ -99,7 +100,7 @@ impl Telemetry {
                 .with_description("Artifact cache bytes transferred")
                 .build(),
             request_duration: meter
-                .f64_histogram("http.server.request.duration")
+                .f64_histogram(HTTP_SERVER_REQUEST_DURATION)
                 .with_unit("s")
                 .with_description("Duration of HTTP server requests")
                 .with_boundaries(HTTP_DURATION_BUCKETS.to_vec())
@@ -194,8 +195,10 @@ impl Telemetry {
     }
 
     pub(crate) fn record_eviction(&self, reason: EvictionReason, count: u64) {
-        self.disk_evictions
-            .add(count, &[KeyValue::new(CACHE_EVICTION_REASON, reason.as_str())]);
+        self.disk_evictions.add(
+            count,
+            &[KeyValue::new(CACHE_EVICTION_REASON, reason.as_str())],
+        );
     }
 }
 
@@ -210,8 +213,6 @@ impl TelemetrySession {
     pub(crate) fn init() -> Result<Self, CacheError> {
         let exporter = MetricExporter::builder()
             .with_http()
-            .with_protocol(Protocol::HttpBinary)
-            .with_temporality(Temporality::Cumulative)
             .build()
             .map_err(|source| CacheError::Telemetry {
                 detail: source.to_string(),

@@ -493,41 +493,18 @@
         },
         "version": "24.24.0"
     },
-    "grafana-plugin-grafana-exploretraces-app": {
-        "hash": "sha256-J9w+oaaD5nS1F8/kUoRh4i0UQtBCvnJ8XymAeK93ktY=",
-        "url": "https://grafana.com/api/plugins/grafana-exploretraces-app/versions/3.2.1/download",
-        "version": "3.2.1"
-    },
-    "grafana-plugin-grafana-metricsdrilldown-app": {
-        "hash": "sha256-eJfaH0tzDZrP2+9VOnCXA0nDcR4Pl/2Xl4g2HJmA8CY=",
-        "url": "https://grafana.com/api/plugins/grafana-metricsdrilldown-app/versions/3.4.0/download",
-        "version": "3.4.0"
-    },
-    "grafana-plugin-prometheus": {
+    "grafana-plugin-jaeger": {
         "assets": {
             "aarch64-linux": {
-                "hash": "sha256-M5PU5BQQ9Z0jr2DNkbmu2uO7Exv7Ab0Plkf0qd5P7wA=",
-                "url": "https://grafana.com/api/plugins/prometheus/versions/13.3.2/download?os=linux&arch=arm64"
+                "hash": "sha256-F7Og/G9unkFsIv7BjCeZsL7r95uL6EYGOjaor0thgZk=",
+                "url": "https://grafana.com/api/plugins/jaeger/versions/13.0.9/download?os=linux&arch=arm64"
             },
             "x86_64-linux": {
-                "hash": "sha256-5Ker9LOm/Fa/rg3OVoaJQVVbcQc3asUWZE1F32ql5g8=",
-                "url": "https://grafana.com/api/plugins/prometheus/versions/13.3.2/download?os=linux&arch=amd64"
+                "hash": "sha256-mRFIOnvy3J3QAZ2MqH0RAePuLCSuleIh+L2/gntxUeg=",
+                "url": "https://grafana.com/api/plugins/jaeger/versions/13.0.9/download?os=linux&arch=amd64"
             }
         },
-        "version": "13.3.2"
-    },
-    "grafana-plugin-tempo": {
-        "assets": {
-            "aarch64-linux": {
-                "hash": "sha256-TaTeSfscKUfPsNmIQTrFeklpqXyEM6J4P80oTNt7L+Y=",
-                "url": "https://grafana.com/api/plugins/tempo/versions/13.5.1/download?os=linux&arch=arm64"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-/3Vqm+E3Hxr65dGbeIqWy3KEaFZ3xUny20wneZUXh1k=",
-                "url": "https://grafana.com/api/plugins/tempo/versions/13.5.1/download?os=linux&arch=amd64"
-            }
-        },
-        "version": "13.5.1"
+        "version": "13.0.9"
     },
     "grafana-plugin-victoriametrics-logs-datasource": {
         "hash": "sha256-8ut8wi0DQAlEjqapfnFTkdq8vVSxRuvxENO6IyI5a/o=",

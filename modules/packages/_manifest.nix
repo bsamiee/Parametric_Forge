@@ -1033,10 +1033,7 @@ let
     }
     // lib.optionalAttrs platformSpecific { platforms = grafanaPluginPlatforms; };
   grafanaPlugins = {
-    grafana-exploretraces-app = false;
-    grafana-metricsdrilldown-app = false;
-    prometheus = true;
-    tempo = true;
+    jaeger = true;
     victoriametrics-logs-datasource = false;
   };
   grafanaPluginSources = lib.mapAttrs' (

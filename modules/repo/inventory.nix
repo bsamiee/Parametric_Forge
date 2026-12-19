@@ -163,12 +163,6 @@ in
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
       nixCacheUrl = network.caches.private.store;
       nxCacheUrl = network.services.nx-cache.url;
-      otlpUrl = network.services.otlp.url;
-      otlpEndpoints = {
-        metrics = "${network.services.otlp.url}/opentelemetry/v1/metrics";
-        logs = "${network.services.otlp.url}/insert/opentelemetry/v1/logs";
-        traces = "${network.services.otlp.url}/insert/opentelemetry/v1/traces";
-      };
     };
   };
 }

@@ -114,10 +114,7 @@ in
               lib.mapAttrs (_: toString) cfg.settings
               // lib.optionalAttrs config.services.victoriametrics.enable {
                 OTEL_EXPORTER_OTLP_METRICS_ENDPOINT = "http://127.0.0.1:${toString config.local.servicePorts.victoriametrics}/opentelemetry/v1/metrics";
-                OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
-                OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE = "cumulative";
-                OTEL_METRIC_EXPORT_INTERVAL = "15000";
-                OTEL_RESOURCE_ATTRIBUTES = "host.name=${config.local.host.name},os.type=linux,host.arch=${pkgs.stdenv.hostPlatform.go.GOARCH}";
+                OTEL_RESOURCE_ATTRIBUTES = "host.name=${config.local.host.name},os.type=${pkgs.stdenv.hostPlatform.parsed.kernel.name},host.arch=${pkgs.stdenv.hostPlatform.go.GOARCH}";
               };
             serviceConfig = {
               ExecStart = lib.getExe pkgs.local.nx-cache;

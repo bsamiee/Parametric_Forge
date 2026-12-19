@@ -106,13 +106,9 @@ let
             };
           owner = mkOption {
             type = types.nullOr types.str;
-            default = lib.findFirst (
-              host:
-              let
-                routes = self.lib.nixosInventory.${host}.routes;
-              in
-              routes ? ${name} || lib.any (route: route.host == config.host) (lib.attrValues routes)
-            ) null (lib.attrNames self.lib.nixosInventory);
+            default = lib.findFirst (host: self.lib.nixosInventory.${host}.routes ? ${name}) null (
+              lib.attrNames self.lib.nixosInventory
+            );
             defaultText = lib.literalMD "the host serving this route through Traefik";
           };
         };
@@ -164,7 +160,6 @@ let
       services = {
         atuin = { };
         nx-cache = { };
-        otlp = { };
       };
       github.owner = mkDefault "bsamiee";
       chromeWebStore.publisherId = mkDefault "ead12e33-919c-497e-b162-59d21db1294a";
@@ -229,12 +224,9 @@ let
                   { name, ... }:
                   {
                     options = {
-                      host = mkOption {
-                        type = types.str;
-                        default = services.${name}.host;
+                      host = mkDerived types.str services.${name}.host // {
                         defaultText = lib.literalExpression "config.local.site.network.services.<name>.host";
                       };
-                      path = option (types.nullOr types.nonEmptyStr) null;
                       address = mkOption { type = types.nonEmptyStr; };
                       port = mkOption {
                         type = types.port;
