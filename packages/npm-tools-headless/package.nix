@@ -2,6 +2,7 @@
   fetchurl,
   lib,
   mkPnpmTools,
+  playwright-driver,
   stdenv,
 }:
 let
@@ -45,7 +46,10 @@ in
         "awwwards-verify"
         "awwwards-build-project"
       ];
-      env.AWWWARDS_MCP_ATTACH = "1";
+      env = {
+        AWWWARDS_MCP_ATTACH = "1";
+        PLAYWRIGHT_BROWSERS_PATH = "${playwright-driver.browsers}";
+      };
       xdg = ''
         export AWWWARDS_CACHE_DIR="''${AWWWARDS_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/awwwards-mcp}"
       '';
@@ -61,6 +65,8 @@ in
       + ''
         substituteInPlace "$out/lib/${old.pname}/node_modules/@pnp/cli-microsoft365/dist/auth/"{FileTokenStorage,msalCachePlugin}.js \
           --replace-fail "os.homedir(), '.cli-m365-" "process.env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'cli-m365-"
+        # awwwards-mcp imports playwright without declaring it, and resolves it from the hoisted folder beside its browsers' driver
+        ln -s ${playwright-driver} "$out/lib/${old.pname}/node_modules/.pnpm/node_modules/playwright"
       ''
       + lib.optionalString isDarwin ''
         tar -xzf "${keytarBinding}" \
