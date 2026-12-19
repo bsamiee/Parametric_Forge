@@ -67,9 +67,11 @@ Sign in on each host: Google, rclone, Antigravity and GAM refresh their own sign
 - Run `gemini-api` with credentials for the intended billing project. Keep the same project when resuming a job
 - Run `google <account> colab usage --json` for available compute units and assignments
 
-Select a Colab account in T3 or run `google <account> pi-colab` in a project terminal. Plain `pi-colab` looks for a funded account with a matching runtime first, then favors idle accounts and higher balances. The [notebook](modules/cli/google/Colab_Private_LLM.ipynb) defines each model and its supported GPUs. Pi runs tools on the project host and sends model requests through SSH.
+Each host runs `google serve` once, as a launchd agent on the Mac and a systemd user service on Linux, on `127.0.0.1:7493`. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
 
-Save any open notebook work first. The [launcher](modules/cli/google/colab.py) can reuse a matching runtime from the Colab site and request its release when Pi finishes. Setup and idle time consume units. Check Manage sessions in Colab if the connection ends unexpectedly.
+Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account> pi-colab` to name the payer. The service gives each Pi session its own account: one holding a matching runtime first, then idle accounts and higher balances. The [notebook](modules/cli/google/Colab_Private_LLM.ipynb) defines each model and its supported GPUs. Pi runs tools on the project host and sends model requests through the service, which forwards them over SSH.
+
+Save any open notebook work first. The [service](modules/cli/google/colab.py) can reuse a matching runtime from the Colab site and releases a lease after its idle window, on session shutdown, or when the service stops. Setup and idle time consume units. Check Manage sessions in Colab if the connection ends unexpectedly.
 
 ### [02.4]-[INVENTORY]
 

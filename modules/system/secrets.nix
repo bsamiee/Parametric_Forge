@@ -127,7 +127,6 @@ in
     refs =
       lib.mapAttrs (_: row: row // { session = true; }) (
         lib.genAttrs [
-          "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY"
           "GOG_KEYRING_PASSWORD"
           "EXA_API_KEY"
           "TAVILY_API_KEY"

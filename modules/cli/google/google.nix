@@ -5,42 +5,71 @@
 }:
 let
   inherit (lib) mkOption types;
-  inherit (config.local.google) slots;
+  inherit (config.local.google) accounts models port;
 
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
-  accounts = lib.mapAttrs (
-    _: slot: [ "drive" ] ++ lib.optional slot.colab "colab" ++ lib.optional slot.notebook "notebook"
-  ) slots;
+  ranks = lib.partition (name: accounts.${name}.priority != null) (lib.attrNames accounts);
+  services = lib.mapAttrs (
+    _: account:
+    [ "drive" ] ++ lib.optional account.colab "colab" ++ lib.optional account.notebook "notebook"
+  ) accounts;
+
+  # --- [MODELS] -------------------------------------------------------------------------
+
+  notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
+  servingCell = lib.findFirst (
+    cell: cell.cell_type == "code" && (cell.id or null) == "chat"
+  ) (throw "Colab_Private_LLM.ipynb must contain its chat cell") notebook.cells;
+  programSource = lib.concatStrings servingCell.source;
+  catalogParts = lib.splitString ''CATALOG = """'' programSource;
 in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local.google.slots = mkOption {
-    type = types.attrsOf (
-      types.submodule {
-        options = {
-          priority = mkOption {
-            type = types.nullOr types.ints.positive;
-            default = null;
+  options.local.google = {
+    accounts = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            priority = mkOption {
+              type = types.nullOr types.ints.positive;
+              default = null;
+            };
+            colab = mkOption {
+              type = types.bool;
+              default = false;
+            };
+            notebook = mkOption {
+              type = types.bool;
+              default = false;
+            };
           };
-          colab = mkOption {
-            type = types.bool;
-            default = false;
-          };
-          notebook = mkOption {
-            type = types.bool;
-            default = false;
-          };
-        };
-      }
-    );
+        }
+      );
+    };
+    port = mkOption {
+      type = types.port;
+      default = 7493;
+      readOnly = true;
+      description = "Loopback port of the service holding every account's Google MCP servers and Colab leases.";
+    };
+    models = mkOption {
+      type = types.listOf (types.attrsOf types.anything);
+      readOnly = true;
+      default =
+        if builtins.length catalogParts == 2 then
+          builtins.fromJSON (lib.head (lib.splitString ''"""'' (lib.elemAt catalogParts 1)))
+        else
+          throw "Colab_Private_LLM.ipynb must define CATALOG";
+      description = "Colab models the notebook's chat cell catalogs, in the order Pi offers them.";
+    };
   };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  config.local.google.slots = {
+  config.local.google.accounts = {
     personal = {
       priority = 1;
       colab = true;
@@ -58,6 +87,7 @@ in
     };
     work = { };
   };
+
   # --- [CATALOG] ------------------------------------------------------------------------
 
   config.local.applications.gwscli.cask = "gwscli";
@@ -67,19 +97,36 @@ in
   config.flake.modules.homeManager.base =
     { config, pkgs, ... }:
     let
-      python = pkgs.python3.withPackages (p: [
-        (p.overrideScope (final: _: { mcp = final.mcp_1; })).fastmcp
-        p.google-auth
-        p.requests
-      ]);
       settings = (pkgs.formats.json { }).generate "google.json" {
-        inherit accounts;
+        accounts = services;
+        order = lib.sortOn (name: accounts.${name}.priority) ranks.right ++ ranks.wrong;
+        inherit port models;
         inherit (config.xdg) stateHome;
+        identity = config.local.ssh.identityFile;
+        program = pkgs.writeText "colab-server.py" programSource;
       };
-      google = pkgs.runCommandLocal "google" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-        makeBinaryWrapper ${lib.getExe python} "$out/bin/google" \
-          --add-flag -I --add-flag ${./accounts.py} --add-flag ${settings}
-      '';
+      source = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./accounts.py
+          ./colab.py
+        ];
+      };
+      google =
+        pkgs.runCommandLocal "google"
+          {
+            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+            meta.mainProgram = "google";
+          }
+          ''
+            makeBinaryWrapper ${lib.getExe' pkgs.local.uv-tools.googleEnv "python"} "$out/bin/google" \
+              --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]} \
+              --add-flag -E --add-flag -s --add-flag ${source}/accounts.py --add-flag ${settings}
+          '';
+      serve = [
+        (lib.getExe google)
+        "serve"
+      ];
     in
     {
 
@@ -91,6 +138,10 @@ in
         readOnly = true;
         description = "Antigravity CLI state folder holding its settings and OAuth token.";
       };
+
+      # --- [DEFINITIONS]
+
+      config.local.directories."700" = [ "${config.xdg.stateHome}/colab" ];
 
       # --- [PACKAGES]
 
@@ -105,9 +156,31 @@ in
         (pkgs.formats.yaml { }).generate "carapace-google.yaml"
           {
             name = "google";
-            description = "Run a Google command as one account";
-            completion.positional = [ (lib.attrNames accounts) ];
+            description = "Run a Google command as one account, or serve every account";
+            completion.positional = [ (lib.attrNames services ++ [ "serve" ]) ];
           };
+
+      # --- [USER_SERVICES]
+
+      config.systemd.user.services.google = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+        Unit.Description = "Google MCP servers and Colab leases for every account";
+        Service = {
+          ExecStart = lib.escapeShellArgs serve;
+          Restart = "always";
+        };
+        Install.WantedBy = [ "default.target" ];
+      };
+
+      # --- [LAUNCHD]
+
+      config.launchd.agents.google = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+        enable = true;
+        config = {
+          ProgramArguments = serve;
+          ProcessType = "Standard";
+          KeepAlive = true;
+        };
+      };
     };
 
   config.flake.modules.homeManager.darwin =

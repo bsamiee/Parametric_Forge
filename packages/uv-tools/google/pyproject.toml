@@ -1,10 +1,10 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name = "uv-tools-colab"
+name = "uv-tools-google"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["google-colab-cli"]
+dependencies = ["fastmcp", "google-colab-cli"]
 
 # --- [UV] -------------------------------------------------------------------------------
 

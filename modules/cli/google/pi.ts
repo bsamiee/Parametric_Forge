@@ -1,21 +1,38 @@
-import { spawn } from "node:child_process";
-import { addAbortListener, once } from "node:events";
 import { readFileSync } from "node:fs";
+import { addAbortListener } from "node:events";
 import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { lazyStream, type AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const provider = "@provider@";
+const service = "@service@";
 const catalog: { id: string; reply: number }[] = JSON.parse(readFileSync("@models@", "utf8"));
 const replies = new Map(catalog.map((model) => [model.id, model.reply]));
+const json = { "content-type": "application/json" };
 
-// --- [RUNTIME] -------------------------------------------------------------------------
+// --- [LEASE] ---------------------------------------------------------------------------
+
+type LeaseEvent = { status?: string; ready?: string; error?: string };
 
 const progress = (context: ExtensionContext | undefined, message?: string) =>
     context?.mode === "rpc" ? context.ui.setStatus(provider, message) : context?.ui.setWorkingMessage(message);
 
-const runtimeError = (detail: string) => new Error(`Colab runtime unavailable. Check the assignment and billing before retrying.\n${detail}`);
+const failure = (detail: string) => new Error(`Colab runtime unavailable. Check the assignment and billing before retrying.\n${detail}`);
+
+async function request(path: string, init?: RequestInit): Promise<Response> {
+    try {
+        return await fetch(`${service}${path}`, init);
+    } catch (error) {
+        throw failure(`The Google service at ${service} did not answer: ${error instanceof Error ? String(error.cause ?? error.message) : String(error)}`);
+    }
+}
+
+async function refusal(response: Response): Promise<Error> {
+    const body = await response.text();
+    return failure(body.startsWith("{") ? (JSON.parse(body) as LeaseEvent).error ?? body : body);
+}
 
 async function waitFor<T>(result: Promise<T>, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
@@ -25,101 +42,59 @@ async function waitFor<T>(result: Promise<T>, signal?: AbortSignal): Promise<T> 
     return await Promise.race([result, interrupted]);
 }
 
-function connect(model: string, context: ExtensionContext | undefined, inTurn: () => boolean) {
-    const owner = spawn("@runtime@", [model], { detached: true });
-    const { promise: address, resolve: announce } = Promise.withResolvers<string | Error>();
-    const closing = new AbortController();
-    let diagnostic = "";
-    let refusal: Error | undefined;
-    let opened = false;
-    let releasing = false;
-    let active = 0;
-    let busy = false;
-
-    const invalidate = () => closing.abort();
-    const close = () => {
-        releasing = true;
-        invalidate();
-        owner.stdin.end();
-    };
-
-    createInterface({ input: owner.stderr }).on("line", (line) => {
-        diagnostic = `${diagnostic}\n${line}`.slice(-1600);
-        if (!releasing && /^(Requesting |Downloading |Loading |Ready |\[colab\])/.test(line)) progress(context, line);
-    });
-    const control = createInterface({ input: owner.stdout });
-    control.once("line", (line) => {
-        if (line.startsWith("error ")) {
-            refusal = new Error(line.slice(6));
-            invalidate();
-            return announce(refusal);
+function lease(model: string, context: ExtensionContext | undefined) {
+    const state = { ended: false, busy: false };
+    const id = request("/colab/leases", { method: "POST", headers: json, body: JSON.stringify({ model, account: process.env.GOOGLE_ACCOUNT ?? null }) }).then(
+        async (response) => (response.ok ? ((await response.json()) as { id: string }).id : Promise.reject(await refusal(response))),
+    );
+    const ready = id.then(async (key) => {
+        const response = await request(`/colab/leases/${key}`);
+        if (!response.ok || !response.body) throw await refusal(response);
+        for await (const line of createInterface({ input: Readable.fromWeb(response.body) })) {
+            const event = JSON.parse(line) as LeaseEvent;
+            if (event.ready) return `${service}${event.ready}`;
+            if (event.error) throw failure(event.error);
+            if (event.status && /^(Requesting |Downloading |Loading |Ready |\[colab\])/.test(event.status)) progress(context, event.status);
         }
-        if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(line)) {
-            announce(runtimeError("The launcher returned an invalid loopback endpoint."));
-            return close();
-        }
-        opened = true;
-        control.once("line", invalidate);
-        announce(line);
+        throw failure("The service closed the lease before it was ready.");
     });
-    control.once("close", invalidate);
-    owner.stdin.on("error", invalidate);
-
-    const closed = once(owner, "close")
-        .then(
-            ([code, signal]) => refusal ?? (code === 0 ? undefined : runtimeError(diagnostic.trim() || `Colab exited with ${signal ?? code}`)),
-            (error: unknown) => (error instanceof Error ? error : runtimeError(String(error))),
-        )
-        .then((failure) => {
-            invalidate();
-            if (failure && (opened || releasing)) {
-                progress(context, failure.message.split("\n").at(-1));
-                context?.ui.notify(failure.message, "error");
-            } else {
-                progress(context);
-            }
-            return failure;
-        });
-
-    const ready = Promise.race([address, closed.then((failure) => failure ?? runtimeError("The runtime ended during setup."))]);
-    const activity = (next: boolean) => {
-        if (!opened || busy === next || closing.signal.aborted) return;
-        busy = next;
-        owner.stdin.write(next ? "busy\n" : "idle\n");
+    void ready.then(
+        () => progress(context),
+        () => {
+            state.ended = true;
+            progress(context);
+        },
+    );
+    const send = (method: string, body?: object) =>
+        id.then((key) => request(`/colab/leases/${key}`, { method, headers: json, body: body && JSON.stringify(body) })).catch(() => undefined);
+    return {
+        model,
+        ready,
+        state,
+        activity: (busy: boolean) => {
+            if (state.ended || state.busy === busy) return;
+            state.busy = busy;
+            void send("PATCH", { busy });
+        },
+        close: async () => {
+            state.ended = true;
+            await send("DELETE");
+            progress(context);
+        },
+        check: async (): Promise<Error | undefined> => {
+            const key = await id.catch(() => undefined);
+            const response = key === undefined ? undefined : await request(`/colab/leases/${key}`).catch((error: Error) => error);
+            if (response instanceof Response && response.status !== 404) return void (await response.body?.cancel());
+            state.ended = true;
+            return response instanceof Response ? await refusal(response) : (response ?? failure("The lease never started."));
+        },
     };
-    const idle = () => {
-        if (active === 0 && !inTurn()) activity(false);
-    };
-    const retain = () => {
-        active += 1;
-        return () => {
-            active -= 1;
-            idle();
-        };
-    };
-    return { model, ready, closed, close, idle, retain, activity, signal: closing.signal };
 }
 
-async function* relay(
-    events: AsyncIterable<AssistantMessageEvent>,
-    runtime: ReturnType<typeof connect>,
-    signal?: AbortSignal,
-): AsyncGenerator<AssistantMessageEvent> {
+async function* relay(events: AsyncIterable<AssistantMessageEvent>, active: ReturnType<typeof lease>, signal?: AbortSignal): AsyncGenerator<AssistantMessageEvent> {
     for await (const event of events) {
-        if (event.type !== "error" || signal?.aborted || !runtime.signal.aborted) {
-            yield event;
-            continue;
-        }
-        const failure = await waitFor(runtime.closed, signal);
-        yield {
-            type: "error",
-            reason: "error",
-            error: {
-                ...event.error,
-                stopReason: "error",
-                errorMessage: (failure ?? runtimeError("The runtime closed during inference.")).message,
-            },
-        };
+        const ended = event.type === "error" && !signal?.aborted ? await active.check() : undefined;
+        yield event.type === "error" && ended ? { type: "error", reason: "error", error: { ...event.error, stopReason: "error", errorMessage: ended.message } } : event;
     }
 }
 
@@ -134,30 +109,19 @@ export default function colab(pi: ExtensionAPI) {
         );
     let context: ExtensionContext | undefined;
     let inTurn = false;
-    let runtime: ReturnType<typeof connect> | undefined;
+    let runtime: ReturnType<typeof lease> | undefined;
 
-    const forget = (active: ReturnType<typeof connect>) => {
-        if (runtime === active) runtime = undefined;
-    };
-    const acquire = async (model: string, signal?: AbortSignal) => {
-        const prior = runtime;
-        if (prior && prior.model === model && !prior.signal.aborted) return prior;
-        if (prior && prior.model !== model) prior.close();
-        const failure = prior && (await waitFor(prior.closed, signal));
-        signal?.throwIfAborted();
-        if (failure && prior.model === model) throw failure;
-        if (runtime && runtime.model === model) return runtime;
-        const active = connect(model, context, () => inTurn);
-        runtime = active;
-        void active.closed.then((closedFailure) => {
-            if (!closedFailure || !inTurn) forget(active);
-        });
-        return active;
+    const acquire = (model: string) => {
+        if (runtime?.model === model && !runtime.state.ended) return runtime;
+        void runtime?.close();
+        runtime = lease(model, context);
+        if (inTurn) runtime.activity(true);
+        return runtime;
     };
     const release = async () => {
         const active = runtime;
-        active?.close();
-        await active?.closed;
+        runtime = undefined;
+        await active?.close();
     };
 
     pi.on("session_start", (_, ctx) => {
@@ -169,12 +133,7 @@ export default function colab(pi: ExtensionAPI) {
     });
     pi.on("agent_settled", () => {
         inTurn = false;
-        const active = runtime;
-        if (active?.signal.aborted) {
-            void active.closed.then(() => forget(active));
-            return;
-        }
-        return active?.idle();
+        runtime?.activity(false);
     });
     pi.on("session_shutdown", release);
     pi.on("session_tree", release);
@@ -186,30 +145,20 @@ export default function colab(pi: ExtensionAPI) {
         api: "openai-completions",
         streamSimple: (model, transcript, options) => {
             const signal = options?.signal;
-            let finish: (() => void) | undefined;
             return lazyStream(
                 model,
                 async () => {
                     if (!interactive) throw new Error("Colab opens for interactive turns only.");
-                    signal?.throwIfAborted();
-                    const active = await acquire(model.id, signal);
-                    finish = active.retain();
+                    const active = acquire(model.id);
                     const baseUrl = await waitFor(active.ready, signal);
-                    if (baseUrl instanceof Error) throw baseUrl;
-                    if (active.signal.aborted) {
-                        throw (await waitFor(active.closed, signal)) ?? runtimeError("The runtime closed before inference.");
-                    }
-                    active.activity(true);
-                    progress(context);
                     const events = transport.streamSimple({ ...model, baseUrl }, transcript, {
                         ...options,
-                        signal: signal ? AbortSignal.any([signal, active.signal]) : active.signal,
                         maxRetries: 0,
                         maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : (replies.get(model.id) ?? model.maxTokens)),
                     });
                     return relay(events, active, signal);
                 },
-                { onResult: () => finish?.() },
+                undefined,
                 signal,
             );
         },

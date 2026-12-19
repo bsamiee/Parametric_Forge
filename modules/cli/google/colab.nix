@@ -5,28 +5,11 @@
   ...
 }:
 let
-  inherit (config.local.google) slots;
-
-  # --- [SLOTS] --------------------------------------------------------------------------
-
-  ranks = lib.partition (name: slots.${name}.priority != null) (lib.attrNames slots);
-  orderedSlots = lib.sortOn (name: slots.${name}.priority) ranks.right ++ ranks.wrong;
-  colabSlots = lib.filter (name: slots.${name}.colab) orderedSlots;
+  inherit (config.local.google) models port;
 
   # --- [MODELS] -------------------------------------------------------------------------
 
   provider = "colab";
-  notebook = lib.importJSON ./Colab_Private_LLM.ipynb;
-  servingCell = lib.findFirst (
-    cell: cell.cell_type == "code" && (cell.id or null) == "chat"
-  ) (throw "Colab_Private_LLM.ipynb must contain its chat cell") notebook.cells;
-  programSource = lib.concatStrings servingCell.source;
-  catalogParts = lib.splitString ''CATALOG = """'' programSource;
-  models =
-    if builtins.length catalogParts == 2 then
-      builtins.fromJSON (lib.head (lib.splitString ''"""'' (lib.elemAt catalogParts 1)))
-    else
-      throw "Colab_Private_LLM.ipynb must define CATALOG";
   compaction = lib.genAttrs' models (
     model:
     lib.nameValuePair "${provider}/${model.id}" {
@@ -42,48 +25,13 @@ in
   flake.modules.homeManager.base =
     { config, pkgs, ... }:
     let
-      inherit (config.local.ssh) identityFile;
-      inherit (pkgs.local.uv-tools) colabEnv;
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
-
-      program = pkgs.writeText "colab-server.py" programSource;
-      catalog = (pkgs.formats.json { }).generate "colab-models.json" models;
-      python = lib.getExe' colabEnv "python";
-      stateDir = "${config.xdg.stateHome}/colab";
-      launcher = [
-        ./colab.py
-        (lib.concatStringsSep " " colabSlots)
-        identityFile
-        stateDir
-      ];
-      ssh = [ pkgs.openssh ];
-      runtime = lib.getExe (
-        pkgs.writeShellApplication {
-          name = "colab-runtime";
-          runtimeInputs = ssh;
-          text = ''
-            exec ${python} ${
-              lib.escapeShellArgs (
-                launcher
-                ++ [
-                  "pi"
-                  program
-                  catalog
-                ]
-              )
-            } "$@"
-          '';
-        }
-      );
       extension = pkgs.replaceVars ./pi.ts {
-        inherit provider runtime;
-        models = catalog;
+        inherit provider;
+        models = (pkgs.formats.json { }).generate "colab-models.json" models;
+        service = "http://127.0.0.1:${toString port}";
       };
-      tools = pkgs.runCommandLocal "colab-tools" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-        makeBinaryWrapper ${python} "$out/bin/colab" --prefix PATH : ${lib.makeBinPath ssh} \
-          ${
-            lib.concatMapStringsSep " " (arg: "--add-flag ${lib.escapeShellArg arg}") launcher
-          } --add-flag cli
+      launcher = pkgs.runCommandLocal "pi-colab" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
         makeBinaryWrapper ${lib.getExe pi} "$out/bin/pi-colab" \
           --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
           --unset AWS_BEARER_TOKEN_BEDROCK \
@@ -94,13 +42,9 @@ in
     in
     {
 
-      # --- [DEFINITIONS]
-
-      local.directories."700" = [ stateDir ];
-
       # --- [PACKAGES]
 
-      home.packages = [ tools ];
+      home.packages = [ launcher ];
 
       # --- [PI]
 
