@@ -196,7 +196,6 @@ let
               user = identities.${name}.user or null;
               items = lib.genAttrs generated (kind: "${lib.toUpper name}_SSH_${lib.toUpper kind}_KEY");
             };
-        encrypted = defaultOption types.bool config.deploy;
         builder = nullable (record {
           speedFactor = defaultOption types.ints.positive 1;
           features = defaultOption (types.listOf (types.strMatching "[^,[:space:]]+")) [

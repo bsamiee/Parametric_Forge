@@ -9,7 +9,6 @@
       "server"
       "agent-host"
     ];
-    encrypted = false;
     stateVersion = "27.05";
     uplink = {
       addresses = [

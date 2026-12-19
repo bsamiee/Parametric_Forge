@@ -93,7 +93,6 @@ in
             store
             priority
             readUrl
-            authRead
             workstationOnly
             ;
         }) network.caches;
@@ -151,16 +150,8 @@ in
       );
       ciRunners = self.lib.ciPlan.runners;
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
+      nixCacheUrl = network.caches.private.store;
       nxCacheUrl = network.services.nx-cache.url;
-      tangPort =
-        lib.attrValues self.nixosConfigurations
-        |> lib.filter (host: host.config.local ? disk)
-        |> lib.concatMap (host: host.config.services.tang.listenStream)
-        |> map (listener: lib.last (lib.splitString ":" listener))
-        |> lib.uniqueStrings
-        |> lib.findSingle (_: true) (throw "No Tang listener configured") (
-          throw "The tailnet policy requires one shared Tang port"
-        );
     };
   };
 }
