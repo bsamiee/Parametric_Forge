@@ -30,6 +30,10 @@
         Install.WantedBy = [ "default.target" ];
       };
 
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [ pkgs.sccache ];
+
       # --- [SCCACHE] --------------------------------------------------------------------
 
       home.sessionVariables.SCCACHE_DIR = "${config.xdg.cacheHome}/sccache";
