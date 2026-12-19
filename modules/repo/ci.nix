@@ -90,18 +90,6 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config.flake.hydraJobs = {
-    builders =
-      lib.filterAttrs (_: darwin: darwin.config.nix.linux-builder.enable) self.darwinConfigurations
-      |> lib.mapAttrsToList (
-        name: darwin:
-        let
-          guest = darwin.config.nix.linux-builder.package.nixosConfig;
-        in
-        {
-          ${guest.nixpkgs.hostPlatform.system}.${name} = guest.system.build.toplevel;
-        }
-      )
-      |> lib.zipAttrsWith (_: lib.mergeAttrsList);
     build = lib.mapAttrs (system: _: {
       inherit (self.legacyPackages.${system}) ci-plan;
       shells = self.devShells.${system};
@@ -202,9 +190,9 @@ in
                   .attrPath[0] != "assemble" or any(.neededBuilds[]; ($covered[.] or $local[split("/") | last]) | not)
                 )))) as $missing
               | ($missing
-                  | group_by([(.attrPath[0] == "builders"), .attrPath[1]])
-                  | map(.[0].attrPath as [$group, $system]
-                      | (if $group == "builders" then $group else ($system | split("-") | last) end) as $kind
+                  | group_by(.attrPath[1])
+                  | map(.[0].attrPath[1] as $system
+                      | ($system | split("-") | last) as $kind
                       | {kind: $kind, system: $system, job: "\($kind)-\($system)",
                          targets: (group_by(.drvPath) | map(
                            (map(.outputs) | add) as $outputs

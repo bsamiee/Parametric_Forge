@@ -864,10 +864,6 @@ in
             inherit meta;
           });
         callRecipe = self.newScope {
-          swiftForBuild = bp.swift.override {
-            enableRepl = false;
-            enableSourceKitLSP = false;
-          };
           inherit
             mkCrate
             mkDotnetModule

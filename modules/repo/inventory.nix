@@ -77,6 +77,7 @@ in
           stateVersion
           builder
           launchHost
+          dockerHost
           ;
       }) hosts;
       network = {

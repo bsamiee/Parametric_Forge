@@ -43,11 +43,6 @@ let
     [ "cache.nixos.org-1:" ] ++ map (cache: keyPrefix cache.publicKey) publicCaches
   );
 
-  publicNixSettings = sharedNixSettings // {
-    extra-substituters = map (cache: cache.readUrl) publicCaches;
-    extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
-  };
-
   darwinSettings.sandbox = "relaxed";
 
   # --- [PUBLISH] ------------------------------------------------------------------------
@@ -167,11 +162,12 @@ in
       keep = 0;
       optimise = true;
     };
-    inherit publicNixSettings;
   };
 
   config.flake.lib.ciNixConf = {
-    base = publicNixSettings // {
+    base = sharedNixSettings // {
+      extra-substituters = map (cache: cache.readUrl) publicCaches;
+      extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
       max-jobs = "auto";
       max-substitution-jobs = 64;
       narinfo-cache-negative-ttl = 0;
@@ -423,13 +419,10 @@ in
                 host.builder.features or (lib.remove "kvm" upstreamFeatures)
                 ++ nixosFeatures
                 ++ lib.filter (lib.hasPrefix "gccarch-") upstreamFeatures
-                ++ lib.optional (
-                  config.virtualisation.vz.nestedVirtualization or false
-                  || lib.any (lib.flip lib.elem config.boot.kernelModules) [
-                    "kvm-intel"
-                    "kvm-amd"
-                  ]
-                ) "kvm"
+                ++ lib.optional (lib.any (lib.flip lib.elem config.boot.kernelModules) [
+                  "kvm-intel"
+                  "kvm-amd"
+                ]) "kvm"
               )
             );
           };

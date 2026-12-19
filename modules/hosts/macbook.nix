@@ -5,10 +5,7 @@
   local.hosts.macbook = {
     system = "aarch64-darwin";
     roles = [ "workstation" ];
-    aspects = [
-      "linux-builder"
-      "media"
-    ];
+    aspects = [ "media" ];
     iosSimulator = true;
     cores = 8;
     jobs = 2;

@@ -220,6 +220,7 @@ in
               vm
               paths
               pwsh
+              row
               ;
           };
           guest = import ./_files.nix {
@@ -431,20 +432,6 @@ in
           };
           files =
             guest.files
-            // (
-              config.home.file
-              |> lib.filterAttrs (
-                path: _: lib.hasPrefix "${config.programs.docker-cli.configDir}/contexts/meta/" path
-              )
-              |> lib.mapAttrs' (
-                path: file:
-                lib.nameValuePair (lib.replaceStrings
-                  [ config.programs.docker-cli.configDir "/" ]
-                  [ "%USERPROFILE%\\.docker" "\\" ]
-                  path
-                ) file.source
-              )
-            )
             // lib.mapAttrs' (
               kind: key:
               lib.nameValuePair "${key.path}.pub" (pkgs.writeText "${kind}.pub" "${row.keys.${kind}}\n")

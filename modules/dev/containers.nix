@@ -1,25 +1,48 @@
-{ aspects, ... }:
+{
+  aspects,
+  self,
+  webPorts,
+  ...
+}:
 {
 
   # --- [DARWIN] -------------------------------------------------------------------------
 
-  flake.modules.darwin.linux-builder.launchd.daemons.docker-socket.serviceConfig = {
-    ProgramArguments = [
-      "/usr/bin/ssh"
-      "-T"
-      "-oConnectionAttempts=30"
-      "linux-builder"
-      "docker"
-      "system"
-      "dial-stdio"
-    ];
-    inetdCompatibility.Wait = false;
-    Sockets.Listeners = {
-      SockPathName = "/var/run/docker.sock";
-      SockPathMode = 438;
+  flake.modules.darwin.base =
+    { config, lib, ... }:
+    let
+      inherit (config.local.host) dockerHost keys;
+    in
+    lib.mkIf (dockerHost != null) {
+
+      # --- [LAUNCHD]
+
+      launchd.daemons.docker-socket.serviceConfig = {
+        ProgramArguments = [
+          "/usr/bin/ssh"
+          "-NT"
+          "-oControlPath=none"
+          "-oStreamLocalBindUnlink=yes"
+          "-oStreamLocalBindMask=0111"
+          "-i"
+          keys.identityFile
+          "-L"
+          "/var/run/docker.sock:${
+            self.nixosConfigurations.${dockerHost}.config.virtualisation.docker.listenOptions
+            |> lib.filter (lib.hasPrefix "/")
+            |> lib.head
+          }"
+        ]
+        ++ lib.concatMap (port: [
+          "-L"
+          "${toString port}:localhost:${toString port}"
+        ]) (lib.attrValues webPorts)
+        ++ [ config.local.site.hosts.${dockerHost}.fqdn ];
+        KeepAlive = true;
+        RunAtLoad = true;
+        StandardErrorPath = "/var/log/docker-socket.log";
+      };
     };
-    StandardErrorPath = "/var/log/docker-socket.log";
-  };
 
   # --- [NIXOS] --------------------------------------------------------------------------
 
@@ -157,26 +180,12 @@
 
       # --- [DOCKER_CLI]
 
-      programs.docker-cli = {
-        enable = true;
-        contexts =
-          config.local.site.hosts
-          |> lib.filterAttrs (
-            name: peer:
-            lib.elem "linux-builder" peer.aspects
-            || (name != config.local.host.name && peer.class == "nixos" && lib.elem "agent-host" peer.roles)
-          )
-          |> lib.mapAttrs (
-            name: peer: {
-              Endpoints.docker.Host =
-                "ssh://"
-                + {
-                  darwin = if name == config.local.host.name then "linux-builder" else "${name}-builder";
-                  nixos = name;
-                }
-                .${peer.class};
-            }
-          );
+      programs.docker-cli.enable = true;
+
+      # --- [TESTCONTAINERS]
+
+      home.sessionVariables = lib.mkIf (config.local.host.dockerHost != null) {
+        TESTCONTAINERS_HOST_OVERRIDE = config.local.site.hosts.${config.local.host.dockerHost}.fqdn;
       };
 
       # --- [CONFIG_FILES]

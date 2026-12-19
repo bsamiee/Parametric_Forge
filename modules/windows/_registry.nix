@@ -5,6 +5,7 @@
   vm,
   paths,
   pwsh,
+  row,
 }:
 {
   "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" = {
@@ -42,9 +43,7 @@
         POWERSHELL_TELEMETRY_OPTOUT = "1";
         POWERSHELL_UPDATECHECK = "Off";
       }
-      // lib.optionalAttrs (config.programs.docker-cli.contexts ? ${config.local.host.name}) {
-        DOCKER_CONTEXT = config.local.host.name;
-      }
+      // lib.optionalAttrs (row.dockerHost != null) { DOCKER_HOST = "ssh://${row.dockerHost}"; }
       // lib.mapAttrs (_: dir: "${vm.devDrive.letter}:\\packages\\${dir}") {
         NUGET_PACKAGES = "nuget";
         npm_config_cache = "npm";

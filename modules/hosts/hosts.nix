@@ -124,6 +124,12 @@ let
           && machine.iosSimulator
         )
         |> lib.attrNames;
+      dockerPeers =
+        hosts
+        |> lib.filterAttrs (
+          peer: machine: peer != name && machine.class == "nixos" && lib.elem "agent-host" machine.roles
+        )
+        |> lib.attrNames;
     in
     {
       options = {
@@ -153,6 +159,11 @@ let
           nullable (types.enum simulatorPeers)
           // lib.optionalAttrs (lib.elem "agent-host" config.roles) {
             default = lib.findSingle (_: true) null null simulatorPeers;
+          };
+        dockerHost =
+          nullable (types.enum dockerPeers)
+          // lib.optionalAttrs (!lib.elem "agent-host" config.roles) {
+            default = lib.findSingle (_: true) null null dockerPeers;
           };
         stateVersion =
           mkOption {

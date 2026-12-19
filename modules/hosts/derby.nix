@@ -41,14 +41,10 @@
             slices.ci-heavy.sliceConfig = {
               MemoryHigh = "56%";
               MemoryMax = "69%";
-              CPUWeight = 50;
               IOWeight = 50;
             };
             services = {
-              docker.serviceConfig = {
-                Slice = ciSlice;
-                OOMScoreAdjust = 300;
-              };
+              docker.serviceConfig.Slice = ciSlice;
               atuin.serviceConfig = {
                 MemoryHigh = "3%";
                 MemoryMax = "6%";

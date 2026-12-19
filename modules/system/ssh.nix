@@ -8,15 +8,6 @@
 }:
 let
 
-  # --- [LINUX_BUILDER] ------------------------------------------------------------------
-
-  builders =
-    hosts:
-    lib.filterAttrs (_: host: lib.elem "linux-builder" host.aspects) hosts
-    |> lib.mapAttrs (
-      name: _: self.darwinConfigurations.${name}.config.nix.linux-builder.package.nixosConfig
-    );
-
   # --- [DEPLOY_LOGIN] -------------------------------------------------------------------
 
   deployUser = peer: self.nixosConfigurations.${peer.name}.config.users.users.root.name;
@@ -29,18 +20,6 @@ let
       "github.com".publicKey =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
     }
-    // lib.mapAttrs' (
-      name: guest:
-      lib.nameValuePair "${name}-builder" {
-        hostNames = [
-          "linux-builder"
-          "${name}-builder"
-        ];
-        publicKey = lib.removeSuffix "\n" (
-          builtins.readFile guest.environment.etc."ssh/ssh_host_ed25519_key.pub".source
-        );
-      }
-    ) (builders hosts)
     // (
       lib.filterAttrs (_: peer: peer.keys.host != null) hosts
       |> lib.mapAttrs (
@@ -89,7 +68,6 @@ let
     source:
     let
       peers = lib.attrVals source.peers hosts;
-      guests = builders hosts;
       multiplex = lib.optionalAttrs (source.class != "windows");
     in
     map (peer: {
@@ -121,21 +99,6 @@ let
         }
       ]
     ) peers
-    ++ lib.mapAttrsToList (name: guest: {
-      pattern =
-        "${name}-builder"
-        + lib.optionalString (
-          source.launchHost == name || lib.length (lib.attrNames guests) == 1
-        ) " linux-builder";
-      settings = {
-        ProxyJump = name;
-        HostName = "127.0.0.1";
-        HostKeyAlias = "${name}-builder";
-        Port = guest.virtualisation.darwin-builder.hostPort;
-        User = hosts.${name}.user;
-        ConnectTimeout = self.darwinConfigurations.${name}.config.local.linuxBuilder.connectTimeout;
-      };
-    }) (removeAttrs guests [ source.name ])
     ++ [
       {
         pattern = "github.com";
@@ -198,7 +161,7 @@ in
           ''
             Match sessiontype subsystem,none
               ControlPath none
-            Match command "rsync --server*,docker *dial-stdio*,nix-daemon --stdio*,nix-store --serve*"
+            Match command "rsync --server*,nix-daemon --stdio*,nix-store --serve*"
               ControlPath none
           ''
           + lib.optionalString (builderHosts != [ ]) ''
@@ -237,12 +200,6 @@ in
             (_: {
               text = "KexAlgorithms ^mlkem768x25519-sha256\n";
             });
-      };
-
-    darwin.linux-builder =
-      { config, ... }:
-      {
-        nix.linux-builder.config.services.openssh.settings = sshdSettings config.local.site;
       };
 
     # --- [NIXOS]

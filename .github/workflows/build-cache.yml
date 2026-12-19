@@ -55,7 +55,6 @@ jobs:
             contents: read
         outputs:
             derivations: ${{ steps.upload.outputs.artifact-id }}
-            builders: ${{ steps.plan.outputs.builders }}
             linux: ${{ steps.plan.outputs.linux }}
             darwin: ${{ steps.plan.outputs.darwin }}
             owner: ${{ steps.plan.outputs.owner }}
@@ -78,7 +77,7 @@ jobs:
               run: nix run --no-update-lock-file .#ci-plan -- "$RUNNER_TEMP/derivations" >>"$GITHUB_OUTPUT"
             - name: Upload missing derivations
               id: upload
-              if: ${{ !cancelled() && (steps.plan.outputs.builders || steps.plan.outputs.linux || steps.plan.outputs.darwin) }}
+              if: ${{ !cancelled() && (steps.plan.outputs.linux || steps.plan.outputs.darwin) }}
               uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
@@ -88,12 +87,12 @@ jobs:
                   retention-days: 1
                   compression-level: 0
 
-    # --- [BUILDERS]
+    # --- [BUILD_LINUX]
 
-    builders:
-        name: Build ${{ matrix.system }} guest
+    build-linux:
+        name: Build ${{ matrix.system }}
         needs: plan
-        if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.builders || '[]') != '[]' }}
+        if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.linux || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment: &cache-env
@@ -104,8 +103,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.plan.outputs.builders) }}
-        steps: &linux-build
+                include: ${{ fromJSON(needs.plan.outputs.linux) }}
+        steps:
             - &nix-env
               name: Set up Nix environment
               id: nix
@@ -141,28 +140,11 @@ jobs:
                   STORE: ${{ steps.nix.outputs.publish-store }}
               run: jq -r '.[$ENV.JOB][].paths[]' "$RUNNER_TEMP/derivations/jobs.json" | "$PUBLISHER" "$STORE"
 
-    # --- [BUILD_LINUX]
-
-    build-linux:
-        name: Build ${{ matrix.system }}
-        needs: plan
-        if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.linux || '[]') != '[]' }}
-        runs-on: ${{ matrix.runner }}
-        timeout-minutes: ${{ matrix.timeout }}
-        environment: *cache-env
-        permissions:
-            contents: read
-        strategy:
-            fail-fast: false
-            matrix:
-                include: ${{ fromJSON(needs.plan.outputs.linux) }}
-        steps: *linux-build
-
     # --- [BUILD_DARWIN]
 
     build-darwin:
         name: Build & assemble ${{ matrix.system }}
-        needs: [plan, builders]
+        needs: plan
         if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.darwin || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
@@ -191,7 +173,7 @@ jobs:
 
     release:
         name: Release
-        needs: [plan, builders, build-linux, build-darwin]
+        needs: [plan, build-linux, build-darwin]
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && !failure() && !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 10

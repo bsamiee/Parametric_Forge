@@ -48,6 +48,8 @@ Declare the `server` and `agent-host` roles and enroll the machine under its For
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
+Hosts without the `agent-host` role use the one agent host's Docker Engine, which their `dockerHost` names: on the Mac, a root launchd daemon holds one SSH session forwarding `/var/run/docker.sock` and the loopback web ports, and `TESTCONTAINERS_HOST_OVERRIDE` names that host. [Containers](modules/dev/containers.nix)
+
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
@@ -111,7 +113,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 
 `redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac and Derby. From Derby it switches Derby. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
 
-Derby builds x86-64 Linux systems. The Mac’s Linux VM builds ARM64 paths. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
+Derby builds x86-64 Linux systems, and ARM64 Linux paths come from the cache the `aarch64-linux` CI runner fills. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 
 A Mac switch upgrades casks that Homebrew stops by signal alone and reopens changed apps in the background. Homebrew handles cleanup during package operations.
 
