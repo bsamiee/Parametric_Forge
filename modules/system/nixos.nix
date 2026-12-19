@@ -150,5 +150,53 @@
         };
         documentation.nixos.enable = mkDefault false;
       };
+
+    # --- [AGENT_HOST_MEMORY] ------------------------------------------------------------
+
+    # Agents can fill memory: reserve it for SSH, Tailscale and the login session so the
+    # OOM killer takes agent processes first. NixOS keeps /etc read-only, so systemd
+    # resource control lives here instead of a tool writing drop-ins at runtime.
+    role-agent-host =
+      { config, lib, ... }:
+      let
+        inherit (config.users.users.${config.local.user.username}) uid;
+        shielded = -900;
+        session.MemoryLow = "2G";
+        remote = {
+          MemoryLow = "256M";
+          OOMScoreAdjust = shielded;
+        };
+        dropin =
+          settings:
+          {
+            overrideStrategy = "asDropin";
+          }
+          // settings;
+      in
+      {
+        systemd = {
+          slices = {
+            user.sliceConfig = session;
+            system.sliceConfig.MemoryLow = "512M";
+            "user-${toString uid}" = dropin { sliceConfig = session; };
+          };
+          services =
+            lib.optionalAttrs config.services.tailscale.enable { tailscaled.serviceConfig = remote; }
+            // lib.optionalAttrs config.services.openssh.enable { sshd.serviceConfig = remote; }
+            // {
+              "user@${toString uid}" = dropin {
+                serviceConfig = session // {
+                  OOMScoreAdjust = shielded;
+                };
+              };
+            };
+          user = {
+            settings.Manager.DefaultOOMScoreAdjust = 200;
+            slices.app.sliceConfig.MemoryLow = "1536M";
+            units."init.scope" = dropin { text = lib.generators.toINI { } { Scope.MemoryLow = "256M"; }; };
+          };
+        };
+      };
+
   };
 }
