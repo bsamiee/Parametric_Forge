@@ -53,6 +53,7 @@
           "--pdf-engine" = lib.getExe pkgs.typst;
           "--wrap" = "none";
         };
+        runtimePkgs = [ pkgs.librsvg ];
         wrapperVariants = lib.genAttrs [ "pandoc-lua" "pandoc-server" ] (_: {
           flags = { };
         });
@@ -107,7 +108,6 @@
         pkgs.imagemagickBig
         pkgs.jpegli
         pkgs.libjpeg_turbo
-        pkgs.librsvg
         pkgs.opencolorio
         pkgs.openexr
         pkgs.openimageio
