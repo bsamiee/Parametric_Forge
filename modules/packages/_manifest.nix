@@ -847,7 +847,6 @@ let
       })
       {
         binlog-mcp = "Microsoft.AITools.BinlogMcp";
-        roslyn-codelens-mcp = "RoslynCodeLens.Mcp";
       }
     // {
       ilspycmd = {

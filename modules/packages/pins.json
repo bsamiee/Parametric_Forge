@@ -816,11 +816,6 @@
         },
         "version": "1.14.1"
     },
-    "roslyn-codelens-mcp": {
-        "hash": "sha256-ihPrmD6TRrHuqoHZAIVLjqmVabYUbVnCGQsptZf6/m0=",
-        "url": "https://api.nuget.org/v3-flatcontainer/roslyncodelens.mcp/2.24.0/roslyncodelens.mcp.2.24.0.nupkg",
-        "version": "2.24.0"
-    },
     "ruff": {
         "assets": {
             "aarch64-darwin": {
