@@ -25,8 +25,8 @@ clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
-opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
 sha2 = "0.11"
 subtle = "2"
 thiserror = "2"

@@ -39,7 +39,9 @@ globalThis.run = ([volumePlist, ...paths]) => {
     const failures = changes.filter(({ status }) => status !== 0);
     return failures.length > 0
         ? (() => {
-              throw new Error(failures.map(({ path, exclude, status }) => `spotlight-exclusions: ${exclude ? "add" : "remove"} ${path} | ${status}`).join("\n"));
+              throw new Error(
+                  failures.map(({ path, exclude, status }) => `spotlight-exclusions: ${exclude ? "add" : "remove"} ${path} | ${status}`).join("\n"),
+              );
           })()
         : `spotlight-exclusions: ${changes.filter(({ exclude }) => exclude).length} added, ${changes.filter(({ exclude }) => !exclude).length} removed`;
 };

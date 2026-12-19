@@ -185,7 +185,7 @@ in
           port
           ;
         inherit (config.xdg) stateHome;
-        identity = config.local.ssh.identityFile;
+        identity = config.local.host.keys.identityFile;
         program = ./server.py;
       };
       source = lib.fileset.toSource {
@@ -226,6 +226,7 @@ in
 
       # --- [DEFINITIONS]
 
+      config.local.listeners.google = [ { inherit port; } ];
       config.local.directories."700" = [ "${config.xdg.stateHome}/colab" ];
 
       # --- [PACKAGES]

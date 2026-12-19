@@ -29,7 +29,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 - Keep flake modules and overlays independent of any host, and hide host aspects through flake-parts `touchup`. [Exports](modules/repo/exports.nix)
 - Import `siteOptions` when an OS or Home Manager module needs site data, then read `config.local.site`
 - Derive OS, Home Manager, SSH, and inventory data from the resolved host. Preserve caller overrides at typed leaves. [Hosts](modules/hosts/hosts.nix)
-- Use the `local.ports` and `local.servicePorts` assertions for listeners. [Network and service owners](modules/system/network.nix)
+- Declare each socket under `local.listeners` with its address, port, transport and public reachability. [Network and service owners](modules/system/network.nix)
 - Derive client endpoints and Traefik routes from the effective service configuration
 - Keep app identity and installation in the [catalog](modules/macos/catalog.nix). Put app policy in its native module or supported interface
 - Keep personal and account-synced preferences editable. Seed defaults once when required and preserve existing profiles and later edits

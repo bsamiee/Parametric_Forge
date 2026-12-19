@@ -7,7 +7,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local.manifest) pins;
-  inherit (config.local.applications) blender;
+  applications = toolchains.darwinApplications config.local.applications;
   inherit (config.flake.lib) mkLintHome treefmt;
   option = type: default: mkOption { inherit type default; };
   checkoutCache = ".cache/.build";
@@ -275,8 +275,7 @@ let
                 route_watches =
                   devEnvRoutes.route_watches
                   ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (
-                    field "watch" fragments
-                    ++ lib.optional (variables ? BLENDER_BUILD_HASH) "${blender.path}/Contents/MacOS/Blender"
+                    field "watch" fragments ++ lib.optional (variables ? BLENDER_BUILD_HASH) applications.blender
                   );
               };
               activate = pkgs.writeText "${name}-activate" ''
@@ -442,5 +441,8 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.flakeModules.envs = envsFlakeModule;
-  flake.lib.envs = { inherit (toolchains) fetchRustcSource; };
+  flake.lib.envs = {
+    inherit (toolchains) fetchRustcSource;
+    inherit applications;
+  };
 }

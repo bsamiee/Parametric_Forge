@@ -270,6 +270,11 @@ in
     when
     ;
 
+  darwinApplications = applications: {
+    rhino = "${applications.rhino.path}/Contents/Resources/bin";
+    blender = "${applications.blender.path}/Contents/MacOS/Blender";
+  };
+
   fetchRustcSource =
     pkgs:
     { toolchain, hash }:

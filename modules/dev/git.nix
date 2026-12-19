@@ -64,7 +64,7 @@
           attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
 
           signing = {
-            key = config.local.ssh.identityFile;
+            key = config.local.host.keys.identityFile;
             format = "ssh";
             signByDefault = true;
             allowedSigners = lib.concatMapStrings (
