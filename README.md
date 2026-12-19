@@ -53,7 +53,7 @@ New T3 threads default to a worktree under `.worktrees/t3` in the host's develop
 
 ### [02.2]-[T3]
 
-[T3](modules/dev/t3/service.nix) runs in the user session on each host. T3 installs and updates its own runtime. The Mac desktop connects to the background service, so quit the desktop before switching an existing local environment to this setup. After activation, restart an existing service with `t3 service restart` to pick up its port and Tailscale Serve settings.
+Forge declares only the T3 Nightly app on the Mac. On each host, install the `t3` CLI with T3's installer, then run `t3 service install` and `t3 up`, and on Linux `t3 service protect`. T3 keeps its runtime, service, settings and updates in `~/.t3`. Its service environment `~/.t3/service.env` holds Tailscale Serve, telemetry and the 1Password service account token for T3's 1Password provider. Agents read the other secrets from the login shell. [Background service](https://t3.codes/docs/background-service)
 
 Run `t3 connect --for <verified-email>` and `t3 connect publish` on each host. Use `t3 pair --tailscale` to add an environment or a route to an existing environment. Link hosts under Settings → Environments → Linked environments. [Remote access](https://t3.codes/docs/remote-access)
 

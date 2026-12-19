@@ -201,17 +201,11 @@ in
       path = "/Applications/SF Symbols Beta.app";
       cask = "sf-symbols@beta";
     };
-    t3Code =
-      let
-        inherit (config.local.t3) channel;
-      in
-      {
-        id = "com.t3tools.t3code";
-        path = "/Applications/T3 Code${
-          lib.optionalString (channel != null) " (${lib.toSentenceCase channel})"
-        }.app";
-        cask = "t3-code${lib.optionalString (channel != null) "@${channel}"}";
-      };
+    t3Code = {
+      id = "com.t3tools.t3code";
+      path = "/Applications/T3 Code (Nightly).app";
+      cask = "t3-code@nightly";
+    };
 
     # --- [MEDIA]
 
