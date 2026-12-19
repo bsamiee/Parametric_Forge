@@ -102,12 +102,12 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 
 Run each build, install, cleanup, and prune in its own background terminal.
 
-| [INDEX] | [PURPOSE]           | [COMMAND]                                               |
-| :-----: | :------------------ | :------------------------------------------------------ |
-|  [01]   | Format              | `nix fmt`                                               |
-|  [02]   | Effective option    | `nix eval .#darwinConfigurations.macbook.config.<attr>` |
-|  [03]   | CI jobs and cache   | `nix run .#ci-plan`                                     |
-|  [04]   | Preview pin updates | `nix run .#update-pins -- --dry-run`                    |
+| [INDEX] | [PURPOSE]            | [COMMAND]                                                                                             |
+| :-----: | :------------------- | :---------------------------------------------------------------------------------------------------- |
+|  [01]   | Format changed files | `nix fmt -- $(git diff --name-only --diff-filter=d HEAD) $(git ls-files --others --exclude-standard)` |
+|  [02]   | Effective option     | `nix eval .#darwinConfigurations.macbook.config.<attr>`                                               |
+|  [03]   | CI jobs and cache    | `nix run .#ci-plan`                                                                                   |
+|  [04]   | Preview pin updates  | `nix run .#update-pins -- --dry-run`                                                                  |
 
 `nix run .#blender-sdk-reference -- <directory>` replaces the Blender reference on macOS and x86-64 Linux. It runs `make python_stubs` with the pinned daily and its Git LFS checkout. `nix run .#rhino-sdk-reference -- <directory>` replaces the Rhino reference on macOS with the managed assemblies from the pinned disk image and the pinned C++ SDK.
 
