@@ -379,7 +379,6 @@ in
           OTEL_EXPORTER_OTLP_METRICS_ENDPOINT = "https://victoriametrics.${magicDnsSuffix}${otlpPaths.metrics}";
           OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = "https://victorialogs.${magicDnsSuffix}${otlpPaths.logs}";
           OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "https://victoriatraces.${magicDnsSuffix}${otlpPaths.traces}";
-          OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
           OTEL_RESOURCE_ATTRIBUTES = resourceAttributes;
         };
       };
