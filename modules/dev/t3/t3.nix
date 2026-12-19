@@ -3,30 +3,18 @@ let
 
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
+  # Claude keeps T3's one default instance on the terminal home, and its sign-in swaps in place.
   accounts = {
     personal = {
       label = "Primary";
       codex = "codex";
-      claudeAgent = "claude_personal";
       antigravity = "antigravity_personal";
     };
     behyadehto = {
       codex = "codex_2";
-      claudeAgent = "claude_behyadehto";
       antigravity = "antigravity_behyadehto";
     };
-    asghar = {
-      claudeAgent = "claude_asghar";
-      antigravity = "antigravity_asghar";
-    };
-    work = {
-      label = "Group";
-      claudeAgent = "claudeAgent";
-    };
-    info.claudeAgent = "claude_info";
-    design.claudeAgent = "claude_design";
-    construction.claudeAgent = "claude_construction";
-    realty.claudeAgent = "claude_realty";
+    asghar.antigravity = "antigravity_asghar";
     colab.pi = "pi_colab";
   };
 
@@ -64,9 +52,6 @@ let
       # --- [PROVIDERS]
 
       drivers = {
-        claudeAgent = account: {
-          config.homePath = "${host.homeDir}/.claude-t3/${account}";
-        };
         codex = account: {
           config.shadowHomePath = "${host.homeDir}/.codex-t3/${account}";
         };
@@ -95,7 +80,12 @@ let
             )
           ) (removeAttrs row [ "label" ])
         )
-        |> lib.foldl' lib.attrsets.unionOfDisjoint { };
+        |> lib.foldl' lib.attrsets.unionOfDisjoint {
+          claudeAgent = {
+            driver = "claudeAgent";
+            usageAccess = "allowed";
+          };
+        };
 
       # --- [SETTINGS]
 
@@ -150,19 +140,6 @@ let
         settings = config.programs.t3code.userSettings;
         client-settings = config.programs.t3code.clientSettings;
       };
-
-      # --- [ACCOUNT_HOMES]
-
-      claudeHomes =
-        providerInstances
-        |> lib.filterAttrs (_: instance: instance.driver == "claudeAgent" && instance ? config.homePath)
-        |> lib.mapAttrsToList (_: instance: instance.config.homePath);
-      claudeEntries = [
-        "CLAUDE.md"
-        "settings.json"
-        "skills"
-        "plugins"
-      ];
     in
     {
 
@@ -221,22 +198,6 @@ let
         // lib.optionalAttrs (deviceHosts != [ ]) { inherit deviceHosts; };
       };
 
-      # --- [CONFIG_FILES]
-
-      home.file =
-        lib.cartesianProduct {
-          home = claudeHomes;
-          entry = claudeEntries;
-        }
-        |> map (
-          { home, entry }:
-          lib.nameValuePair "${home}/${entry}" {
-            source = config.lib.file.mkOutOfStoreSymlink "${config.programs.claude-code.configDir}/${entry}";
-            force = true;
-          }
-        )
-        |> lib.listToAttrs;
-
       # --- [ACTIVATION]
 
       home.activation.t3RetiredSettings =
@@ -272,9 +233,6 @@ in
 
   flake.modules.homeManager = {
     darwin = homeFor { };
-    role-agent-host = homeFor {
-      claudeAgent = "info";
-      codex = "personal";
-    };
+    role-agent-host = homeFor { codex = "personal"; };
   };
 }
