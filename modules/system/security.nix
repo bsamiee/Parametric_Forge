@@ -153,7 +153,7 @@
 
         system.activationScripts.postActivation.text = ''
           [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
-          declare -a _pending="(''${ /usr/bin/profiles show -type configuration -output stdout-xml |
+          _pending_sh=''${ /usr/bin/profiles show -type configuration -output stdout-xml |
             /usr/bin/plutil -convert json -o - - |
             ${lib.getExe pkgs.jq} -nr --argjson want ${
               lib.escapeShellArg (
@@ -166,14 +166,13 @@
                   ) profiles
                 )
               )
-            } '$want | del(.[inputs[][].ProfileUUID]) | .[] | @sh'; })"
-          enable stat
-          stat -A _console /dev/console
-          enable -n stat
-          (( ! ''${#_pending[@]} || _console[uid] != ''${ /usr/bin/id -u ${lib.escapeShellArg user.username}; } )) ||
-            /bin/launchctl asuser "''${_console[uid]}" /usr/bin/sudo -u ${lib.escapeShellArg user.username} \
+            } '$want | del(.[inputs[][].ProfileUUID]) | .[] | @sh'; }
+          declare -a _pending="($_pending_sh)"
+          _console_uid=''${ /usr/bin/stat -f %u /dev/console; }
+          (( ! ''${#_pending[@]} || _console_uid != ''${ /usr/bin/id -u ${lib.escapeShellArg user.username}; } )) ||
+            /bin/launchctl asuser "$_console_uid" /usr/bin/sudo -u ${lib.escapeShellArg user.username} \
               /usr/bin/open "''${_pending[@]}" x-apple.systempreferences:com.apple.Profiles-Settings.extension
-          unset _pending _console
+          unset _pending _pending_sh _console_uid
         '';
       };
 
