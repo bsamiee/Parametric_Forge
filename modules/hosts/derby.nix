@@ -28,7 +28,7 @@ in
       disk = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
     };
     uplink = {
-      interface = "eth0";
+      interface = "ens18";
       addresses = [
         "${machine.address}/24"
         "${machine.ipv6}/48"
@@ -47,7 +47,6 @@ in
           ciSlice = config.systemd.slices.ci-heavy.name;
         in
         {
-          networking.usePredictableInterfaceNames = false;
           services.github-runners.unreal.repository = "Rasm";
           virtualisation.docker.daemon.settings.cgroup-parent = ciSlice;
           systemd = {
