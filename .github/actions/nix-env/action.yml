@@ -33,9 +33,9 @@ outputs:
     publish-store:
         description: Store URL that signs and uploads to the private cache, empty without default-branch write credentials
         value: ${{ steps.access.outputs.publish }}
-    publish-connections:
-        description: HTTP connection limit for uploads to the signing store
-        value: ${{ steps.access.outputs.connections }}
+    publisher:
+        description: Command that copies the store paths on its stdin, less upstream-signed and host-local paths, to the store URL it takes, empty without default-branch write credentials
+        value: ${{ steps.access.outputs.publisher }}
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
@@ -92,9 +92,9 @@ runs:
               printf 'AWS_SHARED_CREDENTIALS_FILE=%s\n' "$credentials" >>"$GITHUB_ENV"
               sudo sh -c 'mkdir -p -m 0700 ~root/.aws && install -m 0600 "$1" ~root/.aws/credentials' sh "$credentials"
               printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
-              jq -r --arg key "$RUNNER_TEMP/nix-cache.key" '.nixConf.private |
-                "connections=\(.publishHttpConnections)",
-                "publish=\(.writeStore)&secret-key=\($key)"
+              jq -r --arg key "$RUNNER_TEMP/nix-cache.key" --arg publisher "$GITHUB_ACTION_PATH/nix-publish-paths" '
+                "publish=\(.nixConf.private.writeStore)&secret-key=\($key)",
+                "publisher=\($publisher)"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Enter development shell
           id: shell
@@ -132,14 +132,13 @@ runs:
           env:
               DEV_SHELL: ${{ inputs.dev-shell }}
               SHELL_DURATION: ${{ steps.shell.outputs.duration }}
-              CONNECTIONS: ${{ steps.access.outputs.connections }}
+              PUBLISHER: ${{ steps.access.outputs.publisher }}
               STORE: ${{ steps.access.outputs.publish }}
               ROOT: ${{ steps.shell.outputs.path }}
           run: |
               SECONDS=0
-              store=(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION nix)
-              "${store[@]}" path-info --store "$STORE" -- "$ROOT" &>/dev/null ||
-                "${store[@]}" copy --option http-connections "$CONNECTIONS" --option http3 false --to "$STORE" -- "$ROOT"
+              env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION \
+                "$PUBLISHER" "$STORE" <<<"$ROOT"
               [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -nr \
                 --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" --argjson upload "$SECONDS" '
                 "### Nix Dev Shell (`\($shell)`)", "",

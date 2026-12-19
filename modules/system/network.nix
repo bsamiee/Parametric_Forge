@@ -3,6 +3,7 @@
   mkDerived,
   self,
   siteOptions,
+  webPorts,
   ...
 }:
 let
@@ -62,9 +63,6 @@ let
         priority = mkOption { type = types.int; };
         workstationOnly = option types.bool false;
         write = option (types.nullOr cacheWriteType) null;
-        authRead = mkDerived types.bool (lib.hasPrefix "s3://" config.store) // {
-          defaultText = lib.literalMD "whether the read store is an S3 bucket";
-        };
         readUrl = mkDerived types.str (appendQuery config.store "priority=${toString config.priority}") // {
           defaultText = lib.literalMD "the read store URL with its cache priority";
         };
@@ -87,10 +85,10 @@ let
       { name, config, ... }:
       let
         port =
-          if config.owner == null then
-            443
-          else
-            self.nixosConfigurations.${config.owner}.config.local.traefik.ports.websecure or 443;
+          lib.mapNullable (
+            owner: self.nixosConfigurations.${owner}.config.local.traefik.ports.websecure
+          ) config.owner
+          |> lib.defaultTo webPorts.websecure;
       in
       {
         options = {
@@ -100,7 +98,9 @@ let
             defaultText = lib.literalMD "the service name under the site domain";
           };
           url =
-            mkDerived types.str "https://${config.host}${lib.optionalString (port != 443) ":${toString port}"}"
+            mkDerived types.str "https://${config.host}${
+              lib.optionalString (port != webPorts.websecure) ":${toString port}"
+            }"
             // {
               defaultText = lib.literalMD "the service host and its public HTTPS port";
             };
@@ -182,7 +182,7 @@ let
       caches = {
         private = {
           store = mkDefault "https://${config.cloudflare.buckets.nixCache}.${config.domain}";
-          publicKey = mkDefault "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
+          publicKey = mkDefault "${config.cloudflare.buckets.nixCache}.${config.domain}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
           priority = mkDefault 45;
           write.store = mkDefault "s3://${config.cloudflare.buckets.nixCache}?endpoint=${config.cloudflare.r2Endpoint}";
         };

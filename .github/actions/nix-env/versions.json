@@ -3,22 +3,11 @@
         "base": {
             "always-allow-substitutes": true,
             "builders-use-substitutes": true,
-            "connect-timeout": 5,
             "download-buffer-size": 134217728,
-            "experimental-features": [
-                "nix-command",
-                "flakes",
-                "pipe-operators"
-            ],
-            "extra-substituters": [
-                "https://nix-cache.parametric-arsenal.cloud?priority=45"
-            ],
-            "extra-trusted-public-keys": [
-                "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo="
-            ],
+            "experimental-features": ["nix-command", "flakes", "pipe-operators"],
+            "extra-substituters": ["https://nix-cache.parametric-arsenal.cloud?priority=45"],
+            "extra-trusted-public-keys": ["nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo="],
             "fallback": true,
-            "filetransfer-retry-attempts": 3,
-            "filetransfer-retry-max-delay": 5000,
             "flake-registry": "",
             "http-connections": 64,
             "http3": true,
@@ -30,10 +19,10 @@
             "max-substitution-jobs": 64,
             "min-free": 2147483648,
             "narinfo-cache-negative-ttl": 0,
+            "narinfo-cache-positive-ttl": 3600,
             "warn-dirty": false
         },
         "private": {
-            "publishHttpConnections": 16,
             "readUrl": "https://nix-cache.parametric-arsenal.cloud?priority=45",
             "writeStore": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&region=auto&multipart-chunk-size=134217728&multipart-threshold=1073741824&compression=zstd&compression-level=6"
         },
@@ -49,5 +38,5 @@
             "lint-url-literals": "fatal"
         }
     },
-    "nixVersion": "2.36.1"
+    "nixVersion": "2.36.0"
 }

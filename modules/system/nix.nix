@@ -4,6 +4,7 @@
   lib,
   mkDerived,
   nixFor,
+  self,
   sshAuthorizedKeys,
   siteOptions,
   ...
@@ -35,8 +36,7 @@ let
   };
 
   publicCaches =
-    lib.attrValues config.local.network.caches
-    |> lib.filter (cache: !cache.authRead && !cache.workstationOnly);
+    lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.workstationOnly);
 
   keyPrefix = key: "${builtins.head (lib.splitString ":" key)}:";
   skipKeyPrefixes = lib.unique (
@@ -66,6 +66,33 @@ let
     "-zsh-comp"
   ];
   publishRoots = "/nix/var/nix/gcroots/publish";
+  publishPaths = ''
+    candidates=$(
+      nix path-info --json --json-format 1 --stdin |
+        jq -r 'to_entries[] | select(.value != null) | .key' |
+        nix path-info -r --json --json-format 1 --stdin |
+        jq -r \
+          --argjson skip ${lib.escapeShellArg (builtins.toJSON skipKeyPrefixes)} \
+          --argjson exclude ${lib.escapeShellArg (builtins.toJSON excludePatterns)} '
+          to_entries as $entries
+          | INDEX($entries[].key | . as $path | select(any($exclude[]; . as $pattern | $path | test($pattern))); .) as $seed
+          | [$seed, $seed]
+          | until(.[1] == {};
+              .[0] as $ex
+              | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
+              | [$ex + $more, $more])
+          | .[0] as $excluded
+          | $entries[]
+          | select($excluded[.key] == null)
+          | select(any(.value.signatures[]?; startswith($skip[])) | not)
+          | .key
+        '
+    )
+    [[ -z $candidates ]] || nix copy --stdin \
+      --option http-connections ${toString publishHttpConnections} \
+      --option http3 false \
+      --to "''${1:?destination store URL}" <<<"$candidates"
+  '';
   publisher =
     pkgs: nixConfig:
     let
@@ -91,50 +118,30 @@ let
       drain = pkgs.writeShellApplication {
         name = "nix-publish";
         runtimeInputs = [
-          nixConfig.nix.package
+          (pkgs.writeShellApplication {
+            name = "nix-publish-paths";
+            runtimeInputs = [
+              nixConfig.nix.package
+              pkgs.jq
+            ];
+            text = publishPaths;
+          })
           pkgs.coreutils
-          pkgs.jq
+          pkgs.parallel
         ];
         runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
         text = ''
           shopt -s array_expand_once inherit_errexit nullglob
-          enable rm
-          trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
           SECONDS=0
           batch=(${lib.escapeShellArg publishQueue}/[^.]*)
           (( ''${#batch[@]} )) || exit 0
-
-          (
-            candidates=''${
-              sort -u -- "''${batch[@]}" |
-                nix path-info -r --json --json-format 1 --stdin |
-                jq -r \
-                  --argjson skip ${lib.escapeShellArg (builtins.toJSON skipKeyPrefixes)} \
-                  --argjson exclude ${lib.escapeShellArg (builtins.toJSON excludePatterns)} '
-                  [to_entries[] | select(.value != null)] as $entries
-                  | INDEX($entries[].key | . as $path | select(any($exclude[]; . as $pattern | $path | test($pattern))); .) as $seed
-                  | [$seed, $seed]
-                  | until(.[1] == {};
-                      .[0] as $ex
-                      | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
-                      | [$ex + $more, $more])
-                  | .[0] as $excluded
-                  | $entries[]
-                  | select($excluded[.key] == null)
-                  | select(any(.value.signatures[]?; startswith($skip[])) | not)
-                  | .key
-                ';
-            }
-            [[ -n $candidates ]] || exit 0
-            nix copy --stdin \
-              --option http-connections ${toString publishHttpConnections} \
-              --option http3 false \
-              --to ${lib.escapeShellArg writeTarget} <<<"$candidates"
-            printf 'nix-publish: processed %d queue files in %ds\n' "''${#batch[@]}" "$SECONDS"
-          ) &
-          wait "$!"
-          rm -f -- "''${batch[@]}"
-          rm -rf -- "''${batch[@]/#*\//${publishRoots}/}"
+          publish() {
+            nix-publish-paths ${lib.escapeShellArg writeTarget} <"$1" &&
+              rm -rf -- "$1" ${lib.escapeShellArg publishRoots}/"''${1##*/}"
+          }
+          export -f publish
+          printf '%s\0' "''${batch[@]}" | HOME=~ parallel -0 --jobs 1 --halt never --tagstring '{/}' publish
+          printf 'nix-publish: published %d queue files in %ds\n' "''${#batch[@]}" "$SECONDS"
         '';
       };
     };
@@ -156,7 +163,11 @@ in
 
   config._module.args = {
     nixFor = pkgs: pkgs.nixVersions.git;
-    nhCleanArgs = "--keep 0 --no-gcroots --no-gc";
+    nhCleanArgs = lib.cli.toCommandLineGNU { } {
+      keep = 0;
+      no-gcroots = true;
+      no-gc = true;
+    };
     inherit publicNixSettings;
   };
 
@@ -175,11 +186,23 @@ in
       lint-short-path-literals = "fatal";
     };
     runnerOs.macOS = darwinSettings;
-    private = {
-      inherit (config.local.network.caches.private) readUrl writeStore;
-      inherit publishHttpConnections;
-    };
+    private = { inherit (config.local.network.caches.private) readUrl writeStore; };
   };
+
+  config.perSystem =
+    { pkgs, ... }:
+    {
+      local.generatedFiles = lib.mapAttrs' (name: lib.nameValuePair ".github/actions/nix-env/${name}") {
+        "versions.json" = (pkgs.formats.json { }).generate "versions.json" {
+          nixConf = config.flake.lib.ciNixConf;
+          nixVersion = pkgs.nixVersions.latest.version;
+        };
+        nix-publish-paths = pkgs.writeText "nix-publish-paths" ''
+          #!/usr/bin/env bash
+          set -o errexit -o nounset -o pipefail
+          ${publishPaths}'';
+      };
+    };
 
   # --- [GENERIC] ------------------------------------------------------------------------
 
@@ -206,7 +229,7 @@ in
       secretDir =
         {
           true = "${config.home-manager.users.${user.username}.xdg.stateHome}/op";
-          false = "/run/secrets";
+          false = config.services.onepassword-secrets.outputDir;
         }
         .${lib.boolToString secretsRefresh};
       secretFiles = {
@@ -223,13 +246,6 @@ in
       # --- [OPTIONS]
 
       options.local.nix = {
-        enrollmentCache =
-          mkDerived (lib.types.nullOr lib.types.str)
-            {
-              true = hostCaches.private.readUrl;
-              false = null;
-            }
-            .${lib.boolToString (secretsRefresh && hostCaches.private.authRead)};
         secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
         publish =
           mkDerived lib.types.bool (
@@ -256,21 +272,18 @@ in
           removeAttrs hosts [ host.name ]
           |> lib.filterAttrs (_: peer: peer.builder != null)
           |> lib.mapAttrsToList (
-            _: peer: {
+            name: peer: {
               hostName = peer.fqdn;
               sshUser = "nix-ssh";
               sshKey = host.keys.identityFile;
               systems = [ peer.system ];
-              protocol = "ssh-ng";
+              inherit (self.nixosConfigurations.${name}.config.nix.sshServe) protocol;
               inherit (peer.builder) speedFactor;
               maxJobs = peer.jobs;
               supportedFeatures = peer.builder.features ++ lib.optionals (peer.class == "nixos") nixosFeatures;
             }
           );
         distributedBuilds = config.nix.buildMachines != [ ];
-        envVars.AWS_SHARED_CREDENTIALS_FILE = lib.mkIf (lib.any (cache: cache.authRead) (
-          lib.attrValues hostCaches
-        )) secretFiles.awsCredentials;
         settings = sharedNixSettings // {
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
@@ -282,9 +295,7 @@ in
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
           post-build-hook = lib.mkIf config.local.nix.publish (lib.getExe (publisher pkgs config).hook);
-          substituters =
-            lib.mapAttrsToList (_: cache: cache.readUrl) hostCaches
-            |> lib.remove config.local.nix.enrollmentCache;
+          substituters = lib.mapAttrsToList (_: cache: cache.readUrl) hostCaches;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) hostCaches;
         };
       };
@@ -332,31 +343,27 @@ in
       # --- [STORE_VOLUME]
 
       config.launchd.daemons.darwin-store = lib.mkIf (config.local.nix.storeUuid != null) {
+        script = ''
+          set -eu
+          uuid=${lib.toUpper config.local.nix.storeUuid}
+          fail() { printf 'darwin-store: %s\n' "$*" >&2; exit 1; }
+          field() { printf '%s\n' "$info" | /usr/bin/plutil -extract "$1" raw - 2>/dev/null || :; }
+          mount_store() {
+            [ -z "$current" ] || fail "$uuid already mounted at $current"
+            [ -d /nix ] || fail "missing synthetic mount point /nix"
+            [ "$(field Locked)" != true ] || /usr/bin/security find-generic-password -s "Nix Store" -a "Nix Store" -w /Library/Keychains/System.keychain |
+              /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase
+            /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
+            info=$(/usr/sbin/diskutil info -plist /nix)
+            [ "$(field VolumeUUID)" = "$uuid" ] || fail "expected $uuid at /nix"
+          }
+          info=$(/usr/sbin/diskutil info -plist "$uuid") || fail "APFS volume $uuid unavailable"
+          current=$(field MountPoint)
+          [ "$current" = /nix ] || mount_store
+          /usr/bin/chflags hidden /nix
+          [ -d /nix/store ] || fail "missing /nix/store"
+        '';
         serviceConfig = {
-          ProgramArguments = [
-            "/bin/sh"
-            "-c"
-            ''
-              set -eu
-              uuid=${lib.toUpper config.local.nix.storeUuid}
-              fail() { printf 'darwin-store: %s\n' "$*" >&2; exit 1; }
-              field() { printf '%s\n' "$info" | /usr/bin/plutil -extract "$1" raw - 2>/dev/null || :; }
-              mount_store() {
-                [ -z "$current" ] || fail "$uuid already mounted at $current"
-                [ -d /nix ] || fail "missing synthetic mount point /nix"
-                [ "$(field Locked)" != true ] || /usr/bin/security find-generic-password -s "Nix Store" -a "Nix Store" -w /Library/Keychains/System.keychain |
-                  /usr/sbin/diskutil apfs unlockVolume "$uuid" -nomount -stdinpassphrase
-                /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
-                info=$(/usr/sbin/diskutil info -plist /nix)
-                [ "$(field VolumeUUID)" = "$uuid" ] || fail "expected $uuid at /nix"
-              }
-              info=$(/usr/sbin/diskutil info -plist "$uuid") || fail "APFS volume $uuid unavailable"
-              current=$(field MountPoint)
-              [ "$current" = /nix ] || mount_store
-              /usr/bin/chflags hidden /nix
-              [ -d /nix/store ] || fail "missing /nix/store"
-            ''
-          ];
           KeepAlive.SuccessfulExit = false;
           StandardErrorPath = "/var/log/darwin-store.log";
         };

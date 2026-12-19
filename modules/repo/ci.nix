@@ -160,15 +160,15 @@ in
           esac
         }
         ram_gib
-        ram=$REPLY
-        max_workers=${toString maxWorkers}
-        budget=$((ram / ${toString workerMemoryGiB}))
-        workers=$((budget < max_workers ? budget : max_workers))
-        ((workers >= 1)) || workers=1
+        budget=$((REPLY / ${toString workerMemoryGiB}))
+        workers=$((budget < 1 ? 1 : budget > ${toString maxWorkers} ? ${toString maxWorkers} : budget))
         mem=${toString workerMemoryMib}
       '';
     in
     {
+      local.generatedFiles.".github/workflows/runners.json" =
+        (pkgs.formats.json { }).generate "runners.json"
+          runners;
       legacyPackages.ci-plan = pkgs.writeShellApplication {
         name = "ci-plan";
         runtimeInputs = [
@@ -251,9 +251,14 @@ in
         |> (
           tools:
           tools
-          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-            llvm23-compiler-rt = pkgs.local.llvm23-sysroot.compiler-rt;
-          }
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
+            let
+              sysroot = pkgs.local.llvm23-sysroot;
+            in
+            {
+              "llvm${sysroot.major}-compiler-rt" = sysroot.compiler-rt;
+            }
+          )
         );
     };
 }

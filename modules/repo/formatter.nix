@@ -254,8 +254,30 @@ in
       ;
   };
 
-  perSystem.treefmt.settings.excludes = [
-    "*.md"
-    ".github/actions/nix-env/versions.json"
-  ];
+  perSystem =
+    { config, pkgs, ... }:
+    {
+
+      # --- [OPTIONS]
+
+      options.local.generatedFiles = lib.mkOption {
+        type = lib.types.attrsOf lib.types.package;
+        default = { };
+      };
+
+      # --- [TREEFMT]
+
+      config.treefmt.settings = {
+        excludes = [ "*.md" ];
+        formatter = lib.mapAttrs' (
+          file: source:
+          lib.nameValuePair "generate${lib.replaceStrings [ "/" "." ] [ "-" "_" ] file}" {
+            command = lib.getExe' pkgs.coreutils "cp";
+            options = [ "${source}" ];
+            includes = [ file ];
+            priority = -1;
+          }
+        ) config.local.generatedFiles;
+      };
+    };
 }

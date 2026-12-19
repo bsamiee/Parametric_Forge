@@ -38,11 +38,32 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+    # --- [RUNNERS]
+
+    runners:
+        name: Read runner table
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        outputs:
+            runners: ${{ steps.read.outputs.runners }}
+        steps:
+            - name: Read runner table
+              id: read
+              timeout-minutes: 5
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/runners.json?ref=$GITHUB_SHA" \
+                    --header 'Accept: application/vnd.github.raw+json' --jq '"runners=\(tojson)"' >>"$GITHUB_OUTPUT"
+
     # --- [UPDATE_LINUX]
 
     update-linux:
         name: Update flake, pins, tools, packages & actions
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
+        needs: runners
+        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-linux'].runner }}
         timeout-minutes: 45
         environment: &pins-env
             name: pins
@@ -90,7 +111,8 @@ jobs:
 
     update-casks:
         name: Update local casks
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-darwin'].runner }}
+        needs: runners
+        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-darwin'].runner }}
         timeout-minutes: 20
         environment: *pins-env
         permissions:
@@ -147,10 +169,7 @@ jobs:
                   path: ${{ runner.temp }}/patches
                   merge-multiple: true
             - name: Apply patches
-              run: |
-                  for patch in "$RUNNER_TEMP"/patches/*.patch; do
-                    [[ ! -s $patch ]] || git apply "$patch"
-                  done
+              run: find "$RUNNER_TEMP/patches" -name '*.patch' -size +0 -exec git apply -- {} +
             - name: Create pins App token
               id: app-token
               uses: actions/create-github-app-token@v3.4.0

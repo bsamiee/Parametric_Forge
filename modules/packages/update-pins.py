@@ -92,7 +92,6 @@ GITHUB_PAGE_SIZE = 100
 GITHUB_API_HOST = "api.github.com"
 STREAM_CHUNK_BYTES = 65536
 NIGHTLY_UPDATE_FLAGS = frozenset(("--version=branch", "--version=unstable"))
-NIX_LATEST_INSTALLER = "https://channels.nixos.org/nix-latest/nix-installer"
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -464,16 +463,9 @@ async def run_all[T](tasks: Sequence[tuple[str, Callable[[], Awaitable[T]]]], /)
 
 
 def partition_results[K, V](outcomes: Iterable[tuple[K, Result[V, StageFailure]]], /) -> tuple[dict[K, V], tuple[StageFailure, ...]]:
-    """Split keyed Result outcomes into succeeded mappings and collected StageFailures in one pass."""
-    values: dict[K, V] = {}
-    failures: list[StageFailure] = []
-    for key, outcome in outcomes:
-        match outcome:
-            case Ok(value):
-                values[key] = value
-            case Error(failure):
-                failures.append(failure)
-    return values, tuple(failures)
+    """Split keyed Result outcomes into succeeded mappings and collected StageFailures."""
+    held = tuple(outcomes)
+    return ({key: value for key, outcome in held for value in outcome.to_option().to_list()}, tuple(failure for _, outcome in held for failure in outcome.swap().to_option().to_list()))
 
 
 async def collect_failures(tasks: Sequence[tuple[str, Callable[[], Awaitable[Sequence[StageFailure]]]]], /) -> tuple[StageFailure, ...]:
@@ -796,20 +788,8 @@ def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
 # --- [STAGES] ---------------------------------------------------------------------------
 
 
-async def newest_nix(r: Resolver, /) -> str:
-    """Read the newest Nix release from the redirect nix-installer-action's latest installer follows."""
-    async with r.limiter:
-        response = await r.client.head(NIX_LATEST_INSTALLER)
-    response.raise_for_status()
-    match re.fullmatch(r"/nix/nix-([^/]+)/nix-installer", response.url.path):
-        case None:
-            raise LookupError(f"{NIX_LATEST_INSTALLER} resolves to {response.url}, which names no Nix release")
-        case release:
-            return release[1]
-
-
 async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], /) -> tuple[StageFailure, ...]:
-    """Update flake inputs, then write the CI Nix release from upstream and the CI Nix settings from the flake."""
+    """Update flake inputs, then regenerate the CI Nix environment the formatter derives from them."""
     lock = DECODE_FLAKE_LOCK((root / "flake.lock").read_bytes())
     root_inputs = lock.nodes[lock.root].inputs
     inputs = tuple(filter(pattern.search, root_inputs)) if pattern.pattern else ()
@@ -817,9 +797,7 @@ async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern
         sys.stdout.write(f"nix flake update: no flake input matches {pattern.pattern}\n")
         return ()
     await effect("nix", "flake", "update", *inputs, cwd=root, env=r.env, dry_run=r.dry_run)
-    nix_conf = msgspec.Raw((await run("nix", "eval", "--json", ".#lib.ciNixConf", cwd=root, env=r.env)).encode())
-    nix_ver = await newest_nix(r)
-    written(root / cfg.versions, msgspec.json.format(msgspec.json.encode({"nixConf": nix_conf, "nixVersion": nix_ver}, order="sorted"), indent=4).decode() + "\n", f"nix {nix_ver}", dry_run=r.dry_run)
+    await effect("nix", "fmt", "--", cfg.versions, cwd=root, env=r.env, dry_run=r.dry_run)
     return ()
 
 
@@ -828,27 +806,17 @@ async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[
     path = root / cfg.pins
     pins = DECODE_PINS(path.read_bytes())
     selected = {name: source for name, source in cfg.spec.items() if pattern.search(name) and cadence.matches(nightly=source.is_nightly)}
-    outcomes = await run_all(tuple((name, partial(resolve, r, source, pins.get(name))) for name, source in selected.items()))
-    failures: list[StageFailure] = []
-    changed: dict[str, Pin] = {}
-    for name, outcome in outcomes:
-        match outcome:
-            case Error(failure):
-                failures.append(StageFailure(label=f"pin:{name}", detail=failure.detail))
-            case Ok(pin) if pin != pins.get(name):
-                if regressed(pins.get(name), pin, selected[name]):
-                    previous = pins[name].version if name in pins else "<none>"
-                    sys.stderr.write(f"{name}: refusing downgrade {previous} -> {pin.version}\n")
-                else:
-                    changed[name] = pin
-            case Ok():
-                pass
+    resolved, failures = partition_results(await run_all(tuple((name, partial(resolve, r, source, pins.get(name))) for name, source in selected.items())))
+    updates = {name: pin for name, pin in resolved.items() if pin != pins.get(name)}
+    refused = {name: pin for name, pin in updates.items() if regressed(pins.get(name), pin, selected[name])}
+    sys.stderr.writelines(f"{name}: refusing downgrade {pins[name].version if name in pins else '<none>'} -> {pin.version}\n" for name, pin in refused.items())
+    changed = {name: pin for name, pin in updates.items() if name not in refused}
     sys.stdout.writelines(f"{name}: {pins[name].version if name in pins else '<new>'} -> {pin.version}\n" for name, pin in changed.items())
     prune_dropped = not pattern.pattern and cadence is Cadence.ALL
     held = {name: pin for name, pin in pins.items() if name in cfg.spec} if prune_dropped else pins
     merged = msgspec.to_builtins(held | changed)
     written(path, msgspec.json.format(msgspec.json.encode(merged, order="sorted"), indent=4).decode() + "\n", "release pins", dry_run=r.dry_run)
-    return tuple(failures)
+    return tuple(msgspec.structs.replace(failure, label=f"pin:{failure.label}") for failure in failures)
 
 
 async def update_tools(

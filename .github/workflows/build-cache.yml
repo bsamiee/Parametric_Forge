@@ -24,11 +24,32 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+    # --- [RUNNERS]
+
+    runners:
+        name: Read runner table
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        outputs:
+            runners: ${{ steps.read.outputs.runners }}
+        steps:
+            - name: Read runner table
+              id: read
+              timeout-minutes: 5
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/runners.json?ref=$GITHUB_SHA" \
+                    --header 'Accept: application/vnd.github.raw+json' --jq '"runners=\(tojson)"' >>"$GITHUB_OUTPUT"
+
     # --- [PLAN]
 
     plan:
         name: Plan
-        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
+        needs: runners
+        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-linux'].runner }}
         timeout-minutes: 15
         permissions:
             contents: read
@@ -103,24 +124,22 @@ jobs:
                   artifact-ids: ${{ needs.plan.outputs.derivations }}
                   path: ${{ runner.temp }}/derivations
             - &build
-              name: Build and publish missing targets
+              name: Build missing targets
               timeout-minutes: ${{ matrix.timeout }}
               env:
                   JOB: ${{ matrix.job }}
-                  CONNECTIONS: ${{ steps.nix.outputs.publish-connections }}
-                  PUBLISH: ${{ steps.nix.outputs.publish-store }}
               run: |
-                  plan="$RUNNER_TEMP/derivations"
-                  status=0
-                  jq -r '.[$ENV.JOB][].installable' "$plan/jobs.json" |
-                    nix build --eval-store "file://$plan/store" --stdin --out-link "$RUNNER_TEMP/result" || status=$?
-                  if [[ -n $PUBLISH ]]; then
-                    jq -r '.[$ENV.JOB][].paths[]' "$plan/jobs.json" |
-                      nix path-info --stdin --json --json-format 1 |
-                      jq -r 'to_entries[] | select(.value != null) | .key' |
-                      nix copy --stdin --to "$PUBLISH" --option http3 false --option http-connections "$CONNECTIONS"
-                  fi
-                  exit "$status"
+                  jq -r '.[$ENV.JOB][].installable' "$RUNNER_TEMP/derivations/jobs.json" |
+                    nix build --eval-store "file://$RUNNER_TEMP/derivations/store" --stdin --out-link "$RUNNER_TEMP/result"
+            - &publish
+              name: Publish built targets
+              if: ${{ !cancelled() && steps.nix.outputs.publisher != '' }}
+              timeout-minutes: ${{ matrix.timeout }}
+              env:
+                  JOB: ${{ matrix.job }}
+                  PUBLISHER: ${{ steps.nix.outputs.publisher }}
+                  STORE: ${{ steps.nix.outputs.publish-store }}
+              run: jq -r '.[$ENV.JOB][].paths[]' "$RUNNER_TEMP/derivations/jobs.json" | "$PUBLISHER" "$STORE"
 
     # --- [BUILD_LINUX]
 
@@ -166,6 +185,7 @@ jobs:
             - *derivations
             - wait: simulators
             - *build
+            - *publish
 
     # --- [RELEASE]
 
@@ -214,25 +234,23 @@ jobs:
                   }
                   gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
                     || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-                  dispatched=()
-                  failed=()
-                  while IFS= read -r repo; do
-                    if GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$repo/dispatches" \
+                  dispatch() {
+                    GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$1/dispatches" --silent \
                       --raw-field event_type=update-actions --raw-field "client_payload[tag]=$TAG" \
-                      --raw-field "client_payload[revision]=$GITHUB_SHA"; then
-                      dispatched+=("$repo")
-                    else
-                      failed+=("$repo")
-                      printf '::error title=Dispatch %s::repository_dispatch to %s/%s failed\n' "$repo" "$OWNER" "$repo"
-                    fi
-                  done < <(jq -r '.[]' <<<"$DOWNSTREAM")
-                  jq -rn --arg tag "$TAG" --arg sha "${GITHUB_SHA:0:12}" --argjson duration "$SECONDS" \
-                    --arg dispatched "${dispatched[*]:-}" --arg failed "${failed[*]:-}" '
-                    def names: split(" ") | map(select(length > 0) | "`\(.)`") | join(", ") | select(length > 0) // "—";
-                    "### Release `\($tag)`",
+                      --raw-field "client_payload[revision]=$GITHUB_SHA" && echo dispatched || {
+                      printf '::error title=Dispatch %s::repository_dispatch to %s/%s failed\n' "$1" "$OWNER" "$1" >&2
+                      echo failed
+                      return 1
+                    }
+                  }
+                  export -f dispatch
+                  jq -r '.[]' <<<"$DOWNSTREAM" | parallel --halt never --tag dispatch | jq -Rrn \
+                    --arg tag "$TAG" --arg sha "${GITHUB_SHA:0:12}" --argjson started "$((EPOCHSECONDS - SECONDS))" '
+                    def names: map("`\(.)`") | join(", ") | select(length > 0) // "—";
+                    reduce (inputs | split("\t")) as [$repo, $state] ({dispatched: [], failed: []}; .[$state] += [$repo])
+                    | "### Release `\($tag)`",
                       "",
                       "| Commit | Duration | Dispatched | Failed |",
                       "| :---: | :---: | :--- | :--- |",
-                      "| `\($sha)` | \($duration)s | \($dispatched | names) | \($failed | names) |"
+                      "| `\($sha)` | \(now - $started | floor)s | \(.dispatched | names) | \(.failed | names) |"
                   ' >>"$GITHUB_STEP_SUMMARY"
-                  (( ! ${#failed[@]} ))

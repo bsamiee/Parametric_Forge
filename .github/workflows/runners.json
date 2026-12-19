@@ -1,0 +1,18 @@
+{
+    "aarch64-darwin": {
+        "runner": "xcode-27",
+        "timeout": 120
+    },
+    "aarch64-linux": {
+        "runner": "ubuntu-26.04-arm",
+        "timeout": 60
+    },
+    "x86_64-linux": {
+        "runner": "ubuntu-26.04",
+        "timeout": 60
+    },
+    "x86_64-windows": {
+        "runner": "windows-2025",
+        "timeout": 30
+    }
+}

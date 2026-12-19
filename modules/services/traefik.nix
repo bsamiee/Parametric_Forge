@@ -15,6 +15,8 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
+  _module.args = { inherit webPorts; };
+
   local.secrets.refs.CLOUDFLARE_DNS_TOKEN.field = "password";
 
   # --- [TRAEFIK] ------------------------------------------------------------------------
