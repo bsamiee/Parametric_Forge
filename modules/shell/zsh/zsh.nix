@@ -44,7 +44,7 @@ in
           path = 500;
           atuinPtyProxy = 600;
           session = 1000;
-          sessionCache = 1010;
+          sessionSecrets = 1010;
           flakenv = 1050;
         };
         dumbGuard = 100;
@@ -53,7 +53,6 @@ in
         zoxide = 851;
         atuin = 1005;
         sessionEnvRefresh = 1010;
-        sessionCacheRefresh = 1015;
         flakenv = 1025;
         starship = 1050;
         deferredLoader = 1400;

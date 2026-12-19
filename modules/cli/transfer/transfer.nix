@@ -1,10 +1,6 @@
 { fileProviderDirectories, siteOptions, ... }:
 {
 
-  # --- [DEFINITIONS] --------------------------------------------------------------------
-
-  local.secrets.signIns.RCLONE_CONF = cfg: "${cfg.xdg.configHome}/rclone/rclone.conf";
-
   # --- [WRAPPERS] -----------------------------------------------------------------------
 
   local.wrappers.rclone =
@@ -105,7 +101,7 @@
               RCLONE_VFS_CACHE_MIN_FREE_SPACE = "10G";
             };
           runShell = [
-            "[ ! -r ${lib.escapeShellArg secrets.sessionCache} ] || . ${lib.escapeShellArg secrets.sessionCache}"
+            "[ ! -r ${lib.escapeShellArg secrets.sessionFile} ] || . ${lib.escapeShellArg secrets.sessionFile}"
           ]
           ++ lib.mapAttrsToList (name: value: "export ${name}=\"\$${value.name}\"") (
             lib.filterAttrs (_: lib.isAttrs) remoteEnv

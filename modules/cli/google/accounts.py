@@ -83,7 +83,6 @@ def login(name: str, services: list[str], adc: Path, client: str | None, /) -> N
         subprocess.run([*consent, "login", email, f"--scopes={scope}", *flags], env=env, check=True)
         subprocess.run([*consent, "set-quota-project", project], env=env, check=True)
         Path(directory, "application_default_credentials.json").replace(adc)
-    subprocess.run(["secrets-refresh", "--publish"], check=True)
 
 
 def browse(name: str, service: str, state: Path, /) -> None:

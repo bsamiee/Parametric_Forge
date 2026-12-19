@@ -58,25 +58,6 @@ in
     };
     work = { };
   };
-  config.local.secrets.signIns = {
-    GOOGLE_ADC = cfg: "${cfg.xdg.configHome}/gcloud/application_default_credentials.json";
-    ANTIGRAVITY_OAUTH = cfg: "${cfg.local.antigravity.home}/antigravity-oauth-token";
-  }
-  // (
-    slots
-    |> lib.mapAttrs' (
-      name: slot:
-      lib.nameValuePair (lib.concatStringsSep "_" (
-        [ "GOOGLE" ]
-        ++ lib.optional slot.colab "COLAB"
-        ++ [
-          "ADC"
-          (lib.toUpper name)
-        ]
-      )) (cfg: "${cfg.xdg.stateHome}/${if slot.colab then "colab" else "google"}/${name}/adc.json")
-    )
-  );
-
   # --- [CATALOG] ------------------------------------------------------------------------
 
   config.local.applications.gwscli.cask = "gwscli";
@@ -152,7 +133,7 @@ in
 
       # --- [ACTIVATION]
 
-      home.activation.seedGwscliClient = lib.hm.dag.entryAfter [ "injectSecretsFromVault" ] ''
+      home.activation.seedGwscliClient = lib.hm.dag.entryAfter [ "retrieveOpnixSecrets" ] ''
         [[ -e ${lib.escapeShellArg gwscliClient} || ! -r ${lib.escapeShellArg gamClient} || ! -x ${lib.escapeShellArg gwscli} ]] ||
           run --quiet ${lib.escapeShellArg gwscli} auth setup --oauth_client_file=${lib.escapeShellArg gamClient} <<<Y
       '';

@@ -43,7 +43,7 @@ in
     let
       inherit (config.local.shell) sessionEnvPkg;
       inherit (config.local) host user;
-      inherit (config.local.secrets) sessionCache;
+      inherit (config.local.secrets) sessionFile;
       homeDir = config.home.homeDirectory;
       trusted = trustedDirs host user;
       agentEnvRel = "etc/profile.d/agent-env.sh";
@@ -70,7 +70,7 @@ in
         # shellcheck source=/dev/null
         source ${lib.escapeShellArg "${sessionEnvPkg}/etc/profile.d/session-env.sh"}
         # shellcheck source=/dev/null
-        [[ ! -r ${lib.escapeShellArg sessionCache} ]] || source ${lib.escapeShellArg sessionCache}
+        [[ ! -r ${lib.escapeShellArg sessionFile} ]] || source ${lib.escapeShellArg sessionFile}
         ${hook}
         ${lib.concatMapStrings
           (verb: ''

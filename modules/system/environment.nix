@@ -542,7 +542,7 @@ in
 
           # --- [GUI_ENV]
 
-          allRowNames = lib.attrNames session ++ secrets.cacheNames;
+          allRowNames = lib.attrNames session ++ secrets.sessionNames;
           rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
@@ -557,11 +557,11 @@ in
                 )
               })
               declare -a cleared ledgered=()
-              unset ${lib.escapeShellArgs secrets.cacheNames}
+              unset ${lib.escapeShellArgs secrets.sessionNames}
               # shellcheck source=/dev/null
-              [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || . ${lib.escapeShellArg secrets.sessionCache}
+              [[ ! -f ${lib.escapeShellArg secrets.sessionFile} ]] || . ${lib.escapeShellArg secrets.sessionFile}
               [[ ! -f $ledger ]] || mapfile -t ledgered <"$ledger"
-              eval "''${ jq -nr --argjson names ${lib.escapeShellArg (builtins.toJSON secrets.cacheNames)} \
+              eval "''${ jq -nr --argjson names ${lib.escapeShellArg (builtins.toJSON secrets.sessionNames)} \
                 --argjson rows ${lib.escapeShellArg (builtins.toJSON allRowNames)} '
                   [$names[] | select($ENV[.] | length > 0)] as $live
                   | "pairs+=(\([$live[] | ., $ENV[.]] | @sh))",
@@ -584,7 +584,7 @@ in
             config = {
               ProgramArguments = [ (lib.getExe guiEnv) ];
               RunAtLoad = true;
-              WatchPaths = [ secrets.sessionCache ];
+              WatchPaths = [ secrets.sessionFile ];
               ThrottleInterval = 1;
             };
           };

@@ -65,7 +65,7 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 
 Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
 
-Sign in on one host. `google <account> login` stores that host's Google, rclone and Antigravity sign-in files in the vault, as `secrets-refresh --publish` does on its own, and `secrets-refresh` on every other host writes the files it lacks. [Secret refresh](modules/system/secrets.nix)
+Sign in on each host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. [Secrets](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
 - Run `google <account> open colab` to open the Drive copy identified by `$XDG_STATE_HOME/colab/notebook`
@@ -95,7 +95,7 @@ Get the mounted store UUID with `diskutil info -plist /nix | plutil -extract Vol
 sudo nix run --inputs-from . nix-darwin#darwin-rebuild -- switch --flake .#macbook
 ```
 
-Open a new shell and run `secrets-refresh --reauth` to initialize the managed credentials. [Secret refresh](modules/system/secrets.nix)
+Before that first switch, write the 1Password service account token where [opnix](https://github.com/brizzbuzz/opnix) reads it with `sudo nix run --inputs-from . opnix -- token set`, then open a new shell. Each switch renders the session secrets, Nix daemon credentials and SSH key from 1Password. Run the same command after a token rotation, then switch. [Secrets](modules/system/secrets.nix)
 
 ## [04]-[HOST_OPERATIONS]
 

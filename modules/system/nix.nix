@@ -224,13 +224,14 @@ in
 
       # --- [PATHS]
 
-      secretsRefresh = host.homeManager && !host.deploy;
+      # The Mac's own nix commands read the daemon's GitHub token too, and opnix keeps its
+      # darwin output folder root-only, so the Mac's files sit in the user's state folder.
       secretDir =
         {
-          true = "${config.home-manager.users.${user.username}.xdg.stateHome}/op";
+          true = "${config.home-manager.users.${user.username}.xdg.stateHome}/secrets";
           false = config.services.onepassword-secrets.outputDir;
         }
-        .${lib.boolToString secretsRefresh};
+        .${lib.boolToString (host.homeManager && !host.deploy)};
       secretFiles = {
         dir = secretDir;
         awsCredentials = "${secretDir}/nix-aws-credentials";

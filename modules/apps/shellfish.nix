@@ -1,14 +1,16 @@
+{ config, ... }:
 let
 
   # --- [SHELL_INTEGRATION] --------------------------------------------------------------
 
   integrationFile = cfg: "${cfg.home.homeDirectory}/.shellfishrc";
+  inherit (config.local.secrets) refs;
 in
 {
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  local.secrets.signIns.SHELLFISH_RC = integrationFile;
+  local.secrets.refs.SHELLFISH_RC.field = "notesPlain";
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
@@ -25,6 +27,13 @@ in
       # --- [PACKAGES]
 
       home.packages = [ pkgs.xxd ];
+
+      # --- [SECRETS]
+
+      programs.onepassword-secrets.secrets.shellfishRc = {
+        reference = refs.SHELLFISH_RC.ref;
+        path = integrationFile config;
+      };
 
       # --- [ZSH_INIT]
 

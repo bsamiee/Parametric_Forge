@@ -259,7 +259,7 @@ in
                 inherit (config.xdg) configHome;
               in
               [
-                "${dirOf config.local.secrets.sessionCache}/**"
+                "${dirOf config.local.secrets.sessionFile}/**"
                 "${sessionVariables.MCP_REMOTE_CONFIG_DIR}/**"
                 config.local.secrets.gamServiceAccount
                 "${configHome}/doppler/**"
