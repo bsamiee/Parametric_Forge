@@ -684,12 +684,14 @@ let
                 description = "95th percentile GET latency served from Derby local NVMe.";
                 unit = "s";
                 decimals = 3;
+                graphMode = "none";
                 thresholds = thresholds.latencySeconds;
                 noValue = "—";
                 targets = [
                   (vmTarget {
-                    expr = ''histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="nx-cache", cache_tier="disk", cache_outcome="hit"}[$__rate_interval])))'';
+                    expr = ''histogram_quantile(0.95, sum by (le) (increase(http_server_request_duration_seconds_bucket{service_name="nx-cache", cache_tier="disk", cache_outcome="hit"}[$__range])))'';
                     legendFormat = "Disk p95";
+                    instant = true;
                   })
                 ];
               })
@@ -698,12 +700,14 @@ let
                 description = "95th percentile GET latency served via Cloudflare R2 read-through.";
                 unit = "s";
                 decimals = 3;
+                graphMode = "none";
                 thresholds = thresholds.latencySeconds;
                 noValue = "—";
                 targets = [
                   (vmTarget {
-                    expr = ''histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="nx-cache", cache_tier="r2", cache_outcome="hit"}[$__rate_interval])))'';
+                    expr = ''histogram_quantile(0.95, sum by (le) (increase(http_server_request_duration_seconds_bucket{service_name="nx-cache", cache_tier="r2", cache_outcome="hit"}[$__range])))'';
                     legendFormat = "R2 p95";
+                    instant = true;
                   })
                 ];
               })
@@ -933,7 +937,7 @@ let
 
   # --- [HOSTS_DASHBOARD] ----------------------------------------------------------------
 
-  realMountpoints = "^/(dev|proc|sys|run|System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware|Recovery)).*$";
+  realMountpoints = "^/(dev|proc|sys|run|private/var/run|System/Developer|Volumes/Recovery|System/Volumes/(VM|Preboot|Update|xarts|iSCPreboot|Hardware|Recovery)).*$|.*CoreDevice/DeviceFS$";
 
   hostsDashboard = mkDashboard {
     uid = "hosts";
@@ -1068,7 +1072,7 @@ let
               })
               (timeSeries {
                 title = "Memory Usage by Host";
-                description = "Physical memory split into active used, cached/buffered, and total.";
+                description = "Physical memory split into active used, cached/inactive, and free.";
                 unit = "bytes";
                 targets = [
                   (vmTarget {
@@ -1080,8 +1084,8 @@ let
                     legendFormat = "{{host_name}} cache/inactive";
                   })
                   (vmTarget {
-                    expr = ''sum by (host_name) (system_memory_usage_bytes{host_name=~"$host"})'';
-                    legendFormat = "{{host_name}} total";
+                    expr = ''sum by (host_name) (system_memory_usage_bytes{host_name=~"$host", state="free"})'';
+                    legendFormat = "{{host_name}} free";
                   })
                 ];
               })
