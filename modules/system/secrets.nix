@@ -4,13 +4,14 @@
   inputs,
   lib,
   mkDerived,
-  pythonFor,
   siteOptions,
   ...
 }:
 let
   inherit (lib) mkOption types;
   inherit (config.local.secrets) refs signIns vault;
+  sessionNames = refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames;
+  tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
 
   # --- [NIX_CREDENTIALS] ----------------------------------------------------------------
 
@@ -62,6 +63,7 @@ in
       type = types.attrsOf (types.functionTo types.str);
       default = { };
     };
+    tokenNames = mkDerived (types.listOf types.str) tokenNames;
   };
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
@@ -165,6 +167,7 @@ in
           cfg = config.local.machineSecrets;
           opnix = config.services.onepassword-secrets;
           inherit (config.local) host user;
+          inherit (config.users.users.${user.username}) group;
           secretDirGroup =
             {
               true = "onepassword-secrets";
@@ -191,8 +194,8 @@ in
                   group = secretDirGroup;
                 };
                 ssh.${dirOf host.keys.identityFile}.d = {
+                  inherit group;
                   user = user.username;
-                  group = "users";
                   mode = "0700";
                 };
               };
@@ -202,9 +205,9 @@ in
                 secrets.userSshKey.reference = refs.${host.keys.items.user}.ref;
                 templates.userSshKey = {
                   path = host.keys.identityFile;
+                  inherit group;
                   content = "${opnix.placeholder.userSshKey}\n";
                   owner = user.username;
-                  group = "users";
                   mode = "0600";
                 };
                 tokenFile = cfg.opServiceAccount;
@@ -274,7 +277,7 @@ in
       let
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) host;
-        inherit (osConfig.local.nix) enrollmentCache secretFiles;
+        inherit (osConfig.local.nix) secretFiles;
         writesNixFiles = !host.deploy;
 
         # --- [PATHS]
@@ -282,12 +285,12 @@ in
         secretDir = "${config.xdg.stateHome}/op";
         opCache = "${secretDir}/session.sh";
         opManifest = "${opCache}.manifest";
+        opNames = "${opCache}.names";
+        sessionEnv = "${secretDir}/session.env";
         gamDir = "${config.xdg.configHome}/gam";
         gamServiceAccount = "${gamDir}/oauth2service.json";
         serviceAccount = "${secretDir}/service-account";
-        t3Env = "${config.home.homeDirectory}/.t3/service.env";
-        t3OnMac = isDarwin && config.programs.t3code.enable;
-        t3ServiceNames = [ "GH_TOKEN" ];
+        inherit (config.local.secrets) onSessionChange;
 
         # --- [SECRET_BUNDLE]
 
@@ -297,8 +300,6 @@ in
           ${gamServiceAccount} = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
         }
         // lib.mapAttrs' (name: path: lib.nameValuePair (path config) name) signIns;
-        sessionNames = lib.attrNames (lib.filterAttrs (_: row: row.session) refs);
-        tokenNames = sessionNames ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
         credentials = nixCredentials inject;
         nixFiles = lib.optionals writesNixFiles [
           {
@@ -307,9 +308,7 @@ in
           }
           {
             path = secretFiles.tokens;
-            text =
-              credentials.tokens
-              + lib.optionalString (enrollmentCache != null) "extra-substituters = ${enrollmentCache}\n";
+            text = credentials.tokens;
           }
         ];
         keys =
@@ -329,6 +328,7 @@ in
           export ${stampName}="@stamp@"
           [ -z "${lib.foldr (name: held: "\${${name}:+${held}}") "1" tokenNames}" ] || return 0
         '';
+        envFormat = lib.concatMapStrings (name: "${name}=\"%s\"\\n") tokenNames;
         manifestHash =
           {
             inherit
@@ -336,11 +336,11 @@ in
               keys
               tokenNames
               cacheHeader
+              envFormat
               ;
             seeds = lib.mapAttrs (_: inject) fileRows;
             account = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
-            t3 = lib.optionals t3OnMac ([ t3Env ] ++ t3ServiceNames);
-            cacheFormat = 6;
+            cacheFormat = 7;
           }
           |> builtins.toJSON
           |> builtins.hashString "sha256";
@@ -348,18 +348,22 @@ in
         # --- [SECRETS_REFRESH]
 
         opBin = lib.getExe pkgs._1password-cli;
-        dotenvPython = lib.getExe ((pythonFor pkgs).withPackages (ps: [ ps.python-dotenv ]));
         serviceAccountFallback = osConfig.local.machineSecrets.opServiceAccount;
         refreshFlags = {
           "--reauth" = "Re-authenticate 1Password service account token";
           "--publish" = "Store this host's sign-in files in the vault, where every other host seeds them";
         };
+        restartDaemon =
+          {
+            true = "sudo -n /bin/launchctl kickstart -k system/${osConfig.launchd.daemons.nix-daemon.serviceConfig.Label}";
+            false = "sudo -n systemctl try-restart ${osConfig.systemd.services.nix-daemon.name}";
+          }
+          .${lib.boolToString isDarwin};
         secretsRefreshWorker = pkgs.writeShellApplication {
           name = "secrets-refresh-worker";
           runtimeInputs = [
             pkgs.coreutils
             pkgs.diffutils
-            pkgs.gnugrep
             pkgs.jq
           ];
           text = ''
@@ -367,13 +371,10 @@ in
             umask 077
             shopt -s array_expand_once extglob inherit_errexit lastpipe nullglob varredir_close
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-            usage='usage: secrets-refresh [--reauth | --publish]'
-            reauth=0 publish=0
+            usage=${lib.escapeShellArg "usage: secrets-refresh [${lib.concatStringsSep " | " (lib.attrNames refreshFlags)}]"}
             case ''${1-} in
-              --reauth) reauth=1 ;;
-              --publish) publish=1 ;;
+              ${lib.concatStringsSep " | " (lib.attrNames refreshFlags)} | "") mode=''${1-} ;;
               -h | --help) printf '%s\n' "$usage"; exit 0 ;;
-              "") ;;
               *) printf '%s\n' "$usage" >&2; exit 2 ;;
             esac
 
@@ -394,7 +395,7 @@ in
                 '';
                 false = ''
                   op_tmp=''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}}
-                  ((reauth)) || [[ -s $token_file || ! -r ${lib.escapeShellArg serviceAccountFallback} ]] ||
+                  [[ $mode == --reauth || -s $token_file || ! -r ${lib.escapeShellArg serviceAccountFallback} ]] ||
                     token_file=${lib.escapeShellArg serviceAccountFallback}
                   reauth_account() {
                     printf 'secrets-refresh: provision %s or %s\n' "$account_file" ${lib.escapeShellArg serviceAccountFallback} >&2
@@ -412,13 +413,13 @@ in
               local tmp
               tmp=''${| mk_tmp "$2"; }
               printf '%s' "$1" >"$tmp"
-              cmp -s "$tmp" "$2" && { chmod -- 600 "$2"; REPLY=0; return 0; }
+              cmp -s -- "$tmp" "$2" && { chmod -- 600 "$2"; REPLY=; return 0; }
               mv -fT -- "$tmp" "$2"
               chmod -- 600 "$2"
-              REPLY=1
+              REPLY=$2
             }
 
-            ((!reauth)) || reauth_account || exit 1
+            [[ $mode != --reauth ]] || reauth_account || exit 1
             [[ -s $token_file ]] || {
               printf 'secrets-refresh: service account token is missing at %s\n' "$token_file" >&2
               exit 1
@@ -430,15 +431,15 @@ in
                 HOME="$HOME" TMPDIR="$op_tmp" ${opBin} "$@"
             }
 
-            ((!publish)) || {
-              titles=''${ op item list --vault ${lib.escapeShellArg vault} --format json | jq -r '.[].title'; }
+            [[ $mode != --publish ]] || {
+              declare -A titles="(''${ op item list --vault ${lib.escapeShellArg vault} --format json | jq -r 'map(.title, 1) | @sh'; })"
               store() {
                 local template
                 local -a verb=(create)
                 template=''${| mk_tmp "$2"; }
                 jq -n --arg title "$1" --rawfile value "$2" \
                   '{title: $title, category: "SECURE_NOTE", fields: [{id: "notesPlain", type: "STRING", purpose: "NOTES", value: $value}]}' >"$template"
-                ! grep -Fxq -- "$1" <<<"$titles" || verb=(edit "$1")
+                [[ ! -v titles[$1] ]] || verb=(edit "$1")
                 op item "''${verb[@]}" --vault ${lib.escapeShellArg vault} --template "$template" >/dev/null
               }
               ${lib.concatMapAttrsStringSep "\n" (name: path: ''
@@ -460,15 +461,16 @@ in
               exit 1
             }
 
+            values=("''${parts[@]:0:${toString nixIndex}}" "$sa_token")
             # shellcheck disable=SC2016
             printf -v body ${
               lib.escapeShellArg (
                 lib.concatMapStrings (name: "[ -n \"\${${name}:-}\" ] || export ${name}=%q\\n") tokenNames
               )
-            } "''${parts[@]:0:${toString (lib.length sessionNames)}}" "$sa_token"
+            } "''${values[@]}"
             mapfile -t unset_names < <({
               printf '%s\n' ${lib.escapeShellArgs tokenNames}
-              [[ ! -s $cache_file ]] || sed -nE 's/^.*\|\| export ([A-Za-z_][A-Za-z0-9_]*)=.*$/\1/p' "$cache_file"
+              [[ ! -s ${lib.escapeShellArg opNames} ]] || cat -- ${lib.escapeShellArg opNames}
             } | LC_ALL=C sort -u)
             wait "$!"
             # shellcheck disable=SC2016
@@ -477,23 +479,34 @@ in
             stamp=''${ sha256sum <<<"$header"$'\n'"$body"; }
 
             rm -f -- ${lib.escapeShellArg opManifest}
-            credentialsChanged=0
-            ${lib.concatImapStringsSep "\n" (index: file: ''
-              commit "''${parts[${toString (nixIndex + index - 1)}]}" ${lib.escapeShellArg file.path}
-              (( credentialsChanged |= REPLY )) || :
-            '') nixFiles}
-            (( ! credentialsChanged )) || ${
-              {
-                true = "sudo -n /bin/launchctl kickstart -k system/org.nixos.nix-daemon";
-                false = "sudo -n systemctl try-restart nix-daemon.service";
-              }
-              .${lib.boolToString isDarwin}
-            } || printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\n' >&2
+            ${lib.optionalString (nixFiles != [ ]) ''
+              [[ -z ${
+                lib.concatImapStrings (
+                  index: file:
+                  "\${|commit \"\${parts[${toString (nixIndex + index - 1)}]}\" ${lib.escapeShellArg file.path};}"
+                ) nixFiles
+              } ]] || ${restartDaemon} ||
+                printf 'secrets-refresh: WARNING: unable to restart nix-daemon; reload manually for updated nix-tokens.conf\n' >&2
+            ''}
             commit "''${header//@stamp@/''${stamp:0:16}}"$'\n'"$body" "$cache_file"
-            ${lib.concatImapStringsSep "\n" (index: path: ''
-              [[ -s ${lib.escapeShellArg path} ]] ||
-                commit "''${parts[${toString (keyIndex + index - 1)}]}" ${lib.escapeShellArg path}
-            '') (lib.attrNames keys)}
+            commit ${lib.escapeShellArg (lib.concatLines tokenNames)} ${lib.escapeShellArg opNames}
+            ${lib.concatImapStringsSep "\n" (
+              index: path: ''commit "''${parts[${toString (keyIndex + index - 1)}]}" ${lib.escapeShellArg path}''
+            ) (lib.attrNames keys)}
+            printf -v session_env ${lib.escapeShellArg envFormat} "''${values[@]//$'\n'/\\n}"
+            ${
+              if onSessionChange == [ ] then
+                ''commit "$session_env" ${lib.escapeShellArg sessionEnv}''
+              else
+                ''
+                  [[ -z ''${|commit "$session_env" ${lib.escapeShellArg sessionEnv};} ]] || {
+                    ${lib.concatMapStrings (consumer: ''
+                      ${lib.escapeShellArg consumer} ||
+                        printf 'secrets-refresh: WARNING: %s failed after the session environment changed\n' ${lib.escapeShellArg consumer} >&2
+                    '') onSessionChange}
+                  }
+                ''
+            }
 
             seeds=''${
               ${lib.concatMapAttrsStringSep "\n" (path: name: ''
@@ -511,35 +524,6 @@ in
                 }
               '') (lib.attrNames fileRows)}
             }
-            ${lib.optionalString t3OnMac ''
-                t3_env=${lib.escapeShellArg t3Env}
-                mkdir -p -- "''${t3_env%/*}"
-                t3_changed=$(${dotenvPython} -c '
-              from pathlib import Path
-              from sys import argv
-
-              from dotenv import dotenv_values, set_key
-
-              file = Path(argv[1])
-              current = dotenv_values(file, interpolate=False)
-              print(any([set_key(file, name, value, quote_mode="never")[0] for name, value in zip(argv[2::2], argv[3::2]) if current.get(name) != value]))
-              ' "$t3_env" OP_SERVICE_ACCOUNT_TOKEN "$sa_token" ${
-                lib.concatMapStringsSep " " (
-                  name:
-                  ''${name} "''${parts[${
-                    toString (
-                      lib.lists.findFirstIndex (
-                        session: session == name
-                      ) (throw "${name} is not a session secret") sessionNames
-                    )
-                  }]}"''
-                ) t3ServiceNames
-              })
-                chmod 600 -- "$t3_env"
-                [[ ! -f ${lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents/${config.local.applications.t3Code.id}.service.plist"} ]] ||
-                  { (( ! reauth )) && [[ $t3_changed != True ]]; } ||
-                  "$HOME/.local/bin/t3" service restart
-            ''}
             commit ${lib.escapeShellArg "${manifestHash}\n"} ${lib.escapeShellArg opManifest}
           '';
         };
@@ -566,6 +550,12 @@ in
 
         options.local.secrets = {
           sessionCache = mkDerived lib.types.str opCache;
+          sessionEnv = mkDerived lib.types.str sessionEnv;
+          onSessionChange = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = "Programs secrets-refresh runs after it rewrites the session environment file.";
+          };
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
           cacheNames = mkDerived (lib.types.listOf lib.types.str) (tokenNames ++ [ stampName ]);
         };
@@ -591,8 +581,8 @@ in
                   [
                     opCache
                     opManifest
+                    sessionEnv
                   ]
-                  ++ lib.optional t3OnMac t3Env
                   ++ lib.catAttrs "path" nixFiles
                   ++ lib.attrNames keys
                   ++ lib.attrNames fileRows

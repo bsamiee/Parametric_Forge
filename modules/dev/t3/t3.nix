@@ -30,15 +30,36 @@ let
     colab.pi = "pi_colab";
   };
 
+  # --- [RETIRED_SETTINGS] ---------------------------------------------------------------
+
+  retired.settings = [
+    [ "defaultModelSelection" ]
+    [ "defaultProjectScripts" ]
+    [ "textGenerators" ]
+    [ "textGenerationModelSelection" ]
+    [ "environmentName" ]
+    [
+      "worktreeCleanup"
+      "rules"
+      "worktreeAfterDays"
+    ]
+    [
+      "secretProviders"
+      "onepassword"
+      "label"
+    ]
+  ];
+
   homeFor =
     terminalAccounts:
     {
       config,
       lib,
+      pkgs,
       ...
     }:
     let
-      inherit (config.local) host;
+      inherit (config.local) host t3;
 
       # --- [PROVIDERS]
 
@@ -78,10 +99,56 @@ let
 
       # --- [SETTINGS]
 
-      deviceHosts = lib.optional (host.iosSimulatorSsh != null) {
-        id = host.iosSimulatorSsh;
-        label = host.iosSimulatorSsh;
-        target = host.iosSimulatorSsh;
+      deviceHosts = lib.optional (host.iosSimulatorSsh != null) (
+        lib.genAttrs [ "id" "label" "target" ] (_: host.iosSimulatorSsh)
+      );
+
+      # --- [RETIREMENT]
+
+      leaves =
+        value:
+        if lib.isAttrs value && value != { } then
+          lib.concatLists (lib.mapAttrsToList (key: child: map (path: [ key ] ++ path) (leaves child)) value)
+        else
+          [ [ ] ];
+      retire =
+        file: settings:
+        pkgs.writeShellApplication {
+          name = "t3-retire-${file}";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.jq
+          ];
+          text = ''
+            shopt -s inherit_errexit
+            file=${lib.escapeShellArg "${t3.userData}/${file}.json"}
+            record=${lib.escapeShellArg "${config.xdg.stateHome}/t3code/${file}.json"}
+            declared=${lib.escapeShellArg (builtins.toJSON (leaves settings))}
+            previous=${lib.escapeShellArg (builtins.toJSON (retired.${file} or [ ]))}
+            [[ ! -s $record ]] || previous=$(<"$record")
+            [[ ! -s $file ]] || {
+              current=''${ ${t3.reader} "$file" | jq -c .; }
+              pruned=''${ jq -c --argjson previous "$previous" --argjson declared "$declared" '
+                delpaths([$previous[] as $path | first(
+                  range(1; ($path | length) + 1) as $depth | $path[:$depth]
+                  | select(. as $owned | all($declared[]; .[:($owned | length)] != $owned))
+                )] | unique)
+              ' <<<"$current"; }
+              [[ $pruned == "$current" ]] || {
+                tmp=''${ mktemp "$file.XXXXXX"; }
+                trap 'rm -f -- "$tmp"' EXIT
+                printf '%s\n' "$pruned" >"$tmp"
+                chmod --reference="$file" -- "$tmp"
+                mv -fT -- "$tmp" "$file"
+              }
+            }
+            mkdir -p -- "''${record%/*}"
+            printf '%s\n' "$declared" >"$record"
+          '';
+        };
+      managed = lib.filterAttrs (_: settings: settings != { }) {
+        settings = config.programs.t3code.userSettings;
+        client-settings = config.programs.t3code.clientSettings;
       };
 
       # --- [ACCOUNT_HOMES]
@@ -94,8 +161,6 @@ let
         "CLAUDE.md"
         "settings.json"
         "skills"
-        "agents"
-        "commands"
         "plugins"
       ];
     in
@@ -112,7 +177,6 @@ let
         };
         userSettings = {
           inherit providerInstances;
-          environmentName = host.name;
           addProjectBaseDirectory = host.devRoot;
           worktreesDirectory = "${host.devRoot}/.worktrees/t3";
           defaultThreadEnvMode = "worktree";
@@ -125,6 +189,7 @@ let
           sidebarAutoSettleKeepPullRequests = true;
           snoozeLimitedThreads = true;
           threadGroupsEnabled = true;
+          workflowsEnabled = true;
           worktreeCleanup = {
             mode = "custom";
             rules = {
@@ -156,38 +221,36 @@ let
         // lib.optionalAttrs (deviceHosts != [ ]) { inherit deviceHosts; };
       };
 
+      # --- [CONFIG_FILES]
+
+      home.file =
+        lib.cartesianProduct {
+          home = claudeHomes;
+          entry = claudeEntries;
+        }
+        |> map (
+          { home, entry }:
+          lib.nameValuePair "${home}/${entry}" {
+            source = config.lib.file.mkOutOfStoreSymlink "${config.programs.claude-code.configDir}/${entry}";
+            force = true;
+          }
+        )
+        |> lib.listToAttrs;
+
       # --- [ACTIVATION]
 
-      home.activation.t3Homes =
+      home.activation.t3RetiredSettings =
         lib.hm.dag.entryBetween
-          [ "t3codeSettingsActivation" ]
           [
-            "linkGeneration"
-            "claudeCodeSettings"
+            "t3codeSettingsActivation"
+            "t3codeClientSettingsActivation"
           ]
-          ''
-            link_missing() {
-              [[ -e $2 || -L $2 ]] || {
-                run mkdir -p -- "''${2%/*}"
-                run ln -sT -- "$1" "$2"
-              }
-            }
-            ${lib.optionalString (host.class == "nixos") ''
-              [[ ! -f $HOME/.codex/AGENTS.md ]] || {
-                link_missing "$HOME/.codex/AGENTS.md" "$HOME/.claude/CLAUDE.md"
-                link_missing "$HOME/.codex/AGENTS.md" "$HOME/.gemini/AGENTS.md"
-              }
-            ''}
-            ${
-              claudeHomes
-              |> lib.concatMapStringsSep "\n" (
-                home:
-                lib.concatMapStrings (entry: ''
-                  [[ ! -e $HOME/.claude/${entry} ]] || link_missing "$HOME/.claude/${entry}" ${lib.escapeShellArg "${home}/${entry}"}
-                '') claudeEntries
-              )
-            }
-          '';
+          [ "linkGeneration" ]
+          (
+            lib.concatMapAttrsStringSep "\n" (
+              file: settings: "run ${lib.getExe (retire file settings)}"
+            ) managed
+          );
     };
 in
 {
@@ -201,7 +264,7 @@ in
       account: row:
       lib.nameValuePair "T3_ANTIGRAVITY_OAUTH_${lib.toUpper account}" (
         cfg:
-        "${cfg.home.homeDirectory}/.t3/userdata/providers/antigravity/${builtins.hashString "sha256" row.antigravity}/antigravity-acp/antigravity-oauth-token"
+        "${cfg.local.t3.userData}/providers/antigravity/${builtins.hashString "sha256" row.antigravity}/antigravity-acp/antigravity-oauth-token"
       )
     );
 
