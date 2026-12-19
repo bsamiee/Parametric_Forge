@@ -35,7 +35,7 @@
 
       # --- [TARGETS]
 
-      targets = lib.filterAttrs (name: peer: name == host.name || peer.deploy) hosts;
+      targets = lib.filterAttrs (name: peer: name == host.name || peer.activate) hosts;
       builders = lib.filter (peer: peer.builder != null) (lib.attrValues hosts);
       switchTarget =
         name: peer:
@@ -81,7 +81,9 @@
           ''
             ${lib.escapeShellArg name})
               ${nh} ${lib.escapeShellArgs args} "$@" || return
-              (( inspect )) || ssh -n ${lib.escapeShellArgs clean}
+              (( inspect )) && return 0
+              ssh -n ${lib.escapeShellArg "${deployUser peer}@${peer.fqdn}"} readlink /run/current-system || return
+              ssh -n ${lib.escapeShellArgs clean} || { printf 'redeploy: %s activated, cleanup failed\n' "$name" >&2; return 2; }
               ;;
           ''
         else
@@ -90,7 +92,9 @@
               (( inspect )) || lock || return
               (( inspect || ! force )) || rm -rf -- ${lib.escapeShellArg config.local.activationStampDir} || return
               ${nh} ${lib.escapeShellArgs args} "$@" || return
-              (( inspect )) || Clean.run "''${upgrade[@]}"
+              (( inspect )) && return 0
+              readlink /run/current-system
+              Clean.run "''${upgrade[@]}" || { printf 'redeploy: %s activated, cleanup failed\n' "$name" >&2; return 2; }
               ;;
           '';
 
@@ -247,7 +251,7 @@
             hosts=("''${!picked[@]}")
             (( ''${#hosts[@]} )) || hosts=("''${!targets[@]}")
             (( ''${#hosts[@]} > 1 )) || {
-              switch_host "''${hosts[0]}" "$@" || { printf 'redeploy: switch failed: %s\n' "''${hosts[0]}" >&2; return 1; }
+              switch_host "''${hosts[0]}" "$@" || return
               return
             }
             parallel -q "''${run[@]}" --halt never "$0" switch "''${flags[@]}" {} -- "''${forward[@]}" "$@" ::: "''${hosts[@]}"

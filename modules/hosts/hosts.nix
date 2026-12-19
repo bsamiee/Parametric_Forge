@@ -3,6 +3,7 @@
   applicationOption,
   config,
   inputs,
+  self,
   lib,
   networkDefaults,
   networkOption,
@@ -114,16 +115,6 @@ let
       directory = types.strMatching (if config.class == "windows" then "[A-Za-z]:/.+" else "/.+");
       userNames = lib.attrNames users;
       inherit (network.tailnet) magicDnsSuffix;
-      simulatorPeers =
-        hosts
-        |> lib.filterAttrs (
-          peer: machine:
-          peer != name
-          && peer != "local"
-          && builtins.match "[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}" peer != null
-          && machine.iosSimulator
-        )
-        |> lib.attrNames;
       dockerPeers =
         hosts
         |> lib.filterAttrs (
@@ -142,24 +133,24 @@ let
           mkOption { type = types.enum userNames; }
           // lib.optionalAttrs (lib.length userNames == 1) { default = lib.head userNames; };
         modality = nullable (types.enum (modalityNames config.class));
-        deploy = mkDerived types.bool (config.uplink != null);
-        roles = defaultOption (types.listOf (types.enum (roleNames config.class true))) (
-          lib.optional config.deploy "server"
+        install = nullable (record {
+          address = mkOption { type = types.nonEmptyStr; };
+          disk = mkOption { type = types.nonEmptyStr; };
+          instance = nullable types.ints.positive;
+        });
+        activate = defaultOption types.bool false;
+        publicDns = defaultOption types.bool false;
+        roles = listOption (types.enum (roleNames config.class true));
+        tags = defaultOption (types.listOf types.str) (
+          lib.optionals (lib.elem "server" config.roles) network.tailnet.serverTags
         );
+        advertiseExitNode = defaultOption types.bool (lib.elem "server" config.roles);
+        relay = defaultOption types.bool (lib.elem "server" config.roles);
+        manageServices = defaultOption types.bool (lib.elem "server" config.roles);
         homeManager = defaultOption types.bool (
           spec.eval != null && (lib.elem "agent-host" config.roles || !lib.elem "server" config.roles)
         );
         aspects = listOption (types.enum (selectableAspectsFor config.class config.homeManager));
-        iosSimulator =
-          defaultOption (if config.class == "darwin" then types.bool else types.enum [ false ]) false
-          // {
-            description = "This Mac provides a local iOS Simulator.";
-          };
-        iosSimulatorSsh =
-          nullable (types.enum simulatorPeers)
-          // lib.optionalAttrs (lib.elem "agent-host" config.roles) {
-            default = lib.findSingle (_: true) null null simulatorPeers;
-          };
         dockerHost =
           nullable (types.enum dockerPeers)
           // lib.optionalAttrs (!lib.elem "agent-host" config.roles) {
@@ -185,6 +176,7 @@ let
             };
           };
         uplink = nullable (record {
+          interface = mkOption { type = types.nonEmptyStr; };
           addresses = mkOption {
             type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+/[0-9]{1,3}");
           };
@@ -196,7 +188,7 @@ let
         disk = nullable types.ints.positive;
         keys =
           let
-            generated = [ "user" ] ++ lib.optional (config.deploy || config.class == "windows") "host";
+            generated = [ "user" ] ++ lib.optional (config.install != null || config.class == "windows") "host";
           in
           mkDerived
             (record {
@@ -238,7 +230,6 @@ let
           name + lib.optionalString (magicDnsSuffix != null) ".${magicDnsSuffix}"
         );
         peers = mkDerived (types.listOf types.str) (lib.remove name (lib.attrNames hosts));
-        address = mkDerived (types.nullOr types.str) (lib.findFirst (_: true) null config.addresses);
         addresses = mkDerived (types.listOf types.str) (
           map (cidr: lib.head (lib.splitString "/" cidr)) (config.uplink.addresses or [ ])
         );
@@ -296,6 +287,7 @@ let
                 };
                 nixpkgs.pkgs = pkgs;
                 networking.hostName = host.name;
+                system.configurationRevision = self.lib.revision;
                 system.stateVersion = host.stateVersion.os;
                 assertions = [
                   {
@@ -359,6 +351,7 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config.flake = {
+    lib.revision = self.rev or self.dirtyRev or self.narHash;
     darwinConfigurations = configurations "darwin";
     nixosConfigurations = configurations "nixos";
   };

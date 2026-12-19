@@ -1,7 +1,6 @@
 {
   aspects,
   self,
-  webPorts,
   ...
 }:
 {
@@ -12,35 +11,46 @@
     { config, lib, ... }:
     let
       inherit (config.local.host) dockerHost keys;
+      inherit (config.local.site.network) preview;
+      forward = name: mappings: {
+        serviceConfig = {
+          ProgramArguments = [
+            "/usr/bin/ssh"
+            "-NT"
+            "-oControlPath=none"
+            "-oExitOnForwardFailure=yes"
+            "-oStreamLocalBindUnlink=yes"
+            "-oStreamLocalBindMask=0111"
+            "-i"
+            keys.identityFile
+          ]
+          ++ lib.concatMap (mapping: [
+            "-L"
+            mapping
+          ]) mappings
+          ++ [ config.local.site.hosts.${dockerHost}.fqdn ];
+          KeepAlive = true;
+          RunAtLoad = true;
+          StandardErrorPath = "/var/log/${name}.log";
+        };
+      };
     in
     lib.mkIf (dockerHost != null) {
-
-      # --- [LAUNCHD]
-
-      launchd.daemons.docker-socket.serviceConfig = {
-        ProgramArguments = [
-          "/usr/bin/ssh"
-          "-NT"
-          "-oControlPath=none"
-          "-oStreamLocalBindUnlink=yes"
-          "-oStreamLocalBindMask=0111"
-          "-i"
-          keys.identityFile
-          "-L"
-          "/var/run/docker.sock:${
+      launchd.daemons = lib.mapAttrs forward {
+        docker-socket = [
+          "${preview.socket}:${
             self.nixosConfigurations.${dockerHost}.config.virtualisation.docker.listenOptions
             |> lib.filter (lib.hasPrefix "/")
             |> lib.head
           }"
-        ]
-        ++ lib.concatMap (port: [
-          "-L"
-          "${toString port}:localhost:${toString port}"
-        ]) (lib.attrValues webPorts)
-        ++ [ config.local.site.hosts.${dockerHost}.fqdn ];
-        KeepAlive = true;
-        RunAtLoad = true;
-        StandardErrorPath = "/var/log/docker-socket.log";
+        ];
+        docker-web = map (
+          port:
+          let
+            socket = "${preview.address}:${toString port}";
+          in
+          "${socket}:${socket}"
+        ) (lib.attrValues preview.ports);
       };
     };
 
@@ -102,7 +112,7 @@
       # --- [DOCKER]
 
       virtualisation.docker = {
-        enableOnBoot = lib.mkDefault false;
+        enableOnBoot = lib.mkDefault (lib.elem "agent-host" config.local.host.roles);
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
         logDriver = lib.mkDefault "local";
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;

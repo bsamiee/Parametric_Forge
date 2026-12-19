@@ -6,7 +6,7 @@
   ...
 }:
 let
-  inherit (config.local) hosts network users;
+  inherit (config.local) hosts;
 
   # --- [RUNNERS] ------------------------------------------------------------------------
 
@@ -106,7 +106,7 @@ in
       );
       hosts = lib.mapAttrs (_: os: os.config.system.build.toplevel) (nixosOn system);
       disks = lib.mapAttrs (_: os: os.config.system.build.diskoScript) (
-        lib.filterAttrs (_: os: os.config.local.host.deploy) (nixosOn system)
+        lib.filterAttrs (_: os: os.config.local.host.install != null) (nixosOn system)
       );
     }) nixRunners;
     assemble = lib.genAttrs darwinSystems (
@@ -114,19 +114,7 @@ in
     );
   };
 
-  config.flake.lib.ciPlan = {
-    inherit runners;
-    inherit (network.github) owner;
-    downstream =
-      lib.attrValues users
-      |> lib.concatMap (
-        user:
-        removeAttrs user.repositories [ user.flakeRepository ]
-        |> lib.filterAttrs (_: repository: repository.environments ? pins)
-        |> lib.attrNames
-      )
-      |> lib.uniqueStrings;
-  };
+  config.flake.lib.ciPlan = { inherit runners; };
 
   config.perSystem =
     { pkgs, ... }:
@@ -186,7 +174,7 @@ in
               [inputs] | map(select(has("error"))) as $errors | map(select(has("error") | not)) as $evaluated
               | ($derivations[0].derivations | map_values(select((.env.preferLocalBuild // .structuredAttrs.preferLocalBuild) | IN("1", true)))) as $local
               | INDEX($evaluated[] | select(.attrPath[0] != "assemble") | .neededBuilds[]?; .) as $covered
-              | ($evaluated | map(select(.cacheStatus != "cached" and (
+              | ($evaluated | map(select((.cacheStatus != "cached" or (.attrPath[2] | IN("hosts", "disks"))) and (
                   .attrPath[0] != "assemble" or any(.neededBuilds[]; ($covered[.] or $local[split("/") | last]) | not)
                 )))) as $missing
               | ($missing
@@ -194,16 +182,15 @@ in
                   | map(.[0].attrPath[1] as $system
                       | ($system | split("-") | last) as $kind
                       | {kind: $kind, system: $system, job: "\($kind)-\($system)",
+                         install: any(.[]; .attrPath[2] == "disks"),
                          targets: (group_by(.drvPath) | map(
                            (map(.outputs) | add) as $outputs
-                           | {installable: "\(.[0].drvPath)^\($outputs | keys | join(","))", paths: [$outputs[]]}))}
+                           | {category: (.[0].attrPath | if .[0] == "assemble" then "hosts" else .[2] end), installable: "\(.[0].drvPath)^\($outputs | keys | join(","))", paths: [$outputs[]]}))}
                         + $plan.runners[$system])) as $rows
               | ($errors | map((select($gha == "true") | "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])") // "\(.attr): \(.error)") | join("\n")),
                 ([
                   ($rows | group_by(.kind)[]
-                    | "\(.[0].kind)=\(map(del(.kind) | if $destination == "" then . else del(.targets) end) | tojson)"),
-                  "owner=\($plan.owner)",
-                  "downstream=\($plan.downstream | tojson)"
+                    | "\(.[0].kind)=\(map(del(.kind) | if $destination == "" then . else del(.targets) end) | tojson)")
                 ] | join("\n")),
                 ($rows | map({key: .job, value: .targets}) | from_entries | tojson)
             ' "$dir/jobs"

@@ -1,4 +1,9 @@
+{ config, ... }:
+let
+  inherit (config.local.secrets) refs;
+in
 {
+  local.secrets.refs.PREVIEW_CA.field = "notesPlain";
   flake.modules.darwin.base =
     {
       config,
@@ -40,6 +45,28 @@
       config.system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
       '';
+
+      config.services.onepassword-secrets.secrets.previewCA.reference = refs.PREVIEW_CA.ref;
+      config.launchd.daemons.preview-trust.serviceConfig =
+        let
+          certificate = config.services.onepassword-secrets.secretPaths.previewCA;
+        in
+        {
+          RunAtLoad = true;
+          WatchPaths = [ certificate ];
+          ProgramArguments = [
+            "/usr/bin/security"
+            "add-trusted-cert"
+            "-d"
+            "-r"
+            "trustRoot"
+            "-p"
+            "ssl"
+            "-k"
+            "/Library/Keychains/System.keychain"
+            certificate
+          ];
+        };
 
       # --- [LOG_ROTATION] ---------------------------------------------------------------
 

@@ -10,9 +10,23 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local.secrets) refs vault;
-  # Shells and agents receive these, with the token op itself reads.
-  sessionNames = (refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames) ++ [
-    "OP_SERVICE_ACCOUNT_TOKEN"
+  workstation = [
+    "XCODES_USERNAME"
+    "XCODES_PASSWORD"
+    "BLENDERMCP_SKETCHFAB_API_KEY"
+    "BLENDERMCP_POLYPIZZA_API_KEY"
+    "ARENA_TOKEN"
+    "RAINDROP_TOKEN"
+    "DIGITALOCEAN_ACCESS_TOKEN"
+    "GODADDY_API_TOKEN"
+    "OPENALEX_API_KEY"
+    "OPENTOPOGRAPHY_API_KEY"
+    "TAVILY_API_KEY"
+    "EXA_API_KEY"
+    "CONTEXT7_API_KEY"
+    "CLIMICROSOFT365_ENTRAAPPID"
+    "CLIMICROSOFT365_TENANT"
+    "MICROSOFT_AGENT_CERTIFICATE"
   ];
 
   # --- [OPNIX] --------------------------------------------------------------------------
@@ -25,56 +39,25 @@ let
 
   # --- [NIX_CREDENTIALS] ----------------------------------------------------------------
 
-  nixCredentials = value: {
-    aws = ''
-      [default]
-      aws_access_key_id = ${value "NIX_CACHE_R2_ACCESS_KEY"}
-      aws_secret_access_key = ${value "NIX_CACHE_R2_SECRET_KEY"}
-    '';
-    tokens = ''
-      access-tokens = github.com=${value "GITHUB_TOKEN"}
-    '';
-  };
-
-  # The daemon's GitHub token, plus the cache keys on hosts that publish, rendered by
-  # opnix on NixOS and nix-darwin alike; restart names the daemon's service there.
   nixDaemonSecrets =
-    { config, restart }:
+    config:
     let
-      inherit (config.local.nix) secretFiles publish;
       opnix = config.services.onepassword-secrets;
-      credentials = nixCredentials (name: opnix.placeholder.${secretName name});
-      owner = config.local.user.username;
+      darwin = config.local.host.class == "darwin";
     in
-    lib.mkMerge [
-      {
-        secrets = secretRows [ "GITHUB_TOKEN" ];
-        templates.nixTokens = {
-          path = secretFiles.tokens;
-          content = credentials.tokens;
-          inherit owner;
-          services = [ restart ];
+    {
+      secrets =
+        secretRows [ "GITHUB_TOKEN" ]
+        // lib.optionalAttrs config.services.niks3-auto-upload.enable {
+          niks3Token.reference = refs.NIKS3_TOKEN.ref;
         };
-      }
-      (lib.mkIf publish {
-        secrets =
-          secretRows [
-            "NIX_CACHE_R2_ACCESS_KEY"
-            "NIX_CACHE_R2_SECRET_KEY"
-          ]
-          // {
-            nixCacheSigningKey = {
-              reference = refs.NIX_CACHE_SIGNING_KEY.ref;
-              path = secretFiles.signingKey;
-            };
-          };
-        templates.nixAwsCredentials = {
-          path = secretFiles.awsCredentials;
-          content = credentials.aws;
-          inherit owner;
-        };
-      })
-    ];
+      templates.nixTokens = {
+        path = config.local.nix.secretFiles.tokens;
+        content = "access-tokens = github.com=${opnix.placeholder.githubToken}\n";
+        owner = config.local.user.username;
+        services = lib.optional (!darwin) "nix-daemon";
+      };
+    };
 
   # --- [BOOTSTRAP_BUNDLES] --------------------------------------------------------------
 
@@ -157,7 +140,6 @@ in
           "CARGO_REGISTRY_TOKEN"
         ] (_: { })
         // {
-          GH_TOKEN.item = "GH_PROJECTS_TOKEN";
           TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
           TSCLI_OAUTH_CLIENT_SECRET = {
             item = "TAILSCALE_OAUTH_CLIENT_SECRET";
@@ -190,7 +172,7 @@ in
         };
         NIX_CACHE_SIGNING_KEY = { };
         OP_SERVICE_ACCOUNT_TOKEN = { };
-        TAILSCALE_WEBHOOK_SECRET.field = "password";
+        NIKS3_TOKEN.field = "password";
         GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS = { };
         GOOGLE_WORKSPACE_SERVICE_ACCOUNT = { };
       };
@@ -220,7 +202,7 @@ in
               true = "onepassword-secrets";
               false = "wheel";
             }
-            .${lib.boolToString host.deploy};
+            .${lib.boolToString (host.install != null)};
         in
         {
           imports = [ inputs.opnix.nixosModules.default ];
@@ -233,6 +215,7 @@ in
           };
 
           config = lib.mkMerge [
+            { services.onepassword-secrets = nixDaemonSecrets config; }
             {
               systemd.tmpfiles.settings = {
                 secrets.${cfg.dir}.d = {
@@ -271,17 +254,6 @@ in
           ];
         };
 
-      role-server =
-        { config, lib, ... }:
-        {
-          services.onepassword-secrets = lib.mkMerge [
-            (nixDaemonSecrets {
-              inherit config;
-              restart = "nix-daemon";
-            })
-            (lib.mkIf config.local.nix.publish { systemdIntegration.services = [ "nix-publish" ]; })
-          ];
-        };
     };
 
     # --- [DARWIN]
@@ -297,11 +269,17 @@ in
             enable = true;
             users = [ config.local.user.username ];
           }
-          (nixDaemonSecrets {
-            inherit config;
-            restart = config.launchd.daemons.nix-daemon.serviceConfig.Label;
-          })
+          (nixDaemonSecrets config)
         ];
+        config.launchd.daemons.nix-tokens-reload.serviceConfig = {
+          WatchPaths = [ config.local.nix.secretFiles.tokens ];
+          ProgramArguments = [
+            "/bin/launchctl"
+            "kickstart"
+            "-k"
+            "system/${config.launchd.daemons.nix-daemon.serviceConfig.Label}"
+          ];
+        };
       };
 
     # --- [HOME_MANAGER]
@@ -319,6 +297,15 @@ in
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) host;
         opnix = config.programs.onepassword-secrets;
+        sessionNames =
+          (
+            refs
+            |> lib.filterAttrs (
+              name: row: row.session && (lib.elem "workstation" host.roles || !lib.elem name workstation)
+            )
+            |> lib.attrNames
+          )
+          ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
         secretDir = "${config.xdg.stateHome}/secrets";
         sessionFile = "${secretDir}/session.sh";
         gamDir = "${config.xdg.configHome}/gam";
@@ -364,12 +351,17 @@ in
               };
             };
           templates = {
-            # A variable the caller already set wins, so nested shells and agents keep theirs.
             session = {
               path = sessionFile;
-              content = lib.concatMapStrings (
-                name: "[ -n \"\${${name}-}\" ] || export ${name}='${opnix.placeholder.${secretName name}}'\n"
-              ) sessionNames;
+              content =
+                lib.concatMapStrings (name: ''
+                  [ -n "''${${name}-}" ] || export ${name}="$(cat ${
+                    lib.escapeShellArg opnix.secrets.${secretName name}.path
+                  })"
+                '') sessionNames
+                + ''
+                  [ -n "''${GH_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
+                '';
             };
           }
           // lib.optionalAttrs isDarwin {

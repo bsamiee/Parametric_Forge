@@ -38,108 +38,7 @@ let
   publicCaches =
     lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.workstationOnly);
 
-  keyPrefix = key: "${builtins.head (lib.splitString ":" key)}:";
-  skipKeyPrefixes = lib.unique (
-    [ "cache.nixos.org-1:" ] ++ map (cache: keyPrefix cache.publicKey) publicCaches
-  );
-
   darwinSettings.sandbox = "relaxed";
-
-  # --- [PUBLISH] ------------------------------------------------------------------------
-
-  publishHttpConnections = 16;
-  publishQueue = "/nix/var/nix/publish";
-  publishStaging = "${publishQueue}.staging";
-  excludePatterns = [
-    "-activation-"
-    "-darwin-system-"
-    "-home-manager-generation$"
-    "-etc$"
-    "-unit-"
-    "-X-Restart-Triggers"
-    "-boot\\.json$"
-    "-zsh-comp"
-  ];
-  publishRoots = "/nix/var/nix/gcroots/publish";
-  publishPaths = ''
-    candidates=$(
-      nix path-info --json --json-format 1 --stdin |
-        jq -r 'to_entries[] | select(.value != null) | .key' |
-        nix path-info -r --json --json-format 1 --stdin |
-        jq -r \
-          --argjson skip ${lib.escapeShellArg (builtins.toJSON skipKeyPrefixes)} \
-          --argjson exclude ${lib.escapeShellArg (builtins.toJSON excludePatterns)} '
-          to_entries as $entries
-          | INDEX($entries[].key | . as $path | select(any($exclude[]; . as $pattern | $path | test($pattern))); .) as $seed
-          | [$seed, $seed]
-          | until(.[1] == {};
-              .[0] as $ex
-              | ([$entries[] | select($ex[.key] == null and any(.value.references[]?; $ex[.] != null)) | .key] | INDEX(.)) as $more
-              | [$ex + $more, $more])
-          | .[0] as $excluded
-          | $entries[]
-          | select($excluded[.key] == null)
-          | select(any(.value.signatures[]?; startswith($skip[])) | not)
-          | .key
-        '
-    )
-    [[ -z $candidates ]] || nix copy --stdin \
-      --option http-connections ${toString publishHttpConnections} \
-      --option http3 false \
-      --to "''${1:?destination store URL}" <<<"$candidates"
-  '';
-  publisher =
-    pkgs: nixConfig:
-    let
-      inherit (nixConfig.local.nix) secretFiles;
-      inherit (nixConfig.local.site.network.caches) private;
-      writeTarget = "${private.writeStore}&secret-key=${secretFiles.signingKey}";
-    in
-    {
-      hook = pkgs.writeShellApplication {
-        name = "nix-publish-enqueue";
-        runtimeInputs = [ pkgs.coreutils ];
-        text = ''
-          shopt -s array_expand_once inherit_errexit
-          enable ln mkdir
-          drv=''${DRV_PATH##*/}
-          read -ra outputs <<<"$OUT_PATHS"
-          mkdir -p -- ${lib.escapeShellArg publishQueue} ${lib.escapeShellArg publishStaging} ${lib.escapeShellArg publishRoots}/"$drv"
-          ln -sf -- "''${outputs[@]}" ${lib.escapeShellArg publishRoots}/"$drv"/
-          printf '%s\n' "''${outputs[@]}" >${lib.escapeShellArg publishStaging}/"$drv"
-          mv -f -- ${lib.escapeShellArg publishStaging}/"$drv" ${lib.escapeShellArg publishQueue}/"$drv"
-        '';
-      };
-      drain = pkgs.writeShellApplication {
-        name = "nix-publish";
-        runtimeInputs = [
-          (pkgs.writeShellApplication {
-            name = "nix-publish-paths";
-            runtimeInputs = [
-              nixConfig.nix.package
-              pkgs.jq
-            ];
-            text = publishPaths;
-          })
-          pkgs.coreutils
-          pkgs.parallel
-        ];
-        runtimeEnv.AWS_SHARED_CREDENTIALS_FILE = secretFiles.awsCredentials;
-        text = ''
-          shopt -s array_expand_once inherit_errexit nullglob
-          SECONDS=0
-          batch=(${lib.escapeShellArg publishQueue}/[^.]*)
-          (( ''${#batch[@]} )) || exit 0
-          publish() {
-            nix-publish-paths ${lib.escapeShellArg writeTarget} <"$1" &&
-              rm -rf -- "$1" ${lib.escapeShellArg publishRoots}/"''${1##*/}"
-          }
-          export -f publish
-          printf '%s\0' "''${batch[@]}" | HOME=~ parallel -0 --jobs 1 --halt never --tagstring '{/}' publish
-          printf 'nix-publish: published %d queue files in %ds\n' "''${#batch[@]}" "$SECONDS"
-        '';
-      };
-    };
 
   # --- [BUILD_FEATURES] -----------------------------------------------------------------
 
@@ -181,7 +80,10 @@ in
       lint-short-path-literals = "fatal";
     };
     runnerOs.macOS = darwinSettings;
-    private = { inherit (config.local.network.caches.private) readUrl writeStore; };
+    private = {
+      inherit (config.local.network.caches.private) readUrl;
+      serverUrl = config.local.network.services.niks3.url;
+    };
   };
 
   config.perSystem =
@@ -190,12 +92,8 @@ in
       local.generatedFiles = lib.mapAttrs' (name: lib.nameValuePair ".github/actions/nix-env/${name}") {
         "versions.json" = (pkgs.formats.json { }).generate "versions.json" {
           nixConf = config.flake.lib.ciNixConf;
-          nixVersion = pkgs.nixVersions.latest.version;
+          nixpkgs = inputs.nixpkgs.rev;
         };
-        nix-publish-paths = pkgs.writeText "nix-publish-paths" ''
-          #!/usr/bin/env bash
-          set -o errexit -o nounset -o pipefail
-          ${publishPaths}'';
       };
     };
 
@@ -220,19 +118,13 @@ in
 
       # --- [PATHS]
 
-      # The Mac's own nix commands read the daemon's GitHub token too, and opnix keeps its
-      # darwin output folder root-only, so the Mac's files sit in the user's state folder.
-      secretDir =
-        {
-          true = "${config.home-manager.users.${user.username}.xdg.stateHome}/secrets";
-          false = config.services.onepassword-secrets.outputDir;
-        }
-        .${lib.boolToString (host.homeManager && !host.deploy)};
       secretFiles = {
-        dir = secretDir;
-        awsCredentials = "${secretDir}/nix-aws-credentials";
-        signingKey = "${secretDir}/nix-cache-signing.key";
-        tokens = "${secretDir}/nix-tokens.conf";
+        tokens = "${
+          if host.class == "darwin" then
+            "${config.home-manager.users.${user.username}.xdg.stateHome}/secrets"
+          else
+            config.services.onepassword-secrets.outputDir
+        }/nix-tokens.conf";
       };
 
     in
@@ -241,15 +133,12 @@ in
 
       # --- [OPTIONS]
 
-      options.local.nix = {
-        secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
-        publish =
-          mkDerived lib.types.bool (
-            (host.builder != null || !runsAgents) && hostCaches.private.writeStore != null
-          )
-          // {
-            defaultText = lib.literalMD "whether a host outside the agent role, unless it builds for peers, has a private write store";
-          };
+      options.local.nix.secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
+
+      config.services.niks3-auto-upload = {
+        enable = lib.mkDefault true;
+        authTokenFile = lib.mkIf config.services.niks3-auto-upload.enable config.services.onepassword-secrets.secretPaths.niks3Token;
+        serverUrl = network.services.niks3.url;
       };
 
       # --- [NIX]
@@ -290,7 +179,6 @@ in
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
-          post-build-hook = lib.mkIf config.local.nix.publish (lib.getExe (publisher pkgs config).hook);
           substituters = lib.mapAttrsToList (_: cache: cache.readUrl) hostCaches;
           trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) hostCaches;
         };
@@ -323,6 +211,7 @@ in
 
       # --- [OPTIONS]
 
+      imports = [ inputs.niks3.darwinModules.niks3-auto-upload ];
       options.local.nix.storeUuid = lib.mkOption {
         type = lib.types.nullOr (
           lib.types.strMatching "[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}"
@@ -365,20 +254,6 @@ in
         };
       };
 
-      # --- [LAUNCHD]
-
-      config.launchd.daemons.nix-publish = lib.mkIf config.local.nix.publish {
-        command = lib.getExe (publisher pkgs config).drain;
-        serviceConfig = {
-          QueueDirectories = [ publishQueue ];
-          ProcessType = "Background";
-          ThrottleInterval = 30;
-          StandardOutPath = "/var/log/nix-publish.log";
-          StandardErrorPath = "/var/log/nix-publish.log";
-        };
-      };
-      config.system.activationScripts.postActivation.text =
-        lib.mkIf config.local.nix.publish "mkdir -p ${publishQueue} ${publishStaging} ${publishRoots}";
     };
 
   # --- [NIXOS] --------------------------------------------------------------------------
@@ -404,6 +279,7 @@ in
           ]).system-features.default;
       in
       {
+        imports = [ inputs.niks3.nixosModules.niks3-auto-upload ];
         nix = {
           buildLogRetention = "1d";
           settings = {
@@ -436,26 +312,6 @@ in
         systemd.services.nix-daemon.serviceConfig = {
           Delegate = true;
           OOMScoreAdjust = lib.mkDefault 250;
-        };
-        systemd.paths.nix-publish = lib.mkIf config.local.nix.publish {
-          wantedBy = [ "paths.target" ];
-          pathConfig = {
-            DirectoryNotEmpty = publishQueue;
-            MakeDirectory = true;
-          };
-        };
-        systemd.services.nix-publish = lib.mkIf config.local.nix.publish {
-          after = [ "network-online.target" ];
-          wants = [ "network-online.target" ];
-          startLimitIntervalSec = 0;
-          serviceConfig = {
-            Type = "oneshot";
-            ExecStart = lib.getExe (publisher pkgs config).drain;
-            Restart = "on-failure";
-            RestartSec = 30;
-            Nice = 15;
-            IOSchedulingClass = "idle";
-          };
         };
       };
 

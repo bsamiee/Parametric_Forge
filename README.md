@@ -48,7 +48,7 @@ Declare the `server` and `agent-host` roles and enroll the machine under its For
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
-Hosts without the `agent-host` role use the one agent host's Docker Engine, which their `dockerHost` names: on the Mac, a root launchd daemon holds one SSH session forwarding `/var/run/docker.sock` and the loopback web ports, and `TESTCONTAINERS_HOST_OVERRIDE` names that host. [Containers](modules/dev/containers.nix)
+On macOS, launchd maintains separate SSH connections to the selected agent host for the Docker socket and preview HTTP and HTTPS ports. The web connection forwards IPv4 loopback to IPv4 loopback. Testcontainers reaches other published ports at `TESTCONTAINERS_HOST_OVERRIDE`. The host starts Docker at boot. [Containers](modules/dev/containers.nix)
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
@@ -74,7 +74,11 @@ Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account>
 
 ### [02.4]-[INVENTORY]
 
-Run `nix eval --json .#lib.inventory` for host identities and service addresses. Use `nix eval --json .#lib.nixosInventory` for the NixOS service and storage configuration. Derby serves Atuin and Nx Cache and runs the Unreal GitHub Actions runner. The binary cache is an `s3://` store on Cloudflare R2. [Inventory](modules/repo/inventory.nix) · [Endpoints and substituters](modules/system/network.nix)
+Use `nix eval --json .#lib.inventory` for host identities and site data, `lib.nixosInventory` for runtime services and listeners, and `lib.infrastructure` for cloud inputs. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services carry host placements and retain drained endpoints. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
+
+Derby exposes Atuin, Nx Cache and niks3 through public Traefik. Grafana and telemetry use tailnet Services. Local clients send telemetry directly to the local listeners. Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token. Both host platforms use the upstream automatic uploader.
+
+Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. LLVM follows the native channel. Desktop apps update independently. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
 
 ## [03]-[MAC_BOOTSTRAP]
 
@@ -99,7 +103,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 
 | [INDEX] | [COMMAND]                   | [PURPOSE]                                    |
 | :-----: | :-------------------------- | :------------------------------------------- |
-|  [01]   | `redeploy switch`           | Switch this host and all declared servers    |
+|  [01]   | `redeploy switch`           | Switch this host and managed peers    |
 |  [02]   | `redeploy switch HOST...`   | Switch only the named hosts                  |
 |  [03]   | `redeploy switch --upgrade` | Also upgrade every Mac app after activation  |
 |  [04]   | `redeploy upgrade`          | Upgrade macOS apps and clean                 |
@@ -109,6 +113,14 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 |  [08]   | `redeploy repl`             | Inspect local host configuration             |
 
 `redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac and Derby. From Derby it switches Derby. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
+
+The switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision in host telemetry.
+
+Run `nix run .#hostinger-refresh` to refresh the VM and firewall IDs and addresses in [host data](modules/hosts/hostinger.json). Prefixes, gateways, interface and disk belong to the [machine declaration](modules/hosts/derby.nix). Apply the cloud policy and provision cache credentials before enrollment.
+
+Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. **The `--force-wipe` option erases the disk and all Atuin records.** The installer retires the previous tailnet device after installation and before reboot. The first successful login removes the bootstrap key.
+
+To recover without a builder, publish the final identity-bearing revision, extract its `install-<system>-<sha>` artifact and run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store HOST` from that revision. The artifact carries the corresponding disko and system closures. Use `nix run .#identity -- HOST` before publishing to provision missing identities separately.
 
 Derby builds x86-64 Linux systems, and ARM64 Linux paths come from the cache the `aarch64-linux` CI runner fills. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 

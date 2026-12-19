@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nix environment
-description: Install the pinned Nix release, attach the public read cache and optional write credentials, and enter a project shell
+description: Install the pinned Nix package, attach the public read cache, and enter a project shell
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
@@ -12,30 +12,17 @@ inputs:
     strict-eval:
         description: Enable the strict evaluator settings
         default: "false"
-    cache-access-key:
-        description: R2 access key id that writes to the private cache on default-branch jobs
-    cache-secret-key:
-        description: R2 secret access key paired with cache-access-key
-    cache-signing-key:
-        description: Nix signing key that signs paths published to the private cache
     dev-shell:
         description: Local flake shell whose exports and PATH extend later steps
-    publish:
-        description: Copy the entered shell and its missing dependencies to the private store on a default-branch push
-        default: "false"
-
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
 outputs:
     cache:
         description: Public cache read URL configured for this job
         value: ${{ steps.settings.outputs.cache }}
-    publish-store:
-        description: Store URL that signs and uploads to the private cache, empty without default-branch write credentials
-        value: ${{ steps.access.outputs.publish }}
-    publisher:
-        description: Command that copies the store paths on its stdin, less upstream-signed and host-local paths, to the store URL it takes, empty without default-branch write credentials
-        value: ${{ steps.access.outputs.publisher }}
+    upload-url:
+        description: niks3 upload server
+        value: ${{ steps.settings.outputs.upload }}
 
 # --- [STEPS] ----------------------------------------------------------------------------
 
@@ -53,7 +40,8 @@ runs:
               sudo install -m 0440 "$RUNNER_TEMP/nix-installer.sudoers" /etc/sudoers.d/nix-installer
               jq -r --arg users "$(getconf _NPROCESSORS_ONLN)" '
                 "users=\($users)",
-                "version=\(.nixVersion)",
+                "package=github:NixOS/nixpkgs/\(.nixpkgs)#nixVersions.git",
+                "upload=\(.nixConf.private.serverUrl)",
                 "cache=\(.nixConf.private.readUrl)",
                 "config<<END",
                 (.nixConf | .base
@@ -68,8 +56,15 @@ runs:
           env:
               NIX_INSTALLER_NIX_BUILD_USER_COUNT: ${{ steps.settings.outputs.users }}
           with:
-              installer-version: ${{ steps.settings.outputs.version }}
               extra-conf: ${{ steps.settings.outputs.config }}
+        - name: Select the fleet Nix package
+          if: ${{ inputs.install == 'auto' }}
+          shell: bash
+          env:
+              PACKAGE: ${{ steps.settings.outputs.package }}
+          run: |
+              nix build "$PACKAGE" --out-link "$RUNNER_TEMP/nix-git"
+              echo "$RUNNER_TEMP/nix-git/bin" >>"$GITHUB_PATH"
         - name: Use host Nix
           if: ${{ inputs.install == 'skip' }}
           shell: bash
@@ -77,25 +72,6 @@ runs:
               profile=/nix/var/nix/profiles/system
               command -v nix >/dev/null || printf '%s/sw/bin\n' "$profile" >>"$GITHUB_PATH"
               [[ -e /etc/nix/nix.conf || ! -e $profile/etc/nix/nix.conf ]] || printf 'NIX_CONF_DIR=%s/etc/nix\n' "$profile" >>"$GITHUB_ENV"
-        - name: Authorize private cache writes
-          id: access
-          if: ${{ inputs.install == 'auto' && inputs.cache-access-key != '' && inputs.cache-signing-key != '' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-          shell: bash
-          env:
-              ACCESS: ${{ inputs.cache-access-key }}
-              SECRET: ${{ inputs.cache-secret-key }}
-              SIGNING: ${{ inputs.cache-signing-key }}
-          run: |
-              umask 077
-              credentials=$RUNNER_TEMP/nix-cache-credentials
-              printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$ACCESS" "$SECRET" >"$credentials"
-              printf 'AWS_SHARED_CREDENTIALS_FILE=%s\n' "$credentials" >>"$GITHUB_ENV"
-              sudo sh -c 'mkdir -p -m 0700 ~root/.aws && install -m 0600 "$1" ~root/.aws/credentials' sh "$credentials"
-              printf '%s' "$SIGNING" >"$RUNNER_TEMP/nix-cache.key"
-              jq -r --arg key "$RUNNER_TEMP/nix-cache.key" --arg publisher "$GITHUB_ACTION_PATH/nix-publish-paths" '
-                "publish=\(.nixConf.private.writeStore)&secret-key=\($key)",
-                "publisher=\($publisher)"
-              ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Enter development shell
           id: shell
           if: ${{ inputs.dev-shell != '' }}
@@ -104,8 +80,7 @@ runs:
               DEV_SHELL: ${{ inputs.dev-shell }}
           with:
               script: |
-                  const startedAt = Date.now();
-                  const { mkdtempSync, readFileSync, realpathSync } = require('node:fs');
+                  const { mkdtempSync, readFileSync } = require('node:fs');
                   const { join } = require('node:path');
                   const { DEV_SHELL, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
                   // A host daemon must see the same job-temporary path as the container, and the profile roots the shell until the job ends.
@@ -115,7 +90,6 @@ runs:
                     '--profile', profile, '--command', process.execPath, '-e',
                     "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
                   const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
-                  const resolved = realpathSync(profile);
                   // Keep precedence when a hook promotes an inherited directory.
                   const prefix = shellPath.endsWith(':' + PATH) ? shellPath.slice(0, -PATH.length - 1) : shellPath === PATH ? '' : shellPath;
                   [...new Set(prefix.split(':').filter(Boolean))].toReversed().forEach(path => core.addPath(path));
@@ -124,25 +98,3 @@ runs:
                     .filter(([name, value]) => value !== process.env[name] && !ignored.test(name) && /^[A-Za-z_]\w*$/.test(name)
                       && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
                     .forEach(([name, value]) => core.exportVariable(name, value));
-                  core.setOutput('path', resolved);
-                  core.setOutput('duration', String(Math.round((Date.now() - startedAt) / 1000)));
-        - name: Publish development shell
-          if: ${{ steps.shell.outputs.path != '' && inputs.publish == 'true' && steps.access.outputs.publish != '' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-          shell: bash
-          env:
-              DEV_SHELL: ${{ inputs.dev-shell }}
-              SHELL_DURATION: ${{ steps.shell.outputs.duration }}
-              PUBLISHER: ${{ steps.access.outputs.publisher }}
-              STORE: ${{ steps.access.outputs.publish }}
-              ROOT: ${{ steps.shell.outputs.path }}
-          run: |
-              SECONDS=0
-              env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ENDPOINT_URL -u AWS_REGION \
-                "$PUBLISHER" "$STORE" <<<"$ROOT"
-              [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || jq -nr \
-                --arg shell "$DEV_SHELL" --argjson entry "${SHELL_DURATION:-0}" --argjson upload "$SECONDS" '
-                "### Nix Dev Shell (`\($shell)`)", "",
-                "| Shell Entry | Cache Sync |",
-                "| :---: | :---: |",
-                "| \($entry)s | \($upload)s |"
-              ' >>"$GITHUB_STEP_SUMMARY"

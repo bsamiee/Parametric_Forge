@@ -9,7 +9,7 @@ on:
     workflow_dispatch:
         inputs:
             release:
-                description: Existing v1.MINOR.0 tag at this main revision to publish and send to consumers
+                description: Existing v1.MINOR.0 tag at this main revision to publish
                 type: string
 
 concurrency:
@@ -57,8 +57,6 @@ jobs:
             derivations: ${{ steps.upload.outputs.artifact-id }}
             linux: ${{ steps.plan.outputs.linux }}
             darwin: ${{ steps.plan.outputs.darwin }}
-            owner: ${{ steps.plan.outputs.owner }}
-            downstream: ${{ steps.plan.outputs.downstream }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@v7.0.1
@@ -66,9 +64,7 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up Nix environment
-              id: nix
               uses: $/.github/actions/nix-env
-              timeout-minutes: 5
               with:
                   strict-eval: "true"
             - name: Evaluate jobs and plan cache matrix
@@ -99,6 +95,7 @@ jobs:
             name: ${{ case(github.ref == 'refs/heads/main', 'cache', '') }}
             deployment: false
         permissions:
+            id-token: write
             contents: read
         strategy:
             fail-fast: false
@@ -109,12 +106,9 @@ jobs:
               name: Set up Nix environment
               id: nix
               uses: $/.github/actions/nix-env
-              timeout-minutes: 5
+              timeout-minutes: ${{ matrix.timeout }}
               with:
                   strict-eval: "true"
-                  cache-access-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_ACCESS_KEY, '') }}
-                  cache-secret-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_R2_SECRET_KEY, '') }}
-                  cache-signing-key: ${{ case(github.ref == 'refs/heads/main', secrets.NIX_CACHE_SIGNING_KEY, '') }}
             - &derivations
               name: Download missing derivations
               uses: actions/download-artifact@v8
@@ -130,15 +124,41 @@ jobs:
               run: |
                   jq -r '.[$ENV.JOB][].installable' "$RUNNER_TEMP/derivations/jobs.json" |
                     nix build --eval-store "file://$RUNNER_TEMP/derivations/store" --stdin --out-link "$RUNNER_TEMP/result"
+            - name: Export install closures
+              if: ${{ matrix.install }}
+              env:
+                  JOB: ${{ matrix.job }}
+              run: |
+                  jq -r '.[$ENV.JOB][] | select(.category | IN("hosts", "disks")) | .paths[]' "$RUNNER_TEMP/derivations/jobs.json" |
+                    nix copy --stdin --to "file://$RUNNER_TEMP/install?compression=zstd"
+            - name: Upload install closures
+              if: ${{ matrix.install }}
+              uses: actions/upload-artifact@v7
+              with:
+                  name: install-${{ matrix.system }}-${{ github.sha }}
+                  path: ${{ runner.temp }}/install
+                  compression-level: 0
+                  overwrite: true
+            - &cache
+              name: Connect the upload service
+              id: cache
+              if: ${{ github.ref == 'refs/heads/main' }}
+              uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+              with:
+                  server-url: ${{ steps.nix.outputs.upload-url }}
+                  skip-push: "true"
             - &publish
               name: Publish built targets
-              if: ${{ !cancelled() && steps.nix.outputs.publisher != '' }}
+              if: ${{ github.ref == 'refs/heads/main' }}
               timeout-minutes: ${{ matrix.timeout }}
               env:
                   JOB: ${{ matrix.job }}
-                  PUBLISHER: ${{ steps.nix.outputs.publisher }}
-                  STORE: ${{ steps.nix.outputs.publish-store }}
-              run: jq -r '.[$ENV.JOB][].paths[]' "$RUNNER_TEMP/derivations/jobs.json" | "$PUBLISHER" "$STORE"
+                  NIKS3: ${{ steps.cache.outputs.binary-dir }}/niks3
+                  NIKS3_SERVER_URL: ${{ steps.nix.outputs.upload-url }}
+                  TOKEN: ${{ steps.cache.outputs.auth-token-script }}
+              run: |
+                  jq -r '.[$ENV.JOB][] | select(.category | IN("hosts", "disks") | not) | .paths[]' "$RUNNER_TEMP/derivations/jobs.json" |
+                    "$NIKS3" push --stdin --auth-token-script "$TOKEN"
 
     # --- [BUILD_DARWIN]
 
@@ -150,6 +170,7 @@ jobs:
         timeout-minutes: ${{ matrix.timeout }}
         environment: *cache-env
         permissions:
+            id-token: write
             contents: read
         strategy:
             fail-fast: false
@@ -167,6 +188,7 @@ jobs:
             - *derivations
             - wait: simulators
             - *build
+            - *cache
             - *publish
 
     # --- [RELEASE]
@@ -180,33 +202,15 @@ jobs:
         concurrency:
             group: ${{ github.workflow }}-publish
             queue: max
-        environment:
-            name: pins
-            deployment: false
         permissions:
             contents: write
         steps:
-            - name: Create pins App token
-              if: ${{ needs.plan.outputs.downstream != '[]' }}
-              id: app-token
-              uses: actions/create-github-app-token@v3.4.0
-              timeout-minutes: 5
-              with:
-                  client-id: ${{ secrets.PINS_APP_CLIENT_ID }}
-                  private-key: ${{ secrets.PINS_APP_PRIVATE_KEY }}
-                  owner: ${{ needs.plan.outputs.owner }}
-                  repositories: ${{ join(fromJSON(needs.plan.outputs.downstream), ',') }}
-                  permission-contents: write
-            - name: Publish release and notify downstream repositories
+            - name: Publish release
               timeout-minutes: 5
               env:
                   GH_TOKEN: ${{ github.token }}
-                  APP_TOKEN: ${{ steps.app-token.outputs.token }}
                   TAG: ${{ inputs.release }}
-                  OWNER: ${{ needs.plan.outputs.owner }}
-                  DOWNSTREAM: ${{ needs.plan.outputs.downstream }}
               run: |
-                  SECONDS=0
                   [[ $TAG =~ ^v1\.[0-9]+\.0$ ]] || { printf '::error title=Release::%s is not a v1.MINOR.0 tag\n' "$TAG"; exit 1; }
                   tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
                   main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
@@ -216,23 +220,3 @@ jobs:
                   }
                   gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
                     || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-                  dispatch() {
-                    GH_TOKEN=$APP_TOKEN gh api "repos/$OWNER/$1/dispatches" --silent \
-                      --raw-field event_type=update-actions --raw-field "client_payload[tag]=$TAG" \
-                      --raw-field "client_payload[revision]=$GITHUB_SHA" && echo dispatched || {
-                      printf '::error title=Dispatch %s::repository_dispatch to %s/%s failed\n' "$1" "$OWNER" "$1" >&2
-                      echo failed
-                      return 1
-                    }
-                  }
-                  export -f dispatch
-                  jq -r '.[]' <<<"$DOWNSTREAM" | parallel --halt never --tag dispatch | jq -Rrn \
-                    --arg tag "$TAG" --arg sha "${GITHUB_SHA:0:12}" --argjson started "$((EPOCHSECONDS - SECONDS))" '
-                    def names: map("`\(.)`") | join(", ") | select(length > 0) // "—";
-                    reduce (inputs | split("\t")) as [$repo, $state] ({dispatched: [], failed: []}; .[$state] += [$repo])
-                    | "### Release `\($tag)`",
-                      "",
-                      "| Commit | Duration | Dispatched | Failed |",
-                      "| :---: | :---: | :--- | :--- |",
-                      "| `\($sha)` | \(now - $started | floor)s | \(.dispatched | names) | \(.failed | names) |"
-                  ' >>"$GITHUB_STEP_SUMMARY"

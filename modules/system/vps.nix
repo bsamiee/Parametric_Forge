@@ -5,13 +5,16 @@
     # --- [VPS] --------------------------------------------------------------------------
 
     modality-vps =
-      { config, ... }:
+      { config, lib, ... }:
       {
         imports = [
           aspects.nixos.disko
           aspects.nixos.modality-vm-qemu
           aspects.nixos.tailscale
         ];
+        disko.devices.disk.main.device = lib.mkIf (
+          config.local.host.install != null
+        ) config.local.host.install.disk;
         boot.loader.limine = {
           biosSupport = true;
           biosDevice = config.disko.devices.disk.main.device;
@@ -31,7 +34,6 @@
           pkgs.procps
         ];
 
-        disko.devices.disk.main.device = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
         boot.loader.limine.extraConfig = "serial: yes";
         boot.kernelParams = [
           "console=tty0"

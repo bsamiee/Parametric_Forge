@@ -9,7 +9,7 @@
 }:
 let
   inherit (config.local.secrets) vault;
-  deployHosts = lib.filterAttrs (_: host: host.deploy) config.local.hosts;
+  installHosts = lib.filterAttrs (_: host: host.install != null) config.local.hosts;
   item = name: suffix: "${lib.toUpper name}_${suffix}";
 
   # --- [IDENTITIES] ---------------------------------------------------------------------
@@ -22,7 +22,7 @@ let
   identityRows =
     lib.mapAttrs (name: host: {
       inherit (host.keys) items;
-      inherit (host) deploy;
+      install = host.install != null;
       ref = { };
       create = kind: title: ''
         ssh-keygen -q -t ed25519 -N "" -C ${title} -f "$keys/${kind}"
@@ -41,7 +41,7 @@ let
     }) config.local.hosts
     // lib.genAttrs clients (name: {
       items.user = item name "SSH_USER_KEY";
-      deploy = false;
+      install = false;
       ref.field = "public_key";
       create = _: title: ''
         op item create --vault ${vault} --category "SSH Key" --title ${title} --ssh-generate-key Ed25519 >/dev/null
@@ -64,7 +64,7 @@ in
 
   local.secrets.refs =
     lib.concatMapAttrs (_: row: lib.genAttrs (lib.attrValues row.items) (_: row.ref)) identityRows
-    // lib.concatMapAttrs (name: _: { ${item name "ROOT_PASSWORD"}.field = "password"; }) deployHosts;
+    // lib.concatMapAttrs (name: _: { ${item name "ROOT_PASSWORD"}.field = "password"; }) installHosts;
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -122,7 +122,7 @@ in
               ${record entry.name (row.publicKey entry.name)}
             '') items}
             ${lib.optionalString (row.scan != "") (record "host" row.scan)}
-            ${lib.optionalString row.deploy ''
+            ${lib.optionalString row.install ''
               [[ -v titles[${item name "ROOT_PASSWORD"}] ]] ||
                 op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null
             ''}
@@ -170,18 +170,18 @@ in
           installables = lib.concatMapStringsSep " " (
             output: ''"$root#nixosConfigurations.${name}.config.system.build.${output}"''
           ) (lib.attrNames systemBuild);
-          knownHosts = pkgs.writeText "${name}-known-hosts" "${host.address} ${host.keys.host}\n";
+          knownHosts = pkgs.writeText "${name}-known-hosts" "${host.install.address} ${host.keys.host}\n";
           ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
           ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
-          login = "${deployUser host}@${host.address}";
-          joined = "id=$(${ssh} -oConnectionAttempts=90 ${login} ${lib.escapeShellArg ready} | jq -er .Self.ID)";
+          login = "${deployUser host}@${host.install.address}";
+          joined = "${ssh} -oConnectionAttempts=90 ${login} ${lib.escapeShellArg ready} | jq -er .Self.ID";
           hostKeyFile =
             (lib.findFirst (
               key: key.type == "ed25519"
             ) (throw "${name} has no Ed25519 host key") os.services.openssh.hostKeys).path;
           authKeyFile = "files${machineSecrets.tailscaleAuthKey}";
-          tags = lib.optionals (lib.elem "server" host.roles) os.local.site.network.tailnet.serverTags;
+          inherit (host) tags;
           raw = value: "printf %s ${value}";
           line = value: "printf '%s\\n' ${value}";
           secrets = lib.attrsToList {
@@ -209,14 +209,20 @@ in
         ''
           Host.${name}() {
             Identity.${name}
-            [[ ''${ sha256sum -- "$identities"; } == "$before" ]] || exec nix run "$root#install" -- "''${argv[@]}"
+            [[ ''${ sha256sum -- "$identities"; } == "$before" ]] || exec nix run "$root#install" -- ${
+              lib.optionalString (host.keys.host == null) "--force-wipe"
+            } "''${argv[@]}"
         ''
         + lib.optionalString (host.keys.host != null) ''
-          ${ssh} ${login} ${lib.escapeShellArg booted} 2>/dev/null || {
-            case $?:$force_wipe in
-              255:* | *:1) ;;
-              *) die "${name} runs another system; pass --force-wipe to reinstall it" ;;
-            esac
+          case $force_wipe in
+            0)
+              ${ssh} ${login} ${lib.escapeShellArg booted} || {
+                status=$?
+                (( status != 1 )) || die "${name} runs another system; pass --force-wipe to reinstall it"
+                return "$status"
+              }
+              ;;
+            1)
             (
               umask 077
               scratch=''${ mktemp -d; }
@@ -232,19 +238,25 @@ in
               ) secrets}
               [[ ''${ ssh-keygen -y -f files${hostKeyFile} | tee files${hostKeyFile}.pub; } == ${lib.escapeShellArg host.keys.host}* ]] ||
                 die "${name} key in 1Password differs from its configured identity"
-              rom --platform nix build -- --out-link result ${installables}
+              case $source_store in
+                "") rom --platform nix build -- --out-link result ${installables} ;;
+                *) nix copy --no-check-sigs --from "$source_store" ${out.diskoScript} ${out.toplevel} ;;
+              esac
+              previous=$(tscli list devices -o json | jq -r --arg host ${lib.escapeShellArg name} --arg domain ${lib.escapeShellArg os.local.site.network.tailnet.magicDnsSuffix} '
+                .[] | select(.name == ($host + "." + $domain)) | .nodeId')
               tscli create key --expiry 1h --preauthorized ${
                 lib.escapeShellArgs ([ "--description=install ${name}" ] ++ map (tag: "--tags=${tag}") tags)
               } -o json | jq -jer .key >${authKeyFile}
-              nixos-anywhere ${sshOptionArgs} --target-host ${login} --build-on local \
-                --store-paths ${out.diskoScript} ${out.toplevel} --extra-files files "$@"
+              ssh-keygen -q -t ed25519 -N "" -f "$scratch/transport"
+              provision=(nixos-anywhere -i "$scratch/transport" ${sshOptionArgs} --target-host ${login} --build-on local
+                --store-paths ${out.diskoScript} ${out.toplevel} "$@")
+              "''${provision[@]}" --extra-files files --phases kexec,disko,install
+              [[ -z $previous ]] || xargs -r -I{} tscli delete device --device {} <<<"$previous"
+              "''${provision[@]}" --phases reboot
             )
-          }
-          ${joined} || die "${name} did not boot ${out.toplevel}, settle, and join the tailnet"
-          tscli list devices -o json |
-            jq -r --arg id "$id" --arg fqdn ${lib.escapeShellArg host.fqdn} '.[] | select(.nodeId != $id and .name == $fqdn).nodeId' |
-            xargs -r -I{} tscli delete device --device {}
-          tscli set device name --device "$id" --name ${name}
+            ;;
+          esac
+          ${joined}
           printf '%s\n' ${lib.escapeShellArg "install: ${name} runs ${out.toplevel}"} >&2
         ''
         + "}\n";
@@ -265,11 +277,18 @@ in
         text = identityPreamble "install" + ''
           argv=("$@")
           force_wipe=0
-          [[ ''${1-} != --force-wipe ]] || { force_wipe=1; shift; }
-          ${lib.concatMapAttrsStringSep "\n" installer deployHosts}
+          source_store=""
+          while (( $# )); do
+            case $1 in
+              --force-wipe) force_wipe=1; shift ;;
+              --from) source_store=$2; shift 2 ;;
+              *) break ;;
+            esac
+          done
+          ${lib.concatMapAttrsStringSep "\n" installer installHosts}
           target=''${1-}
           declare -F "Host.$target" >/dev/null || {
-            printf '%s\n' ${lib.escapeShellArg "usage: install [--force-wipe] {${lib.concatStringsSep "|" (lib.attrNames deployHosts)}} [nixos-anywhere options]"} >&2
+            printf '%s\n' ${lib.escapeShellArg "usage: install [--force-wipe] [--from STORE] {${lib.concatStringsSep "|" (lib.attrNames installHosts)}} [nixos-anywhere options]"} >&2
             exit 2
           }
           shift
@@ -299,6 +318,6 @@ in
           meta.description = "Provision SSH keys in 1Password and register the host's login and signing key on GitHub";
         };
       }
-      // lib.optionalAttrs (deployHosts != { }) { inherit install; };
+      // lib.optionalAttrs (installHosts != { }) { inherit install; };
     };
 }

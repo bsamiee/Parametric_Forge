@@ -5,10 +5,10 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/build-cache.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/create-github-app-token@v3.4.0'
         - 'actions/download-artifact@v8'
         - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
         - 'actions/upload-artifact@v7'
+        - 'mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2'
         - 'nixos/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78'
     '.github/workflows/update-pins.yml':
         - 'actions/checkout@v7.0.1'
@@ -44,6 +44,11 @@ dependencies:
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         owner_id: 44036562
         repo_id: 192625955
+    'mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2':
+        ref: 'v1.12.0'
+        commit: 'sha1-53fc4d8be8e7f3693e1a6be91eede40590b0d1d2'
+        owner_id: 96200
+        repo_id: 1234569622
     'nixos/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78':
         ref: 'v1.1.1'
         commit: 'sha1-a327cb1833c3e1477682d112e58a40b219d22b78'

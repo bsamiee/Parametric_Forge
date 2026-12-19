@@ -1,6 +1,5 @@
 {
   lib,
-  mkDerived,
   portOptions,
   self,
   siteOptions,
@@ -28,7 +27,7 @@ let
             name
             peer.fqdn
           ]
-          ++ lib.optional (peer.address != null) "${name}.${network.domain}"
+          ++ lib.optional (peer.publicDns) "${name}.${network.domain}"
           ++ peer.addresses;
           publicKey = peer.keys.host;
         }
@@ -69,20 +68,26 @@ let
     let
       peers = lib.attrVals source.peers hosts;
       multiplex = lib.optionalAttrs (source.class != "windows");
+      port =
+        peer:
+        lib.optionalAttrs (peer.class == "nixos") {
+          Port = lib.head self.nixosConfigurations.${peer.name}.config.services.openssh.ports;
+        };
     in
     map (peer: {
       pattern = "${peer.name} ${peer.fqdn}";
       settings = {
         HostName = peer.fqdn;
         User = peer.user;
-      };
+      }
+      // port peer;
     }) peers
     ++ lib.concatMap (
       peer:
-      lib.optionals peer.deploy [
+      lib.optionals (peer.install != null) [
         {
           pattern = "${peer.name}-direct ${peer.name}.${network.domain}";
-          settings.HostName = peer.address;
+          settings.HostName = peer.install.address;
         }
         {
           pattern = lib.concatStringsSep " " (
@@ -95,6 +100,7 @@ let
           settings = {
             User = deployUser peer;
           }
+          // port peer
           // multiplex { ControlPath = "none"; };
         }
       ]
@@ -243,8 +249,13 @@ in
 
           # --- [PORTS]
 
-          local.ports = lib.mkIf config.services.openssh.enable (
-            lib.genAttrs (map toString config.services.openssh.ports) (p: "openssh-${p}")
+          services.openssh.openFirewall = false;
+          local.listeners.openssh = lib.mkIf config.services.openssh.enable (
+            map (port: {
+              inherit port;
+              address = "*";
+              public = config.local.host.install != null;
+            }) config.services.openssh.ports
           );
 
           # --- [OOM]
@@ -293,10 +304,6 @@ in
       in
       {
         imports = [ siteOptions ];
-
-        # --- [OPTIONS]
-
-        options.local.ssh.identityFile = mkDerived lib.types.str host.keys.identityFile;
 
         # --- [DEFINITIONS]
 

@@ -24,7 +24,7 @@
         },
         "private": {
             "readUrl": "https://nix-cache.parametric-arsenal.cloud?priority=45",
-            "writeStore": "s3://nix-cache?endpoint=https://e04239eae80b99670a656ccd11e546c8.r2.cloudflarestorage.com&region=auto&multipart-chunk-size=134217728&multipart-threshold=1073741824&compression=zstd&compression-level=6"
+            "serverUrl": "https://niks3.parametric-arsenal.cloud"
         },
         "runnerOs": {
             "macOS": {
@@ -38,5 +38,5 @@
             "lint-url-literals": "fatal"
         }
     },
-    "nixVersion": "2.36.0"
+    "nixpkgs": "898d20eb25585b8c1943adfe41b3da52a14f4575"
 }

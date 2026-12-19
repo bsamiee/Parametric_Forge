@@ -49,13 +49,19 @@ in
         inherit (config.local.site.network) tailnet;
         inherit (config.services) tailscale;
         inherit (config.local.tailscale) services;
-        hasServices = services != { };
+        inherit (host) manageServices;
+        endpoints =
+          name: placement:
+          lib.mapAttrs' (
+            key: endpoint:
+            lib.nameValuePair "${endpoint.transport}:${toString endpoint.port}" "${endpoint.proxy}://${placement.backends.${key}}"
+          ) tailnet.services.${name}.endpoints;
         advertisedServices =
           services
           |> lib.filterAttrs (_: service: service.advertised)
           |> lib.attrNames
           |> map (name: "svc:${name}");
-        relayPort = lib.mapNullable (_: tailnet.peerRelayPort) host.uplink;
+        relayPort = if host.relay then tailnet.peerRelayPort else null;
         prefsFile = "tailscale/tailscaled.json";
         policyFile = "tailscale/syspolicy.json";
         servicesFile = "tailscale/services.json";
@@ -70,7 +76,7 @@ in
           type = lib.types.attrsOf (
             lib.types.submodule {
               options = {
-                endpoints = lib.mkOption {
+                backends = lib.mkOption {
                   type = lib.types.attrsOf lib.types.nonEmptyStr;
                 };
                 advertised = lib.mkOption {
@@ -91,7 +97,7 @@ in
             services.tailscale = {
               enable = lib.mkDefault true;
               package = lib.mkDefault pkgs.local.tailscale;
-              openFirewall = lib.mkDefault true;
+              openFirewall = false;
               disableTaildrop = lib.mkIf server (lib.mkDefault true);
               disableUpstreamLogging = lib.mkDefault true;
               useRoutingFeatures = lib.mkIf server (lib.mkDefault "server");
@@ -100,14 +106,13 @@ in
           }
 
           (lib.mkIf tailscale.enable {
-            local.ports = lib.mkMerge [
-              { ${toString tailscale.port} = "tailscale"; }
-              (lib.optionalAttrs (relayPort != null) { ${toString relayPort} = "tailscale-peer-relay"; })
-            ];
-            networking.firewall = {
-              trustedInterfaces = [ tailscale.interfaceName ];
-              allowedUDPPorts = lib.optional (tailscale.openFirewall && relayPort != null) relayPort;
-            };
+            local.listeners.tailscale = map (port: {
+              inherit port;
+              address = "*";
+              transport = "udp";
+              public = true;
+            }) ([ tailscale.port ] ++ lib.optional (relayPort != null) relayPort);
+            networking.firewall.trustedInterfaces = [ tailscale.interfaceName ];
 
             # --- [CONFIG_FILES]
 
@@ -119,26 +124,24 @@ in
                   Locked = false;
                   RunSSHServer = false;
                   AdvertiseRoutes = [ ];
-                  AdvertiseExitNode = server;
+                  AdvertiseExitNode = host.advertiseExitNode;
                   AdvertiseServices = advertisedServices;
                   RelayServerPort = relayPort;
                 }
                 // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
                   OperatorUser = config.local.user.username;
                 }
-                // lib.optionalAttrs host.deploy {
-                  AuthKey = "file:${config.local.machineSecrets.tailscaleAuthKey}";
-                }
               );
             }
-            // lib.optionalAttrs hasServices {
+            // lib.optionalAttrs manageServices {
               ${servicesFile}.text = builtins.toJSON {
                 version = "0.0.1";
                 services = lib.mapAttrs' (
                   name: service:
-                  lib.nameValuePair "svc:${name}" (
-                    { inherit (service) endpoints; } // lib.optionalAttrs (!service.advertised) { advertised = false; }
-                  )
+                  lib.nameValuePair "svc:${name}" ({
+                    endpoints = endpoints name service;
+                    inherit (service) advertised;
+                  })
                 ) services;
               };
             }
@@ -153,6 +156,22 @@ in
             # --- [SYSTEMD]
 
             systemd.services = {
+              tailscale-enroll = lib.mkIf (host.install != null) {
+                wantedBy = [ "tailscaled.service" ];
+                wants = [ "network-online.target" ];
+                after = [
+                  "tailscaled.service"
+                  "network-online.target"
+                ];
+                unitConfig.ConditionPathExists = config.local.machineSecrets.tailscaleAuthKey;
+                serviceConfig = {
+                  Type = "oneshot";
+                  Restart = "on-failure";
+                  RestartSec = "5s";
+                  ExecStart = "${tailscaleBin} login --auth-key=file:${config.local.machineSecrets.tailscaleAuthKey}";
+                  ExecStartPost = "${pkgs.coreutils}/bin/rm -f ${config.local.machineSecrets.tailscaleAuthKey}";
+                };
+              };
               tailscaled = {
                 restartTriggers = map (path: config.environment.etc.${path}.source) [
                   prefsFile
@@ -162,7 +181,7 @@ in
                 serviceConfig.Restart = "always";
               };
             }
-            // lib.optionalAttrs hasServices {
+            // lib.optionalAttrs manageServices {
               tailscale-services = {
                 description = "Apply declarative Tailscale Services configuration";
                 wantedBy = [ "multi-user.target" ];
@@ -173,6 +192,8 @@ in
                 serviceConfig = {
                   Type = "oneshot";
                   RemainAfterExit = true;
+                  Restart = "on-failure";
+                  RestartSec = "5s";
                   ExecStart = [
                     "${tailscaleBin} wait"
                     "${tailscaleBin} serve set-config --all /etc/${servicesFile}"

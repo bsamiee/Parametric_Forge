@@ -3,19 +3,57 @@
   lib,
   portOptions,
   siteOptions,
+  self,
   ...
 }:
 let
   inherit (config.local) theme;
   loopback = "127.0.0.1";
-  otlpPaths = {
-    metrics = "/opentelemetry/v1/metrics";
-    logs = "/insert/opentelemetry/v1/logs";
-    traces = "/insert/opentelemetry/v1/traces";
+  signals = {
+    metrics = {
+      service = "victoriametrics";
+      path = "/opentelemetry/v1/metrics";
+    };
+    logs = {
+      service = "victorialogs";
+      path = "/insert/opentelemetry/v1/logs";
+    };
+    traces = {
+      service = "victoriatraces";
+      path = "/insert/opentelemetry/v1/traces";
+    };
   };
-  portOf = address: lib.last (lib.splitString ":" address);
+  origins =
+    local:
+    lib.mapAttrs (
+      name: service:
+      let
+        socket = lib.head local.listeners.${name};
+      in
+      if local.listeners ? ${name} then
+        "http://${socket.address}:${toString socket.port}"
+      else
+        service.url
+    ) local.site.network.tailnet.services;
+  telemetry =
+    local: platform:
+    let
+      urls = origins local;
+    in
+    lib.mapAttrs' (
+      signal:
+      { service, path }:
+      lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT" "${urls.${service}}${path}"
+    ) signals
+    // {
+      OTEL_RESOURCE_ATTRIBUTES =
+        hostAttributes local.host platform
+        |> lib.mapAttrsToList (key: value: "${key}=${value}")
+        |> lib.concatStringsSep ",";
+    };
   hostAttributes = host: platform: {
     "host.name" = host.name;
+    "host.configuration.revision" = self.lib.revision;
     "os.type" = platform.parsed.kernel.name;
     "host.arch" = platform.go.GOARCH;
   };
@@ -96,6 +134,8 @@ let
 in
 {
 
+  _module.args = { inherit telemetry; };
+
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.modules = {
@@ -110,19 +150,20 @@ in
         ...
       }:
       let
-        inherit (config.local) host servicePorts;
-        inherit (config.local.site.network.tailnet) magicDnsSuffix;
-        vmUrl = "http://${loopback}:${toString servicePorts.victoriametrics}";
-        vlUrl = "http://${loopback}:${toString servicePorts.victorialogs}";
-        vtUrl = "http://${loopback}:${toString servicePorts.victoriatraces}";
+        inherit (config.local) host listeners;
+        inherit (config.local.site.network.tailnet) magicDnsSuffix services;
+        urls = origins config.local;
+        destinations = telemetry config.local pkgs.stdenv.hostPlatform;
+        socket =
+          name:
+          let
+            listener = lib.head listeners.${name};
+          in
+          "${listener.address}:${toString listener.port}";
         grafanaKeyPath = "${config.services.grafana.dataDir}/secret-key";
-        victoriaServices = [
-          "victoriametrics"
-          "victorialogs"
-          "victoriatraces"
-        ];
+        victoriaServices = lib.catAttrs "service" (lib.attrValues signals);
         pushMetrics = job: [
-          "-pushmetrics.url=${vmUrl}/api/v1/import/prometheus"
+          "-pushmetrics.url=${urls.victoriametrics}/api/v1/import/prometheus"
           ''-pushmetrics.extraLabel=job="${job}",instance="${host.name}"''
         ];
         dashboards = pkgs.runCommandLocal "grafana-dashboards" { } (
@@ -150,21 +191,26 @@ in
 
         # --- [PORTS_AND_SERVICES]
 
-        local.ports = {
-          ${toString config.services.grafana.settings.server.http_port} = "grafana";
-          ${portOf config.services.victoriametrics.listenAddress} = "victoriametrics";
-          ${portOf config.services.victorialogs.listenAddress} = "victorialogs";
-          ${portOf config.services.victoriatraces.listenAddress} = "victoriatraces";
+        local.listeners = {
+          grafana = [
+            {
+              port = config.services.grafana.settings.server.http_port;
+              address = config.services.grafana.settings.server.http_addr;
+            }
+          ];
+          victoriametrics = [ { port = 8428; } ];
+          victorialogs = [ { port = 9428; } ];
+          victoriatraces = [ { port = 10428; } ];
         };
         local.tailscale.services = lib.genAttrs ([ "grafana" ] ++ victoriaServices) (name: {
-          endpoints."tcp:443" = "tls-terminated-tcp://${loopback}:${toString servicePorts.${name}}";
+          backends.https = socket name;
         });
 
         # --- [VICTORIAMETRICS]
 
         services.victoriametrics = {
           enable = true;
-          listenAddress = "${loopback}:8428";
+          listenAddress = socket "victoriametrics";
           extraOptions = pushMetrics "victoriametrics";
         };
 
@@ -173,7 +219,7 @@ in
         services.victorialogs = {
           enable = true;
           package = pkgs.local.victorialogs;
-          listenAddress = "${loopback}:9428";
+          listenAddress = socket "victorialogs";
           extraOptions = pushMetrics "victorialogs";
         };
 
@@ -181,7 +227,7 @@ in
 
         services.victoriatraces = {
           enable = true;
-          listenAddress = "${loopback}:10428";
+          listenAddress = socket "victoriatraces";
           extraOptions = pushMetrics "victoriatraces";
         };
 
@@ -193,8 +239,8 @@ in
           settings = mkHostAgent {
             inherit host;
             platform = pkgs.stdenv.hostPlatform;
-            metricsEndpoint = "${vmUrl}${otlpPaths.metrics}";
-            logsEndpoint = "${vlUrl}${otlpPaths.logs}";
+            metricsEndpoint = destinations.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
+            logsEndpoint = destinations.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
             journalctlPath = lib.getExe' config.systemd.package "journalctl";
           };
         };
@@ -211,10 +257,11 @@ in
           settings = {
             server = {
               http_port = 3001;
+              http_addr = loopback;
             }
             // lib.optionalAttrs (magicDnsSuffix != null) {
-              domain = "grafana.${magicDnsSuffix}";
-              root_url = "https://grafana.${magicDnsSuffix}/";
+              domain = services.grafana.host;
+              root_url = "${services.grafana.url}/";
             };
             "auth.anonymous" = {
               enabled = true;
@@ -241,7 +288,7 @@ in
                   name = "VictoriaMetrics";
                   uid = "victoriametrics";
                   type = "victoriametrics-metrics-datasource";
-                  url = vmUrl;
+                  url = urls.victoriametrics;
                   isDefault = true;
                   jsonData.exemplarTraceIdDestinations = [
                     {
@@ -254,7 +301,7 @@ in
                   name = "VictoriaLogs";
                   uid = "victorialogs";
                   type = "victoriametrics-logs-datasource";
-                  url = vlUrl;
+                  url = urls.victorialogs;
                   jsonData.otelPreset = {
                     enabled = true;
                     tracesDatasourceUid = "victoriatraces";
@@ -272,7 +319,7 @@ in
                   name = "VictoriaTraces";
                   uid = "victoriatraces";
                   type = "jaeger";
-                  url = "${vtUrl}/select/jaeger";
+                  url = "${urls.victoriatraces}/select/jaeger";
                   jsonData.tracesToLogsV2 = {
                     datasourceUid = "victorialogs";
                     customQuery = true;
@@ -334,7 +381,8 @@ in
         collectorConfig = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (mkHostAgent {
           inherit host;
           platform = pkgs.stdenv.hostPlatform;
-          metricsEndpoint = "https://victoriametrics.${magicDnsSuffix}${otlpPaths.metrics}";
+          metricsEndpoint =
+            (telemetry config.local pkgs.stdenv.hostPlatform).OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
         });
       in
       {
@@ -357,30 +405,23 @@ in
 
     homeManager.base =
       {
+        osConfig,
         config,
         lib,
         pkgs,
         ...
       }:
       let
-        inherit (config.local) host site;
-        inherit (site.network.tailnet) magicDnsSuffix;
-        resourceAttributes =
-          hostAttributes host pkgs.stdenv.hostPlatform
-          |> lib.mapAttrsToList (key: value: "${key}=${value}")
-          |> lib.concatStringsSep ",";
+        inherit (config.local.site.network.tailnet) magicDnsSuffix;
       in
       {
         imports = [ siteOptions ];
 
         # --- [SESSION_VARIABLES]
 
-        home.sessionVariables = lib.mkIf (magicDnsSuffix != null) {
-          OTEL_EXPORTER_OTLP_METRICS_ENDPOINT = "https://victoriametrics.${magicDnsSuffix}${otlpPaths.metrics}";
-          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = "https://victorialogs.${magicDnsSuffix}${otlpPaths.logs}";
-          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "https://victoriatraces.${magicDnsSuffix}${otlpPaths.traces}";
-          OTEL_RESOURCE_ATTRIBUTES = resourceAttributes;
-        };
+        home.sessionVariables = lib.mkIf (magicDnsSuffix != null) (
+          telemetry osConfig.local pkgs.stdenv.hostPlatform
+        );
       };
   };
 }

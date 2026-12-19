@@ -1,4 +1,5 @@
 {
+  config,
   sshAuthorizedKeys,
   sshLoginKeys,
   lib,
@@ -7,6 +8,7 @@
 }:
 let
   inherit (lib) mkOption types;
+  inherit (config.local.network.github) owner;
   identities = lib.importJSON ../hosts/identities.json;
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
@@ -42,14 +44,13 @@ let
                   );
                   default = null;
                 };
-                environments = mkOption {
-                  type = types.attrsOf (
-                    types.attrTag {
-                      branchPattern = mkOption { type = types.str; };
-                      tagPattern = mkOption { type = types.str; };
-                    }
-                  );
-                  default = { };
+                cloud = mkOption {
+                  type = types.bool;
+                  default = false;
+                };
+                owner = mkOption {
+                  type = types.str;
+                  default = owner;
                 };
                 windowsToolchain = mkOption {
                   type = types.bool;
@@ -84,20 +85,14 @@ in
           project = "parametric-forge";
           config = "dev_machine";
         };
-        environments = {
-          cache.branchPattern = "main";
-          pins.branchPattern = "main";
-        };
+        cloud = true;
       };
       Rasm = {
         doppler = {
           project = "rasm";
           config = "dev";
         };
-        environments = {
-          release.branchPattern = "main";
-          deploy.branchPattern = "main";
-        };
+        cloud = true;
         windowsToolchain = true;
       };
       zirbana = {
@@ -105,11 +100,7 @@ in
           project = "zirbana";
           config = "dev";
         };
-        environments = {
-          pins.branchPattern = "main";
-          registry.branchPattern = "main";
-          release.tagPattern = "v*";
-        };
+        cloud = true;
       };
     };
     flakeRepository = "Parametric_Forge";
@@ -190,7 +181,7 @@ in
           };
           root = {
             openssh.authorizedKeys.keys = sshAuthorizedKeys config.local;
-            hashedPasswordFile = lib.mkIf host.deploy config.local.machineSecrets.rootPassword;
+            hashedPasswordFile = lib.mkIf (host.install != null) config.local.machineSecrets.rootPassword;
           };
         };
       };

@@ -136,13 +136,7 @@
             };
 
         xdg.directories.enable = mkDefault true;
-        # Downloaded Chromium (agent browsers, Playwright) loads these through nix-ld.
-        programs.nix-ld = {
-          enable = mkDefault true;
-          libraries = [
-
-          ];
-        };
+        programs.nix-ld.enable = mkDefault true;
         environment.variables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
         fonts = {
           fontconfig.enable = true;

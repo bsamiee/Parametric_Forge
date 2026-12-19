@@ -41,6 +41,10 @@ in
 
       # --- [OPTIONS]
 
+      options.local.traefik.http3 = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+      };
       options.local.traefik.ports = lib.mapAttrs (
         _: default:
         lib.mkOption {
@@ -52,9 +56,19 @@ in
       # --- [DEFINITIONS]
 
       config = {
-        local.ports = lib.mkMerge (
-          lib.concatMap (lib.mapAttrsToList (entry: socket: { ${socket} = "traefik-${entry}"; })) bindings
-        );
+        local.listeners.traefik = lib.concatMap (
+          address:
+          map (port: {
+            inherit address port;
+            public = true;
+          }) (lib.attrValues cfg.ports)
+          ++ lib.optional cfg.http3 {
+            inherit address;
+            port = cfg.ports.websecure;
+            transport = "udp";
+            public = true;
+          }
+        ) config.local.host.addresses;
         services.onepassword-secrets.secrets.cloudflareDnsToken = {
           reference = refs.CLOUDFLARE_DNS_TOKEN.ref;
           services = [ "traefik" ];
@@ -83,7 +97,7 @@ in
                       certResolver = "acme";
                       domains = [ { main = "*.${domain}"; } ];
                     };
-                    http3 = { };
+                    http3 = lib.mkIf cfg.http3 { };
                   };
                 }
               )
@@ -105,11 +119,6 @@ in
               };
             }) routes;
           };
-        };
-
-        networking.firewall = {
-          allowedTCPPorts = lib.attrValues cfg.ports;
-          allowedUDPPorts = [ cfg.ports.websecure ];
         };
 
         systemd.services.traefik = {

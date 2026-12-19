@@ -63,10 +63,7 @@
 
       systemd = {
         enableEmergencyMode = false;
-        network.wait-online = {
-          anyInterface = true;
-          timeout = 15;
-        };
+        network.wait-online.timeout = 15;
         sleep.settings.Sleep = {
           AllowSuspend = "no";
           AllowHibernation = "no";

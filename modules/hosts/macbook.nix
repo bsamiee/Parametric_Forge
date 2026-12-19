@@ -6,7 +6,6 @@
     system = "aarch64-darwin";
     roles = [ "workstation" ];
     aspects = [ "media" ];
-    iosSimulator = true;
     cores = 8;
     jobs = 2;
     stateVersion = {

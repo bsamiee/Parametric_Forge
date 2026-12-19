@@ -12,6 +12,21 @@ let
     users
     ;
 
+  machines = self.lib.nixosInventory;
+  tagsOf =
+    predicate:
+    hosts
+    |> lib.filterAttrs (_: host: predicate host)
+    |> lib.attrValues
+    |> lib.concatMap (host: host.tags)
+    |> lib.uniqueStrings;
+  publisher = lib.findSingle (_: true) (throw "Missing publisher") (throw "Multiple publishers") (
+    lib.uniqueStrings (lib.catAttrs "flakeRepository" (lib.attrValues users))
+  );
+  engine = lib.findSingle (
+    host: host.class == "nixos" && lib.elem "agent-host" host.roles
+  ) null (throw "Select one preview engine") (lib.attrValues hosts);
+
   # --- [SERVICE_DETECTORS] --------------------------------------------------------------
 
   serviceDetectors =
@@ -47,25 +62,23 @@ let
           ]
         ) config.local.routes
       );
-      runners =
-        lib.filterAttrs (_: runner: runner.enable) config.services.github-runners
-        |> lib.mapAttrs (
-          name: runner: {
-            inherit (runner) repository extraLabels;
-            tempDir =
-              lib.replaceStrings [ "%C" "%N" ] [ "/var/cache" "github-runner-${name}" ]
-                "${runner.workDir}/_temp";
-          }
-        );
+      runners = config.local.runnerGroups or { };
+      ingress = lib.mapNullable (entry: {
+        port = entry.ports.websecure;
+        alpn = lib.optional entry.http3 "h3" ++ [ "h2" ];
+      }) (if config.services.traefik.enable then config.local.traefik else null);
       services = lib.attrNames (lib.filterAttrs (_: enabled: enabled config) serviceDetectors);
-      tailscaleServices = lib.optionalAttrs config.services.tailscale.enable (
-        lib.mapAttrs (_: service: lib.attrNames service.endpoints) (config.local.tailscale.services or { })
-      );
+      tailscaleServices = lib.optionalAttrs (
+        config.services.tailscale.enable && config.local.host.manageServices
+      ) (config.local.tailscale.services or { });
+      userListeners =
+        lib.optionalAttrs config.local.host.homeManager
+          config.home-manager.users.${config.local.host.user}.local.listeners;
       secretRefs =
         lib.attrValues config.services.onepassword-secrets.secrets
         |> lib.catAttrs "reference"
         |> lib.uniqueStrings;
-      inherit (config.local) ports;
+      inherit (config.local) listeners;
     };
 in
 {
@@ -81,11 +94,12 @@ in
           modality
           roles
           aspects
-          deploy
+          install
+          activate
+          publicDns
           homeManager
           user
           fqdn
-          address
           addresses
           stateVersion
           builder
@@ -138,23 +152,64 @@ in
 
     nixosInventory = lib.mapAttrs nixosHostInventory self.nixosConfigurations;
 
+    deployment = lib.mapAttrs (
+      name: host:
+      let
+        os = self."${host.class}Configurations".${name}.config;
+      in
+      {
+        inherit (host) system activate;
+        revision = os.system.configurationRevision;
+        path = os.system.build.toplevel.outPath;
+      }
+    ) (lib.filterAttrs (_: host: host.class != "windows") hosts);
+
     infrastructure = {
-      inherit (network) domain cloudflare chromeWebStore;
-      inherit (network.tailnet) serverTags;
+      inherit (network) domain chromeWebStore;
+      cloudflare = { inherit (network.cloudflare) accountId buckets; };
+      serverTags = tagsOf (host: lib.elem "server" host.roles);
+      relayTags = tagsOf (host: host.relay);
+      exitTags = tagsOf (host: host.advertiseExitNode);
       tailscaleServices =
-        self.lib.nixosInventory
-        |> lib.attrValues
-        |> lib.catAttrs "tailscaleServices"
-        |> lib.zipAttrsWith (_: endpoints: lib.unique (lib.concatLists endpoints));
-      flakeRepository =
-        lib.attrValues users
-        |> lib.catAttrs "flakeRepository"
-        |> lib.uniqueStrings
-        |> lib.head;
+        machines
+        |> lib.mapAttrsToList (
+          host: machine:
+          lib.mapAttrs (_: placement: {
+            ${host} = {
+              inherit (placement) advertised;
+              inherit (hosts.${host}) tags;
+            };
+          }) machine.tailscaleServices
+        )
+        |> lib.zipAttrsWith (
+          name: placements: {
+            hosts = lib.mergeAttrsList placements;
+            ports = lib.mapAttrsToList (
+              _: entry: "${entry.transport}:${toString entry.port}"
+            ) network.tailnet.services.${name}.endpoints;
+          }
+        );
+      publicServices =
+        network.services
+        |> lib.mapAttrs' (_: service: lib.nameValuePair service.host "${service.owner}.${network.domain}");
+      docker = {
+        inherit (network) preview;
+        engine = lib.mapNullable (host: host.name) engine;
+      };
+      flakeRepository = publisher;
       onePasswordVault = config.local.secrets.vault;
-      secretReferences = lib.mapAttrs (_: row: {
-        inherit (row) item field ref;
-      }) config.local.secrets.refs;
+      secretReferences =
+        lib.genAttrs
+          [
+            "NIX_CACHE_R2_ACCESS_KEY"
+            "NX_CACHE_S3_ACCESS_KEY"
+            "CLOUDFLARE_DNS_TOKEN"
+            "NIKS3_TOKEN"
+            "PREVIEW_CA"
+          ]
+          (name: {
+            inherit (config.local.secrets.refs.${name}) item;
+          });
       hosts = lib.mapAttrs (name: host: {
         records =
           lib.partition (lib.hasInfix ":") host.addresses
@@ -162,13 +217,21 @@ in
             A = split.wrong;
             AAAA = split.right;
           });
-        cnames = lib.unique (lib.catAttrs "host" (lib.attrValues self.lib.nixosInventory.${name}.routes));
-      }) (lib.filterAttrs (_: host: host.deploy) hosts);
-      selfHostedRunners = lib.mapAttrs (_: runner: { inherit (runner) repository tempDir; }) (
-        lib.mergeAttrsList (lib.catAttrs "runners" (lib.attrValues self.lib.nixosInventory))
-      );
+        inherit (machines.${name}) ingress;
+      }) (lib.filterAttrs (_: host: host.publicDns) hosts);
+      selfHostedRunners = lib.zipAttrsWith (
+        name: placements:
+        lib.findSingle (
+          _: true
+        ) null (throw "Runner group ${name} needs distinct placement labels") placements
+      ) (lib.catAttrs "runners" (lib.attrValues machines));
       ciRunners = self.lib.ciPlan.runners;
-      repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
+      repositories = lib.concatMapAttrs (
+        _: user:
+        user.repositories
+        |> lib.filterAttrs (_: repo: repo.cloud)
+        |> lib.mapAttrs (_: repo: { inherit (repo) owner doppler; })
+      ) users;
       nixCacheUrl = network.caches.private.store;
       nxCacheUrl = network.services.nx-cache.url;
     };

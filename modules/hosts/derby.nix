@@ -1,3 +1,6 @@
+let
+  machine = (builtins.fromJSON (builtins.readFile ./hostinger.json)).derby;
+in
 {
 
   # --- [DERBY] --------------------------------------------------------------------------
@@ -10,6 +13,7 @@
       "agent-host"
     ];
     aspects = [
+      "niks3"
       "traefik"
       "atuin"
       "nx-cache"
@@ -17,10 +21,17 @@
       "github-runner"
     ];
     stateVersion = "27.05";
+    activate = true;
+    publicDns = true;
+    install = {
+      inherit (machine) address instance;
+      disk = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
+    };
     uplink = {
+      interface = "eth0";
       addresses = [
-        "45.90.223.193/24"
-        "2a02:4780:10:bcf6::1/48"
+        "${machine.address}/24"
+        "${machine.ipv6}/48"
       ];
       gateways = [
         "45.90.223.254"
@@ -36,6 +47,7 @@
           ciSlice = config.systemd.slices.ci-heavy.name;
         in
         {
+          networking.usePredictableInterfaceNames = false;
           services.github-runners.unreal.repository = "Rasm";
           virtualisation.docker.daemon.settings.cgroup-parent = ciSlice;
           systemd = {

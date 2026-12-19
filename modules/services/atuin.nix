@@ -172,8 +172,13 @@ in
 
         # --- [DEFINITIONS]
 
-        local.ports.${toString atuin.port} = "atuin";
-        local.routes.atuin.address = atuin.host;
+        local.listeners.atuin = [
+          {
+            address = atuin.host;
+            inherit (atuin) port;
+          }
+        ];
+        local.routes.atuin = { };
         services.onepassword-secrets.secrets.atuinPassword = {
           reference = refs.ATUIN_PASSWORD.ref;
           services = [ "atuin" ];

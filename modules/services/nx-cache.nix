@@ -1,6 +1,7 @@
 {
   config,
   portOptions,
+  telemetry,
   ...
 }:
 let
@@ -79,8 +80,13 @@ in
       config = lib.mkMerge [
         { services.nx-cache.enable = lib.mkDefault true; }
         (lib.mkIf cfg.enable {
-          local.ports.${toString cfg.settings.PORT} = name;
-          local.routes.${name}.address = cfg.settings.BIND_ADDRESS;
+          local.listeners.${name} = [
+            {
+              address = cfg.settings.BIND_ADDRESS;
+              port = cfg.settings.PORT;
+            }
+          ];
+          local.routes.${name} = { };
 
           # --- [SECRETS]
 
@@ -112,10 +118,11 @@ in
             ++ lib.optional config.services.victoriametrics.enable "victoriametrics.service";
             environment =
               lib.mapAttrs (_: toString) cfg.settings
-              // lib.optionalAttrs config.services.victoriametrics.enable {
-                OTEL_EXPORTER_OTLP_METRICS_ENDPOINT = "http://127.0.0.1:${toString config.local.servicePorts.victoriametrics}/opentelemetry/v1/metrics";
-                OTEL_RESOURCE_ATTRIBUTES = "host.name=${config.local.host.name},os.type=${pkgs.stdenv.hostPlatform.parsed.kernel.name},host.arch=${pkgs.stdenv.hostPlatform.go.GOARCH}";
-              };
+              // lib.optionalAttrs config.services.victoriametrics.enable (
+                lib.getAttrs [ "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" "OTEL_RESOURCE_ATTRIBUTES" ] (
+                  telemetry config.local pkgs.stdenv.hostPlatform
+                )
+              );
             serviceConfig = {
               ExecStart = lib.getExe pkgs.local.nx-cache;
               EnvironmentFile = opnix.templatePaths.${name};
