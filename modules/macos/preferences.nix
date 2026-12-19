@@ -91,7 +91,6 @@
             "illustrator"
             "photoshop"
             "acrobat"
-            "epic"
           ];
           persistent-others = [ ];
         };

@@ -925,11 +925,6 @@ let
       pkg = "debugpy";
       wheel = "cp313-cp313-macosx_15_0_universal2.whl";
     };
-    unreal-debugpy = {
-      kind = "pypi";
-      pkg = "debugpy";
-      wheel = "cp311-cp311-macosx_15_0_universal2.whl";
-    };
     github-runner-node24 = {
       kind = "index";
       url = "https://nodejs.org/dist/index.json";
