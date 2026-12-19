@@ -159,7 +159,7 @@ stdenvNoCC.mkDerivation {
     ''}
     runHook postInstall
   '';
-  passthru.googleEnv = mkEnv ./google [ ];
+  passthru.colabEnv = mkEnv ./colab [ ];
   meta = {
     description = "Pure-Nix Python CLI bundle built from uv.lock via uv2nix";
     outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";

@@ -119,7 +119,7 @@ in
             meta.mainProgram = "google";
           }
           ''
-            makeBinaryWrapper ${lib.getExe' pkgs.local.uv-tools.googleEnv "python"} "$out/bin/google" \
+            makeBinaryWrapper ${lib.getExe' pkgs.local.uv-tools.colabEnv "python"} "$out/bin/google" \
               --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]} \
               --add-flag -E --add-flag -s --add-flag ${source}/accounts.py --add-flag ${settings}
           '';
@@ -162,7 +162,7 @@ in
 
       # --- [USER_SERVICES]
 
-      config.systemd.user.services.google = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+      config.systemd.user.services.colab = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
         Unit.Description = "Google MCP servers and Colab leases for every account";
         Service = {
           ExecStart = lib.escapeShellArgs serve;
@@ -173,7 +173,7 @@ in
 
       # --- [LAUNCHD]
 
-      config.launchd.agents.google = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+      config.launchd.agents.colab = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         enable = true;
         config = {
           ProgramArguments = serve;
