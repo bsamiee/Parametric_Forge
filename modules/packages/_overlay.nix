@@ -627,10 +627,8 @@ let
             unzip -q ${bp.fetchurl { inherit (published) url hash; }} -d ${id} -x .signature.p7s
             substituteInPlace ${id}/*.nuspec --replace-fail "${published.version}" "${version}-daily"
             for file in ${id}/{lib,ref}/*/*.{dll,xml}; do
-              framework="$(basename "$(dirname "$file")")"
-              runtime="''${runtimes[$framework]?no Rhino runtime folder holds this framework}"
-              cp "$(find "$app"/Plug-ins/Grasshopper{,2/"$framework"} "$app/System/$runtime" "$app/System" \
-                -maxdepth 1 -iname "$(basename "$file")" -print -quit)" "$file"
+              key=''${|local dir=''${file%/*}; REPLY=''${dir##*/}/''${file##*/};}
+              cp "''${installed[''${key,,}]:?no Rhino install folder holds $file}" "$file"
             done
             find ${id} -type f -exec chmod 644 {} + -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
             (cd ${id} && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "../feed/${id}.${version}-daily.nupkg")
@@ -649,7 +647,11 @@ let
           cabextract -q -F a0 "$src"
           msiextract a0 > /dev/null
           app="PFiles64/Rhino ${lib.versions.major version}"
-          declare -A runtimes=([net48]="" [net8.0]=netcore)
+          declare -A runtimes=([net48]="" [net8.0]=netcore) installed=()
+          index() { local key=$framework/''${2##*/}; : "''${installed[''${key,,}]=$2}"; }
+          for framework in "''${!runtimes[@]}"; do
+            mapfile -t -C index -c 1 _ < <(printf '%s\n' "$app"/Plug-ins/Grasshopper{,2/"$framework"}/* "$app"/System{/"''${runtimes[$framework]}",}/*)
+          done
           mkdir feed
           ${lib.concatMapStrings package [
             "grasshopper"

@@ -19,6 +19,11 @@
             options = {
               program = lib.mkOption { type = lib.types.str; };
               args = lib.mkOption { type = lib.types.listOf lib.types.str; };
+              omit = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                default = [ ];
+                description = "Regular expressions, read alike by Perl and .NET, matching blocks of the program's output that the profile leaves out.";
+              };
             };
           }
         );
@@ -42,6 +47,7 @@
             "init"
             "powershell"
           ];
+          omit = [ ''\s*try\s*\{[^{}]*prepare-search-index[^{}]*\}\s*catch\s*\{[^{}]*\}'' ];
         }
       ];
 
@@ -65,11 +71,14 @@
                 pkg ? ATUIN_CONFIG_DIR
               ) "ATUIN_CONFIG_DIR=${lib.escapeShellArg pkg.ATUIN_CONFIG_DIR} ";
             in
-            ''HOME="$TMPDIR" ${env}${bin} ${lib.escapeShellArgs row.args}'' + "\n"
+            ''HOME="$TMPDIR" ${env}${bin} ${lib.escapeShellArgs row.args}''
+            + lib.concatMapStrings (
+              pattern:
+              " | ${lib.getExe pkgs.perl} -0777 -pe ${lib.escapeShellArg "s/${pattern}//g or die \"${row.program} init lacks a block it omits\\n\""}"
+            ) row.omit
+            + "\n"
           ) inits}
-          } | ${lib.getExe pkgs.perl} -0777 -pe \
-            's/\n?[ \t]*try\s*\{[^{}]*prepare-search-index[^{}]*\}\s*catch\s*\{[^{}]*\}//s or die "prepare-search-index block not found\n"' \
-            >"$out"
+          } >"$out"
         '';
       };
     };

@@ -4,6 +4,14 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)] [int] $Configured)
 
+# --- [CONSTANTS] -------------------------------------------------------------------------
+
+enum WindowMessage : uint { FontChange = 0x001D; SettingChange = 0x001A }
+enum SystemParameter : uint { SetCursors = 0x0057 }
+[Flags()] enum ParameterUpdate : uint { UpdateIniFile = 1; SendChange = 2 }
+[Flags()] enum MessageTimeout : uint { AbortIfHung = 2 }
+enum ExitCode { Success = 0; RebootRequired = 3010 }
+
 # --- [OPERATIONS] ------------------------------------------------------------------------
 
 function Merge-Tree {
@@ -34,6 +42,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ProgressPreference = 'SilentlyContinue'
+$broadcast = [IntPtr] 0xffff
+$settingTimeout = [TimeSpan]::FromSeconds(5)
+$themes = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes'
 
 $setup = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'setup.json') | ConvertFrom-Json -AsHashtable
 $shell = New-Object -ComObject Shell.Application
@@ -77,21 +88,23 @@ $fonts = Join-Path $PSScriptRoot 'fonts'
         $null = [WindowsSetup.Native]::AddFontResourceW($_)
         $_
     }
-} | Select-Object -Last 1 | ForEach-Object { $null = [WindowsSetup.Native]::PostMessageW([IntPtr] 0xffff, 0x1D, [IntPtr]::Zero, [IntPtr]::Zero) }
+} | Select-Object -Last 1 | ForEach-Object { $null = [WindowsSetup.Native]::PostMessageW($broadcast, [WindowMessage]::FontChange, [IntPtr]::Zero, [IntPtr]::Zero) }
 
-Resolve-Target $setup.theme | Where-Object { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes').CurrentTheme -ne $_ } | ForEach-Object {
+Resolve-Target $setup.theme | Where-Object { (Get-ItemProperty $themes).CurrentTheme -ne $_ } | ForEach-Object {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows.theme') -Destination $_ -Force
     Get-Process SystemSettings -ErrorAction Ignore | Stop-Process -Force
     Start-Process rundll32.exe "$env:SystemRoot\System32\themecpl.dll,OpenThemeAction $_" -Wait
     $themeDeadline = [DateTime]::UtcNow.AddSeconds(15)
-    while ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes').CurrentTheme -ne $_ -and [DateTime]::UtcNow -lt $themeDeadline) {
+    while ((Get-ItemProperty $themes).CurrentTheme -ne $_ -and [DateTime]::UtcNow -lt $themeDeadline) {
         Start-Sleep -Milliseconds 100
     }
     Get-Process SystemSettings -ErrorAction Ignore | Stop-Process -Force
 }
 
-$null = [WindowsSetup.Native]::SystemParametersInfoW(0x57, 0, [IntPtr]::Zero, 3)
-('intl', 'Environment', 'Policy').ForEach({ $null = [WindowsSetup.Native]::SendMessageTimeoutW([IntPtr] 0xffff, 0x1A, [IntPtr]::Zero, $_, 2, 5000, [ref] [IntPtr]::Zero) })
+$null = [WindowsSetup.Native]::SystemParametersInfoW([SystemParameter]::SetCursors, 0, [IntPtr]::Zero, [ParameterUpdate] 'UpdateIniFile, SendChange')
+('intl', 'Environment', 'Policy').ForEach({
+    $null = [WindowsSetup.Native]::SendMessageTimeoutW($broadcast, [WindowMessage]::SettingChange, [IntPtr]::Zero, $_, [MessageTimeout]::AbortIfHung, $settingTimeout.TotalMilliseconds, [ref] [IntPtr]::Zero)
+})
 $explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Explorer*' }) | ConvertTo-Json -Depth 8 -Compress }
 @($Configured).Where({ $_ -eq 0 -and (& $explorer $document) -ne (& $explorer $applied.resources) }).ForEach({ Stop-Process -Name explorer -Force })
 
@@ -113,7 +126,7 @@ $devVolume = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? (
     Set-MpPreference -PerformanceModeStatus Enabled
 }
 
-(($setup.inits.ForEach({ (& $_.program $_.args) -join "`n" }) -join "`n") -replace '(?s)\s*try\s*\{[^{}]*prepare-search-index[^{}]*\}\s*catch\s*\{[^{}]*\}', '') |
+$setup.inits.ForEach({ ((& $_.program $_.args) -join "`n") -replace ($_.omit -join '|') }) -join "`n" |
     Set-Content -LiteralPath (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1')
 
 $names = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
@@ -128,4 +141,4 @@ $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEac
 @($setup.configure; $setup.clean).Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
 
 @{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $ledger
-exit ($Configured -ne 0 ? $Configured : ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? 3010 : 0))
+exit ($Configured -ne [ExitCode]::Success ? $Configured : [int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success))

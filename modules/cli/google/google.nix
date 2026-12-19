@@ -60,8 +60,7 @@ in
   };
   config.local.secrets.signIns = {
     GOOGLE_ADC = cfg: "${cfg.xdg.configHome}/gcloud/application_default_credentials.json";
-    ANTIGRAVITY_OAUTH =
-      cfg: "${cfg.home.homeDirectory}/.gemini/antigravity-cli/antigravity-oauth-token";
+    ANTIGRAVITY_OAUTH = cfg: "${cfg.local.antigravity.home}/antigravity-oauth-token";
   }
   // (
     slots
@@ -103,16 +102,25 @@ in
     in
     {
 
+      # --- [OPTIONS]
+
+      options.local.antigravity.home = mkOption {
+        type = types.str;
+        default = "${config.home.homeDirectory}/.gemini/antigravity-cli";
+        readOnly = true;
+        description = "Antigravity CLI state folder holding its settings and OAuth token.";
+      };
+
       # --- [PACKAGES]
 
-      home.packages = [
+      config.home.packages = [
         google
         pkgs.local.gemini-api
       ];
 
       # --- [COMPLETION]
 
-      xdg.configFile."carapace/specs/google.yaml".source =
+      config.xdg.configFile."carapace/specs/google.yaml".source =
         (pkgs.formats.yaml { }).generate "carapace-google.yaml"
           {
             name = "google";

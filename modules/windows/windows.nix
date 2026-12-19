@@ -507,7 +507,7 @@ in
                     | (select($held == null) | ["--shf-host-add", $name, "--path", $path, "--mode", "rw"])
                       // (select($held | .path != $path or (.enabled | not) or .mode != "rw")
                         | ["--shf-host-set", $name, "--path", $path, "--mode", "rw", "--enable"]))
-                | (length | tostring), .[])
+                | @sh)
           '';
           document = pkgs.writeText "document.jq" ''
             def package($id; $exist): {
@@ -548,7 +548,7 @@ in
             if lib.hasSuffix "/*" glob then
               "${lib.escapeShellArg (lib.removeSuffix "*" glob)}*/"
             else
-              "${lib.escapeShellArg glob}/";
+              "${lib.escapeShellArg "${dirOf glob}/"}@(${lib.escapeShellArg (baseNameOf glob)})/";
           timeouts = {
             guest = 60;
             ready = 600;
@@ -575,23 +575,9 @@ in
             prl() { ${lib.escapeShellArg prlctl} "$@"; }
             guest() { timeout ${toString timeouts.guest} ${lib.escapeShellArg prlctl} exec "$vm" "$@"; }
             encode() { iconv -f UTF-8 -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64 --wrap=0; }
+            defer() { trap "set +e; $1"$'\n'"''${ trap -P EXIT; }" EXIT; }
             stage=''${ mktemp -d; }
-            attached=0 scheduled=0
-            cleanup() {
-              local status=$?
-              (( ! scheduled )) || guest powershell -NoProfile -EncodedCommand "''${ encode "
-                \$ErrorActionPreference = 'Stop'
-                Get-ScheduledTask -TaskName '$share' -ErrorAction SilentlyContinue | ForEach-Object {
-                  \$_ | Where-Object State -in Running,Queued | Stop-ScheduledTask
-                  \$_ | Unregister-ScheduledTask -Confirm:\$false
-                }
-                Remove-Item -LiteralPath '${state}\exit' -ErrorAction SilentlyContinue
-              "; }" >/dev/null || status=1
-              (( ! attached )) || prl set "$vm" --shf-host-del "$share" >/dev/null || status=1
-              rm -rf -- "$stage" || status=1
-              exit "$status"
-            }
-            trap cleanup EXIT
+            defer "rm -rf -- ''${stage@Q}"
             cp -R --no-preserve=mode ${payload}/. "$stage"
 
             # --- [TOOLCHAIN]
@@ -622,25 +608,18 @@ in
                 explicitBool = false;
               }) vm.settings
             }
-            folders=()
-            for d in ${lib.concatMapStringsSep " " expandFolder vm.folders}; do
-              [[ ! -d $d ]] || folders+=("''${d%/}")
-            done
+            folders=(${lib.concatMapStringsSep " " expandFolder vm.folders})
+            folders=("''${folders[@]%/}")
             mapfile -t -d "" plan < <(prl list -i -j "$vm" | jq --raw-output0 -f ${shares} --args "''${folders[@]}")
             wait "$!"
             [[ ''${plan[0]} != true ]] || configure --device-del cdrom0
             [[ ''${plan[1]} == true ]] ||
               configure --device-add hdd --type expand --size ${toString vm.devDrive.sizeMiB} --iface sata
-            i=2
-            while (( i < ''${#plan[@]} )); do
-              n=''${plan[i]}
-              prl set "$vm" "''${plan[@]:i+1:n}" >/dev/null
-              i+=$((n + 1))
-            done
+            (( ''${#plan[@]} == 2 )) || eval "''${| printf -v REPLY "prl set \"\$vm\" %s >/dev/null\n" "''${plan[@]:2}"; }"
             jq '.pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]' "$stage/setup.json" --args "''${folders[@]}" > "$stage/setup.json.new"
             mv "$stage/setup.json.new" "$stage/setup.json"
             prl set "$vm" --shf-host-add "$share" --path "$stage" --mode ro >/dev/null
-            attached=1
+            defer "prl set ''${vm@Q} --shf-host-del ''${share@Q} >/dev/null"
             case ''${ prl status "$vm"; } in
               *stopped) prl start "$vm" >/dev/null ;;
               *suspended | *paused) prl resume "$vm" >/dev/null ;;
@@ -685,7 +664,14 @@ in
               ''
             ) (lib.attrNames sshKeys)}
 
-            scheduled=1
+            defer "guest powershell -NoProfile -EncodedCommand ''${ encode "
+              \$ErrorActionPreference = 'Stop'
+              Get-ScheduledTask -TaskName '$share' -ErrorAction SilentlyContinue | ForEach-Object {
+                \$_ | Where-Object State -in Running,Queued | Stop-ScheduledTask
+                \$_ | Unregister-ScheduledTask -Confirm:\$false
+              }
+              Remove-Item -LiteralPath '${state}\exit' -ErrorAction SilentlyContinue
+            "; } >/dev/null"
             previous=$(guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
               \$null = New-Item -ItemType Directory -Force '${state}'

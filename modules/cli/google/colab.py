@@ -302,9 +302,9 @@ def halt(signum: int, _frame: object, /) -> None:
     raise SystemExit(128 + signum)
 
 
-def main(slots: str, identity: str, mode: str, /, *args: str) -> None:
+def main(slots: str, identity: str, state_dir: str, mode: str, /, *args: str) -> None:
     """Act as `GOOGLE_SLOT`, or as the first account for the CLI and any funded account for Pi."""
-    root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"), "colab")
+    root = Path(state_dir)
     accounts = [name for name in slots.split() if name == os.environ.get("GOOGLE_SLOT", name)]
     if not accounts:
         raise ValueError(f"Colab account must be one of {', '.join(slots.split())}")

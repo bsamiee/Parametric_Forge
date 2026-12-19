@@ -5,7 +5,12 @@
     # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin.base =
-      { config, lib, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (config.local) user;
         inherit (config.local.site) network;
@@ -148,16 +153,27 @@
 
         system.activationScripts.postActivation.text = ''
           [[ ''${ /usr/sbin/DevToolsSecurity -status 2>/dev/null; } == *enabled* ]] || /usr/sbin/DevToolsSecurity -enable >/dev/null
-          _profiles=''${ /usr/bin/profiles show -type configuration -output stdout-xml; }
-          _pending=()
-          ${lib.concatMapAttrsStringSep "\n" (
-            name: body:
-            "[[ $_profiles == *${lib.escapeShellArg "<string>${body.PayloadUUID}</string>"}* ]] || _pending+=(${lib.escapeShellArg "/etc/${config.environment.etc."mobileconfig/${name}.mobileconfig".target}"})"
-          ) profiles}
-          (( ! ''${#_pending[@]} )) || [[ ''${ /usr/bin/stat -f %Su /dev/console; } != ${lib.escapeShellArg user.username} ]] ||
-            /bin/launchctl asuser "''${ /usr/bin/id -u ${lib.escapeShellArg user.username}; }" /usr/bin/sudo -u ${lib.escapeShellArg user.username} \
+          declare -a _pending="(''${ /usr/bin/profiles show -type configuration -output stdout-xml |
+            /usr/bin/plutil -convert json -o - - |
+            ${lib.getExe pkgs.jq} -nr --argjson want ${
+              lib.escapeShellArg (
+                builtins.toJSON (
+                  lib.mapAttrs' (
+                    name: body:
+                    lib.nameValuePair body.PayloadUUID "/etc/${
+                      config.environment.etc."mobileconfig/${name}.mobileconfig".target
+                    }"
+                  ) profiles
+                )
+              )
+            } '$want | del(.[inputs[][].ProfileUUID]) | .[] | @sh'; })"
+          enable stat
+          stat -A _console /dev/console
+          enable -n stat
+          (( ! ''${#_pending[@]} || _console[uid] != ''${ /usr/bin/id -u ${lib.escapeShellArg user.username}; } )) ||
+            /bin/launchctl asuser "''${_console[uid]}" /usr/bin/sudo -u ${lib.escapeShellArg user.username} \
               /usr/bin/open "''${_pending[@]}" x-apple.systempreferences:com.apple.Profiles-Settings.extension
-          unset _profiles _pending
+          unset _pending _console
         '';
       };
 

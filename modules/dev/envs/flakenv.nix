@@ -46,7 +46,9 @@ in
       inherit (config.local.secrets) sessionCache;
       homeDir = config.home.homeDirectory;
       trusted = trustedDirs host user;
-      agentEnvSh = "${config.home.profileDirectory}/etc/profile.d/agent-env.sh";
+      agentEnvRel = "etc/profile.d/agent-env.sh";
+      claudeState = "${homeDir}/.claude.json";
+      antigravitySettings = "${config.local.antigravity.home}/settings.json";
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
 
       # --- [HOOKS]
@@ -62,7 +64,7 @@ in
 
       # --- [BASH_AGENT_ENV]
 
-      agentEnv = pkgs.writeTextDir "etc/profile.d/agent-env.sh" ''
+      agentEnv = pkgs.writeTextDir agentEnvRel ''
         # shellcheck shell=bash
         [[ $- == *c* && -z ''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
         # shellcheck source=/dev/null
@@ -84,15 +86,9 @@ in
       '';
 
       claudeEnv = pkgs.writeText "claude-env.sh" ''
-        if [[ -n ''${_flakenv_path-} && $PATH != "$_flakenv_path" ]]; then
-          _flakenv_merged=$_flakenv_path
-          IFS=: read -ra _flakenv_extra <<< "$PATH"
-          for _flakenv_entry in "''${_flakenv_extra[@]}"; do
-            [[ -z $_flakenv_entry || :$_flakenv_merged: == *":$_flakenv_entry:"* ]] || _flakenv_merged+=":$_flakenv_entry"
-          done
-          PATH=$_flakenv_merged
-          unset _flakenv_merged _flakenv_extra _flakenv_entry
-        fi
+        [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] ||
+          PATH=$(printf '%s:%s' "$_flakenv_path" "$PATH" |
+            ${lib.getExe pkgs.gawk} -v RS=: 'length && !seen[$0]++ { printf "%s%s", sep, $0; sep = ":" }')
       '';
 
       trustInto =
@@ -106,7 +102,7 @@ in
               mode = "600";
               staticSettings = (pkgs.formats.json { }).generate "trusted-dirs.json" trusted;
             }
-          }} || :
+          }}
         '';
     in
     {
@@ -137,28 +133,28 @@ in
 
       # --- [SESSION_VARIABLES]
 
-      config.home.sessionVariables.BASH_ENV = agentEnvSh;
+      config.home.sessionVariables.BASH_ENV = "${config.home.profileDirectory}/${agentEnvRel}";
 
       # --- [ACTIVATION]
 
       config.local.activationStamps = {
         claudeTrust = {
           key = builtins.toJSON trusted;
-          existPaths = [ "${homeDir}/.claude.json" ];
+          existPaths = [ claudeState ];
         };
         antigravityTrust = {
           key = builtins.toJSON trusted;
-          existPaths = [ "${homeDir}/.gemini/antigravity-cli/settings.json" ];
+          existPaths = [ antigravitySettings ];
         };
         claudeCodeSettings = {
           key = builtins.toJSON config.programs.claude-code.settings;
-          existPaths = [ "${homeDir}/.claude/settings.json" ];
+          existPaths = [ "${config.programs.claude-code.configDir}/settings.json" ];
         };
       };
 
       config.home.activation = {
-        claudeTrust = trustInto "${homeDir}/.claude.json" "$dynamic | .projects |= (. // {}) | reduce $static[] as $d (.; .projects[$d] |= {hasTrustDialogAccepted: true} + (. // {}))";
-        antigravityTrust = trustInto "${homeDir}/.gemini/antigravity-cli/settings.json" "$dynamic | .trustedWorkspaces = ((.trustedWorkspaces // []) + $static | unique)";
+        claudeTrust = trustInto claudeState "$dynamic * {projects: ($static | map({key: ., value: {hasTrustDialogAccepted: true}}) | from_entries)}";
+        antigravityTrust = trustInto antigravitySettings "$dynamic | .trustedWorkspaces = (.trustedWorkspaces + $static | unique)";
       };
 
       # --- [ZSH_INIT]

@@ -161,9 +161,8 @@ let
       };
       configTools = pkgs.runCommandLocal "native-config-tools" { } ''
         mkdir -p "$out/bin"
-        for f in ${prefix}/bin/*-config; do
-          [[ ! -x $f ]] || ln -s "$f" "$out/bin/"
-        done
+        ${lib.getExe pkgs.fd} --follow --type executable --full-path --glob '**/bin/*-config' --max-depth 2 ${prefix} \
+          --exec-batch ln -s -t "$out/bin"
       '';
       cc = lib.defaultTo pkgs.stdenv.cc spec.compiler;
       buildVariables =
@@ -528,6 +527,7 @@ in
             environmentId = builtins.hashString "sha256" (
               toString (cppPackages ++ spec.environmentPackages ++ spec.environmentIdentity)
             );
+            developerDir = "/var/db/xcode_select_link";
             vcpkgCaches = lib.mapAttrs (_: dir: "${cacheRoot}/vcpkg/${dir}") {
               VCPKG_DEFAULT_BINARY_CACHE = "archives";
               VCPKG_DOWNLOADS = "downloads";
@@ -538,9 +538,9 @@ in
             packages = spec.environmentPackages ++ cppPackages;
             watch = [
               "/Applications/Xcode.app/Contents/version.plist"
-              "/var/db/xcode_select_link"
-              "/var/db/xcode_select_link/../version.plist"
-              "/var/db/xcode_select_link/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.plist"
+              developerDir
+              "${developerDir}/../version.plist"
+              "${developerDir}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.plist"
             ];
             variables =
               lib.optionalAttrs spec.vcpkg (
@@ -561,7 +561,7 @@ in
                     {
                       command = ''
                         printf '%s:%s:%s' ${environmentId} \
-                          "$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version 2>/dev/null)" \
+                          "$(/usr/bin/plutil -extract ProductBuildVersion raw "''${SDKROOT:?}/System/Library/CoreServices/SystemVersion.plist")" \
                           "''${MACOSX_DEPLOYMENT_TARGET-}"
                       '';
                     }
@@ -572,7 +572,7 @@ in
                 {
                   CC = "/usr/bin/clang";
                   CXX = "/usr/bin/clang++";
-                  SDKROOT.command = "/usr/bin/xcrun --sdk macosx --show-sdk-path 2>/dev/null";
+                  SDKROOT.command = "/usr/bin/xcrun --sdk macosx --show-sdk-path";
                 }
                 // lib.optionalAttrs (deploymentTarget != null) { MACOSX_DEPLOYMENT_TARGET = deploymentTarget; }
               );

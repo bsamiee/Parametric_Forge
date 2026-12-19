@@ -16,22 +16,34 @@
 
       # --- [ZELLIJ_AGENT_RESUME] --------------------------------------------------------
 
-      harnesses = {
-        claude = {
-          resume = "claude --resume {id}";
-          oneShot = "-p|--print";
-        };
-        codex = {
-          resume = "codex resume --no-daemon {id}";
-          oneShot = "exec";
-        };
-        agy = {
-          resume = "agy --remote-control --conversation={id}";
-          oneShot = "(-p|--print|--prompt)(=.*)?";
-        };
-      };
+      harnesses =
+        lib.mapAttrs
+          (
+            _: row:
+            {
+              ack = "";
+              detach = false;
+            }
+            // row
+          )
+          {
+            claude = {
+              resume = "claude --resume {id}";
+              oneShot = "-p|--print";
+            };
+            codex = {
+              resume = "codex resume --no-daemon {id}";
+              oneShot = "exec";
+            };
+            agy = {
+              resume = "agy --remote-control --conversation={id}";
+              oneShot = "(-p|--print|--prompt)(=.*)?";
+              ack = "{}\n";
+              detach = true;
+            };
+          };
       table =
-        field: lib.concatMapAttrsStringSep " " (h: v: "[${h}]=${lib.escapeShellArg v.${field}}") harnesses;
+        cell: lib.concatMapAttrsStringSep " " (h: v: "[${h}]=${lib.escapeShellArg (cell v)}") harnesses;
       usage = "usage: zellij-agent-resume ${lib.concatStringsSep "|" (lib.attrNames harnesses)}";
       agentResume = pkgs.writeShellApplication {
         name = "zellij-agent-resume";
@@ -42,10 +54,13 @@
         ];
         text = ''
           shopt -s array_expand_once
-          declare -A resumes=(${table "resume"}) one_shots=(${table "oneShot"})
+          declare -A resumes=(${table (v: v.resume)}) one_shots=(${table (v: v.oneShot)}) acks=(${table (v: v.ack)})
+          declare -A declares=(${
+            table (v: "declare_pane" + lib.optionalString v.detach " >/dev/null 2>&1 &")
+          })
           harness=''${1:?${usage}}
           resume=''${resumes[$harness]:?${usage}}
-          [[ $harness != agy ]] || printf '{}\n'
+          printf '%s' "''${acks[$harness]}"
           pane_session=''${ZELLIJ_SESSION_ID:-''${ZELLIJ_SESSION_NAME-}}
           [[ ''${ZELLIJ_PANE_ID-} =~ ^[0-9]+$ && -n $pane_session && -z ''${CLAUDE_JOB_DIR-} ]] || exit 0
           mapfile -d "" -t meta < <(jq --raw-output0 '(.hook_event_name // .hookEventName // ""), (.session_id // .conversationId // ""), (.cwd // "")')
@@ -99,10 +114,7 @@
                 ;;
             esac
           }
-          case $harness in
-            agy) declare_pane >/dev/null 2>&1 & ;;
-            *) declare_pane ;;
-          esac
+          eval "''${declares[$harness]}"
         '';
       };
 

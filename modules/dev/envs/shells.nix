@@ -82,10 +82,7 @@ let
       routes = lib.mapAttrs (
         _: prefixes: lib.unique (lib.concatMap (prefix: [ prefix ] ++ members prefix) prefixes)
       ) top.routes;
-      hk = lib.any exists [
-        "hk.pkl"
-        ".config/hk.pkl"
-      ];
+      hk = lib.any exists (lib.filter (lib.hasSuffix "hk.pkl") manifests);
       devEnvRoutes = {
         inherit routes;
         route_watches = lib.unique (
@@ -282,11 +279,18 @@ let
                   lib.concatMapStringsSep ":" quote path
                 }''${PATH:+:$PATH}"
                 ${lib.concatLines (lib.mapAttrsToList renderVar (lib.filterAttrs (_: builtins.isString) variables))}
-                ${lib.concatLines (lib.mapAttrsToList renderVar (lib.filterAttrs (_: builtins.isAttrs) variables))}
+                ${lib.concatMapStrings (var: renderVar var.name var.value + "\n") commandOrder}
               '';
+              commandOrder =
+                (lib.toposort (
+                  a: b:
+                  a.name != b.name && lib.length (builtins.split "\\$\\{${a.name}[^A-Za-z0-9_]" b.value.command) > 1
+                ) (lib.mapAttrsToList lib.nameValuePair (lib.filterAttrs (_: builtins.isAttrs) variables))).result
+                  or (throw "devEnvs: command variables read each other in a cycle");
               editorTools =
                 let
                   devExec = pkgs.writeShellScript "dev-exec" ''
+                    set -Eeuo pipefail
                     case $0 in
                       */.cache/*) root=(--root "''${0%/.cache/*}") ;;
                       *) root=() ;;
@@ -296,7 +300,7 @@ let
                 in
                 pkgs.runCommandLocal "${name}-editor-tools" { } ''
                   mkdir -p "$out/bin"
-                  for exe in ${profile}/bin/*; do ln -s ${devExec} "$out/bin/''${exe##*/}"; done
+                  ${lib.getExe pkgs.fd} --max-depth 1 . ${profile}/bin -x ln -s ${devExec} "$out/bin/{/}"
                 '';
               cloneTree =
                 if pkgs.stdenv.hostPlatform.isDarwin then
@@ -346,29 +350,15 @@ let
                   (( ! $# )) || "step.$1"
                   exit 0
                 fi
-                logs=$(mktemp -d)
-                trap 'rm -rf -- "$logs"' EXIT
-                declare -A jobs=()
-                declare -a failed=()
                 printf 'dev-setup: running %s\n' "$*" >&2
-                for step; do
-                  "step.$step" >"$logs/$step.log" 2>&1 &
-                  jobs[$!]=$step
-                done
-                while (( ''${#jobs[@]} )); do
-                  status=0
-                  wait -n -p pid "''${!jobs[@]}" || status=$?
-                  step=''${jobs[$pid]}
-                  unset "jobs[$pid]"
-                  if (( ! status )); then
-                    [[ ! -s $logs/$step.log ]] || { printf '==> %s\n' "$step"; cat -- "$logs/$step.log"; }
-                  else
-                    failed+=("$step")
-                    printf '==> %s (failed)\n' "$step" >&2
-                    [[ ! -s $logs/$step.log ]] || cat -- "$logs/$step.log" >&2
-                  fi
-                done
-                (( ''${#failed[@]} == 0 )) || { printf 'dev-setup: failed steps: %s\n' "''${failed[*]}" >&2; exit 1; }
+                step() {
+                  trap 'status=$? && (( ! status )) || printf "failed with status %s\n" "$status" >&2' EXIT
+                  set -Eeuo pipefail
+                  "step.$1"
+                }
+                export dev_root
+                export -f step ''${ compgen -A function step.;}
+                PARALLEL_SHELL=${bash} exec ${lib.getExe pkgs.parallel} --will-cite --tagstring '==> {}' step ::: "$@"
               '';
               entry = pkgs.writeText "${name}-env" ''
                 source ${activate}

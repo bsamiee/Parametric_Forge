@@ -546,7 +546,7 @@ in
           rowNames = pkgs.writeText "gui-env-names" (lib.concatLines allRowNames);
           guiEnv = pkgs.writeShellApplication {
             name = "gui-env";
-            runtimeInputs = [ pkgs.gnugrep ];
+            runtimeInputs = [ pkgs.jq ];
             text = ''
               shopt -s array_expand_once
               ledger=${lib.escapeShellArg "${config.xdg.stateHome}/gui-setenv/gui-env"}
@@ -556,15 +556,17 @@ in
                   name: value: "${lib.escapeShellArg name} ${lib.escapeShellArg value}"
                 )
               })
-              cleared=()
+              declare -a cleared ledgered=()
               unset ${lib.escapeShellArgs secrets.cacheNames}
               # shellcheck source=/dev/null
               [[ ! -f ${lib.escapeShellArg secrets.sessionCache} ]] || . ${lib.escapeShellArg secrets.sessionCache}
-              for k in ${lib.escapeShellArgs secrets.cacheNames}; do
-                [[ -n ''${!k-} ]] || { cleared+=("$k"); continue; }
-                pairs+=("$k" "''${!k}")
-              done
-              [[ ! -f $ledger ]] || mapfile -t -O "''${#cleared[@]}" cleared < <(grep -vxF -f ${rowNames} -- "$ledger")
+              [[ ! -f $ledger ]] || mapfile -t ledgered <"$ledger"
+              eval "''${ jq -nr --argjson names ${lib.escapeShellArg (builtins.toJSON secrets.cacheNames)} \
+                --argjson rows ${lib.escapeShellArg (builtins.toJSON allRowNames)} '
+                  [$names[] | select($ENV[.] | length > 0)] as $live
+                  | "pairs+=(\([$live[] | ., $ENV[.]] | @sh))",
+                    "cleared=(\(($names - $live) + ($ARGS.positional - $rows) | @sh))"
+                ' --args "''${ledgered[@]}"; }"
               /bin/launchctl setenv "''${pairs[@]}"
               (( ''${#cleared[@]} == 0 )) || /bin/launchctl unsetenv "''${cleared[@]}"
               [[ -d ''${ledger%/*} ]] || /bin/mkdir -p "''${ledger%/*}"

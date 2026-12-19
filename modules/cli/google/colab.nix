@@ -49,10 +49,12 @@ in
       program = pkgs.writeText "colab-server.py" programSource;
       catalog = (pkgs.formats.json { }).generate "colab-models.json" models;
       python = lib.getExe' colabEnv "python";
+      stateDir = "${config.xdg.stateHome}/colab";
       launcher = [
         ./colab.py
         (lib.concatStringsSep " " colabSlots)
         identityFile
+        stateDir
       ];
       ssh = [ pkgs.openssh ];
       runtime = lib.getExe (
@@ -94,7 +96,7 @@ in
 
       # --- [DEFINITIONS]
 
-      local.directories."700" = [ "${config.xdg.stateHome}/colab" ];
+      local.directories."700" = [ stateDir ];
 
       # --- [PACKAGES]
 
