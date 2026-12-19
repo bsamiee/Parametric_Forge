@@ -67,6 +67,10 @@ let
             type = lib.types.attrsOf lib.types.anything;
             default = { };
           };
+          spotlightExclude = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+          };
         };
       }
     );

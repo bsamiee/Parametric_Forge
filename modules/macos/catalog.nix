@@ -59,12 +59,14 @@ in
     arc = {
       id = "company.thebrowser.Browser";
       path = "/Applications/Arc.app";
+      spotlightExclude = [ "Library/Application Support/Arc/User Data" ];
     };
     chrome = {
       id = "com.google.Chrome";
       path = "/Applications/Google Chrome.app";
       cask = "google-chrome";
       schemes = [ "http" ];
+      spotlightExclude = [ "Library/Application Support/Google" ];
     };
     torBrowser = {
       id = "org.torproject.torbrowseralpha";
@@ -117,6 +119,11 @@ in
       path = "/Applications/Superhuman.app";
       cask = "superhuman";
       schemes = [ "mailto" ];
+      spotlightExclude = map (dir: "Library/Application Support/Superhuman/${dir}") [
+        "Cache"
+        "Code Cache"
+        "Service Worker"
+      ];
     };
     whatsapp = {
       id = "net.whatsapp.WhatsApp";
@@ -135,11 +142,13 @@ in
       id = "com.microsoft.OneDrive";
       path = "/Applications/OneDrive.app";
       cask = "onedrive";
+      spotlightExclude = [ "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite" ];
     };
     megasync = {
       id = "mega.mac";
       path = "/Applications/MEGAsync.app";
       cask = "megasync";
+      spotlightExclude = [ "Library/Application Support/Mega Limited" ];
     };
     megacmd = {
       id = "megacmd.mac";
@@ -249,6 +258,7 @@ in
         spotify_cli = "Contents/MacOS/spotify_cli";
         save-to-spotify = "Contents/MacOS/save-to-spotify";
       };
+      spotlightExclude = [ "Library/Application Support/Spotify/PersistentCache" ];
     };
     vmrv2 = {
       id = "com.vmrv2.vmrv2";
@@ -360,6 +370,7 @@ in
         "3mf"
         "dgn"
       ];
+      spotlightExclude = [ "Library/Application Support/McNeel" ];
     };
 
     # --- [3D_PRINTING]

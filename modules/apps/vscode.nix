@@ -81,6 +81,7 @@ in
     ];
     schemes = [ "vscode-insiders" ];
     defaults.NSAppSleepDisabled = true;
+    spotlightExclude = [ userDataDirectory ];
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------

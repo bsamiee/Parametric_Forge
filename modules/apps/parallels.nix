@@ -6,6 +6,7 @@
     id = "com.parallels.desktop.console";
     path = "/Applications/Parallels Desktop.app";
     cask = "parallels";
+    spotlightExclude = [ "Parallels" ];
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

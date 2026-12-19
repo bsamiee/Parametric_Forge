@@ -16,7 +16,10 @@
       os = 7;
       hm = "27.05";
     };
-    os = [ { local.nix.storeUuid = "DF3F5213-C3A9-46FB-8795-8F6AD98351A3"; } ];
+    os = [
+      { local.nix.storeUuid = "DF3F5213-C3A9-46FB-8795-8F6AD98351A3"; }
+      ({ config, ... }: { local.spotlight.paths = [ "${config.local.host.devRoot}/Rasm-Assets" ]; })
+    ];
     hm = [
       { home.sessionVariables.BAMBU_MODEL = "h2c"; }
     ];

@@ -7,6 +7,7 @@
     path = "/Applications/Blender.app";
     cask = "blender@daily";
     extensions = [ "blend" ];
+    spotlightExclude = [ "Library/Application Support/Blender" ];
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------

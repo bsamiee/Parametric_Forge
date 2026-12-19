@@ -17,6 +17,10 @@ in
       id = "com.adobe.AfterEffectsBeta.application";
       path = aePath;
       appBins.aerender = "${dirOf aePath}/aerender";
+      spotlightExclude = [
+        "${adobeSupport}/CEP/extensions"
+        "${adobeSupport}/UXP"
+      ];
     };
     indesign = {
       id = "com.adobe.InDesign";

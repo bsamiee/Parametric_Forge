@@ -510,6 +510,22 @@ in
             |> lib.filterAttrs (_: v: v != "")
             |> lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v))
           );
+          config.launchd.agents.session-env = lib.mkIf (!isLinux) {
+            enable = true;
+            config = {
+              ProgramArguments = [
+                "/bin/launchctl"
+                "setenv"
+              ]
+              ++ lib.concatLists (
+                lib.mapAttrsToList (name: value: [
+                  name
+                  value
+                ]) (lib.filterAttrs (_: value: value != "") config.local.shell.session)
+              );
+              RunAtLoad = true;
+            };
+          };
           config.xdg.configFile."environment.d/60-user-path.conf" = lib.mkIf isLinux {
             text = ''PATH="${xdg.binHome}:$PATH"'';
           };
