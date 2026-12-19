@@ -96,7 +96,8 @@ in
           dynamicConfigOptions.http = {
             routers = lib.mapAttrs (name: route: {
               service = name;
-              rule = "Host(`${route.host}`)";
+              rule =
+                "Host(`${route.host}`)" + lib.optionalString (route.path != null) " && Path(`${route.path}`)";
             }) routes;
             services = lib.mapAttrs (_: route: {
               loadBalancer = {

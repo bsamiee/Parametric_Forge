@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -21,8 +20,8 @@ use crate::auth::{Authorizer, Operation};
 use crate::disk::{CommitKind, DiskCache, LocalRead, TempFileGuard};
 use crate::error::CacheError;
 use crate::hash::CacheHash;
-use crate::metrics::{LatencyTier, Metrics, StatsSnapshot};
 use crate::remote::{RemoteObject, RemoteStore};
+use crate::telemetry::{CacheTier, EvictionReason, IoDirection, Telemetry};
 use crate::upload::{UploadJob, UploadQueue};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -107,7 +106,7 @@ pub(crate) struct AppState {
     pub(crate) disk: Arc<DiskCache>,
     pub(crate) remote: Arc<RemoteStore>,
     pub(crate) uploads: UploadQueue,
-    pub(crate) metrics: Arc<Metrics>,
+    pub(crate) telemetry: Arc<Telemetry>,
     pub(crate) remote_fetches: FetchFlights,
     pub(crate) stream_buffer_bytes: usize,
     pub(crate) max_object_bytes: u64,
@@ -117,7 +116,7 @@ struct LocalStreamState {
     first: Option<Bytes>,
     reader: ReaderStream<File>,
     disk: Arc<DiskCache>,
-    metrics: Arc<Metrics>,
+    telemetry: Arc<Telemetry>,
     hash: CacheHash,
     expected_size: u64,
     bytes_sent: u64,
@@ -127,48 +126,11 @@ struct LocalStreamState {
 
 pub(crate) fn router(state: AppState) -> Router {
     Router::new()
-        .route(
-            "/v1/cache/{hash}",
-            get(get_artifact).head(head_artifact).put(put_artifact),
-        )
-        .route("/stats", get(stats))
+        .route("/v1/cache/{hash}", get(get_artifact).put(put_artifact))
         .with_state(state)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn head_artifact(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(raw_hash): Path<String>,
-) -> Result<Response, CacheError> {
-    let started = Instant::now();
-    state.auth.authorize(&headers, Operation::Read)?;
-    let hash = CacheHash::parse(&raw_hash)?;
-
-    if let Some(size) = state.disk.stat_local(&hash).await {
-        state.metrics.record_nvme_hit();
-        state
-            .metrics
-            .record_latency(LatencyTier::DiskHit, started.elapsed());
-        return Ok(empty_artifact_response(Some(size)));
-    }
-
-    match state.remote.head(&hash).await {
-        Ok(content_length) => {
-            state.metrics.record_r2_hit();
-            state
-                .metrics
-                .record_latency(LatencyTier::R2Hit, started.elapsed());
-            Ok(empty_artifact_response(content_length))
-        }
-        Err(CacheError::NotFound) => {
-            state.metrics.record_miss();
-            Err(CacheError::NotFound)
-        }
-        Err(err) => Err(err),
-    }
-}
 
 async fn get_artifact(
     State(state): State<AppState>,
@@ -190,15 +152,14 @@ async fn try_serve_local(state: &AppState, hash: &CacheHash, started: Instant) -
         LocalRead::Hit { mut file, size } => {
             match read_first_chunk(&mut file, size, state.stream_buffer_bytes).await {
                 Ok(first_chunk) => {
-                    state.metrics.record_nvme_hit();
                     state
-                        .metrics
-                        .record_latency(LatencyTier::DiskHit, started.elapsed());
+                        .telemetry
+                        .record_get_hit(CacheTier::Disk, started.elapsed());
                     let local_state = LocalStreamState {
                         first: (!first_chunk.is_empty()).then_some(first_chunk),
                         reader: ReaderStream::with_capacity(file, state.stream_buffer_bytes),
                         disk: Arc::clone(&state.disk),
-                        metrics: Arc::clone(&state.metrics),
+                        telemetry: Arc::clone(&state.telemetry),
                         hash: hash.clone(),
                         expected_size: size,
                         bytes_sent: 0,
@@ -226,13 +187,13 @@ async fn try_serve_local(state: &AppState, hash: &CacheHash, started: Instant) -
                         "corrupt or truncated local cache read; evicting and falling back to remote"
                     );
                     state.disk.evict_corrupt(hash).await;
-                    state.metrics.record_corrupt_eviction();
+                    state.telemetry.record_eviction(EvictionReason::Corrupt, 1);
                     None
                 }
             }
         }
         LocalRead::Corrupt => {
-            state.metrics.record_corrupt_eviction();
+            state.telemetry.record_eviction(EvictionReason::Corrupt, 1);
             None
         }
         LocalRead::Miss => None,
@@ -257,7 +218,7 @@ async fn serve_remote(
                     None => serve_remote_direct(state, &hash, started).await,
                 },
                 FetchStatus::NotFound => {
-                    state.metrics.record_miss();
+                    state.telemetry.record_get_miss(started.elapsed());
                     Err(CacheError::NotFound)
                 }
                 FetchStatus::DirectFallback => serve_remote_direct(state, &hash, started).await,
@@ -280,7 +241,7 @@ async fn serve_remote_leader(
         Ok(obj) => obj,
         Err(CacheError::NotFound) => {
             guard.finish(FetchStatus::NotFound);
-            state.metrics.record_miss();
+            state.telemetry.record_get_miss(started.elapsed());
             return Err(CacheError::NotFound);
         }
         Err(err) => {
@@ -289,17 +250,16 @@ async fn serve_remote_leader(
         }
     };
 
-    state.metrics.record_r2_hit();
     state
-        .metrics
-        .record_latency(LatencyTier::R2Hit, started.elapsed());
+        .telemetry
+        .record_get_hit(CacheTier::R2, started.elapsed());
 
     match state.disk.create_temp("get", &hash).await {
         Ok((file, temp_guard)) => {
             let content_length = remote_obj.content_length;
             let response_stream = spawn_tee_pump(
                 Arc::clone(&state.disk),
-                Arc::clone(&state.metrics),
+                Arc::clone(&state.telemetry),
                 hash,
                 remote_obj,
                 file,
@@ -317,7 +277,7 @@ async fn serve_remote_leader(
             guard.finish(FetchStatus::DirectFallback);
             Ok(direct_remote_response(
                 remote_obj,
-                Arc::clone(&state.metrics),
+                Arc::clone(&state.telemetry),
                 state.stream_buffer_bytes,
             ))
         }
@@ -332,32 +292,35 @@ async fn serve_remote_direct(
     let remote_obj = match state.remote.get(hash).await {
         Ok(obj) => obj,
         Err(CacheError::NotFound) => {
-            state.metrics.record_miss();
+            state.telemetry.record_get_miss(started.elapsed());
             return Err(CacheError::NotFound);
         }
         Err(err) => return Err(err),
     };
-    state.metrics.record_r2_hit();
     state
-        .metrics
-        .record_latency(LatencyTier::R2Hit, started.elapsed());
+        .telemetry
+        .record_get_hit(CacheTier::R2, started.elapsed());
     Ok(direct_remote_response(
         remote_obj,
-        Arc::clone(&state.metrics),
+        Arc::clone(&state.telemetry),
         state.stream_buffer_bytes,
     ))
 }
 
 fn direct_remote_response(
     remote_obj: RemoteObject,
-    metrics: Arc<Metrics>,
+    telemetry: Arc<Telemetry>,
     buffer_bytes: usize,
 ) -> Response {
     let content_length = remote_obj.content_length;
     let reader = ReaderStream::with_capacity(remote_obj.body.into_async_read(), buffer_bytes).map(
         move |item| {
             if let Ok(chunk) = &item {
-                metrics.add_bytes_served(u64::try_from(chunk.len()).unwrap_or(0));
+                telemetry.add_io_bytes(
+                    IoDirection::Transmit,
+                    CacheTier::R2,
+                    u64::try_from(chunk.len()).unwrap_or(0),
+                );
             }
             item
         },
@@ -367,11 +330,11 @@ fn direct_remote_response(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "owns the decoupled remote pump, disk tee, metrics, and singleflight guard"
+    reason = "owns the decoupled remote pump, disk tee, telemetry, and singleflight guard"
 )]
 fn spawn_tee_pump(
     disk: Arc<DiskCache>,
-    metrics: Arc<Metrics>,
+    telemetry: Arc<Telemetry>,
     hash: CacheHash,
     remote_obj: RemoteObject,
     file: File,
@@ -414,7 +377,11 @@ fn spawn_tee_pump(
                         if client_open {
                             let sent = client_tx.send(Ok(chunk)).await.is_ok();
                             if sent {
-                                metrics.add_bytes_served(chunk_len);
+                                telemetry.add_io_bytes(
+                                    IoDirection::Transmit,
+                                    CacheTier::R2,
+                                    chunk_len,
+                                );
                             }
                             sent
                         } else {
@@ -574,27 +541,8 @@ async fn put_artifact(
             .await;
     }
 
-    state.metrics.add_bytes_stored(size);
-    state
-        .metrics
-        .record_latency(LatencyTier::Put, started.elapsed());
+    state.telemetry.record_put(size, started.elapsed());
     Ok(StatusCode::OK)
-}
-
-async fn stats(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<StatsSnapshot>, CacheError> {
-    state.auth.authorize(&headers, Operation::Read)?;
-    Ok(Json(state.metrics.snapshot(
-        state.disk.stats(),
-        state.disk.max_bytes(),
-        state.uploads.depth(),
-    )))
-}
-
-fn empty_artifact_response(content_length: Option<u64>) -> Response {
-    streaming_artifact_response(Body::empty(), content_length)
 }
 
 fn streaming_artifact_response(body: Body, content_length: Option<u64>) -> Response {
@@ -671,7 +619,9 @@ async fn next_local_chunk(
         Some(Ok(chunk)) => {
             let len = u64::try_from(chunk.len()).unwrap_or(0);
             state.bytes_sent = state.bytes_sent.saturating_add(len);
-            state.metrics.add_bytes_served(len);
+            state
+                .telemetry
+                .add_io_bytes(IoDirection::Transmit, CacheTier::Disk, len);
             Ok(Some((chunk, state)))
         }
         Some(Err(err)) => {
@@ -681,7 +631,7 @@ async fn next_local_chunk(
                 "mid-stream local cache read failed; evicting corrupt entry"
             );
             state.disk.evict_corrupt(&state.hash).await;
-            state.metrics.record_corrupt_eviction();
+            state.telemetry.record_eviction(EvictionReason::Corrupt, 1);
             Err(err)
         }
         None if state.bytes_sent == state.expected_size => Ok(None),
@@ -693,7 +643,7 @@ async fn next_local_chunk(
                 "mid-stream local cache truncation detected; evicting entry"
             );
             state.disk.evict_corrupt(&state.hash).await;
-            state.metrics.record_corrupt_eviction();
+            state.telemetry.record_eviction(EvictionReason::Corrupt, 1);
             Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "truncated local cache entry",

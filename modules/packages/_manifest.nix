@@ -546,6 +546,17 @@ let
           platforms.aarch64-darwin = "-Darwin-arm64\\.tar\\.gz$";
         };
       };
+      opentelemetry-collector-contrib = {
+        mainProgram = "otelcol-contrib";
+        description = "OpenTelemetry Collector Contrib distribution";
+        homepage = "https://opentelemetry.io/docs/collector/";
+        source = {
+          repo = "open-telemetry/opentelemetry-collector-releases";
+          tagRegex = "^v[0-9]+\\.[0-9]+\\.[0-9]+$";
+          asset = "otelcol-contrib_{ver}_{plat}.tar.gz";
+          platforms = targets.go;
+        };
+      };
       pandoc = {
         description = "Universal document converter";
         homepage = "https://pandoc.org/";
@@ -1006,6 +1017,33 @@ let
     };
   };
 
+  # --- [GRAFANA_PLUGINS] ----------------------------------------------------------------
+
+  grafanaPluginPlatforms = lib.mapAttrs (_: { go, ... }: "?os=${go.GOOS}&arch=${go.GOARCH}") (
+    removeAttrs platforms [ "aarch64-darwin" ]
+  );
+  grafanaPluginSource =
+    id: platformSpecific:
+    {
+      kind = "index";
+      url = "https://grafana.com/api/plugins/${id}/versions";
+      regex = ''"version":"([0-9]+\.[0-9]+\.[0-9]+)"'';
+      semverSort = true;
+      assetUrl = "https://grafana.com/api/plugins/${id}/versions/{ver}/download{plat}";
+    }
+    // lib.optionalAttrs platformSpecific { platforms = grafanaPluginPlatforms; };
+  grafanaPlugins = {
+    grafana-exploretraces-app = false;
+    grafana-metricsdrilldown-app = false;
+    prometheus = true;
+    tempo = true;
+    victoriametrics-logs-datasource = false;
+  };
+  grafanaPluginSources = lib.mapAttrs' (
+    id: platformSpecific:
+    lib.nameValuePair "grafana-plugin-${id}" (grafanaPluginSource id platformSpecific)
+  ) grafanaPlugins;
+
   # --- [SOURCES] ------------------------------------------------------------------------
 
   nugetSource = id: {
@@ -1027,6 +1065,7 @@ let
       }
     ) psModules
     // extensionSources
+    // grafanaPluginSources
     // grammarSources
     // guestSources
     // modelSources
@@ -1096,4 +1135,5 @@ in
 
   tools.powershell = lib.mapAttrs (name: pin: pins.${pin} // { inherit name; }) psModules;
   tools.dotnet = lib.mapAttrs (name: tool: tool // pins.${name}) dotnetTools;
+  grafanaPlugins = lib.mapAttrs (id: _: pins."grafana-plugin-${id}") grafanaPlugins;
 }

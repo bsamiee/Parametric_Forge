@@ -102,9 +102,23 @@ in
           systemd.services.${name} = {
             description = "Nx remote cache server";
             wantedBy = [ "multi-user.target" ];
-            wants = [ "network-online.target" ];
-            after = [ "network-online.target" ];
-            environment = lib.mapAttrs (_: toString) cfg.settings;
+            wants = [
+              "network-online.target"
+            ]
+            ++ lib.optional config.services.victoriametrics.enable "victoriametrics.service";
+            after = [
+              "network-online.target"
+            ]
+            ++ lib.optional config.services.victoriametrics.enable "victoriametrics.service";
+            environment =
+              lib.mapAttrs (_: toString) cfg.settings
+              // lib.optionalAttrs config.services.victoriametrics.enable {
+                OTEL_EXPORTER_OTLP_METRICS_ENDPOINT = "http://127.0.0.1:${toString config.local.servicePorts.victoriametrics}/opentelemetry/v1/metrics";
+                OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
+                OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE = "cumulative";
+                OTEL_METRIC_EXPORT_INTERVAL = "15000";
+                OTEL_RESOURCE_ATTRIBUTES = "host.name=${config.local.host.name},os.type=linux,host.arch=${pkgs.stdenv.hostPlatform.go.GOARCH}";
+              };
             serviceConfig = {
               ExecStart = lib.getExe pkgs.local.nx-cache;
               EnvironmentFile = opnix.templatePaths.${name};

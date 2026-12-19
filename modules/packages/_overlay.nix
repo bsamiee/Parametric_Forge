@@ -891,6 +891,32 @@ in
       );
   };
 
+  # --- [GRAFANA_PLUGINS] ----------------------------------------------------------------
+
+  grafanaPlugins =
+    prev.grafanaPlugins
+    // lib.mapAttrs (
+      pname: pin:
+      prev.grafanaPlugins.grafanaPlugin {
+        inherit pname;
+        inherit (pin) version;
+        packages =
+          if pin ? assets then
+            lib.mapAttrs' (
+              system: asset:
+              let
+                inherit ((lib.systems.elaborate system).go) GOOS GOARCH;
+              in
+              lib.nameValuePair "${GOOS}-${GOARCH}" asset
+            ) pin.assets
+          else
+            { any = { inherit (pin) url hash; }; };
+        meta = (prev.grafanaPlugins.${pname}.meta or { }) // {
+          hydraPlatforms = [ ];
+        };
+      }
+    ) manifest.grafanaPlugins;
+
   # --- [PYTHON_PACKAGES] ----------------------------------------------------------------
 
   pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [

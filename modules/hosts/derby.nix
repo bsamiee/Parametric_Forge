@@ -13,6 +13,7 @@
       "traefik"
       "atuin"
       "nx-cache"
+      "observability"
       "github-runner"
     ];
     stateVersion = "27.05";

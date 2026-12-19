@@ -10,7 +10,6 @@ use aws_sdk_s3::config::{
     Region, RequestChecksumCalculation, ResponseChecksumValidation, SharedHttpClient,
 };
 use aws_sdk_s3::operation::get_object::GetObjectError;
-use aws_sdk_s3::operation::head_object::HeadObjectError;
 use aws_sdk_s3::primitives::{ByteStream, Length};
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use aws_sdk_s3::{Client, Config as S3Config};
@@ -84,26 +83,6 @@ impl RemoteStore {
             part_concurrency,
             multipart_permits: Arc::new(Semaphore::new(part_concurrency)),
         }
-    }
-
-    pub(crate) async fn head(&self, hash: &CacheHash) -> Result<Option<u64>, CacheError> {
-        let output = self
-            .client
-            .head_object()
-            .bucket(&self.bucket)
-            .key(hash.as_str())
-            .send()
-            .await
-            .map_err(|err| match err.into_service_error() {
-                HeadObjectError::NotFound(_) => CacheError::NotFound,
-                other => CacheError::Remote {
-                    operation: "head_object",
-                    detail: other.to_string(),
-                },
-            })?;
-        Ok(output
-            .content_length()
-            .and_then(|len| u64::try_from(len).ok()))
     }
 
     pub(crate) async fn get(&self, hash: &CacheHash) -> Result<RemoteObject, CacheError> {
@@ -202,57 +181,7 @@ impl RemoteStore {
 
         let part_count = size.div_ceil(self.upload_part_bytes);
         let parts_result = stream::iter(0..part_count)
-            .map(|index| {
-                let offset = index.saturating_mul(self.upload_part_bytes);
-                let length = size.saturating_sub(offset).min(self.upload_part_bytes);
-                let part_number =
-                    i32::try_from(index.saturating_add(1)).map_err(|_| CacheError::Remote {
-                        operation: "upload_part",
-                        detail: "multipart part number overflow".to_owned(),
-                    });
-                let permits = Arc::clone(&self.multipart_permits);
-                async move {
-                    let part_number = part_number?;
-                    let permit =
-                        permits
-                            .acquire_owned()
-                            .await
-                            .map_err(|err| CacheError::Remote {
-                                operation: "upload_part",
-                                detail: err.to_string(),
-                            })?;
-                    let body = ByteStream::read_from()
-                        .path(path)
-                        .offset(offset)
-                        .length(Length::Exact(length))
-                        .buffer_size(self.stream_buffer_bytes)
-                        .build()
-                        .await
-                        .map_err(|err| CacheError::Remote {
-                            operation: "open_multipart_slice",
-                            detail: err.to_string(),
-                        })?;
-                    let uploaded = self
-                        .client
-                        .upload_part()
-                        .bucket(&self.bucket)
-                        .key(hash.as_str())
-                        .upload_id(upload_id)
-                        .part_number(part_number)
-                        .body(body)
-                        .send()
-                        .await
-                        .map_err(|err| CacheError::Remote {
-                            operation: "upload_part",
-                            detail: err.to_string(),
-                        })?;
-                    drop(permit);
-                    Ok(CompletedPart::builder()
-                        .part_number(part_number)
-                        .set_e_tag(uploaded.e_tag().map(str::to_owned))
-                        .build())
-                }
-            })
+            .map(|index| self.upload_part(hash, path, size, upload_id, index))
             .buffer_unordered(self.part_concurrency)
             .try_collect::<Vec<_>>()
             .await;
@@ -289,6 +218,60 @@ impl RemoteStore {
                 operation: "complete_multipart_upload",
                 detail: err.to_string(),
             })
+    }
+
+    async fn upload_part(
+        &self,
+        hash: &CacheHash,
+        path: &Path,
+        size: u64,
+        upload_id: &str,
+        index: u64,
+    ) -> Result<CompletedPart, CacheError> {
+        let offset = index.saturating_mul(self.upload_part_bytes);
+        let length = size.saturating_sub(offset).min(self.upload_part_bytes);
+        let part_number =
+            i32::try_from(index.saturating_add(1)).map_err(|_| CacheError::Remote {
+                operation: "upload_part",
+                detail: "multipart part number overflow".to_owned(),
+            })?;
+        let permit = Arc::clone(&self.multipart_permits)
+            .acquire_owned()
+            .await
+            .map_err(|err| CacheError::Remote {
+                operation: "upload_part",
+                detail: err.to_string(),
+            })?;
+        let body = ByteStream::read_from()
+            .path(path)
+            .offset(offset)
+            .length(Length::Exact(length))
+            .buffer_size(self.stream_buffer_bytes)
+            .build()
+            .await
+            .map_err(|err| CacheError::Remote {
+                operation: "open_multipart_slice",
+                detail: err.to_string(),
+            })?;
+        let uploaded = self
+            .client
+            .upload_part()
+            .bucket(&self.bucket)
+            .key(hash.as_str())
+            .upload_id(upload_id)
+            .part_number(part_number)
+            .body(body)
+            .send()
+            .await
+            .map_err(|err| CacheError::Remote {
+                operation: "upload_part",
+                detail: err.to_string(),
+            })?;
+        drop(permit);
+        Ok(CompletedPart::builder()
+            .part_number(part_number)
+            .set_e_tag(uploaded.e_tag().map(str::to_owned))
+            .build())
     }
 }
 

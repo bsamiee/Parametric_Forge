@@ -40,6 +40,8 @@ pub(crate) enum CacheError {
         operation: &'static str,
         detail: String,
     },
+    #[error("telemetry initialization failed: {detail}")]
+    Telemetry { detail: String },
 }
 
 impl IntoResponse for CacheError {
@@ -61,7 +63,7 @@ impl IntoResponse for CacheError {
                 tracing::error!(error = %self, "request failed");
                 (StatusCode::BAD_GATEWAY, "storage error").into_response()
             }
-            Self::Config { .. } | Self::Bind { .. } => {
+            Self::Config { .. } | Self::Bind { .. } | Self::Telemetry { .. } => {
                 tracing::error!(error = %self, "server error");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
             }

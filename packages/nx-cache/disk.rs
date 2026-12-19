@@ -11,6 +11,7 @@ use tokio::sync::{Notify, watch};
 
 use crate::error::CacheError;
 use crate::hash::CacheHash;
+use crate::telemetry::{EvictionReason, Telemetry};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -304,33 +305,6 @@ impl DiskCache {
         })
     }
 
-    pub(crate) async fn stat_local(&self, hash: &CacheHash) -> Option<u64> {
-        let path = self.object_path(hash);
-        let recorded_size = self.lock_index().entries.get(hash).map(|entry| entry.size);
-        match fs::metadata(&path).await {
-            Ok(meta)
-                if meta.is_file()
-                    && recorded_size.is_none_or(|expected| expected == meta.len()) =>
-            {
-                let size = meta.len();
-                self.lock_index().touch(hash, size);
-                Some(size)
-            }
-            Ok(_) => {
-                self.evict_corrupt(hash).await;
-                None
-            }
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                self.lock_index().remove(hash);
-                None
-            }
-            Err(_) => {
-                self.evict_corrupt(hash).await;
-                None
-            }
-        }
-    }
-
     pub(crate) async fn open_for_read(&self, hash: &CacheHash) -> LocalRead {
         let path = self.object_path(hash);
         let recorded_size = self.lock_index().entries.get(hash).map(|entry| entry.size);
@@ -485,13 +459,17 @@ impl DiskCache {
         Ok(Some((target, guard)))
     }
 
-    pub(crate) async fn run_evictor(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+    pub(crate) async fn run_evictor(
+        self: Arc<Self>,
+        telemetry: Arc<Telemetry>,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
         loop {
             let stopped = *shutdown.borrow();
             if stopped {
                 break;
             }
-            self.evict_pass().await;
+            self.evict_pass(&telemetry).await;
             tokio::select! {
                 () = self.evict_notify.notified() => {}
                 changed = shutdown.changed() => {
@@ -503,7 +481,7 @@ impl DiskCache {
         }
     }
 
-    async fn evict_pass(&self) {
+    async fn evict_pass(&self, telemetry: &Telemetry) {
         let doomed = {
             let mut index = self.lock_index();
             if index.total_bytes <= self.high_watermark {
@@ -528,6 +506,10 @@ impl DiskCache {
                 }
             })
             .await;
+        telemetry.record_eviction(
+            EvictionReason::Capacity,
+            u64::try_from(evicted_count).unwrap_or(u64::MAX),
+        );
         let stats = self.stats();
         tracing::info!(
             evicted = evicted_count,

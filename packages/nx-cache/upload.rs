@@ -10,8 +10,8 @@ use tokio::task::JoinHandle;
 use crate::config::UploadSettings;
 use crate::disk::PinGuard;
 use crate::hash::CacheHash;
-use crate::metrics::Metrics;
 use crate::remote::RemoteStore;
+use crate::telemetry::Telemetry;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -60,26 +60,26 @@ impl Drop for DepthGuard {
 pub(crate) struct UploadQueue {
     sender: mpsc::Sender<(UploadJob, DepthGuard)>,
     depth: Arc<AtomicUsize>,
-    metrics: Arc<Metrics>,
+    telemetry: Arc<Telemetry>,
     enqueue_timeout: Duration,
 }
 
 impl UploadQueue {
     pub(crate) fn spawn(
         remote: Arc<RemoteStore>,
-        metrics: Arc<Metrics>,
+        telemetry: Arc<Telemetry>,
         settings: &UploadSettings,
     ) -> (Self, JoinHandle<()>) {
         let (sender, mut receiver) = mpsc::channel(settings.queue_capacity.get());
         let depth = Arc::new(AtomicUsize::new(0));
         let enqueue_timeout = settings.enqueue_timeout;
         let concurrency = settings.concurrency.get();
-        let worker_metrics = Arc::clone(&metrics);
+        let worker_telemetry = Arc::clone(&telemetry);
         let worker = tokio::spawn(async move {
             stream::poll_fn(move |cx| receiver.poll_recv(cx))
                 .for_each_concurrent(concurrency, |(job, depth_guard)| {
                     let remote = Arc::clone(&remote);
-                    let metrics = Arc::clone(&worker_metrics);
+                    let telemetry = Arc::clone(&worker_telemetry);
                     async move {
                         let UploadJob {
                             hash,
@@ -96,7 +96,7 @@ impl UploadQueue {
                                 );
                             }
                             Err(err) => {
-                                metrics.record_upload_failure();
+                                telemetry.record_upload_failure();
                                 tracing::error!(
                                     hash = %hash,
                                     size,
@@ -116,15 +116,11 @@ impl UploadQueue {
             Self {
                 sender,
                 depth,
-                metrics,
+                telemetry,
                 enqueue_timeout,
             },
             worker,
         )
-    }
-
-    pub(crate) fn depth(&self) -> usize {
-        self.depth.load(Ordering::Relaxed)
     }
 
     pub(crate) fn depth_handle(&self) -> Arc<AtomicUsize> {
@@ -137,11 +133,11 @@ impl UploadQueue {
         match tokio::time::timeout(self.enqueue_timeout, self.sender.send((job, guard))).await {
             Ok(Ok(())) => {}
             Ok(Err(_)) => {
-                self.metrics.record_upload_failure();
+                self.telemetry.record_upload_failure();
                 tracing::warn!(hash = %hash, "upload queue closed; skipping remote persistence");
             }
             Err(_) => {
-                self.metrics.record_upload_failure();
+                self.telemetry.record_upload_failure();
                 tracing::warn!(
                     hash = %hash,
                     "upload queue saturated; artifact cached locally without remote upload"

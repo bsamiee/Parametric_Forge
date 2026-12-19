@@ -15,7 +15,17 @@ let
   # --- [SERVICE_DETECTORS] --------------------------------------------------------------
 
   serviceDetectors =
-    lib.genAttrs [ "atuin" "openssh" "tailscale" "traefik" ] (name: os: os.services.${name}.enable)
+    lib.genAttrs [
+      "atuin"
+      "grafana"
+      "openssh"
+      "opentelemetry-collector"
+      "tailscale"
+      "traefik"
+      "victorialogs"
+      "victoriametrics"
+      "victoriatraces"
+    ] (name: os: os.services.${name}.enable)
     // {
       docker = os: os.virtualisation.docker.enable || os.virtualisation.docker.rootless.enable;
       github-runner = os: lib.any (runner: runner.enable) (lib.attrValues os.services.github-runners);
@@ -153,6 +163,12 @@ in
       repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues users));
       nixCacheUrl = network.caches.private.store;
       nxCacheUrl = network.services.nx-cache.url;
+      otlpUrl = network.services.otlp.url;
+      otlpEndpoints = {
+        metrics = "${network.services.otlp.url}/opentelemetry/v1/metrics";
+        logs = "${network.services.otlp.url}/insert/opentelemetry/v1/logs";
+        traces = "${network.services.otlp.url}/insert/opentelemetry/v1/traces";
+      };
     };
   };
 }

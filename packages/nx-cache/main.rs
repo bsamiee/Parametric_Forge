@@ -5,9 +5,9 @@ mod config;
 mod disk;
 mod error;
 mod hash;
-mod metrics;
 mod remote;
 mod server;
+mod telemetry;
 mod upload;
 
 use std::process::ExitCode;
@@ -22,9 +22,9 @@ use crate::auth::Authorizer;
 use crate::config::Config;
 use crate::disk::DiskCache;
 use crate::error::CacheError;
-use crate::metrics::Metrics;
 use crate::remote::RemoteStore;
 use crate::server::{AppState, FetchFlights};
+use crate::telemetry::TelemetrySession;
 use crate::upload::UploadQueue;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,27 +57,29 @@ async fn run() -> Result<(), CacheError> {
     let stream_buffer_bytes = config.stream_buffer_bytes.get();
     let max_object_bytes = config.max_object_bytes();
 
+    let mut telemetry_session = TelemetrySession::init()?;
+    let telemetry = telemetry_session.telemetry();
     let disk = DiskCache::open_and_hydrate(cache_dir, config.max_disk_bytes).await?;
     let remote = Arc::new(RemoteStore::new(
         &config.s3,
         stream_buffer_bytes,
         config.upload.concurrency,
     ));
-    let metrics = Arc::new(Metrics::new());
     let auth = Authorizer::new(&config.read_write_token, config.read_only_token());
     let (uploads, upload_worker) =
-        UploadQueue::spawn(Arc::clone(&remote), Arc::clone(&metrics), &config.upload);
+        UploadQueue::spawn(Arc::clone(&remote), Arc::clone(&telemetry), &config.upload);
     let upload_depth = uploads.depth_handle();
+    telemetry_session.observe_runtime(&disk, &upload_depth);
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let evictor = tokio::spawn(Arc::clone(&disk).run_evictor(shutdown_rx));
+    let evictor = tokio::spawn(Arc::clone(&disk).run_evictor(Arc::clone(&telemetry), shutdown_rx));
 
     let state = AppState {
         auth,
         disk,
         remote,
         uploads,
-        metrics,
+        telemetry,
         remote_fetches: FetchFlights::default(),
         stream_buffer_bytes,
         max_object_bytes,
@@ -115,6 +117,7 @@ async fn run() -> Result<(), CacheError> {
 
     _ = shutdown_tx.send(true);
     _ = evictor.await;
+    telemetry_session.shutdown();
     serve_result
 }
 
