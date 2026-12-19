@@ -119,7 +119,7 @@ let
           promptSuggestionsEnabled = false;
           usageHistoryRetentionDays = "unlimited";
           autoResumeLimitedThreads = true;
-          autoUpdateProviders = true;
+          autoUpdateProviders = host.class == "darwin";
           backgroundCompactionEnabled = true;
           idleCompaction = "beforeCacheExpires";
           sidebarAutoSettleKeepPullRequests = true;
@@ -128,7 +128,6 @@ let
           worktreeCleanup = {
             mode = "custom";
             rules = {
-              worktreeAfterDays = null;
               worktreeSettledAfterDays = 0;
               worktreeOnMerge = true;
               worktreeOnDelete = true;
@@ -138,7 +137,6 @@ let
           storageCleanup = lib.genAttrs [ "browserArtifactsAfterDays" "logsAfterDays" ] (_: 7);
           secretProviders.onepassword = {
             kind = "one_password";
-            label = "1Password";
             config.account = "my.1password.com";
           };
         }
@@ -147,6 +145,9 @@ let
         }
         // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
           defaultAutoPull = true;
+        }
+        // lib.optionalAttrs (lib.elem "server" host.roles) {
+          keepAwakeWhileAgentsWork = false;
         }
         // lib.optionalAttrs (host.iosSimulator || deviceHosts != [ ]) {
           enableDeviceSupport = true;

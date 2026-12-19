@@ -7,6 +7,10 @@
 }:
 let
   inherit (config.local.secrets) refs;
+  serviceSecrets = [
+    "OP_SERVICE_ACCOUNT_TOKEN"
+    "GH_TOKEN"
+  ];
 
   # --- [PORTS] --------------------------------------------------------------------------
 
@@ -152,10 +156,14 @@ in
         # --- [SECRETS]
 
         services.onepassword-secrets = {
-          secrets.opServiceAccountToken.reference = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
+          secrets = lib.genAttrs' serviceSecrets (
+            name: lib.nameValuePair (lib.toCamelCase name) { reference = refs.${name}.ref; }
+          );
           templates.t3code = {
             path = "${config.local.machineSecrets.dir}/t3code.env";
-            content = "OP_SERVICE_ACCOUNT_TOKEN=${opnix.placeholder.opServiceAccountToken}\n";
+            content = lib.concatMapStrings (
+              name: "${name}=${opnix.placeholder.${lib.toCamelCase name}}\n"
+            ) serviceSecrets;
             owner = config.local.user.username;
           };
         };

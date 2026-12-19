@@ -286,7 +286,8 @@ in
         gamServiceAccount = "${gamDir}/oauth2service.json";
         serviceAccount = "${secretDir}/service-account";
         t3Env = "${config.home.homeDirectory}/.t3/service.env";
-        t3OnMac = isDarwin && (config.programs.t3code.enable or false);
+        t3OnMac = isDarwin && config.programs.t3code.enable;
+        t3ServiceNames = [ "GH_TOKEN" ];
 
         # --- [SECRET_BUNDLE]
 
@@ -338,7 +339,7 @@ in
               ;
             seeds = lib.mapAttrs (_: inject) fileRows;
             account = refs.OP_SERVICE_ACCOUNT_TOKEN.ref;
-            t3 = lib.optionalString t3OnMac t3Env;
+            t3 = lib.optionals t3OnMac ([ t3Env ] ++ t3ServiceNames);
             cacheFormat = 6;
           }
           |> builtins.toJSON
@@ -511,23 +512,33 @@ in
               '') (lib.attrNames fileRows)}
             }
             ${lib.optionalString t3OnMac ''
-              t3_env=${lib.escapeShellArg t3Env}
-              mkdir -p -- "''${t3_env%/*}"
-              t3_changed=$(${dotenvPython} -c '
-            from pathlib import Path
-            from sys import argv
+                t3_env=${lib.escapeShellArg t3Env}
+                mkdir -p -- "''${t3_env%/*}"
+                t3_changed=$(${dotenvPython} -c '
+              from pathlib import Path
+              from sys import argv
 
-            from dotenv import dotenv_values, set_key
+              from dotenv import dotenv_values, set_key
 
-            file, account = map(Path, argv[1:])
-            name = "OP_SERVICE_ACCOUNT_TOKEN"
-            token = account.read_text().strip()
-            print(dotenv_values(file, interpolate=False).get(name) != token and set_key(file, name, token, quote_mode="never")[0])
-            ' "$t3_env" "$token_file")
-              chmod 600 -- "$t3_env"
-              [[ ! -f ${lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents/${config.local.applications.t3Code.id}.service.plist"} ]] ||
-                { (( ! reauth )) && [[ $t3_changed != True ]]; } ||
-                "$HOME/.local/bin/t3" service restart
+              file = Path(argv[1])
+              current = dotenv_values(file, interpolate=False)
+              print(any([set_key(file, name, value, quote_mode="never")[0] for name, value in zip(argv[2::2], argv[3::2]) if current.get(name) != value]))
+              ' "$t3_env" OP_SERVICE_ACCOUNT_TOKEN "$sa_token" ${
+                lib.concatMapStringsSep " " (
+                  name:
+                  ''${name} "''${parts[${
+                    toString (
+                      lib.lists.findFirstIndex (
+                        session: session == name
+                      ) (throw "${name} is not a session secret") sessionNames
+                    )
+                  }]}"''
+                ) t3ServiceNames
+              })
+                chmod 600 -- "$t3_env"
+                [[ ! -f ${lib.escapeShellArg "${config.home.homeDirectory}/Library/LaunchAgents/${config.local.applications.t3Code.id}.service.plist"} ]] ||
+                  { (( ! reauth )) && [[ $t3_changed != True ]]; } ||
+                  "$HOME/.local/bin/t3" service restart
             ''}
             commit ${lib.escapeShellArg "${manifestHash}\n"} ${lib.escapeShellArg opManifest}
           '';
