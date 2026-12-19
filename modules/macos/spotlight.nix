@@ -59,10 +59,7 @@
           "Library/Developer/Xcode/DerivedData"
           "Library/Developer/Xcode/UserData/Previews"
         ];
-        names = [
-          "sdk"
-          "sdks"
-        ];
+        names = [ "sdks" ];
       };
 
       # --- [ACTIVATION]
