@@ -65,7 +65,6 @@ Run `google` to list accounts and services. Use the same name for the gcloud con
 Sign in on each host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. [Secrets](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
-- Run `google <account> open colab` to open the Drive copy identified by `$XDG_STATE_HOME/colab/notebook`
 - Run `gemini-api` with credentials for the intended billing project. Keep the same project when resuming a job
 - Run `google <account> colab usage --json` for available compute units and assignments
 

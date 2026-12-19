@@ -105,17 +105,9 @@ def login(name: str, services: list[str], adc: Path, client: str | None, /) -> N
         Path(directory, "application_default_credentials.json").replace(adc)
 
 
-def browse(name: str, service: str, state: Path, /) -> None:
+def browse(name: str, service: str, /) -> None:
     email, project = identity(name)
-    notebook = state / "colab/notebook"
-    match service:
-        case "colab":
-            file = notebook.read_text().strip() if notebook.is_file() else ""
-            target = SITES[service] + (f"drive/{file}" if file else "")
-            url = "https://accounts.google.com/AccountChooser?" + urlencode({"Email": email, "continue": target})
-        case _:
-            query = {"authuser": email} | ({"project": project} if service == "cloud" else {})
-            url = SITES[service] + "?" + urlencode(query)
+    url = SITES[service] + "?" + urlencode({"authuser": email} | ({"project": project} if service == "cloud" else {}))
     if not webbrowser.open(url):
         print(url)
 
@@ -195,7 +187,7 @@ def main(settings: str, /, *args: str) -> None:
         case name, "login", client if name in accounts:
             login(name, accounts[name], profiles[name], client)
         case name, "open", site if name in accounts and site in SITES:
-            browse(name, site, state)
+            browse(name, site)
         case name, "colab", *rest if name in accounts and "colab" in accounts[name]:
             colab.command(profiles[name].parent, config["identity"], rest)
         case name, "gwscli", "drive", *rest if name in accounts:
