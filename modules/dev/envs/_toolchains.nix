@@ -551,17 +551,9 @@ in
               )
               // lib.optionalAttrs (exists "CMakePresets.json") {
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
-                CMAKE_SYSTEM_ENVIRONMENT_ID =
-                  if isDarwin then
-                    {
-                      command = ''
-                        printf '%s:%s:%s' ${environmentId} \
-                          "$(/usr/bin/plutil -extract ProductBuildVersion raw "''${SDKROOT:?}/System/Library/CoreServices/SystemVersion.plist")" \
-                          "''${MACOSX_DEPLOYMENT_TARGET-}"
-                      '';
-                    }
-                  else
-                    environmentId;
+                CMAKE_SYSTEM_ENVIRONMENT_ID.command = ''
+                  printf '%s' ${environmentId}${lib.optionalString isDarwin ''":$(/usr/bin/plutil -extract ProductBuildVersion raw "''${SDKROOT:?}/System/Library/CoreServices/SystemVersion.plist"):''${MACOSX_DEPLOYMENT_TARGET-}"''}":''${CMAKE_C_COMPILER_LAUNCHER-},''${CMAKE_CXX_COMPILER_LAUNCHER-},''${CMAKE_OBJC_COMPILER_LAUNCHER-},''${CMAKE_OBJCXX_COMPILER_LAUNCHER-}"
+                '';
               }
               // lib.optionalAttrs isDarwin (
                 {
@@ -594,7 +586,7 @@ in
         render =
           spec: _:
           let
-            program = pkgs.sccache.meta.mainProgram;
+            program = pkgs.local.sccache.meta.mainProgram;
             remoteBackends = [
               "SCCACHE_AZURE_BLOB_CONTAINER"
               "SCCACHE_BUCKET"
@@ -615,12 +607,13 @@ in
             } ]] && printf %s ${program}";
           in
           {
-            packages = [ pkgs.sccache ];
+            packages = [ pkgs.local.sccache ];
             variables = {
               RUSTC_WRAPPER = active;
               SCCACHE_ALLOW_INCREMENTAL = "1";
               SCCACHE_BASEDIRS = root;
               SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
+              SCCACHE_CACHE_PROC_MACROS = "1";
             }
             // lib.genAttrs (map (language: "CMAKE_${language}_COMPILER_LAUNCHER") spec.languages) (_: active);
           };

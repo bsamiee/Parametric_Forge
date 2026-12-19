@@ -8,7 +8,7 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
-      server = lib.getExe pkgs.sccache;
+      server = lib.getExe pkgs.local.sccache;
       environment = {
         SCCACHE_START_SERVER = "1";
         SCCACHE_NO_DAEMON = "1";
@@ -36,7 +36,7 @@
 
       # --- [PACKAGES] -------------------------------------------------------------------
 
-      home.packages = [ pkgs.sccache ];
+      home.packages = [ pkgs.local.sccache ];
 
       # --- [SCCACHE] --------------------------------------------------------------------
 
