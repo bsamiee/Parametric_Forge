@@ -10,7 +10,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local.secrets) refs vault;
-  # Shells, agents and GUI apps receive these, with the token op itself reads.
+  # Shells and agents receive these, with the token op itself reads.
   sessionNames = (refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames) ++ [
     "OP_SERVICE_ACCOUNT_TOKEN"
   ];
