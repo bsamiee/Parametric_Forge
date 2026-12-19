@@ -119,10 +119,7 @@
         autoPrune = {
           enable = lib.mkDefault true;
           dates = lib.mkDefault "daily";
-          flags = lib.mkDefault [
-            "--all"
-            "--filter=until=24h"
-          ];
+          flags = lib.mkDefault [ "--filter=until=24h" ];
           allVolumes = {
             enable = lib.mkDefault true;
             flags = [ "--filter=label=com.docker.volume.anonymous" ];
@@ -145,25 +142,27 @@
 
       # --- [DOCKER_PRUNE]
 
-      # until= filters on image creation, not last use, so pulls survive only while the disk has room
       systemd.services.docker-prune = lib.mkIf (docker.enable && docker.autoPrune.enable) {
         requires = lib.mkForce [ ];
-        serviceConfig.ExecCondition = [
-          "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet ${config.systemd.services.docker.name}"
-          (lib.getExe (
-            pkgs.writeShellApplication {
-              name = "docker-storage-pressure";
-              runtimeInputs = [
-                docker.package
-                pkgs.coreutils
-              ];
-              text = ''
-                used=$(df --output=pcent "$(docker info --format '{{.DockerRootDir}}')" | tail -n 1)
-                (( ''${used//[!0-9]/} >= ${toString pruneAbovePercent} ))
-              '';
-            }
-          ))
-        ];
+        serviceConfig = {
+          ExecCondition = "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet ${config.systemd.services.docker.name}";
+          # until= filters on image creation, not last use, so pulls survive only while the disk has room
+          ExecStart = lib.mkAfter [
+            (lib.getExe (
+              pkgs.writeShellApplication {
+                name = "docker-image-prune";
+                runtimeInputs = [
+                  docker.package
+                  pkgs.coreutils
+                ];
+                text = ''
+                  used=$(df --output=pcent "$(docker info --format '{{.DockerRootDir}}')" | tail -n 1)
+                  (( ''${used//[!0-9]/} < ${toString pruneAbovePercent} )) || docker image prune --all --force ${lib.escapeShellArgs docker.autoPrune.flags}
+                '';
+              }
+            ))
+          ];
+        };
       };
     };
 
