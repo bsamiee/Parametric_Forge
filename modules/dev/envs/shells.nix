@@ -346,7 +346,7 @@ let
                   "step.$1"
                 }
                 export dev_root
-                export -f step ''${ compgen -A function step.;}
+                export -f step ${lib.concatMapStringsSep " " (step: "step.${step}") (lib.attrNames steps)}
                 PARALLEL_SHELL=${bash} exec ${lib.getExe pkgs.parallel} --will-cite --tagstring '==> {}' step ::: "$@"
               '';
               entry = pkgs.writeText "${name}-env" ''
