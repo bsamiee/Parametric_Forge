@@ -35,9 +35,11 @@ let
 
   # --- [SHELL_SCRIPT] -------------------------------------------------------------------
 
+  userCache = "@cache@";
+  sharedCacheRetention = "30d";
   quote =
     s:
-    lib.replaceStrings [ root "@cache@" ] [ "\${dev_root}" "\${XDG_CACHE_HOME:-$HOME/.cache}" ] (
+    lib.replaceStrings [ root userCache ] [ "\${dev_root}" "\${XDG_CACHE_HOME:-$HOME/.cache}" ] (
       lib.escape [ "\\" "\"" "$" "`" ] s
     );
   renderVar =
@@ -224,9 +226,17 @@ let
                 ++ [ "${profile}/bin" ];
               caches = lib.mergeAttrsList (map (part: part.caches or { }) fragments);
               steps = lib.mergeAttrsList (map (part: part.setup or { }) (slices ++ fragments));
+              # Keys under the user cache serve every flake, so entry stamps its own and retires others unused past the retention
               retire = lib.concatMapAttrsStringSep "\n" (
                 _: cache:
-                ''[[ ! -d "${quote cache.dir}" ]] || ${lib.getExe pkgs.fd} --max-depth 1 --type directory --hidden --no-ignore ${
+                let
+                  shared = lib.hasPrefix userCache cache.dir;
+                  held = quote "${cache.dir}/${cache.key}";
+                in
+                lib.optionalString shared ''
+                  mkdir -p -- "${held}" && touch -- "${held}"
+                ''
+                + ''[[ ! -d "${quote cache.dir}" ]] || ${lib.getExe pkgs.fd} --max-depth 1 --type directory --hidden --no-ignore ${lib.optionalString shared "--changed-before ${sharedCacheRetention} "}${
                   lib.concatMapStringsSep " " (key: "--exclude ${lib.escapeShellArg key}") live.${cache.dir}
                 } . "${quote cache.dir}" -x ${bash} -c ${lib.escapeShellArg cache.remove} remove''
               ) caches;
