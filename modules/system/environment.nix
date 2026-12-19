@@ -506,7 +506,9 @@ in
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
           };
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
-            lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) config.local.shell.session
+            config.local.shell.session
+            |> lib.filterAttrs (_: v: v != "")
+            |> lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v))
           );
           config.xdg.configFile."environment.d/60-user-path.conf" = lib.mkIf isLinux {
             text = ''PATH="${xdg.binHome}:$PATH"'';
