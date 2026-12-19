@@ -61,7 +61,7 @@
             // {
               logfilename = "${host.logDir}/launchd/*.log";
               owner = user.username;
-              group = "staff";
+              group = host.userGroup;
               mode = "640";
               flags = [ "G" ] ++ rotation.flags;
             }

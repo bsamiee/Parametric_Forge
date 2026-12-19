@@ -338,6 +338,12 @@ in
           sessionFile = mkDerived lib.types.str sessionFile;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
         };
+        options.programs.onepassword-secrets = lib.genAttrs [ "secrets" "templates" ] (
+          _:
+          lib.mkOption {
+            type = lib.types.attrsOf (lib.types.submodule { config.group = lib.mkDefault host.userGroup; });
+          }
+        );
 
         # --- [SECRETS]
 

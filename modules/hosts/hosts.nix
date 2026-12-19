@@ -74,6 +74,7 @@ let
     darwin = {
       kernel = "darwin";
       homePrefix = "/Users";
+      userGroup = "staff";
       logSubdir = "Library/Logs";
       versionType = types.ints.positive;
       eval = inputs.nix-darwin.lib.darwinSystem;
@@ -82,6 +83,7 @@ let
     nixos = {
       kernel = "linux";
       homePrefix = "/home";
+      userGroup = "users";
       logSubdir = null;
       versionType = types.str;
       eval = inputs.nixpkgs.lib.nixosSystem;
@@ -90,6 +92,7 @@ let
     windows = {
       kernel = "windows";
       homePrefix = "C:/Users";
+      userGroup = null;
       logSubdir = null;
       versionType = types.nullOr types.str;
       eval = null;
@@ -216,6 +219,7 @@ let
         hm = listOption types.deferredModule;
 
         homeDir = defaultOption directory "${spec.homePrefix}/${config.user}";
+        userGroup = mkDerived (types.nullOr types.str) spec.userGroup;
         devRoot = defaultOption directory "${config.homeDir}/Developer";
         flakeRoot = mkDerived types.str "${config.devRoot}/${users.${config.user}.flakeRepository}";
         shell = mkDerived types.str "/run/current-system/sw/bin/zsh";
