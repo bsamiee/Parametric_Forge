@@ -8,50 +8,54 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 const provider = "@provider@";
 const service = "@service@";
-const catalog: { id: string; reply: number }[] = JSON.parse(readFileSync("@models@", "utf8"));
-const replies = new Map(catalog.map((model) => [model.id, model.reply]));
+const modelSpec: { id: string; reply: number } = JSON.parse(readFileSync("@model@", "utf8"));
 const json = { "content-type": "application/json" };
 
 // --- [LEASE] ---------------------------------------------------------------------------
 
-type LeaseEvent = { status?: string; ready?: string; error?: string };
+type LeaseEvent = { status?: string; ready?: string; error?: string; ping?: boolean };
 
 const progress = (context: ExtensionContext | undefined, message?: string) =>
     context?.mode === "rpc" ? context.ui.setStatus(provider, message) : context?.ui.setWorkingMessage(message);
 
-const failure = (detail: string) => new Error(`Colab runtime unavailable. Check the assignment and billing before retrying.\n${detail}`);
+const failure = (detail: string) => new Error(`Colab runtime unavailable.\n${detail}`);
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
     try {
         return await fetch(`${service}${path}`, init);
     } catch (error) {
-        throw failure(`The Google service at ${service} did not answer: ${error instanceof Error ? String(error.cause ?? error.message) : String(error)}`);
+        throw failure(
+            `The Colab service at ${service} did not answer: ${error instanceof Error ? String(error.cause ?? error.message) : String(error)}`,
+        );
     }
 }
 
 async function refusal(response: Response): Promise<Error> {
     const body = await response.text();
-    return failure(body.startsWith("{") ? (JSON.parse(body) as LeaseEvent).error ?? body : body);
+    return failure(body.startsWith("{") ? ((JSON.parse(body) as LeaseEvent).error ?? body) : body);
 }
 
 async function waitFor<T>(result: Promise<T>, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
     if (!signal) return result;
     const { promise: interrupted, reject } = Promise.withResolvers<never>();
-    using subscription = addAbortListener(signal, () => reject(signal.reason));
+    using _subscription = addAbortListener(signal, () => reject(signal.reason));
     return await Promise.race([result, interrupted]);
 }
 
 function lease(model: string, context: ExtensionContext | undefined) {
     const state = { ended: false, busy: false };
-    const id = request("/colab/leases", { method: "POST", headers: json, body: JSON.stringify({ model, account: process.env.GOOGLE_ACCOUNT ?? null }) }).then(
-        async (response) => (response.ok ? ((await response.json()) as { id: string }).id : Promise.reject(await refusal(response))),
-    );
+    const id = request("/colab/leases", {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ model, account: process.env.GOOGLE_ACCOUNT ?? null }),
+    }).then(async (response) => (response.ok ? ((await response.json()) as { id: string }).id : Promise.reject(await refusal(response))));
     const ready = id.then(async (key) => {
         const response = await request(`/colab/leases/${key}`);
         if (!response.ok || !response.body) throw await refusal(response);
         for await (const line of createInterface({ input: Readable.fromWeb(response.body) })) {
             const event = JSON.parse(line) as LeaseEvent;
+            if (event.ping) continue;
             if (event.ready) return `${service}${event.ready}`;
             if (event.error) throw failure(event.error);
             if (event.status && /^(Requesting |Downloading |Loading |Ready |\[colab\])/.test(event.status)) progress(context, event.status);
@@ -76,9 +80,11 @@ function lease(model: string, context: ExtensionContext | undefined) {
             state.busy = busy;
             void send("PATCH", { busy });
         },
-        close: async () => {
-            state.ended = true;
-            await send("DELETE");
+        detach: () => {
+            if (state.busy) {
+                state.busy = false;
+                void send("PATCH", { busy: false });
+            }
             progress(context);
         },
         check: async (): Promise<Error | undefined> => {
@@ -91,10 +97,16 @@ function lease(model: string, context: ExtensionContext | undefined) {
     };
 }
 
-async function* relay(events: AsyncIterable<AssistantMessageEvent>, active: ReturnType<typeof lease>, signal?: AbortSignal): AsyncGenerator<AssistantMessageEvent> {
+async function* relay(
+    events: AsyncIterable<AssistantMessageEvent>,
+    active: ReturnType<typeof lease>,
+    signal?: AbortSignal,
+): AsyncGenerator<AssistantMessageEvent> {
     for await (const event of events) {
         const ended = event.type === "error" && !signal?.aborted ? await active.check() : undefined;
-        yield event.type === "error" && ended ? { type: "error", reason: "error", error: { ...event.error, stopReason: "error", errorMessage: ended.message } } : event;
+        yield event.type === "error" && ended
+            ? { type: "error", reason: "error", error: { ...event.error, stopReason: "error", errorMessage: ended.message } }
+            : event;
     }
 }
 
@@ -113,15 +125,14 @@ export default function colab(pi: ExtensionAPI) {
 
     const acquire = (model: string) => {
         if (runtime?.model === model && !runtime.state.ended) return runtime;
-        void runtime?.close();
+        runtime?.detach();
         runtime = lease(model, context);
         if (inTurn) runtime.activity(true);
         return runtime;
     };
-    const release = async () => {
-        const active = runtime;
-        runtime = undefined;
-        await active?.close();
+    const detach = () => {
+        inTurn = false;
+        runtime?.detach();
     };
 
     pi.on("session_start", (_, ctx) => {
@@ -135,11 +146,7 @@ export default function colab(pi: ExtensionAPI) {
         inTurn = false;
         runtime?.activity(false);
     });
-    pi.on("session_shutdown", release);
-    pi.on("session_tree", release);
-    pi.on("model_select", ({ model }) => (model.provider === provider && model.id === runtime?.model ? undefined : release()));
-    pi.on("session_compact", ({ reason }) => (reason === "manual" ? release() : undefined));
-    pi.on("session_compact_failed", ({ reason }) => (reason === "manual" ? release() : undefined));
+    pi.on("session_shutdown", detach);
 
     pi.registerProvider(provider, {
         api: "openai-completions",
@@ -154,7 +161,7 @@ export default function colab(pi: ExtensionAPI) {
                     const events = transport.streamSimple({ ...model, baseUrl }, transcript, {
                         ...options,
                         maxRetries: 0,
-                        maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : (replies.get(model.id) ?? model.maxTokens)),
+                        maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : modelSpec.reply),
                     });
                     return relay(events, active, signal);
                 },

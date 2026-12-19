@@ -5,18 +5,11 @@
   ...
 }:
 let
-  inherit (config.local.google) models port;
+  inherit (config.local.google) model port;
 
-  # --- [MODELS] -------------------------------------------------------------------------
+  # --- [MODEL] --------------------------------------------------------------------------
 
   provider = "colab";
-  compaction = lib.genAttrs' models (
-    model:
-    lib.nameValuePair "${provider}/${model.id}" {
-      reserveTokens = model.reply;
-      keepRecentTokens = model.window / 8;
-    }
-  );
 in
 {
 
@@ -28,7 +21,7 @@ in
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
       extension = pkgs.replaceVars ./pi.ts {
         inherit provider;
-        models = (pkgs.formats.json { }).generate "colab-models.json" models;
+        model = (pkgs.formats.json { }).generate "colab-model.json" model;
         service = "http://127.0.0.1:${toString port}";
       };
       launcher = pkgs.runCommandLocal "pi-colab" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
@@ -36,7 +29,7 @@ in
           --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
           --unset AWS_BEARER_TOKEN_BEDROCK \
           --unset GEMINI_API_KEY --unset GOOGLE_API_KEY \
-          --add-flag --model --add-flag ${lib.escapeShellArg "${provider}/${(lib.head models).id}"} \
+          --add-flag --model --add-flag ${lib.escapeShellArg "${provider}/${model.id}"} \
           --add-flag --models --add-flag ${lib.escapeShellArg "${provider}/*"}
       '';
     in
@@ -52,7 +45,13 @@ in
         enable = true;
         package = lib.mkDefault null;
         mutableSettings = true;
-        settings.compaction.modelOverrides = compaction;
+        settings = {
+          httpIdleTimeoutMs = 0;
+          compaction.modelOverrides."${provider}/${model.id}" = {
+            reserveTokens = model.reply;
+            keepRecentTokens = model.window / 8;
+          };
+        };
         models.providers.${provider} = {
           name = "Colab";
           baseUrl = "http://127.0.0.1";
@@ -66,17 +65,19 @@ in
               reasoning_effort."$var" = "thinking.effort";
             };
           };
-          models = map (model: {
-            inherit (model) id name;
-            reasoning = true;
-            input = [
-              "text"
-              "image"
-            ];
-            contextWindow = model.window;
-            maxTokens = model.reasoning;
-            thinkingLevelMap = model.efforts;
-          }) models;
+          models = [
+            {
+              inherit (model) id name;
+              reasoning = true;
+              input = [
+                "text"
+                "image"
+              ];
+              contextWindow = model.window;
+              maxTokens = model.reasoning;
+              thinkingLevelMap = model.efforts;
+            }
+          ];
         };
       };
 
