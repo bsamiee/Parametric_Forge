@@ -89,7 +89,8 @@ in
             + lib.optionalString (row.register && kind == "user") (
               lib.concatMapStrings
                 (endpoint: ''
-                  local -A registered="(''${ gh api --paginate user/${endpoint} --jq '.[] | .key | split(" ")[:2] | join(" ") | "[\(@sh)]=1"'; })"
+                  listing=''${ gh api --paginate user/${endpoint} --jq '.[] | .key | split(" ")[:2] | join(" ") | "[\(@sh)]=1"'; }
+                  local -A registered="($listing)"
                   [[ -v registered[$key] ]] ||
                     gh api --silent user/${endpoint} -f title=${lib.escapeShellArg name} -f key="$key"
                 '')
@@ -103,11 +104,12 @@ in
           Identity.${name}() (
             umask 077
             local -a fields=()
-            local keys key staged=""
+            local keys key listing staged=""
             keys=''${ mktemp -d; }
             trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
             trap 'rm -rf -- "$keys"; [[ -z $staged ]] || rm -f -- "$staged"' EXIT
-            local -A titles="(''${ op item list --vault ${vault} --format json | jq -r '.[] | "[\(.title | @sh)]=1"'; })"
+            listing=''${ op item list --vault ${vault} --format json | jq -r '.[] | "[\(.title | @sh)]=1"'; }
+            local -A titles="($listing)"
             ${lib.concatMapAttrsStringSep "\n" (kind: title: ''
               [[ -v titles[${lib.escapeShellArg title}] ]] || {
                 ${row.create kind (lib.escapeShellArg title)}
