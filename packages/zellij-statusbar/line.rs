@@ -46,7 +46,6 @@ pub struct Line {
 }
 
 impl Line {
-
     // --- [BUILD]
 
     pub fn push_raw(mut self, style: Style, text: &str) -> Self {

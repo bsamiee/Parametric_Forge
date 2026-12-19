@@ -67,7 +67,8 @@ in
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners.workloads.command = "[[ ! -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null";
+        local.redeploy.cleaners.workloads.command =
+          "[[ ! -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null";
 
         home.file."${cliHome}/.nuget/NuGet/config/packages-folder.config".source =
           (pkgs.formats.xml { }).generate "packages-folder.config"

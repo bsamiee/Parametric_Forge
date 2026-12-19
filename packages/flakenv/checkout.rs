@@ -633,10 +633,13 @@ impl Checkout {
                 touch_used(&self.folder(attr));
                 Ok(built.shell)
             }
-            previous => (!force).then(|| self.failure(attr, policy)).flatten().map_or_else(
-                || self.rebuild(attr, previous.map(|built| built.sources), env, policy),
-                |error| Err(self.missing(attr, MissingReason::Failed(error))),
-            ),
+            previous => (!force)
+                .then(|| self.failure(attr, policy))
+                .flatten()
+                .map_or_else(
+                    || self.rebuild(attr, previous.map(|built| built.sources), env, policy),
+                    |error| Err(self.missing(attr, MissingReason::Failed(error))),
+                ),
         }
     }
 
@@ -682,7 +685,9 @@ impl Checkout {
                     .inspect(|next| {
                         _ = write(&self.cache.join(ROUTES), next);
                     })
-                    .or_else(|| (!self.cache.join(ROUTES).exists()).then(|| self.fetch_routes(env)));
+                    .or_else(|| {
+                        (!self.cache.join(ROUTES).exists()).then(|| self.fetch_routes(env))
+                    });
                 let sources = match next_routes {
                     Some(next) => sources.routed(&self.root, next.route_watches),
                     None => sources,

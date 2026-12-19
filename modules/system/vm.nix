@@ -198,7 +198,12 @@
     # --- [VZ]
 
     vz-guest =
-      { config, lib, pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (config.virtualisation) rosetta vz;
         hash = builtins.hashString "sha256" config.networking.hostName;

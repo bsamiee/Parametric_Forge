@@ -40,7 +40,9 @@ in
         ''
           substitute ${./Casks}/${name}@daily.rb.in "$out/${name}@daily.rb" \
             --replace-fail @version@ ${lib.escapeShellArg version} \
-            --replace-fail @sha256@ ${sha256} --replace-fail @url@ file://${pkgs.fetchurl { inherit url hash; }}
+            --replace-fail @sha256@ ${sha256} --replace-fail @url@ file://${
+              pkgs.fetchurl { inherit url hash; }
+            }
         '';
       tapCasks = pkgs.runCommandLocal "homebrew-casks" { } ''
         mkdir "$out"

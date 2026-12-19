@@ -4,7 +4,6 @@ local act = wezterm.action
 -- --- [COMPOSITION] ---------------------------------------------------------------------
 
 local function apply_to_config(config, options)
-
     -- --- [WORKSPACES]
 
     local zsh_path = options.paths.zsh

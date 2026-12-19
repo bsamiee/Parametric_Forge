@@ -97,7 +97,6 @@ struct StatusBar {
 }
 
 impl StatusBar {
-
     // --- [LIFECYCLE]
 
     fn slot_added(&mut self, slot: &Slot) -> Result<Outcome, Error> {

@@ -12,7 +12,12 @@ in
 
 if stdenv.hostPlatform.isDarwin then
   symlinkJoin {
-    inherit (clang-tools) pname version meta passthru;
+    inherit (clang-tools)
+      pname
+      version
+      meta
+      passthru
+      ;
     paths = [ clang-tools ];
     postBuild = ''
       for tool in "$out"/bin/*-unwrapped; do

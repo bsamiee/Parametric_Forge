@@ -42,16 +42,32 @@
           builder = lib.findSingle (machine: machine.system == peer.system) null null builders;
           remote = name != host.name;
           buildRemote = builder != null && builder.name != host.name;
-          args =
-            [ (os peer) "switch" "-H" name ]
-            ++ lib.optionals buildRemote [ "--build-host" "root@${builder.fqdn}" ]
-            ++ lib.optionals remote [ "--target-host" "root@${peer.fqdn}" ]
-            ++ lib.optional (remote && (!buildRemote || builder.name != name)) "--use-substitutes";
+          args = [
+            (os peer)
+            "switch"
+            "-H"
+            name
+          ]
+          ++ lib.optionals buildRemote [
+            "--build-host"
+            "root@${builder.fqdn}"
+          ]
+          ++ lib.optionals remote [
+            "--target-host"
+            "root@${peer.fqdn}"
+          ]
+          ++ lib.optional (remote && (!buildRemote || builder.name != name)) "--use-substitutes";
           clean =
             if peer.homeManager then
-              [ "${peer.user}@${peer.fqdn}" "/etc/profiles/per-user/${peer.user}/bin/redeploy clean" ]
+              [
+                "${peer.user}@${peer.fqdn}"
+                "/etc/profiles/per-user/${peer.user}/bin/redeploy clean"
+              ]
             else
-              [ "root@${peer.fqdn}" "/run/current-system/sw/bin/nh clean all ${nhCleanArgs}" ];
+              [
+                "root@${peer.fqdn}"
+                "/run/current-system/sw/bin/nh clean all ${nhCleanArgs}"
+              ];
         in
         ''
           ${lib.escapeShellArg name})
@@ -83,7 +99,9 @@
           flags = {
             "--force" = "Clear local activation stamps before switching this host";
           }
-          // lib.optionalAttrs isDarwin { "--upgrade" = "Upgrade Homebrew packages, App Store apps and Xcode after switching this Mac"; };
+          // lib.optionalAttrs isDarwin {
+            "--upgrade" = "Upgrade Homebrew packages, App Store apps and Xcode after switching this Mac";
+          };
           completion.positionalany = lib.attrNames targets;
         };
         clean = {
@@ -110,7 +128,8 @@
           pkgs.flock
           pkgs.jq
           pkgs.openssh
-        ] ++ lib.optional isDarwin pkgs.findutils;
+        ]
+        ++ lib.optional isDarwin pkgs.findutils;
         text = ''
           shopt -s array_expand_once extglob inherit_errexit
           enable rm
@@ -268,9 +287,11 @@
       options.local.redeploy = {
         package = mkDerived types.package redeploy;
         cleaners = lib.mkOption {
-          type = types.attrsOf (types.submodule {
-            options.command = lib.mkOption { type = types.lines; };
-          });
+          type = types.attrsOf (
+            types.submodule {
+              options.command = lib.mkOption { type = types.lines; };
+            }
+          );
           default = { };
         };
       };

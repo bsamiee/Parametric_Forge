@@ -189,7 +189,11 @@ let
         }
         .${lib.boolToString runtimeOnly};
       makeWrapperArgs = lib.concatLists (
-        lib.mapAttrsToList (name: value: [ "--set-default" name value ]) (row.runtimeDefaults or { })
+        lib.mapAttrsToList (name: value: [
+          "--set-default"
+          name
+          value
+        ]) (row.runtimeDefaults or { })
       );
     }).overrideAttrs
       (old: {

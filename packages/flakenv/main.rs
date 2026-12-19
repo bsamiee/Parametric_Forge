@@ -174,7 +174,9 @@ fn project_patch(
             let base = env::leave_with(env, layer);
             checkout
                 .wait(cwd, choice, &base, &Policy::from_env(&base))
-                .map(|(attr, shell)| env::enter_patch(env, &base, layer, &checkout.root, &attr, &shell))
+                .map(|(attr, shell)| {
+                    env::enter_patch(env, &base, layer, &checkout.root, &attr, &shell)
+                })
         }
         None if choice.is_some() => Err(Error::NoFlake(cwd.to_path_buf())),
         None => Ok(env::leave_patch(env, layer)),
