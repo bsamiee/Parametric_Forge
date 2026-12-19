@@ -34,32 +34,27 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 | [INDEX] | [HOST]                                 | [ROLE]                    | [ENTRY_POINT]                  |
 | :-----: | :------------------------------------- | :------------------------ | :----------------------------- |
 |  [01]   | [`macbook`](modules/hosts/macbook.nix) | Apple Silicon workstation | `darwinConfigurations.macbook` |
-|  [02]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds, T3  | `nixosConfigurations.derby`    |
-|  [03]   | [`lucky`](modules/hosts/lucky.nix)     | Remote agent sessions     | `nixosConfigurations.lucky`    |
+|  [02]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds      | `nixosConfigurations.derby`    |
 
-[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. The servers also get Codex, Claude Code and Antigravity from Nix. Lucky can send x86_64 Linux builds to Derby. Derby publishes builds to the private cache.
+[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Agent hosts also get Codex, Claude Code and Antigravity from Nix. Derby publishes builds to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
 Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) connects each short name to the regular user over the tailnet with the calling machine's own key. The `-direct` alias reaches root at the public address.
 
-- Run a command with `ssh lucky <command>` or copy files with `rsync` using the same alias
-- Attach with `ssh -t lucky zellij attach --create main` or the WezTerm command palette
+- Run a command with `ssh derby <command>` or copy files with `rsync` using the same alias
+- Attach with `ssh -t derby zellij attach --create main` or the WezTerm command palette
 - Run `zellij action new-tab --layout peers` and press Enter in the host pane
 
-Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. T3 threads stay in their own host's T3 state. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
+Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
-New T3 threads default to a worktree under `.worktrees/t3` in the host's development root, within the project environment boundary. The agent role supplies Git LFS, `flakenv` and a Git identity scoped to this root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
 
-Forge declares only the T3 Nightly app on the Mac. On each host, install the `t3` CLI with T3's installer, then run `t3 service install` and `t3 up`. NixOS keeps `/etc` read-only, so `t3 service protect` fails there, and the agent-host role in [nixos.nix](modules/system/nixos.nix) reserves memory for SSH, Tailscale and the login session in its place. T3 keeps its runtime, service, settings and updates in `~/.t3`. Its service environment `~/.t3/service.env` holds Tailscale Serve, telemetry and the 1Password service account token for T3's 1Password provider. Agents read the other secrets from the login shell. [Background service](https://t3.codes/docs/background-service)
+Forge declares the T3 Nightly app on the Mac alone. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3`, and Forge writes none of them. Claude runs as T3's one default instance on the terminal home `~/.claude`, so changing its account is a new sign-in there.
 
-Run `t3 connect --for <verified-email>` and `t3 connect publish` on each host. Use `t3 pair --tailscale` to add an environment or a route to an existing environment. Link hosts under Settings → Environments → Linked environments. [Remote access](https://t3.codes/docs/remote-access)
-
-T3 owns its settings, provider instances and sign-ins in `~/.t3/userdata`, and Forge writes none of them. Change them in the app, where Settings applies a value to one environment or to every connected one. Claude runs as T3's one default instance on the terminal home `~/.claude`, so changing its account is a new sign-in there. Supply `~/.codex/AGENTS.md` privately on each server for the Claude and Gemini instruction links.
-
-Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a Mac thread or select the Mac source from a remote thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
+Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a T3 thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
 ### [02.3]-[GOOGLE_AND_COLAB]
 
@@ -112,9 +107,9 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 |  [07]   | `redeploy build`            | Build this host without activating it        |
 |  [08]   | `redeploy repl`             | Inspect local host configuration             |
 
-`redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac, Derby and Lucky. From a server it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
+`redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac and Derby. From Derby it switches Derby. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
 
-Derby builds both x86-64 Linux systems in one store. Lucky substitutes cached paths before copying the rest. The Mac’s Linux VM builds ARM64 paths. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
+Derby builds x86-64 Linux systems. The Mac’s Linux VM builds ARM64 paths. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 
 A Mac switch upgrades casks that Homebrew stops by signal alone and reopens changed apps in the background. Homebrew handles cleanup during package operations.
 

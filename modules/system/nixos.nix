@@ -153,9 +153,6 @@
 
     # --- [AGENT_HOST_MEMORY] ------------------------------------------------------------
 
-    # Agents can fill memory: reserve it for SSH, Tailscale and the login session so the
-    # OOM killer takes agent processes first. NixOS keeps /etc read-only, so systemd
-    # resource control lives here instead of a tool writing drop-ins at runtime.
     role-agent-host =
       { config, lib, ... }:
       let
@@ -192,7 +189,6 @@
             };
           user = {
             settings.Manager.DefaultOOMScoreAdjust = 200;
-            slices.app.sliceConfig.MemoryLow = "1536M";
             units."init.scope" = dropin { text = lib.generators.toINI { } { Scope.MemoryLow = "256M"; }; };
           };
         };
