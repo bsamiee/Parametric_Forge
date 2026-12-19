@@ -23,9 +23,6 @@ let
   publisher = lib.findSingle (_: true) (throw "Missing publisher") (throw "Multiple publishers") (
     lib.uniqueStrings (lib.catAttrs "flakeRepository" (lib.attrValues users))
   );
-  engine = lib.findSingle (
-    host: host.class == "nixos" && lib.elem "agent-host" host.roles
-  ) null (throw "Select one preview engine") (lib.attrValues hosts);
 
   # --- [SERVICE_DETECTORS] --------------------------------------------------------------
 
@@ -194,7 +191,7 @@ in
         |> lib.mapAttrs' (_: service: lib.nameValuePair service.host "${service.owner}.${network.domain}");
       docker = {
         inherit (network) preview;
-        engine = lib.mapNullable (host: host.name) engine;
+        engines = lib.attrNames (lib.filterAttrs (_: machine: lib.elem "docker" machine.services) machines);
       };
       flakeRepository = publisher;
       onePasswordVault = config.local.secrets.vault;

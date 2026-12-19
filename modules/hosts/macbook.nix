@@ -6,6 +6,7 @@
     system = "aarch64-darwin";
     roles = [ "workstation" ];
     aspects = [ "media" ];
+    dockerHost = "derby";
     cores = 8;
     jobs = 2;
     stateVersion = {

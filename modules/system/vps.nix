@@ -5,16 +5,13 @@
     # --- [VPS] --------------------------------------------------------------------------
 
     modality-vps =
-      { config, lib, ... }:
+      { config, ... }:
       {
         imports = [
           aspects.nixos.disko
           aspects.nixos.modality-vm-qemu
           aspects.nixos.tailscale
         ];
-        disko.devices.disk.main.device = lib.mkIf (
-          config.local.host.install != null
-        ) config.local.host.install.disk;
         boot.loader.limine = {
           biosSupport = true;
           biosDevice = config.disko.devices.disk.main.device;

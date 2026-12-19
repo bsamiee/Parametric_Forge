@@ -191,7 +191,12 @@ in
       };
 
       secrets =
-        { config, lib, ... }:
+        {
+          config,
+          lib,
+          utils,
+          ...
+        }:
         let
           cfg = config.local.machineSecrets;
           opnix = config.services.onepassword-secrets;
@@ -243,6 +248,9 @@ in
                 tokenFile = cfg.opServiceAccount;
                 outputDir = "/run/secrets";
                 systemdIntegration = {
+                  services = lib.optional (
+                    host.homeManager && !config.home-manager.startAsUserService
+                  ) "home-manager-${utils.escapeSystemdPath user.username}";
                   changeDetection.hashFile = "/run/opnix/secret-hashes.json";
                   polling.enable = true;
                 };

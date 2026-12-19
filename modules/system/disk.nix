@@ -4,7 +4,29 @@
   # --- [NIXOS] --------------------------------------------------------------------------
 
   flake.modules.nixos.disko =
-    { lib, ... }:
+    { config, lib, ... }:
+    let
+      install = config.local.host.install or null;
+      homeDisk = install.homeDisk or null;
+      home = {
+        "@home" = "/home";
+      };
+      btrfs = mountpoints: {
+        size = "100%";
+        content = {
+          type = "btrfs";
+          extraArgs = [ "-f" ];
+          subvolumes = lib.mapAttrs (_: mountpoint: {
+            inherit mountpoint;
+            mountOptions = [
+              "compress=zstd:1"
+              "noatime"
+              "nodiscard"
+            ];
+          }) mountpoints;
+        };
+      };
+    in
     {
       imports = [ inputs.disko.nixosModules.disko ];
 
@@ -15,6 +37,7 @@
 
       disko.devices.disk.main = {
         type = "disk";
+        device = lib.mkIf (install != null) install.disk;
         content = {
           type = "gpt";
           partitions = {
@@ -32,30 +55,23 @@
                 mountOptions = [ "umask=0077" ];
               };
             };
-            root = {
-              size = "100%";
-              content = {
-                type = "btrfs";
-                extraArgs = [ "-f" ];
-                subvolumes =
-                  lib.mapAttrs
-                    (_: mountpoint: {
-                      inherit mountpoint;
-                      mountOptions = [
-                        "compress=zstd:1"
-                        "noatime"
-                        "nodiscard"
-                      ];
-                    })
-                    {
-                      "@root" = "/";
-                      "@home" = "/home";
-                      "@nix" = "/nix";
-                      "@log" = "/var/log";
-                    };
-              };
-            };
+            root = btrfs (
+              {
+                "@root" = "/";
+                "@nix" = "/nix";
+                "@log" = "/var/log";
+              }
+              // lib.optionalAttrs (homeDisk == null) home
+            );
           };
+        };
+      };
+      disko.devices.disk.home = lib.mkIf (homeDisk != null) {
+        type = "disk";
+        device = homeDisk;
+        content = {
+          type = "gpt";
+          partitions.home = btrfs home;
         };
       };
     };

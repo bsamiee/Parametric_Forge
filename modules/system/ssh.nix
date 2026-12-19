@@ -13,6 +13,10 @@ let
 
   # --- [KEYS] ---------------------------------------------------------------------------
 
+  sshHostAddresses =
+    peer:
+    lib.uniqueStrings (peer.addresses ++ lib.optional (peer.install != null) peer.install.address);
+
   sshKnownHosts =
     { hosts, network, ... }:
     {
@@ -28,7 +32,7 @@ let
             peer.fqdn
           ]
           ++ lib.optional (peer.publicDns) "${name}.${network.domain}"
-          ++ peer.addresses;
+          ++ sshHostAddresses peer;
           publicKey = peer.keys.host;
         }
       )
@@ -95,7 +99,7 @@ let
               "${peer.name}-direct"
               "${peer.name}.${network.domain}"
             ]
-            ++ peer.addresses
+            ++ sshHostAddresses peer
           );
           settings = {
             User = deployUser peer;

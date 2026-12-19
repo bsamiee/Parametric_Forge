@@ -1,4 +1,5 @@
 {
+  aspects,
   config,
   lib,
   portOptions,
@@ -46,6 +47,7 @@ let
       lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT" "${urls.${service}}${path}"
     ) signals
     // {
+      OTEL_METRICS_EXPORTER = "otlp";
       OTEL_RESOURCE_ATTRIBUTES =
         hostAttributes local.host platform
         |> lib.mapAttrsToList (key: value: "${key}=${value}")
@@ -57,17 +59,24 @@ let
     "os.type" = platform.parsed.kernel.name;
     "host.arch" = platform.go.GOARCH;
   };
-  hostMetricsScrapers = lib.genAttrs [
-    "cpu"
-    "disk"
-    "filesystem"
-    "load"
-    "memory"
-    "network"
-    "paging"
-    "processes"
-    "system"
-  ] (_: { });
+  hostMetricsScrapers =
+    host: platform:
+    lib.genAttrs [
+      "cpu"
+      "disk"
+      "filesystem"
+      "load"
+      "network"
+      "paging"
+      "processes"
+      "system"
+    ] (_: { })
+    // {
+      memory = lib.optionalAttrs platform.isLinux {
+        metrics."system.linux.memory.available".enabled = true;
+      };
+    }
+    // lib.optionalAttrs (platform.isLinux && host.modality == "bare-metal") { hardware = { }; };
   mkHostAgent =
     {
       host,
@@ -82,7 +91,7 @@ let
     in
     {
       receivers = {
-        host_metrics.scrapers = hostMetricsScrapers;
+        host_metrics.scrapers = hostMetricsScrapers host platform;
       }
       // lib.optionalAttrs hasLogs {
         journald = {
@@ -142,6 +151,32 @@ in
 
     # --- [NIXOS]
 
+    nixos.telemetry-agent =
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
+      let
+        destinations = telemetry config.local pkgs.stdenv.hostPlatform;
+      in
+      {
+        imports = [ siteOptions ];
+
+        services.opentelemetry-collector = {
+          enable = true;
+          package = pkgs.local.opentelemetry-collector-contrib;
+          settings = mkHostAgent {
+            inherit (config.local) host;
+            platform = pkgs.stdenv.hostPlatform;
+            metricsEndpoint = destinations.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
+            logsEndpoint = destinations.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+            journalctlPath = lib.getExe' config.systemd.package "journalctl";
+          };
+        };
+      };
+
     nixos.observability =
       {
         config,
@@ -153,7 +188,6 @@ in
         inherit (config.local) host listeners;
         inherit (config.local.site.network.tailnet) magicDnsSuffix services;
         urls = origins config.local;
-        destinations = telemetry config.local pkgs.stdenv.hostPlatform;
         socket =
           name:
           let
@@ -185,6 +219,7 @@ in
       in
       {
         imports = [
+          aspects.nixos.telemetry-agent
           portOptions
           siteOptions
         ];
@@ -229,20 +264,6 @@ in
           enable = true;
           listenAddress = socket "victoriatraces";
           extraOptions = pushMetrics "victoriatraces";
-        };
-
-        # --- [HOST_TELEMETRY_AGENT]
-
-        services.opentelemetry-collector = {
-          enable = true;
-          package = pkgs.local.opentelemetry-collector-contrib;
-          settings = mkHostAgent {
-            inherit host;
-            platform = pkgs.stdenv.hostPlatform;
-            metricsEndpoint = destinations.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
-            logsEndpoint = destinations.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
-            journalctlPath = lib.getExe' config.systemd.package "journalctl";
-          };
         };
 
         # --- [GRAFANA]

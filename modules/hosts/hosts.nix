@@ -136,6 +136,7 @@ let
         install = nullable (record {
           address = mkOption { type = types.nonEmptyStr; };
           disk = mkOption { type = types.nonEmptyStr; };
+          homeDisk = nullable types.nonEmptyStr;
           instance = nullable types.ints.positive;
         });
         activate = defaultOption types.bool false;
