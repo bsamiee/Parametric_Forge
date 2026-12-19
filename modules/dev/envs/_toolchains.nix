@@ -5,6 +5,7 @@
 }:
 let
   root = "@root@";
+  userCache = "@cache@";
   cacheRoot = "${root}/${checkoutCache}";
   at = dir: name: lib.removePrefix "./" "${dir}/${name}";
   when = condition: value: if condition then value else null;
@@ -264,6 +265,7 @@ in
     abiOf
     cacheRoot
     root
+    userCache
     uvCache
     when
     ;
@@ -526,7 +528,8 @@ in
               toString (cppPackages ++ spec.environmentPackages ++ spec.environmentIdentity)
             );
             developerDir = "/var/db/xcode_select_link";
-            vcpkgCaches = lib.mapAttrs (_: dir: "${cacheRoot}/vcpkg/${dir}") {
+            # Archives, downloads, and registry clones are keyed by ABI hash and commit, so checkouts share one store
+            vcpkgCaches = lib.mapAttrs (_: dir: "${userCache}/vcpkg/${dir}") {
               VCPKG_DEFAULT_BINARY_CACHE = "archives";
               VCPKG_DOWNLOADS = "downloads";
               X_VCPKG_REGISTRIES_CACHE = "registries";

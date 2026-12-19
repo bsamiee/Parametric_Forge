@@ -13,7 +13,12 @@ let
   checkoutCache = ".cache/.build";
   toolchains = import ./_toolchains.nix { inherit checkoutCache inputs lib; };
   tools = import ./_tools.nix { inherit lib; };
-  inherit (toolchains) cacheRoot root when;
+  inherit (toolchains)
+    cacheRoot
+    root
+    userCache
+    when
+    ;
   repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues config.local.users));
 
   manifests = [
@@ -35,7 +40,6 @@ let
 
   # --- [SHELL_SCRIPT] -------------------------------------------------------------------
 
-  userCache = "@cache@";
   sharedCacheRetention = "30d";
   quote =
     s:
