@@ -22,6 +22,16 @@ let
   loader = "${
     { x86_64 = "/lib64"; }.${hostPlatform.parsed.cpu.name} or "/lib"
   }/${baseNameOf stdenv.cc.bintools.dynamicLinker}";
+
+  # --- [LIBC] ---------------------------------------------------------------------------
+
+  inherit (stdenv.cc) libc_dev libc_lib;
+  wrapperFlags = lib.concatMapStrings (flag: " --add-flag ${lib.escapeShellArg flag}");
+  libcCompileFlags = lib.optionals hostPlatform.isLinux [
+    "-idirafter"
+    "${libc_dev}/include"
+    "-B${libc_lib}/lib"
+  ];
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -64,14 +74,14 @@ symlinkJoin {
         --add-flag -no-canonical-prefixes \
         --add-flag "-resource-dir=$resource_dir" \
         --add-flag "-B$out/lib" \
-        --add-flag "-B$out/bin"
+        --add-flag "-B$out/bin"${wrapperFlags libcCompileFlags}
     done
   ''
   + lib.optionalString hostPlatform.isLinux ''
     rm -f "$out/bin/ld.lld"
     makeBinaryWrapper "${lib.getExe' llvm.lld "ld.lld"}" "$out/bin/ld.lld" \
       --add-flag "--dynamic-linker=${loader}" \
-      --add-flag "-L$out/lib"
+      --add-flag "-L$out/lib"${wrapperFlags [ "-L${libc_lib}/lib" ]}
   '';
   passthru = {
     inherit major;
