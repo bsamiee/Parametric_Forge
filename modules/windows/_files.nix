@@ -8,6 +8,7 @@
   sshClientBlocks,
   sshKnownHosts,
   sshLoginKeys,
+  tailscaledEnv,
   row,
   share,
   paths,
@@ -111,8 +112,9 @@ in
     "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
       renderSshConfig (sshClientBlocks config.local.site row)
     );
-    "%ProgramData%\\Tailscale\\tailscaled-env.txt" =
-      pkgs.writeText "tailscaled-env.txt" "TS_NO_LOGS_NO_SUPPORT=true\r\n";
+    "%ProgramData%\\Tailscale\\tailscaled-env.txt" = pkgs.writeText "tailscaled-env.txt" (
+      crlf "${tailscaledEnv}\n"
+    );
     ${paths.taskbar} = pkgs.writeText "taskbar-layout.xml" ''
       <?xml version="1.0" encoding="utf-8"?>
       <LayoutModificationTemplate xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification" xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" Version="1">

@@ -50,7 +50,6 @@
     { config, lib, ... }:
     let
       inherit (config.local.host) uplink;
-      inherit (config.local.site.network.tailnet) magicDnsSuffix;
       link = config.systemd.network.networks."10-uplink";
     in
     {
@@ -58,12 +57,11 @@
 
       # --- [MAGICDNS]
 
-      virtualisation.docker.daemon.settings = lib.mkIf config.services.tailscale.enable {
-        dns = lib.mkIf (uplink != null) (
-          [ "100.100.100.100" ] ++ map (server: lib.head (lib.splitString "#" server)) link.dns
-        );
-        dns-search = lib.mkIf (magicDnsSuffix != null) [ magicDnsSuffix ];
-      };
+      virtualisation.docker.daemon.settings =
+        lib.mkIf (config.services.tailscale.enable && config.services.resolved.enable && uplink != null)
+          {
+            dns = [ "100.100.100.100" ] ++ map (server: lib.head (lib.splitString "#" server)) link.dns;
+          };
 
       # --- [NFTABLES]
 

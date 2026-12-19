@@ -58,6 +58,9 @@ let
           }
         );
       services = lib.attrNames (lib.filterAttrs (_: enabled: enabled config) serviceDetectors);
+      tailscaleServices = lib.optionalAttrs config.services.tailscale.enable (
+        lib.mapAttrs (_: service: lib.attrNames service.endpoints) (config.local.tailscale.services or { })
+      );
       secretRefs =
         lib.attrValues config.services.onepassword-secrets.secrets
         |> lib.catAttrs "reference"
@@ -138,6 +141,11 @@ in
     infrastructure = {
       inherit (network) domain cloudflare chromeWebStore;
       inherit (network.tailnet) serverTags;
+      tailscaleServices =
+        self.lib.nixosInventory
+        |> lib.attrValues
+        |> lib.catAttrs "tailscaleServices"
+        |> lib.zipAttrsWith (_: endpoints: lib.unique (lib.concatLists endpoints));
       flakeRepository =
         lib.attrValues users
         |> lib.catAttrs "flakeRepository"

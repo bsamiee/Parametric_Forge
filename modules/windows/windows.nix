@@ -8,6 +8,7 @@
   sshKnownHosts,
   sshLoginKeys,
   tailnetPolicy,
+  tailscaledEnv,
   ...
 }:
 let
@@ -234,6 +235,7 @@ in
               sshClientBlocks
               sshKnownHosts
               sshLoginKeys
+              tailscaledEnv
               row
               share
               paths
@@ -722,7 +724,7 @@ in
             # --- [TAILNET]
 
             tailscale='C:\Program Files\Tailscale\tailscale.exe'
-            guest "$tailscale" status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null || {
+            guest "$tailscale" status --json --peers=false 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null || {
               timeout ${toString timeouts.tailscale} ${lib.escapeShellArg prlctl} exec "$vm" "$tailscale" up --reset --json |
                 jq --unbuffered -r '.AuthURL // empty' | xargs -r -L 1 open
             }

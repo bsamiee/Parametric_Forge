@@ -81,16 +81,6 @@ in
       path = "/Applications/Tailscale.app";
       cask = "tailscale-app";
       appBins.tailscale = "Contents/MacOS/Tailscale";
-      defaults = {
-        TailscaleStartOnLogin = true;
-        HideDockIcon = true;
-        OnboardingFlow = "hide";
-        AppIntroShown = true;
-        IPAddressCopiedAlertSuppressed = true;
-        SUEnableAutomaticChecks = true;
-        SUAutomaticallyUpdate = true;
-        UnstableUpdates = "always";
-      };
     };
 
     # --- [COMMUNICATION]

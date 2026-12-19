@@ -9,13 +9,26 @@ let
     UseTailscaleDNSSettings = "always";
     PostureChecking = "never";
   };
+  tailscaledEnv = "TS_NO_LOGS_NO_SUPPORT=true";
 in
 {
 
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit tailnetPolicy tailscaledEnv; };
+
   # --- [SYSTEM_POLICY] ------------------------------------------------------------------
 
-  _module.args = { inherit tailnetPolicy; };
-  local.applications.tailscale.defaults = tailnetPolicy;
+  local.applications.tailscale.defaults = tailnetPolicy // {
+    TailscaleStartOnLogin = true;
+    HideDockIcon = true;
+    OnboardingFlow = "hide";
+    AppIntroShown = true;
+    IPAddressCopiedAlertSuppressed = true;
+    SUEnableAutomaticChecks = true;
+    SUAutomaticallyUpdate = true;
+    UnstableUpdates = "always";
+  };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -24,26 +37,62 @@ in
     # --- [NIXOS]
 
     nixos.tailscale =
-      { config, lib, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (config.local) host;
         server = lib.elem "server" host.roles;
         inherit (config.local.site.network) tailnet;
         inherit (config.services) tailscale;
+        inherit (config.local.tailscale) services;
+        hasServices = services != { };
+        advertisedServices =
+          services
+          |> lib.filterAttrs (_: service: service.advertised)
+          |> lib.attrNames
+          |> map (name: "svc:${name}");
         relayPort = lib.mapNullable (_: tailnet.peerRelayPort) host.uplink;
         prefsFile = "tailscale/tailscaled.json";
         policyFile = "tailscale/syspolicy.json";
+        servicesFile = "tailscale/services.json";
+        tailscaleBin = lib.getExe tailscale.package;
       in
       {
         imports = [ portOptions ];
+
+        # --- [OPTIONS]
+
+        options.local.tailscale.services = lib.mkOption {
+          type = lib.types.attrsOf (
+            lib.types.submodule {
+              options = {
+                endpoints = lib.mkOption {
+                  type = lib.types.attrsOf lib.types.nonEmptyStr;
+                };
+                advertised = lib.mkOption {
+                  type = lib.types.bool;
+                  default = true;
+                };
+              };
+            }
+          );
+          default = { };
+        };
+
+        # --- [DEFINITIONS]
 
         config = lib.mkMerge [
 
           {
             services.tailscale = {
               enable = lib.mkDefault true;
+              package = lib.mkDefault pkgs.local.tailscale;
               openFirewall = lib.mkDefault true;
-              disableTaildrop = lib.mkDefault server;
+              disableTaildrop = lib.mkIf server (lib.mkDefault true);
               disableUpstreamLogging = lib.mkDefault true;
               useRoutingFeatures = lib.mkIf server (lib.mkDefault "server");
               extraDaemonFlags = [ "--config=/etc/${prefsFile}" ];
@@ -57,48 +106,78 @@ in
             ];
             networking.firewall = {
               trustedInterfaces = [ tailscale.interfaceName ];
-              allowedUDPPorts = lib.optional (relayPort != null) relayPort;
+              allowedUDPPorts = lib.optional (tailscale.openFirewall && relayPort != null) relayPort;
             };
 
-            environment.etc.${policyFile}.text = builtins.toJSON tailnetPolicy;
-            environment.etc.${prefsFile}.text = builtins.toJSON (
-              {
-                Version = "alpha0";
-                Locked = false;
-                RunSSHServer = false;
-                AdvertiseRoutes = [ ];
-                AdvertiseExitNode = server;
-                RelayServerPort = relayPort;
-              }
-              // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
-                OperatorUser = config.local.user.username;
-              }
-              // lib.optionalAttrs host.deploy {
-                AuthKey = "file:${config.local.machineSecrets.tailscaleAuthKey}";
-              }
-            );
+            # --- [CONFIG_FILES]
 
-            environment.etc."systemd/network/99-default.link.d/10-udp-gro-forwarding.conf" =
-              lib.mkIf (relayPort != null || server)
+            environment.etc = {
+              ${policyFile}.text = builtins.toJSON tailnetPolicy;
+              ${prefsFile}.text = builtins.toJSON (
                 {
-                  text = ''
-                    [Link]
-                    GenericReceiveOffloadUDPForwarding=yes
-                    GenericReceiveOffloadList=no
-                  '';
-                };
+                  Version = "alpha0";
+                  Locked = false;
+                  RunSSHServer = false;
+                  AdvertiseRoutes = [ ];
+                  AdvertiseExitNode = server;
+                  AdvertiseServices = advertisedServices;
+                  RelayServerPort = relayPort;
+                }
+                // lib.optionalAttrs (lib.elem "agent-host" host.roles) {
+                  OperatorUser = config.local.user.username;
+                }
+                // lib.optionalAttrs host.deploy {
+                  AuthKey = "file:${config.local.machineSecrets.tailscaleAuthKey}";
+                }
+              );
+            }
+            // lib.optionalAttrs hasServices {
+              ${servicesFile}.text = builtins.toJSON {
+                version = "0.0.1";
+                services = lib.mapAttrs' (
+                  name: service:
+                  lib.nameValuePair "svc:${name}" (
+                    { inherit (service) endpoints; } // lib.optionalAttrs (!service.advertised) { advertised = false; }
+                  )
+                ) services;
+              };
+            }
+            // lib.optionalAttrs (relayPort != null || server) {
+              "systemd/network/99-default.link.d/10-udp-gro-forwarding.conf".text = ''
+                [Link]
+                GenericReceiveOffloadUDPForwarding=yes
+                GenericReceiveOffloadList=no
+              '';
+            };
 
-            systemd.services.tailscaled = {
-              restartTriggers = map (path: config.environment.etc.${path}.source) [
-                prefsFile
-                policyFile
-              ];
-              environment.TS_DEBUG_FIREWALL_MODE = config.networking.firewall.package.pname;
-              serviceConfig = {
-                Restart = "always";
-                MemoryMin = lib.mkDefault "64M";
-                OOMScoreAdjust = lib.mkDefault (-500);
-                ManagedOOMPreference = lib.mkDefault "omit";
+            # --- [SYSTEMD]
+
+            systemd.services = {
+              tailscaled = {
+                restartTriggers = map (path: config.environment.etc.${path}.source) [
+                  prefsFile
+                  policyFile
+                ];
+                environment.TS_DEBUG_FIREWALL_MODE = config.networking.firewall.package.pname;
+                serviceConfig.Restart = "always";
+              };
+            }
+            // lib.optionalAttrs hasServices {
+              tailscale-services = {
+                description = "Apply declarative Tailscale Services configuration";
+                wantedBy = [ "multi-user.target" ];
+                after = [ "tailscaled.service" ];
+                requires = [ "tailscaled.service" ];
+                partOf = [ "tailscaled.service" ];
+                restartTriggers = [ config.environment.etc.${servicesFile}.source ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  RemainAfterExit = true;
+                  ExecStart = [
+                    "${tailscaleBin} wait"
+                    "${tailscaleBin} serve set-config --all /etc/${servicesFile}"
+                  ];
+                };
               };
             };
           })
@@ -108,7 +187,12 @@ in
     # --- [DARWIN]
 
     darwin.base =
-      { config, pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         envFile = "/private/var/root/Library/Containers/${config.local.site.applications.tailscale.id}.network-extension/Data/tailscaled-env.txt";
       in
@@ -118,7 +202,7 @@ in
         # --- [ACTIVATION]
 
         system.activationScripts.postActivation.text = ''
-          [[ ! -d ${dirOf envFile} ]] || install -m 0644 ${pkgs.writeText "tailscaled-env.txt" "TS_NO_LOGS_NO_SUPPORT=true\n"} ${envFile}
+          [[ ! -d ${lib.escapeShellArg (dirOf envFile)} ]] || install -m 0644 ${pkgs.writeText "tailscaled-env.txt" "${tailscaledEnv}\n"} ${lib.escapeShellArg envFile}
         '';
       };
 

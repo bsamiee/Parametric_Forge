@@ -162,6 +162,7 @@
         remote = {
           MemoryLow = "256M";
           OOMScoreAdjust = shielded;
+          ManagedOOMPreference = "omit";
         };
         dropin =
           settings:
