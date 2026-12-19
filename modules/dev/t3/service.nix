@@ -31,18 +31,15 @@ let
   # --- [PATHS] --------------------------------------------------------------------------
 
   paths =
-    { config, pkgs, ... }:
+    { config, ... }:
     let
       inherit (config.local) t3;
-      json5 = pkgs.python3Packages.toPythonApplication pkgs.python3Packages.json5;
     in
     {
       options.local.t3 = {
         home = mkDerived lib.types.str "${config.home.homeDirectory}/.t3";
         envFile = mkDerived lib.types.str "${t3.home}/service.env";
-        userData = mkDerived lib.types.str "${t3.home}/userdata";
         cli = mkDerived lib.types.str "${config.xdg.binHome}/t3";
-        reader = mkDerived lib.types.str "${lib.getExe json5} --as-json";
       };
     };
 
@@ -182,27 +179,9 @@ in
 
         # --- [ACTIVATION]
 
-        home.activation.t3Service =
-          lib.hm.dag.entryAfter
-            [
-              "t3codeSettingsActivation"
-              "injectSecretsFromVault"
-            ]
-            ''
-              ${lib.hm.generators.mkImpureConfigMerger {
-                inherit pkgs;
-                format = "json";
-                empty = "{}";
-                mode = "600";
-                path = "${t3.userData}/desktop-settings.json";
-                jqOperation = "$dynamic * $static";
-                reader = t3.reader;
-                staticSettings = (pkgs.formats.json { }).generate "t3-desktop-settings.json" {
-                  localEnvironmentEnabled = false;
-                };
-              }}
-              run ${lib.getExe sync}
-            '';
+        home.activation.t3Service = lib.hm.dag.entryAfter [
+          "injectSecretsFromVault"
+        ] "run ${lib.getExe sync}";
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------

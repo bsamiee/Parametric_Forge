@@ -57,7 +57,7 @@ New T3 threads default to a worktree under `.worktrees/t3` in the host's develop
 
 Run `t3 connect --for <verified-email>` and `t3 connect publish` on each host. Use `t3 pair --tailscale` to add an environment or a route to an existing environment. Link hosts under Settings → Environments → Linked environments. [Remote access](https://t3.codes/docs/remote-access)
 
-Home Manager merges [provider instances and thread defaults](modules/dev/t3/t3.nix) into T3 settings on each switch. Change declared settings there. Sign in to each instance that needs it under Settings → Providers. Claude runs as T3's one default instance on the terminal home `~/.claude`, so changing its account is a new sign-in there. On the servers the primary Codex account shares the terminal home, and other Codex accounts use separate homes under `~/.codex-t3`. Supply `~/.codex/AGENTS.md` privately on each server for the Claude and Gemini instruction links.
+T3 owns its settings, provider instances and sign-ins in `~/.t3/userdata`, and Forge writes none of them. Change them in the app, where Settings applies a value to one environment or to every connected one. Claude runs as T3's one default instance on the terminal home `~/.claude`, so changing its account is a new sign-in there. Supply `~/.codex/AGENTS.md` privately on each server for the Claude and Gemini instruction links.
 
 Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a Mac thread or select the Mac source from a remote thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
@@ -65,7 +65,7 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 
 Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
 
-Sign in on one host. `google <account> login` stores that host's Google, rclone, Antigravity and T3 Antigravity profile sign-in files in the vault, as `secrets-refresh --publish` does on its own, and `secrets-refresh` on every other host writes the files it lacks. [Secret refresh](modules/system/secrets.nix)
+Sign in on one host. `google <account> login` stores that host's Google, rclone and Antigravity sign-in files in the vault, as `secrets-refresh --publish` does on its own, and `secrets-refresh` on every other host writes the files it lacks. [Secret refresh](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
 - Run `google <account> open colab` to open the Drive copy identified by `$XDG_STATE_HOME/colab/notebook`
