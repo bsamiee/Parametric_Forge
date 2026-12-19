@@ -507,7 +507,6 @@ in
           spec:
           {
             vcpkg = exists "vcpkg.json";
-            sccache = null;
             environmentPackages = [ ];
             environmentIdentity = [ ];
           }
@@ -515,15 +514,13 @@ in
         render =
           spec: _:
           let
-            useSccache = lib.defaultTo true spec.sccache;
             cppPackages = [
               pkgs.cmake
               pkgs.ninja
               pkgs.pkg-config
             ]
             ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc)
-            ++ lib.optional spec.vcpkg pkgs.local.vcpkg
-            ++ lib.optional useSccache pkgs.sccache;
+            ++ lib.optional spec.vcpkg pkgs.local.vcpkg;
             environmentId = builtins.hashString "sha256" (
               toString (cppPackages ++ spec.environmentPackages ++ spec.environmentIdentity)
             );
@@ -552,9 +549,6 @@ in
                   VCPKG_ABI_ENVIRONMENT_ID = builtins.hashString "sha256" (toString spec.environmentPackages);
                 }
               )
-              // lib.optionalAttrs useSccache {
-                SCCACHE_DIR = "${cacheRoot}/sccache";
-              }
               // lib.optionalAttrs (exists "CMakePresets.json") {
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                 CMAKE_SYSTEM_ENVIRONMENT_ID =
@@ -582,6 +576,34 @@ in
                 lib.concatMapStringsSep " " (name: ''"''$${name}"'') (lib.attrNames vcpkgCaches)
               }";
             };
+          };
+      };
+
+      compilerCache = {
+        resolve =
+          spec:
+          {
+            languages = [
+              "C"
+              "CXX"
+              "OBJC"
+              "OBJCXX"
+            ];
+          }
+          // spec;
+        render =
+          spec: _:
+          let
+            program = pkgs.sccache.meta.mainProgram;
+          in
+          {
+            packages = [ pkgs.sccache ];
+            variables = {
+              RUSTC_WRAPPER = program;
+              SCCACHE_BASEDIRS = root;
+              SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
+            }
+            // lib.genAttrs (map (language: "CMAKE_${language}_COMPILER_LAUNCHER") spec.languages) (_: program);
           };
       };
 
