@@ -949,7 +949,7 @@ let
       (queryVar {
         name = "host";
         label = "Host";
-        query = "label_values(system_cpu_utilization_ratio, host_name)";
+        query = "label_values(system_memory_utilization_ratio, host_name)";
       })
     ];
     sections = [
@@ -967,7 +967,7 @@ let
                 thresholds = thresholds.accent color.success;
                 targets = [
                   (vmTarget {
-                    expr = ''count(count by (host_name) (system_cpu_utilization_ratio{host_name=~"$host"}))'';
+                    expr = ''count(count by (host_name) (system_memory_utilization_ratio{host_name=~"$host"}))'';
                     legendFormat = "Hosts";
                     instant = true;
                   })
@@ -1004,7 +1004,7 @@ let
                 thresholds = thresholds.utilization;
                 targets = [
                   (vmTarget {
-                    expr = ''max(max by (host_name) (system_filesystem_utilization_ratio{host_name=~"$host", mountpoint="/"}))'';
+                    expr = ''max(max by (host_name) (system_filesystem_utilization_ratio{host_name=~"$host", mountpoint=~"/|/System/Volumes/Data"}))'';
                     legendFormat = "Root Disk";
                   })
                 ];

@@ -41,6 +41,38 @@ let
       linux = "linux";
     }
     .${platform.parsed.kernel.name};
+  collectorTelemetry = {
+    logs.level = "warn";
+    metrics.level = "none";
+  };
+  collectorBatch = {
+    flush_timeout = "5s";
+    min_size = 512;
+  };
+  collectorProcessors = host: platform: {
+    memory_limiter = {
+      check_interval = "5s";
+      limit_mib = 128;
+      spike_limit_mib = 32;
+    };
+    resource.attributes = [
+      {
+        key = "host.name";
+        value = host.name;
+        action = "upsert";
+      }
+      {
+        key = "os.type";
+        value = osTypeFor platform;
+        action = "upsert";
+      }
+      {
+        key = "host.arch";
+        value = platform.go.GOARCH;
+        action = "upsert";
+      }
+    ];
+  };
   tailnetOtlpBase =
     site:
     lib.mapNullable (owner: "https://${site.hosts.${owner}.fqdn}:${toString ports.tailnetOtlp}") (
@@ -185,7 +217,7 @@ in
           package = pkgs.local.opentelemetry-collector-contrib;
           settings = {
             receivers = {
-              hostmetrics = {
+              host_metrics = {
                 collection_interval = "15s";
                 scrapers = hostMetricsScrapers true;
               };
@@ -206,65 +238,38 @@ in
                 ];
               };
             };
-            processors = {
-              memory_limiter = {
-                check_interval = "5s";
-                limit_mib = 128;
-                spike_limit_mib = 32;
-              };
-              resource.attributes = [
-                {
-                  key = "host.name";
-                  value = host.name;
-                  action = "upsert";
-                }
-                {
-                  key = "os.type";
-                  value = osTypeFor pkgs.stdenv.hostPlatform;
-                  action = "upsert";
-                }
-                {
-                  key = "host.arch";
-                  value = pkgs.stdenv.hostPlatform.go.GOARCH;
-                  action = "upsert";
-                }
-              ];
-              batch = {
-                send_batch_size = 512;
-                timeout = "5s";
-              };
-            };
+            processors = collectorProcessors host pkgs.stdenv.hostPlatform;
             exporters = {
-              "otlphttp/metrics" = {
+              "otlp_http/metrics" = {
                 metrics_endpoint = "${vmUrl}${otlpPaths.metrics}";
                 compression = "gzip";
+                sending_queue.batch = collectorBatch;
               };
-              "otlphttp/logs" = {
+              "otlp_http/logs" = {
                 logs_endpoint = "${vlUrl}${otlpPaths.logs}";
                 compression = "gzip";
                 headers."VL-Stream-Fields" = "service.name,host.name,journald._SYSTEMD_UNIT";
+                sending_queue.batch = collectorBatch;
               };
             };
             service = {
-              telemetry.logs.level = "warn";
+              telemetry = collectorTelemetry;
               pipelines = {
                 metrics = {
-                  receivers = [ "hostmetrics" ];
+                  receivers = [ "host_metrics" ];
                   processors = [
                     "memory_limiter"
                     "resource"
-                    "batch"
                   ];
-                  exporters = [ "otlphttp/metrics" ];
+                  exporters = [ "otlp_http/metrics" ];
                 };
                 logs = {
                   receivers = [ "journald" ];
                   processors = [
                     "memory_limiter"
                     "resource"
-                    "batch"
                   ];
-                  exporters = [ "otlphttp/logs" ];
+                  exporters = [ "otlp_http/logs" ];
                 };
               };
             };
@@ -529,53 +534,26 @@ in
           inherit (config.local) host site;
           base = tailnetOtlpBase site;
           collectorConfig = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" {
-            receivers.hostmetrics = {
+            receivers.host_metrics = {
               collection_interval = "15s";
               scrapers = hostMetricsScrapers false;
             };
-            processors = {
-              memory_limiter = {
-                check_interval = "5s";
-                limit_mib = 128;
-                spike_limit_mib = 32;
-              };
-              resource.attributes = [
-                {
-                  key = "host.name";
-                  value = host.name;
-                  action = "upsert";
-                }
-                {
-                  key = "os.type";
-                  value = osTypeFor pkgs.stdenv.hostPlatform;
-                  action = "upsert";
-                }
-                {
-                  key = "host.arch";
-                  value = pkgs.stdenv.hostPlatform.go.GOARCH;
-                  action = "upsert";
-                }
-              ];
-              batch = {
-                send_batch_size = 512;
-                timeout = "5s";
-              };
-            };
-            exporters.otlphttp = {
+            processors = collectorProcessors host pkgs.stdenv.hostPlatform;
+            exporters.otlp_http = {
               metrics_endpoint = "${base}${otlpPaths.metrics}";
               compression = "gzip";
               retry_on_failure.enabled = true;
+              sending_queue.batch = collectorBatch;
             };
             service = {
-              telemetry.logs.level = "warn";
+              telemetry = collectorTelemetry;
               pipelines.metrics = {
-                receivers = [ "hostmetrics" ];
+                receivers = [ "host_metrics" ];
                 processors = [
                   "memory_limiter"
                   "resource"
-                  "batch"
                 ];
-                exporters = [ "otlphttp" ];
+                exporters = [ "otlp_http" ];
               };
             };
           };
@@ -591,6 +569,7 @@ in
                 (lib.getExe pkgs.local.opentelemetry-collector-contrib)
                 "--config=file:${collectorConfig}"
               ];
+              ProcessType = "Standard";
               KeepAlive = true;
               RunAtLoad = true;
             };
