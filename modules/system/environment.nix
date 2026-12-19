@@ -510,7 +510,7 @@ in
             |> lib.filterAttrs (_: v: v != "")
             |> lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v))
           );
-          config.launchd.agents.session-env = lib.mkIf (!isLinux) {
+          config.launchd.agents.app-environment = lib.mkIf (!isLinux) {
             enable = true;
             config = {
               ProgramArguments = [
