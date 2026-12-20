@@ -50,7 +50,10 @@
             { name, config, ... }:
             {
               serviceConfig.ProgramArguments = lib.mkIf (config.command != "") (
-                lib.mkForce [ "${launcherDir}/${name}" ]
+                lib.mkForce [
+                  "${launcherDir}/${name}"
+                  (builtins.hashString "sha256" (launch config))
+                ]
               );
             }
           )
@@ -118,19 +121,6 @@
           ProgramArguments = [ muxer ];
           ProcessType = "Standard";
           KeepAlive.PathState.${muxer} = true;
-        };
-      };
-
-      config.launchd.agents.antigravity-cli-daemon = {
-        enable = true;
-        config = {
-          Label = "com.google.antigravity-cli-daemon";
-          ProgramArguments = [
-            "${config.xdg.binHome}/agy"
-            "remote-control"
-            "serve"
-          ];
-          KeepAlive.SuccessfulExit = false;
         };
       };
     };

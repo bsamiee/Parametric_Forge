@@ -47,7 +47,7 @@ const USED_TOUCH_INTERVAL: Duration = Duration::from_hours(1);
 
 const CAPTURE: &str = r#"source "$1" </dev/null >&2 && exec env -0"#;
 
-const INHERITED: &[&str] = &["HOME", "LANG", "LOGNAME", "TERM", "USER"];
+const INHERITED: &[&str] = &["HOME", "LANG", "LOGNAME", "USER"];
 const DEFAULT_HOST_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin";
 
 const BOOKKEEPING: &[&str] = &[

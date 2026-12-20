@@ -67,8 +67,13 @@ in
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners.workloads.command =
-          "[[ ! -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null";
+        local.redeploy.cleaners.workloads.command = ''
+          [[ -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || exit 0
+          TMPDIR=$(mktemp -d)
+          export TMPDIR
+          trap 'rm -rf -- "$TMPDIR"' EXIT
+          DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null
+        '';
 
         home.file."${cliHome}/.nuget/NuGet/config/packages-folder.config".source =
           (pkgs.formats.xml { }).generate "packages-folder.config"
@@ -93,7 +98,6 @@ in
           NUGET_HTTP_CACHE_PATH = "${nugetCache}/http-cache";
           NUGET_PLUGINS_CACHE_PATH = "${nugetCache}/plugins-cache";
           NUGET_SCRATCH = "${nugetCache}/scratch";
-          TESTINGPLATFORM_PIPE_DIRECTORY = "${xdg.cacheHome}/dotnet/pipes";
         }
         // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
           MSBUILDDISABLENODEREUSE = "1";

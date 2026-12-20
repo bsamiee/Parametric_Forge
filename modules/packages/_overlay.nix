@@ -122,10 +122,34 @@ let
       release =
         final.dotnetCorePackages."sdk_${toString dailyMajor}_0-bin"
           or final.dotnetCorePackages."sdk_${newest prev.dotnetCorePackages "sdk_([0-9]+)_0-bin"}_0-bin";
-      unwrapped = release.unwrapped.overrideAttrs {
+      pipeRemoval =
+        final.runCommandLocal "build-host-pipe-removal.dll" { nativeBuildInputs = [ sdk_10_0-bin ]; }
+          ''
+            export DOTNET_CLI_HOME="$TMPDIR"
+            dotnet ${sdk_10_0-bin}${sdkDir sdk_10_0-bin}/Roslyn/bincore/csc.dll -nologo -nostdlib -target:library -out:"$out" \
+              -r:"$(echo ${sdk_10_0-bin}/share/dotnet/shared/Microsoft.NETCore.App/*/System.Private.CoreLib.dll)" \
+              ${final.writeText "StartupHook.cs" ''
+                internal static class StartupHook
+                {
+                    public static void Initialize() =>
+                        System.AppDomain.CurrentDomain.ProcessExit += static (_, _) =>
+                            System.IO.File.Delete(System.IO.Path.Combine("/tmp", System.Environment.GetCommandLineArgs()[1]));
+                }
+              ''}
+          '';
+      unwrapped = release.unwrapped.overrideAttrs (prevAttrs: {
         inherit (dailyPin) version;
         src = final.fetchurl dailyPin.assets.${system};
-      };
+        nativeBuildInputs = prevAttrs.nativeBuildInputs or [ ] ++ [
+          bp.jq
+          bp.moreutils
+        ];
+        postInstall = prevAttrs.postInstall or "" + ''
+          for config in "$out"${sdkDir dailyPin}/DotnetTools/dotnet-format/BuildHost-netcore/*.runtimeconfig.json; do
+            jq '.runtimeOptions.configProperties.STARTUP_HOOKS = "${pipeRemoval}"' "$config" | sponge "$config"
+          done
+        '';
+      });
     in
     release.overrideAttrs (prevAttrs: {
       inherit (dailyPin) version;

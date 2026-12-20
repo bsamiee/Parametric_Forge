@@ -296,7 +296,7 @@ in
 
         programs.zsh = {
           envExtra = lib.mkOrder zshOrder.env.atuinPtyProxy ''
-            if ${zshTermGuard}; then source ${ptyProxyInit}/init.zsh; fi
+            if ${zshTermGuard} && [[ ''${TERM_PROGRAM-} != t3code ]]; then source ${ptyProxyInit}/init.zsh; fi
           '';
           initContent = lib.mkOrder zshOrder.atuin ''
             if ${zshHasEditor}; then
