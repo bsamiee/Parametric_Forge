@@ -1,0 +1,15 @@
+--- a/crates/nh-remote/src/remote.rs
++++ b/crates/nh-remote/src/remote.rs
+@@ -203,6 +203,13 @@
+ impl Drop for SshControlGuard {
+   fn drop(&mut self) {
+     cleanup_ssh_control_sockets(&self.control_dir);
++    if let Err(e) = std::fs::remove_dir_all(&self.control_dir) {
++      debug!(
++        "Could not remove SSH control directory {}: {}",
++        self.control_dir.display(),
++        e
++      );
++    }
+   }
+ }
