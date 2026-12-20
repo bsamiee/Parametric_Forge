@@ -189,7 +189,7 @@ in
     rasad = {
       id = "app.rasm.rasad";
       path = "/Applications/Rasad.app";
-      appBins.rasad = "Contents/Helpers/server";
+      appBins.rasad = "Contents/Helpers/Rasad Server";
     };
     relay = {
       id = "app.rasm.relay";

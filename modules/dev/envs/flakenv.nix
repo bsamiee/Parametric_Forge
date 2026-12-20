@@ -117,6 +117,7 @@ in
         mutableSettings = true;
         configDir = "${homeDir}/.claude";
         settings.env = {
+          inherit (config.home.sessionVariables) BASH_ENV;
           CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
           CLAUDE_ENV_FILE = "${claudeEnv}";
           MCP_DISCOVERY_CACHE = "1";
