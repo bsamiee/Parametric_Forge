@@ -514,8 +514,17 @@ in
             enable = true;
             config = {
               ProgramArguments = [
-                "/bin/launchctl"
-                "setenv"
+                "/bin/zsh"
+                "-fc"
+                ''
+                  typeset -A session=( "$@" )
+                  previous=($(/bin/launchctl getenv SESSION_ENV_NAMES))
+                  current=("''${(@k)session}")
+                  stale=("''${(@)previous:|current}")
+                  (( ! $#stale )) || /bin/launchctl unsetenv "''${stale[@]}"
+                  exec /bin/launchctl setenv "$@"
+                ''
+                "app-environment"
               ]
               ++ lib.concatLists (
                 lib.mapAttrsToList (name: value: [

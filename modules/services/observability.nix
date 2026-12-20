@@ -47,6 +47,7 @@ let
       lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT" "${urls.${service}}${path}"
     ) signals
     // {
+      OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
       OTEL_METRICS_EXPORTER = "otlp";
       OTEL_RESOURCE_ATTRIBUTES =
         hostAttributes local.host platform
