@@ -249,8 +249,7 @@ in
                 lib.escapeShellArgs ([ "--description=install ${name}" ] ++ map (tag: "--tags=${tag}") tags)
               } -o json | jq -jer .key >${authKeyFile}
               ssh-keygen -q -t ed25519 -N "" -f "$scratch/transport"
-              provision=(nixos-anywhere -i "$scratch/transport" ${sshOptionArgs} --target-host ${login} --build-on local
-                --store-paths ${out.diskoScript} ${out.toplevel} "$@")
+              provision=(nixos-anywhere -i "$scratch/transport" ${sshOptionArgs} --target-host ${login} --build-on local --flake "$root#${name}" "$@")
               "''${provision[@]}" --extra-files files --phases kexec,disko,install
               [[ -z $previous ]] || xargs -r -I{} tscli delete device --device {} <<<"$previous"
               "''${provision[@]}" --phases reboot
