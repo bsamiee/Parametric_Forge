@@ -22,11 +22,7 @@ in
     ];
     stateVersion = "27.05";
     activate = true;
-    publicDns = true;
-    install = {
-      inherit (machine) address instance;
-      disk = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
-    };
+    install.disk = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0";
     uplink = {
       interface = "ens18";
       addresses = [

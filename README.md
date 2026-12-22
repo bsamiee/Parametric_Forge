@@ -34,21 +34,22 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 | [INDEX] | [HOST]                                 | [ROLE]                    | [ENTRY_POINT]                  |
 | :-----: | :------------------------------------- | :------------------------ | :----------------------------- |
 |  [01]   | [`macbook`](modules/hosts/macbook.nix) | Apple Silicon workstation | `darwinConfigurations.macbook` |
-|  [02]   | [`derby`](modules/hosts/derby.nix)     | Services, CI, builds      | `nixosConfigurations.derby`    |
+|  [02]   | [`ogden`](modules/hosts/ogden.nix)     | Agents, Docker, builds    | `nixosConfigurations.ogden`    |
+|  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
 
-[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Agent hosts also get Codex, Claude Code and Antigravity from Nix. Derby publishes builds to the private cache.
+[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Agent hosts also get Codex, Claude Code and Antigravity from Nix. Every host uploads its builds to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
-Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) connects each short name to the regular user over the tailnet with the calling machine's own key. The `-direct` alias reaches root at the public address.
+Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) connects each short name to the regular user over the tailnet with the calling machine's own key. The `-direct` alias reaches root at the public address, the recovery route when Tailscale is down.
 
-- Run a command with `ssh derby <command>` or copy files with `rsync` using the same alias
-- Attach with `ssh -t derby zellij attach --create main` or the WezTerm command palette
+- Run a command with `ssh ogden <command>` or copy files with `rsync` using the same alias
+- Attach with `ssh -t ogden zellij attach --create main` or the WezTerm command palette
 - Run `zellij action new-tab --layout peers` and press Enter in the host pane
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
-On macOS, launchd maintains separate SSH connections to the selected agent host for the Docker socket and preview HTTP and HTTPS ports. The web connection forwards IPv4 loopback to IPv4 loopback. Testcontainers reaches other published ports at `TESTCONTAINERS_HOST_OVERRIDE`. The host starts Docker at boot. [Containers](modules/dev/containers.nix)
+On macOS, launchd maintains separate SSH connections for the Docker socket and preview HTTP and HTTPS ports to `dockerHost`, by default the agent host with the highest builder `speedFactor`. The web connection forwards IPv4 loopback to IPv4 loopback. Testcontainers reaches other published ports at `TESTCONTAINERS_HOST_OVERRIDE`. The host starts Docker at boot. [Containers](modules/dev/containers.nix)
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
@@ -74,7 +75,7 @@ Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account>
 
 ### [02.4]-[INVENTORY]
 
-Use `nix eval --json .#lib.inventory` for host identities and site data, `lib.nixosInventory` for runtime services and listeners, and `lib.infrastructure` for cloud inputs. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services carry host placements and retain drained endpoints. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
+Use `nix eval --json .#lib.inventory` for host identities and site data, `lib.nixosInventory` for routes, runners and listeners, and `lib.infrastructure` for cloud inputs. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services carry host placements and retain drained endpoints. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
 
 Derby exposes Atuin, Nx Cache and niks3 through public Traefik. Grafana and telemetry use tailnet Services. Local clients send telemetry directly to the local listeners. Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token. Both host platforms use the upstream automatic uploader.
 
@@ -112,17 +113,17 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 |  [07]   | `redeploy build`            | Build this host without activating it        |
 |  [08]   | `redeploy repl`             | Inspect local host configuration             |
 
-`redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac and Derby. From Derby it switches Derby. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
+`redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server. From a server it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
 
 The switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision in host telemetry.
 
-Run `nix run .#hostinger-refresh` to refresh the VM and firewall IDs and addresses in [host data](modules/hosts/hostinger.json). Prefixes, gateways, interface and disk belong to the [machine declaration](modules/hosts/derby.nix). Apply the cloud policy and provision cache credentials before enrollment.
+Run `nix run .#hostinger-refresh` to refresh the VM and firewall IDs and addresses in [host data](modules/hosts/hostinger.json). Prefixes, gateways, interface and disk belong to the [machine declaration](modules/hosts/derby.nix). A bare-metal host reads its hardware from `modules/hosts/<host>.json`, which `nixos-facter` prints as root on the machine. Apply the cloud policy and provision cache credentials before enrollment.
 
 Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. **The `--force-wipe` option erases the disk and all Atuin records.** The installer retires the previous tailnet device after installation and before reboot. The first successful login removes the bootstrap key.
 
 To recover without a builder, publish the final identity-bearing revision, extract its `install-<system>-<sha>` artifact and run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store HOST` from that revision. The artifact carries the corresponding disko and system closures. Use `nix run .#identity -- HOST` before publishing to provision missing identities separately.
 
-Derby builds x86-64 Linux systems, and ARM64 Linux paths come from the cache the `aarch64-linux` CI runner fills. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
+Each host sends builds to builders with a higher `speedFactor` than its own, so Ogden builds every x86-64 Linux system. ARM64 Linux paths come from the cache the `aarch64-linux` CI runner fills. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 
 A Mac switch upgrades casks that Homebrew stops by signal alone and reopens changed apps in the background. Homebrew handles cleanup during package operations.
 

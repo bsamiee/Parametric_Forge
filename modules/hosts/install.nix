@@ -170,11 +170,12 @@ in
           installables = lib.concatMapStringsSep " " (
             output: ''"$root#nixosConfigurations.${name}.config.system.build.${output}"''
           ) (lib.attrNames systemBuild);
-          knownHosts = pkgs.writeText "${name}-known-hosts" "${host.install.address} ${host.keys.host}\n";
+          address = lib.head host.addresses;
+          knownHosts = pkgs.writeText "${name}-known-hosts" "${address} ${host.keys.host}\n";
           ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
           ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
-          login = "${deployUser host}@${host.install.address}";
+          login = "${deployUser host}@${address}";
           joined = "${ssh} -oConnectionAttempts=90 ${login} ${lib.escapeShellArg ready} | jq -er .Self.ID";
           hostKeyFile =
             (lib.findFirst (

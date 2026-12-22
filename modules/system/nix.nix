@@ -154,8 +154,8 @@ in
           };
         };
         buildMachines =
-          removeAttrs hosts [ host.name ]
-          |> lib.filterAttrs (_: peer: peer.builder != null)
+          hosts
+          |> lib.filterAttrs (_: peer: (peer.builder.speedFactor or 0) > (host.builder.speedFactor or 0))
           |> lib.mapAttrsToList (
             name: peer: {
               hostName = peer.fqdn;
@@ -281,7 +281,6 @@ in
       {
         imports = [ inputs.niks3.nixosModules.niks3-auto-upload ];
         nix = {
-          buildLogRetention = "1d";
           settings = {
             experimental-features = [
               "auto-allocate-uids"

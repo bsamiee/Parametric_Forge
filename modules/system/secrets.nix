@@ -10,24 +10,6 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local.secrets) refs vault;
-  workstation = [
-    "XCODES_USERNAME"
-    "XCODES_PASSWORD"
-    "BLENDERMCP_SKETCHFAB_API_KEY"
-    "BLENDERMCP_POLYPIZZA_API_KEY"
-    "ARENA_TOKEN"
-    "RAINDROP_TOKEN"
-    "DIGITALOCEAN_ACCESS_TOKEN"
-    "GODADDY_API_TOKEN"
-    "OPENALEX_API_KEY"
-    "OPENTOPOGRAPHY_API_KEY"
-    "TAVILY_API_KEY"
-    "EXA_API_KEY"
-    "CONTEXT7_API_KEY"
-    "CLIMICROSOFT365_ENTRAAPPID"
-    "CLIMICROSOFT365_TENANT"
-    "MICROSOFT_AGENT_CERTIFICATE"
-  ];
 
   # --- [OPNIX] --------------------------------------------------------------------------
 
@@ -305,15 +287,9 @@ in
         inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) host;
         opnix = config.programs.onepassword-secrets;
-        sessionNames =
-          (
-            refs
-            |> lib.filterAttrs (
-              name: row: row.session && (lib.elem "workstation" host.roles || !lib.elem name workstation)
-            )
-            |> lib.attrNames
-          )
-          ++ [ "OP_SERVICE_ACCOUNT_TOKEN" ];
+        sessionNames = (refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames) ++ [
+          "OP_SERVICE_ACCOUNT_TOKEN"
+        ];
         secretDir = "${config.xdg.stateHome}/secrets";
         sessionFile = "${secretDir}/session.sh";
         gamDir = "${config.xdg.configHome}/gam";

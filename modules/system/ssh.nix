@@ -13,12 +13,8 @@ let
 
   # --- [KEYS] ---------------------------------------------------------------------------
 
-  sshHostAddresses =
-    peer:
-    lib.uniqueStrings (peer.addresses ++ lib.optional (peer.install != null) peer.install.address);
-
   sshKnownHosts =
-    { hosts, network, ... }:
+    { hosts, ... }:
     {
       "github.com".publicKey =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
@@ -31,8 +27,7 @@ let
             name
             peer.fqdn
           ]
-          ++ lib.optional (peer.publicDns) "${name}.${network.domain}"
-          ++ sshHostAddresses peer;
+          ++ peer.addresses;
           publicKey = peer.keys.host;
         }
       )
@@ -67,48 +62,25 @@ let
     + lib.concatMapAttrsStringSep "" (key: value: "  ${key} ${sshValue value}\n") block.settings
   );
   sshClientBlocks =
-    { hosts, network, ... }:
+    { hosts, ... }:
     source:
     let
       peers = lib.attrVals source.peers hosts;
-      multiplex = lib.optionalAttrs (source.class != "windows");
-      port =
-        peer:
-        lib.optionalAttrs (peer.class == "nixos") {
-          Port = lib.head self.nixosConfigurations.${peer.name}.config.services.openssh.ports;
-        };
     in
     map (peer: {
       pattern = "${peer.name} ${peer.fqdn}";
       settings = {
         HostName = peer.fqdn;
         User = peer.user;
-      }
-      // port peer;
+      };
     }) peers
-    ++ lib.concatMap (
-      peer:
-      lib.optionals (peer.install != null) [
-        {
-          pattern = "${peer.name}-direct ${peer.name}.${network.domain}";
-          settings.HostName = peer.install.address;
-        }
-        {
-          pattern = lib.concatStringsSep " " (
-            [
-              "${peer.name}-direct"
-              "${peer.name}.${network.domain}"
-            ]
-            ++ sshHostAddresses peer
-          );
-          settings = {
-            User = deployUser peer;
-          }
-          // port peer
-          // multiplex { ControlPath = "none"; };
-        }
-      ]
-    ) peers
+    ++ map (peer: {
+      pattern = "${peer.name}-direct";
+      settings = {
+        HostName = lib.head peer.addresses;
+        User = deployUser peer;
+      };
+    }) (lib.filter (peer: peer.install != null) peers)
     ++ [
       {
         pattern = "github.com";
@@ -123,7 +95,7 @@ let
           ExitOnForwardFailure = true;
           IdentityAgent = "none";
         }
-        // multiplex {
+        // lib.optionalAttrs (source.class != "windows") {
           ControlMaster = "auto";
           ControlPath = "/tmp/ssh-%i-%C";
           ControlPersist = "10m";
@@ -202,14 +174,6 @@ in
           AuthenticationMethods publickey
           AuthorizedKeysFile none
         '';
-
-        # --- [KEY_EXCHANGE]
-
-        environment.etc =
-          lib.genAttrs [ "ssh/ssh_config.d/090-kex.conf" "ssh/sshd_config.d/090-kex.conf" ]
-            (_: {
-              text = "KexAlgorithms ^mlkem768x25519-sha256\n";
-            });
       };
 
     # --- [NIXOS]

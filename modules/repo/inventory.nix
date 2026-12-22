@@ -13,36 +13,9 @@ let
     ;
 
   machines = self.lib.nixosInventory;
-  tagsOf =
-    predicate:
-    hosts
-    |> lib.filterAttrs (_: host: predicate host)
-    |> lib.attrValues
-    |> lib.concatMap (host: host.tags)
-    |> lib.uniqueStrings;
   publisher = lib.findSingle (_: true) (throw "Missing publisher") (throw "Multiple publishers") (
     lib.uniqueStrings (lib.catAttrs "flakeRepository" (lib.attrValues users))
   );
-
-  # --- [SERVICE_DETECTORS] --------------------------------------------------------------
-
-  serviceDetectors =
-    lib.genAttrs [
-      "atuin"
-      "grafana"
-      "openssh"
-      "opentelemetry-collector"
-      "tailscale"
-      "traefik"
-      "victorialogs"
-      "victoriametrics"
-      "victoriatraces"
-    ] (name: os: os.services.${name}.enable)
-    // {
-      docker = os: os.virtualisation.docker.enable || os.virtualisation.docker.rootless.enable;
-      github-runner = os: lib.any (runner: runner.enable) (lib.attrValues os.services.github-runners);
-      nx-cache = os: os.services.nx-cache.enable or false;
-    };
 
   # --- [INVENTORY] ----------------------------------------------------------------------
 
@@ -64,10 +37,8 @@ let
         port = entry.ports.websecure;
         alpn = lib.optional entry.http3 "h3" ++ [ "h2" ];
       }) (if config.services.traefik.enable then config.local.traefik else null);
-      services = lib.attrNames (lib.filterAttrs (_: enabled: enabled config) serviceDetectors);
-      tailscaleServices = lib.optionalAttrs (
-        config.services.tailscale.enable && config.local.host.manageServices
-      ) (config.local.tailscale.services or { });
+      docker = config.virtualisation.docker.enable;
+      tailscaleServices = config.local.tailscale.services or { };
       userListeners =
         lib.optionalAttrs config.local.host.homeManager
           config.home-manager.users.${config.local.host.user}.local.listeners;
@@ -93,7 +64,6 @@ in
           aspects
           install
           activate
-          publicDns
           homeManager
           user
           fqdn
@@ -164,34 +134,17 @@ in
     infrastructure = {
       inherit (network) domain chromeWebStore;
       cloudflare = { inherit (network.cloudflare) accountId buckets; };
-      serverTags = tagsOf (host: lib.elem "server" host.roles);
-      relayTags = tagsOf (host: host.relay);
-      exitTags = tagsOf (host: host.advertiseExitNode);
-      tailscaleServices =
-        machines
-        |> lib.mapAttrsToList (
-          host: machine:
-          lib.mapAttrs (_: placement: {
-            ${host} = {
-              inherit (placement) advertised;
-              inherit (hosts.${host}) tags;
-            };
-          }) machine.tailscaleServices
-        )
-        |> lib.zipAttrsWith (
-          name: placements: {
-            hosts = lib.mergeAttrsList placements;
-            ports = lib.mapAttrsToList (
-              _: entry: "${entry.transport}:${toString entry.port}"
-            ) network.tailnet.services.${name}.endpoints;
-          }
-        );
+      inherit (network.tailnet) serverTags;
+      tailscaleServices = lib.mapAttrs (
+        _: service:
+        lib.mapAttrsToList (_: entry: "${entry.transport}:${toString entry.port}") service.endpoints
+      ) network.tailnet.services;
       publicServices =
         network.services
         |> lib.mapAttrs' (_: service: lib.nameValuePair service.host "${service.owner}.${network.domain}");
       docker = {
         inherit (network) preview;
-        engines = lib.attrNames (lib.filterAttrs (_: machine: lib.elem "docker" machine.services) machines);
+        engines = lib.attrNames (lib.filterAttrs (_: machine: machine.docker) machines);
       };
       flakeRepository = publisher;
       onePasswordVault = config.local.secrets.vault;
@@ -215,7 +168,7 @@ in
             AAAA = split.right;
           });
         inherit (machines.${name}) ingress;
-      }) (lib.filterAttrs (_: host: host.publicDns) hosts);
+      }) (lib.filterAttrs (name: _: machines.${name}.ingress or null != null) hosts);
       selfHostedRunners = lib.zipAttrsWith (
         name: placements:
         lib.findSingle (

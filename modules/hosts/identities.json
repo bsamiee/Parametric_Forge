@@ -13,5 +13,9 @@
     },
     "iphone": {
         "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq9rlqfHxwvfkN+Bumgk2V6SW3byhcxg3gV7KyVFkDH"
+    },
+    "ogden": {
+        "host": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKM6I7vvEIlaFZH/zDWRku3oED1bXdD9CKszxpqJOfS/",
+        "user": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIID/mrPGERKScsAAiAslZwfXFKVg6WMZ6TAhKXN8oM1+"
     }
 }

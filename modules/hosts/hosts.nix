@@ -116,11 +116,10 @@ let
       userNames = lib.attrNames users;
       inherit (network.tailnet) magicDnsSuffix;
       dockerPeers =
-        hosts
-        |> lib.filterAttrs (
-          peer: machine: peer != name && machine.class == "nixos" && lib.elem "agent-host" machine.roles
-        )
-        |> lib.attrNames;
+        lib.attrValues hosts
+        |> lib.filter (peer: peer.name != name && peer.class == "nixos" && lib.elem "agent-host" peer.roles)
+        |> lib.sort (a: b: (a.builder.speedFactor or 0) > (b.builder.speedFactor or 0))
+        |> lib.catAttrs "name";
     in
     {
       options = {
@@ -134,20 +133,14 @@ let
           // lib.optionalAttrs (lib.length userNames == 1) { default = lib.head userNames; };
         modality = nullable (types.enum (modalityNames config.class));
         install = nullable (record {
-          address = mkOption { type = types.nonEmptyStr; };
           disk = mkOption { type = types.nonEmptyStr; };
           homeDisk = nullable types.nonEmptyStr;
-          instance = nullable types.ints.positive;
         });
         activate = defaultOption types.bool false;
-        publicDns = defaultOption types.bool false;
         roles = listOption (types.enum (roleNames config.class true));
         tags = defaultOption (types.listOf types.str) (
           lib.optionals (lib.elem "server" config.roles) network.tailnet.serverTags
         );
-        advertiseExitNode = defaultOption types.bool (lib.elem "server" config.roles);
-        relay = defaultOption types.bool (lib.elem "server" config.roles);
-        manageServices = defaultOption types.bool (lib.elem "server" config.roles);
         homeManager = defaultOption types.bool (
           spec.eval != null && (lib.elem "agent-host" config.roles || !lib.elem "server" config.roles)
         );
@@ -155,7 +148,7 @@ let
         dockerHost =
           nullable (types.enum dockerPeers)
           // lib.optionalAttrs (!lib.elem "agent-host" config.roles) {
-            default = lib.findSingle (_: true) null null dockerPeers;
+            default = lib.findFirst (_: true) null dockerPeers;
           };
         stateVersion =
           mkOption {

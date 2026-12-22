@@ -57,12 +57,7 @@ in
           aspects.nixos.limine
           aspects.nixos.tailscale
         ];
-        assertions = [
-          {
-            assertion = config.hardware.facter.enable;
-            message = "bare-metal host ${config.networking.hostName} needs hardware.facter.reportPath from nixos-anywhere --generate-hardware-config nixos-facter";
-          }
-        ];
+        hardware.facter.reportPath = ../hosts + "/${config.local.host.name}.json";
         boot.loader = {
           efi.canTouchEfiVariables = uefi;
           limine = {

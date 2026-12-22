@@ -49,7 +49,6 @@ in
         inherit (config.local.site.network) tailnet;
         inherit (config.services) tailscale;
         inherit (config.local.tailscale) services;
-        inherit (host) manageServices;
         endpoints =
           name: placement:
           lib.mapAttrs' (
@@ -61,7 +60,7 @@ in
           |> lib.filterAttrs (_: service: service.advertised)
           |> lib.attrNames
           |> map (name: "svc:${name}");
-        relayPort = if host.relay then tailnet.peerRelayPort else null;
+        relayPort = if server then tailnet.peerRelayPort else null;
         prefsFile = "tailscale/tailscaled.json";
         policyFile = "tailscale/syspolicy.json";
         servicesFile = "tailscale/services.json";
@@ -124,7 +123,7 @@ in
                   Locked = false;
                   RunSSHServer = false;
                   AdvertiseRoutes = [ ];
-                  AdvertiseExitNode = host.advertiseExitNode;
+                  AdvertiseExitNode = server;
                   AdvertiseServices = advertisedServices;
                   RelayServerPort = relayPort;
                 }
@@ -133,7 +132,7 @@ in
                 }
               );
             }
-            // lib.optionalAttrs manageServices {
+            // lib.optionalAttrs (services != { }) {
               ${servicesFile}.text = builtins.toJSON {
                 version = "0.0.1";
                 services = lib.mapAttrs' (
@@ -145,7 +144,7 @@ in
                 ) services;
               };
             }
-            // lib.optionalAttrs (relayPort != null || server) {
+            // lib.optionalAttrs server {
               "systemd/network/99-default.link.d/10-udp-gro-forwarding.conf".text = ''
                 [Link]
                 GenericReceiveOffloadUDPForwarding=yes
@@ -181,7 +180,7 @@ in
                 serviceConfig.Restart = "always";
               };
             }
-            // lib.optionalAttrs manageServices {
+            // lib.optionalAttrs (services != { }) {
               tailscale-services = {
                 description = "Apply declarative Tailscale Services configuration";
                 wantedBy = [ "multi-user.target" ];
