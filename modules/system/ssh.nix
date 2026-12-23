@@ -49,6 +49,7 @@ let
   sshdSettings =
     { network, ... }:
     {
+      ClientAliveInterval = 60;
       MaxSessions = 64;
       PerSourcePenaltyExemptList = lib.concatStringsSep "," network.tailnet.cidrs;
     };

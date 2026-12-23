@@ -207,7 +207,7 @@ in
 
           Lock.local() { ${claim}; }
           Lock.remote() {
-            coproc Held { ssh "$1" ${lib.escapeShellArg "${claim} && echo && while read -r -t 15 || (( $? > 128 )); do echo; done"}; }
+            coproc Held { ssh "$1" ${lib.escapeShellArg "${claim} && echo && exec cat"}; }
             read -r -u "''${Held[0]}"
           }
 
