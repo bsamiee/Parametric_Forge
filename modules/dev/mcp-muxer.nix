@@ -16,7 +16,10 @@
             "--traces-exporter" = "otlp";
           };
         };
-        systemd.service.wantedBy = [ ];
+        systemd.service = {
+          wantedBy = [ ];
+          unitConfig.X-SwitchMethod = "restart";
+        };
       };
 
       # --- [INSTALL_TRIGGERS] -----------------------------------------------------------
