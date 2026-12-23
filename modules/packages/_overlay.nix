@@ -1,4 +1,4 @@
-flakeInputs@{ packageManifest, ... }:
+flakeInputs@{ nixFor, packageManifest, ... }:
 final: prev:
 let
   inherit (prev) lib;
@@ -802,12 +802,19 @@ in
               inherit root;
               fileset = lib.fileset.difference root (root + "/package.nix");
             };
-            pnpmDeps = final.fetchPnpmDeps {
-              inherit (finalAttrs) pname version src;
-              pnpm = bp.local.pnpm_12;
-              fetcherVersion = 5;
-              inherit hash;
-            };
+            pnpmDeps =
+              let
+                pnpm = bp.local.pnpm_12;
+              in
+              final.fetchPnpmDeps {
+                # A changed lock or pnpm release names another store path, so a stale hash fails to build in place of reusing the old one
+                pname = "${finalAttrs.pname}-${
+                  builtins.substring 0 8 (builtins.hashString "sha256" "${finalAttrs.src} ${pnpm.version}")
+                }";
+                inherit (finalAttrs) version src;
+                inherit pnpm hash;
+                fetcherVersion = 5;
+              };
             strictDeps = true;
             nativeBuildInputs = [
               bp.makeBinaryWrapper
@@ -902,6 +909,7 @@ in
             ;
           inherit (manifest) pins;
           inherit (flakeInputs) pyproject-nix uv2nix;
+          nix = nixFor final;
         };
       in
       binaryReleases

@@ -108,6 +108,7 @@ Run each build, install, cleanup, and prune in its own background terminal.
 |  [02]   | Effective option     | `nix eval .#darwinConfigurations.macbook.config.<attr>`                                               |
 |  [03]   | CI jobs and cache    | `nix run .#ci-plan`                                                                                   |
 |  [04]   | Preview pin updates  | `nix run .#update-pins -- --dry-run`                                                                  |
+|  [05]   | Write generated JSON | `nix run .#update-pins -- --generated`                                                                |
 
 `nix run .#blender-sdk-reference -- <directory>` replaces the Blender reference on macOS and x86-64 Linux. It runs `make python_stubs` with the pinned daily and its Git LFS checkout. `nix run .#rhino-sdk-reference -- <directory>` replaces the Rhino reference on macOS with the managed assemblies from the pinned disk image and the pinned C++ SDK.
 

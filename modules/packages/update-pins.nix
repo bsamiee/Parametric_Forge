@@ -5,9 +5,11 @@
   ...
 }:
 let
+  inherit (config.local) manifest;
   repoPath = path: lib.removePrefix "./" (lib.path.removePrefix ../.. path);
+  pins = repoPath ./pins.json;
   recipeLocks =
-    lib.filterAttrs (_: path: baseNameOf path == "package.nix") config.local.manifest.recipes
+    lib.filterAttrs (_: path: baseNameOf path == "package.nix") manifest.recipes
     |> lib.mapAttrsToList (
       recipe: path:
       lib.filesystem.listFilesRecursive (dirOf path)
@@ -30,14 +32,20 @@ let
 in
 {
   perSystem =
-    { localPackages, pkgs, ... }:
+    {
+      config,
+      localPackages,
+      pkgs,
+      ...
+    }:
     let
+      inherit (config.local) generatedFiles;
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       configFile = pkgs.writeText "update-pins.json" (
         builtins.toJSON {
-          spec = config.local.manifest.sources;
+          spec = manifest.sources;
           recipes =
             lib.filterAttrs (_: pkg: lib.isList (pkg.updateScript or null)) localPackages
             |> lib.mapAttrs (
@@ -57,19 +65,33 @@ in
           };
           inherit (pkgs.stdenv.hostPlatform) system;
           nixpkgs = inputs.nixpkgs.outPath;
-          pins = repoPath ./pins.json;
-          versions = repoPath ../../.github/actions/nix-env/versions.json;
+          inherit pins;
+          generated = lib.attrNames generatedFiles;
           casks = repoPath ../macos/Casks;
-          locks = recipeLocks;
+          # Fetching a pnpm lock's dependencies is what yields its hash, so a host that cannot build the recipe leaves both alone
+          locks = lib.filter (row: row.kind != "pnpm-lock.yaml" || localPackages ? ${row.recipe}) recipeLocks;
           actions_lock = repoPath ../../.github/workflows/actions.lock;
         }
       );
     in
     {
 
+      # --- [OPTIONS] --------------------------------------------------------------------
+
+      options.local.generatedFiles = lib.mkOption {
+        type = lib.types.attrsOf lib.types.package;
+        default = { };
+      };
+
+      # --- [TREEFMT] --------------------------------------------------------------------
+
+      config.treefmt.settings.excludes = [ pins ] ++ lib.attrNames generatedFiles;
+
       # --- [OUTPUTS] --------------------------------------------------------------------
 
-      local.apps.update-pins =
+      config.legacyPackages.generated-files = pkgs.linkFarm "generated-files" generatedFiles;
+
+      config.local.apps.update-pins =
         let
           python = pkgs.local.python.withPackages (p: [
             p.anyio
@@ -83,7 +105,7 @@ in
           {
             nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
             meta = {
-              description = "Update flake inputs, release pins, recipe locks, local recipes, actions, and local Homebrew casks";
+              description = "Update flake inputs, generated files, release pins, recipe locks, local recipes, actions, and local Homebrew casks";
               mainProgram = "update-pins";
             };
           }

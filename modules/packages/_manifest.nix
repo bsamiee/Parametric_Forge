@@ -1035,6 +1035,7 @@ let
     regex = ''"dir":"swift-(${lib.escapeRegex swiftBranch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z])"'';
   };
   swiftHostSources = swiftSnapshot // {
+    pairedWith = "swift-toolchain";
     assetUrl = "https://raw.githubusercontent.com/swiftlang/swift/swift-{ver}/{plat}";
     platforms = {
       "ObservationMacros/Availability.swift" = "lib/Macros/Sources/ObservationMacros/Availability.swift";

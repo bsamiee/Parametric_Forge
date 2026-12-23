@@ -1,45 +1,53 @@
 {
-    "nixConf": {
-        "base": {
-            "builders-use-substitutes": true,
-            "download-buffer-size": 134217728,
-            "experimental-features": ["nix-command", "flakes", "pipe-operators"],
-            "extra-substituters": ["https://nix-cache.parametric-arsenal.cloud?priority=45"],
-            "extra-trusted-public-keys": ["nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo="],
-            "fallback": true,
-            "flake-registry": "",
-            "http-connections": 64,
-            "http3": true,
-            "keep-build-log": false,
-            "keep-going": true,
-            "max-free": 6442450944,
-            "max-jobs": "auto",
-            "max-silent-time": 1800,
-            "max-substitution-jobs": 64,
-            "min-free": 2147483648,
-            "narinfo-cache-negative-ttl": 60,
-            "narinfo-cache-positive-ttl": 3600,
-            "warn-dirty": false
-        },
-        "private": {
-            "readUrl": "https://nix-cache.parametric-arsenal.cloud?priority=45",
-            "serverUrl": "https://niks3.parametric-arsenal.cloud"
-        },
-        "runnerOs": {
-            "macOS": {
-                "sandbox": "relaxed"
-            }
-        },
-        "strictEval": {
-            "abort-on-warn": true,
-            "allow-import-from-derivation": false,
-            "lint-short-path-literals": "fatal",
-            "lint-url-literals": "fatal"
-        }
+  "nixConf": {
+    "base": {
+      "builders-use-substitutes": true,
+      "download-buffer-size": 134217728,
+      "experimental-features": [
+        "nix-command",
+        "flakes",
+        "pipe-operators"
+      ],
+      "extra-substituters": [
+        "https://nix-cache.parametric-arsenal.cloud?priority=45"
+      ],
+      "extra-trusted-public-keys": [
+        "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo="
+      ],
+      "fallback": true,
+      "flake-registry": "",
+      "http-connections": 64,
+      "http3": true,
+      "keep-build-log": false,
+      "keep-going": true,
+      "max-free": 6442450944,
+      "max-jobs": "auto",
+      "max-silent-time": 1800,
+      "max-substitution-jobs": 64,
+      "min-free": 2147483648,
+      "narinfo-cache-negative-ttl": 60,
+      "narinfo-cache-positive-ttl": 3600,
+      "warn-dirty": false
     },
-    "packages": {
-        "aarch64-darwin": "/nix/store/zf89yxjm7yr59qivxvbmk3as4qvb3k1s-nix-2.37pre20261202_edcb7373",
-        "aarch64-linux": "/nix/store/x9dkic5r8fgjwjp58qnd2y9cpwj2mfi7-nix-2.37pre20261202_edcb7373",
-        "x86_64-linux": "/nix/store/idkqj3k7b0h3ap9c636p7zvzig5kvahw-nix-2.37pre20261202_edcb7373"
+    "private": {
+      "readUrl": "https://nix-cache.parametric-arsenal.cloud?priority=45",
+      "serverUrl": "https://niks3.parametric-arsenal.cloud"
+    },
+    "runnerOs": {
+      "macOS": {
+        "sandbox": "relaxed"
+      }
+    },
+    "strictEval": {
+      "abort-on-warn": true,
+      "allow-import-from-derivation": false,
+      "lint-short-path-literals": "fatal",
+      "lint-url-literals": "fatal"
     }
+  },
+  "packages": {
+    "aarch64-darwin": "/nix/store/zf89yxjm7yr59qivxvbmk3as4qvb3k1s-nix-2.37pre20261202_edcb7373",
+    "aarch64-linux": "/nix/store/x9dkic5r8fgjwjp58qnd2y9cpwj2mfi7-nix-2.37pre20261202_edcb7373",
+    "x86_64-linux": "/nix/store/idkqj3k7b0h3ap9c636p7zvzig5kvahw-nix-2.37pre20261202_edcb7373"
+  }
 }

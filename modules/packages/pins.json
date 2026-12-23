@@ -53,7 +53,12 @@
             "owner": "blender",
             "repo": "blender",
             "rev": "6ec9a916cdbce68095023b3b1449345716eb2680",
-            "sparseCheckout": ["doc/python_api", "release/license/spdx", "scripts/templates_py", "source/blender/bmesh/intern"]
+            "sparseCheckout": [
+                "doc/python_api",
+                "release/license/spdx",
+                "scripts/templates_py",
+                "source/blender/bmesh/intern"
+            ]
         },
         "version": "5.4.0-alpha+main.6ec9a916cdbc"
     },
@@ -75,7 +80,12 @@
             "owner": "blender",
             "repo": "blender",
             "rev": "6ec9a916cdbce68095023b3b1449345716eb2680",
-            "sparseCheckout": ["doc/python_api", "release/license/spdx", "scripts/templates_py", "source/blender/bmesh/intern"]
+            "sparseCheckout": [
+                "doc/python_api",
+                "release/license/spdx",
+                "scripts/templates_py",
+                "source/blender/bmesh/intern"
+            ]
         },
         "hash": "sha256-YqbmktEUbUe9lCD1ntp66PU+71hlcuTlC5bhwa0P5us=",
         "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.6ec9a916cdbc-macos.arm64-release.dmg",

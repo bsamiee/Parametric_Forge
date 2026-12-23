@@ -2,7 +2,7 @@
 # [tool.ty.environment]
 # python-platform = "darwin"
 # ///
-"""Update flake inputs, release pins, tool locks, nix-update recipes, actions, and local casks."""
+"""Update flake inputs, generated files, release pins, tool locks, nix-update recipes, actions, and local casks."""
 
 import argparse
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
@@ -39,7 +39,8 @@ import msgspec
 class Mode(StrEnum):
     """Update stages in execution order, each holding its help text."""
 
-    FLAKE = (auto(), "update flake.lock and versions.json")
+    FLAKE = auto(), "update flake.lock"
+    GENERATED = auto(), "write the files the flake generates, as every other stage does"
     PINS = auto(), "update release pins in pins.json"
     TOOLS = auto(), "update the Cargo, pnpm, and uv locks of local recipes"
     PACKAGES = auto(), "run the updateScript of each local recipe"
@@ -153,6 +154,7 @@ class SourceBase(msgspec.Struct, frozen=True, rename="camel", tag_field="kind", 
     """Shared release-policy fields across all manifest source kinds."""
 
     cadence: Cadence = Cadence.STABLE
+    paired_with: str | None = None
     follow_pointer: bool = False
     unpack: bool = False
     strip_root: bool = True
@@ -259,7 +261,7 @@ class Config(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     system: str
     nixpkgs: str
     pins: str
-    versions: str
+    generated: tuple[str, ...]
     casks: str
     locks: tuple[LockRow, ...]
     actions_lock: str
@@ -786,8 +788,8 @@ def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
 # --- [STAGES] ---------------------------------------------------------------------------
 
 
-async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], /) -> tuple[StageFailure, ...]:
-    """Update flake inputs, then regenerate the CI Nix environment the formatter derives from them."""
+async def update_flake(root: Path, r: Resolver, pattern: re.Pattern[str], /) -> tuple[StageFailure, ...]:
+    """Update the flake inputs matching pattern."""
     lock = DECODE_FLAKE_LOCK((root / "flake.lock").read_bytes())
     root_inputs = lock.nodes[lock.root].inputs
     inputs = tuple(filter(pattern.search, root_inputs)) if pattern.pattern else ()
@@ -795,7 +797,14 @@ async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern
         sys.stdout.write(f"nix flake update: no flake input matches {pattern.pattern}\n")
         return ()
     await effect("nix", "flake", "update", *inputs, cwd=root, env=r.env, dry_run=r.dry_run)
-    await effect("nix", "fmt", "--", cfg.versions, cwd=root, env=r.env, dry_run=r.dry_run)
+    return ()
+
+
+async def write_generated(root: Path, cfg: Config, r: Resolver, /) -> tuple[StageFailure, ...]:
+    """Write each file the checkout's flake generates from its configuration and current lock."""
+    built = (await run("nix", "build", "--no-link", "--print-out-paths", ".#generated-files", cwd=root, env=r.env)).strip()
+    for file in cfg.generated:
+        written(root / file, await anyio.Path(built, file).read_text(encoding="utf-8"), "generated file", dry_run=r.dry_run)
     return ()
 
 
@@ -808,13 +817,23 @@ async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[
     updates = {name: pin for name, pin in resolved.items() if pin != pins.get(name)}
     refused = {name: pin for name, pin in updates.items() if regressed(pins.get(name), pin, selected[name])}
     sys.stderr.writelines(f"{name}: refusing downgrade {pins[name].version if name in pins else '<none>'} -> {pin.version}\n" for name, pin in refused.items())
-    changed = {name: pin for name, pin in updates.items() if name not in refused}
+    accepted = {name: pin for name, pin in updates.items() if name not in refused}
+    current = pins | accepted
+    split = {
+        name: partner
+        for name, source in cfg.spec.items()
+        if (partner := source.paired_with) is not None and name in current and partner in current and current[name].version != current[partner].version
+    }
+    changed = {name: pin for name, pin in accepted.items() if name not in split.keys() | split.values()}
     sys.stdout.writelines(f"{name}: {pins[name].version if name in pins else '<new>'} -> {pin.version}\n" for name, pin in changed.items())
     prune_dropped = not pattern.pattern and cadence is Cadence.ALL
     held = {name: pin for name, pin in pins.items() if name in cfg.spec} if prune_dropped else pins
     merged = msgspec.to_builtins(held | changed)
     written(path, msgspec.json.format(msgspec.json.encode(merged, order="sorted"), indent=4).decode() + "\n", "release pins", dry_run=r.dry_run)
-    return tuple(msgspec.structs.replace(failure, label=f"pin:{failure.label}") for failure in failures)
+    return (
+        *(msgspec.structs.replace(failure, label=f"pin:{failure.label}") for failure in failures),
+        *(StageFailure(label=f"pin:{name}", detail=f"{current[name].version} differs from {partner} {current[partner].version}, so both keep their pins") for name, partner in split.items()),
+    )
 
 
 async def update_tools(
@@ -824,12 +843,20 @@ async def update_tools(
     matching = tuple(row for row in cfg.locks if pattern.search(row.recipe) or pattern.search(row.dir))
     rows = {kind: tuple(row for row in matching if row.kind is kind) for kind in LockKind}
 
+    async def hash_holds(recipe: str) -> bool:
+        """Report whether the recipe's fetch hash fits its lock, which names the fetched store path."""
+        try:
+            await run("nix", "build", "--no-link", f".#{recipe}.pnpmDeps", cwd=root, env=env)
+        except subprocess.CalledProcessError:
+            return False
+        return True
+
     async def pnpm_update(row: LockRow) -> tuple[StageFailure, ...]:
         lock = root / row.dir / row.kind
         before = lock.read_bytes()
         await effect("pnpm", "update", "--lockfile-only", cwd=root / row.dir, env=env, dry_run=dry_run)
-        if dry_run or lock.read_bytes() != before:
-            await effect("nix-update", "--flake", "--version=skip", "--no-src", row.recipe, cwd=root, env=env, dry_run=dry_run)
+        if dry_run or lock.read_bytes() != before or not await hash_holds(row.recipe):
+            await effect("nix-update", "--flake", "--version=skip", "--no-src", "--override-filename", f"{row.root}/package.nix", row.recipe, cwd=root, env=env, dry_run=dry_run)
         return ()
 
     async def git_hashes(uv_root: str) -> tuple[StageFailure, ...]:
@@ -987,7 +1014,7 @@ async def updated(args: argparse.Namespace, /) -> int:
     root = Path((await run("git", "rev-parse", "--show-toplevel")).strip())
     cfg = DECODE_CONFIG(args.config.read_bytes())
     explicit = set(args.modes) | ({Mode.PACKAGES} if args.packages else set())
-    selected = explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set())
+    selected = {Mode.GENERATED} | (explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set()))
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or (await run("gh", "auth", "token", check=False)).strip()
     env = frozendict(os.environ | ({"GITHUB_TOKEN": token} if token else {}))
     limiter = anyio.CapacityLimiter(REQUEST_CONCURRENCY)
@@ -1010,7 +1037,8 @@ async def updated(args: argparse.Namespace, /) -> int:
     ) as client:
         r = Resolver(client=client, limiter=limiter, dry_run=args.dry_run, nixpkgs=cfg.nixpkgs, env=env)
         stages: Mapping[Mode, Callable[[], Awaitable[tuple[StageFailure, ...]]]] = {
-            Mode.FLAKE: partial(update_flake, root, cfg, r, args.filter),
+            Mode.FLAKE: partial(update_flake, root, r, args.filter),
+            Mode.GENERATED: partial(write_generated, root, cfg, r),
             Mode.PINS: partial(update_pins, root, cfg, r, args.filter, args.cadence),
             Mode.TOOLS: partial(update_tools, root, cfg, env, limiter, args.filter, deferred_manifests, dry_run=args.dry_run),
             Mode.PACKAGES: partial(update_packages, root, cfg, env, args.filter, args.cadence, args.packages, jobs=args.jobs, dry_run=args.dry_run),
