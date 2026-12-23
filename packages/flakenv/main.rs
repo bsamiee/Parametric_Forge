@@ -14,7 +14,7 @@ use std::process::{Command, ExitCode};
 use clap::{Parser, ValueEnum};
 use thiserror::Error;
 
-use crate::checkout::{Caller, Checkout};
+use crate::checkout::{Caller, Checkout, RETRY};
 use crate::env::{EnvMap, EnvPatch, Layer, REPORTED, STATE};
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -225,7 +225,7 @@ fn run() -> Result<(), Error> {
             let base = EnvMap::from_process();
             let caller = Caller::from(&base);
             checkout()?
-                .refresh(&attr, false, caller.retry, &caller)
+                .refresh(&attr, false, RETRY, &caller)
                 .map(|_| ())
         }
         Action::Source => {
@@ -248,7 +248,7 @@ fn run() -> Result<(), Error> {
             );
             Ok(())
         }
-        Action::Prune => checkout::prune(&cache, &Caller::from(&EnvMap::from_process())),
+        Action::Prune => checkout::prune(&cache),
     }
 }
 

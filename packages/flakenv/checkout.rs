@@ -44,14 +44,14 @@ const USED_FILE: &str = "used";
 const CAPTURE_MARKER: &str = "_FLAKENV_CAPTURE";
 const DECLARATION: &str = "_FLAKENV_ROUTES";
 
-const DEFAULT_RETRY: Duration = Duration::from_mins(5);
-const DEFAULT_IDLE: Duration = Duration::from_hours(24 * 14);
+pub(crate) const RETRY: Duration = Duration::from_mins(5);
+const IDLE: Duration = Duration::from_hours(24 * 14);
 const USED_TOUCH_INTERVAL: Duration = Duration::from_hours(1);
 
 const CAPTURE: &str = r#"source "$1" </dev/null >&2 && exec env -0"#;
 
 const INHERITED: &[&str] = &["HOME", "LANG", "LOGNAME", "USER"];
-const DEFAULT_HOST_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin";
+const HOST_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin";
 
 const BOOKKEEPING: &[&str] = &[
     "CONFIG_SHELL",
@@ -76,75 +76,6 @@ const BOOKKEEPING: &[&str] = &[
     "_",
     CAPTURE_MARKER,
     DECLARATION,
-    "__darwinAllowLocalNetworking",
-    "__impureHostDeps",
-    "__propagatedImpureHostDeps",
-    "__propagatedSandboxProfile",
-    "__sandboxProfile",
-    "__structuredAttrs",
-    "buildInputs",
-    "buildPhase",
-    "builder",
-    "checkPhase",
-    "cmakeFlags",
-    "configureFlags",
-    "configurePhase",
-    "depsBuildBuild",
-    "depsBuildBuildPropagated",
-    "depsBuildTarget",
-    "depsBuildTargetPropagated",
-    "depsHostHost",
-    "depsHostHostPropagated",
-    "depsTargetTarget",
-    "depsTargetTargetPropagated",
-    "distPhase",
-    "doCheck",
-    "doInstallCheck",
-    "dontAddDisableDepTrack",
-    "dontDisableStatic",
-    "dontFixup",
-    "dontPatchELF",
-    "dontStrip",
-    "enableParallelBuilding",
-    "enableParallelChecking",
-    "enableParallelInstalling",
-    "fixupPhase",
-    "installCheckPhase",
-    "installPhase",
-    "mesonFlags",
-    "name",
-    "nativeBuildInputs",
-    "out",
-    "outputs",
-    "patchPhase",
-    "patches",
-    "phases",
-    "pname",
-    "postBuild",
-    "postCheck",
-    "postConfigure",
-    "postFixup",
-    "postInstall",
-    "postPatch",
-    "postUnpack",
-    "preBuild",
-    "preCheck",
-    "preConfigure",
-    "preFixup",
-    "preInstall",
-    "prePatch",
-    "preUnpack",
-    "preferLocalBuild",
-    "propagatedBuildInputs",
-    "propagatedNativeBuildInputs",
-    "shell",
-    "shellHook",
-    "src",
-    "stdenv",
-    "strictDeps",
-    "system",
-    "unpackPhase",
-    "version",
 ];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -155,21 +86,10 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct Caller<'a> {
     env: &'a EnvMap,
     input: EnvMap,
-    pub(crate) retry: Duration,
-    idle: Duration,
 }
 
 impl<'a> From<&'a EnvMap> for Caller<'a> {
     fn from(env: &'a EnvMap) -> Self {
-        let secs = |key: &str, default: Duration| {
-            env.get(key)
-                .and_then(|raw| raw.parse::<u64>().ok())
-                .map_or(default, Duration::from_secs)
-        };
-        let host_path = env
-            .get("FLAKENV_HOST_PATH")
-            .filter(|path| !path.is_empty())
-            .map_or(DEFAULT_HOST_PATH, String::as_str);
         Self {
             env,
             input: env
@@ -179,10 +99,8 @@ impl<'a> From<&'a EnvMap> for Caller<'a> {
                         || key.starts_with("XDG_") && key.ends_with("_HOME")
                 })
                 .map(|(key, value)| (key.clone(), value.clone()))
-                .chain([(PATH.to_owned(), host_path.to_owned())])
+                .chain([(PATH.to_owned(), HOST_PATH.to_owned())])
                 .collect(),
-            retry: secs("FLAKENV_RETRY_SECS", DEFAULT_RETRY),
-            idle: secs("FLAKENV_IDLE_SECS", DEFAULT_IDLE),
         }
     }
 }
@@ -356,6 +274,11 @@ fn open_lock(path: &Path) -> Result<File, Error> {
         .write(true)
         .open(path)
         .map_err(at(path))
+}
+
+fn attribute(key: &str) -> bool {
+    key.starts_with("__")
+        || key.starts_with(|first: char| first.is_ascii_lowercase()) && !key.contains('_')
 }
 
 // --- [STAMPS] --------------------------------------------------------------------------
@@ -540,7 +463,7 @@ impl Checkout {
             Some(_) => "stale",
             None => "missing",
         };
-        (state, self.failure(attr, caller.retry, caller))
+        (state, self.failure(attr, RETRY, caller))
     }
 
     // --- [SELECTION]
@@ -554,7 +477,7 @@ impl Checkout {
     fn serve_stale(&self, attr: &str, caller: &Caller<'_>) -> Result<Built, Error> {
         let held = Built::read(&self.folder(attr));
         let claim = || self.lock(attr).ok().filter(|lock| lock.try_lock().is_ok());
-        match (held, self.failure(attr, caller.retry, caller)) {
+        match (held, self.failure(attr, RETRY, caller)) {
             (Some(held), failure) => {
                 _ = failure
                     .is_none()
@@ -812,6 +735,7 @@ impl Checkout {
                 .into_iter_owned()
                 .filter(|(key, value)| {
                     identifier(key)
+                        && !attribute(key)
                         && !BOOKKEEPING.contains(&key.as_str())
                         && input.get(key) != Some(value)
                 })
@@ -823,14 +747,14 @@ impl Checkout {
 
 // --- [RETENTION] -----------------------------------------------------------------------
 
-fn idle(paths: impl IntoIterator<Item = PathBuf>, caller: &Caller<'_>) -> bool {
+fn idle(paths: impl IntoIterator<Item = PathBuf>) -> bool {
     let last = paths.into_iter().filter_map(|path| age(&path)).min();
-    last.is_none_or(|last| last >= caller.idle)
+    last.is_none_or(|last| last >= IDLE)
 }
 
-fn retire_shell(shell: &Path, gone: bool, caller: &Caller<'_>) -> Result<(), Error> {
+fn retire_shell(shell: &Path, gone: bool) -> Result<(), Error> {
     let marker = lock_path(shell);
-    let unused = idle([shell.join(USED_FILE), marker.clone()], caller);
+    let unused = idle([shell.join(USED_FILE), marker.clone()]);
     let lock = open_lock(&marker)?;
     match lock.try_lock() {
         Err(TryLockError::WouldBlock) => Ok(()),
@@ -853,7 +777,7 @@ fn retire_shell(shell: &Path, gone: bool, caller: &Caller<'_>) -> Result<(), Err
     }
 }
 
-fn retire_checkout(checkout: &Path, caller: &Caller<'_>) -> Vec<Error> {
+fn retire_checkout(checkout: &Path) -> Vec<Error> {
     let gone = fs::read(checkout.join(ROOT_FILE)).is_ok_and(|root| {
         !Path::new(OsStr::from_bytes(&root))
             .join("flake.nix")
@@ -866,12 +790,12 @@ fn retire_checkout(checkout: &Path, caller: &Caller<'_>) -> Vec<Error> {
     };
     folders(checkout)
         .iter()
-        .filter_map(|shell| retire_shell(shell, gone, caller).err())
+        .filter_map(|shell| retire_shell(shell, gone).err())
         .chain(iter::once_with(emptied).flatten())
         .collect()
 }
 
-fn retire_caches(cache: &Path, caller: &Caller<'_>) -> Vec<Error> {
+fn retire_caches(cache: &Path) -> Vec<Error> {
     let records = folders(cache)
         .iter()
         .flat_map(|checkout| folders(checkout))
@@ -895,12 +819,7 @@ fn retire_caches(cache: &Path, caller: &Caller<'_>) -> Vec<Error> {
             folders(family)
                 .into_iter()
                 .filter(|partition| !named.contains(partition.as_path()))
-                .filter(|partition| {
-                    idle(
-                        folders(partition).into_iter().chain([partition.clone()]),
-                        caller,
-                    )
-                })
+                .filter(|partition| idle(folders(partition).into_iter().chain([partition.clone()])))
                 .map(move |partition| (partition, retire))
         })
         .filter_map(|(partition, retire)| {
@@ -914,11 +833,11 @@ fn retire_caches(cache: &Path, caller: &Caller<'_>) -> Vec<Error> {
         .collect()
 }
 
-pub(crate) fn prune(cache: &Path, caller: &Caller<'_>) -> Result<(), Error> {
+pub(crate) fn prune(cache: &Path) -> Result<(), Error> {
     let failures = folders(cache)
         .iter()
-        .flat_map(|checkout| retire_checkout(checkout, caller))
-        .chain(iter::once_with(|| retire_caches(cache, caller)).flatten())
+        .flat_map(|checkout| retire_checkout(checkout))
+        .chain(iter::once_with(|| retire_caches(cache)).flatten())
         .collect::<Vec<_>>();
     if failures.is_empty() {
         Ok(())
