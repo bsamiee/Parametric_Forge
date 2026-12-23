@@ -275,10 +275,14 @@ impl DiskCache {
 
     pub(crate) fn stats(&self) -> DiskStats {
         let index = self.index();
+        let held = index
+            .owned
+            .values()
+            .filter(|owner| matches!(owner, Owner::Writer(Some(_)) | Owner::Evictor(Some(_))));
         DiskStats {
             total_bytes: index.total_bytes,
             max_bytes: self.max_bytes,
-            entries: index.idle.len() + index.owned.len(),
+            entries: index.idle.len() + held.count(),
         }
     }
 
