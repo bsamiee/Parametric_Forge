@@ -147,6 +147,7 @@ jobs:
               with:
                   server-url: ${{ steps.nix.outputs.upload-url }}
                   skip-push: "true"
+                  cache-config-retries: "6"
             - &publish
               name: Publish built targets
               if: ${{ github.ref == 'refs/heads/main' }}
