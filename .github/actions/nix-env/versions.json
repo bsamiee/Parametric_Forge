@@ -1,7 +1,6 @@
 {
     "nixConf": {
         "base": {
-            "always-allow-substitutes": true,
             "builders-use-substitutes": true,
             "download-buffer-size": 134217728,
             "experimental-features": ["nix-command", "flakes", "pipe-operators"],
@@ -18,7 +17,7 @@
             "max-silent-time": 1800,
             "max-substitution-jobs": 64,
             "min-free": 2147483648,
-            "narinfo-cache-negative-ttl": 0,
+            "narinfo-cache-negative-ttl": 60,
             "narinfo-cache-positive-ttl": 3600,
             "warn-dirty": false
         },

@@ -1,5 +1,6 @@
 {
   config,
+  deployUser,
   inputs,
   lib,
   mkDerived,
@@ -23,7 +24,6 @@ let
     keep-going = true;
     fallback = true;
     keep-build-log = false;
-    always-allow-substitutes = true;
     download-buffer-size = 128 * 1024 * 1024;
     http-connections = 64;
     max-substitution-jobs = 32;
@@ -38,13 +38,6 @@ let
     lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.workstationOnly);
 
   darwinSettings.sandbox = "relaxed";
-
-  # --- [BUILD_FEATURES] -----------------------------------------------------------------
-
-  nixosFeatures = [
-    "nixos-test"
-    "uid-range"
-  ];
 
   # --- [NIX_INDEX] ----------------------------------------------------------------------
 
@@ -68,7 +61,6 @@ in
       extra-trusted-public-keys = lib.catAttrs "publicKey" publicCaches;
       max-jobs = "auto";
       max-substitution-jobs = 64;
-      narinfo-cache-negative-ttl = 0;
       min-free = 2 * 1024 * 1024 * 1024;
       max-free = 6 * 1024 * 1024 * 1024;
     };
@@ -139,7 +131,7 @@ in
         package = nixFor pkgs;
         channel.enable = false;
         extraOptions = "!include ${config.local.nix.tokenFile}";
-        registry = lib.optionalAttrs (host.class == "darwin") {
+        registry = lib.optionalAttrs host.homeManager {
           platform.to = {
             type = "git";
             url = "file://${host.flakeRoot}";
@@ -147,27 +139,46 @@ in
         };
         buildMachines =
           hosts
-          |> lib.filterAttrs (_: peer: (peer.builder.speedFactor or 0) > (host.builder.speedFactor or 0))
+          |> lib.filterAttrs (
+            _: peer:
+            peer.builder != null
+            && (peer.system != host.system || peer.builder.speedFactor > (host.builder.speedFactor or 0))
+          )
           |> lib.mapAttrsToList (
-            name: peer: {
+            name: peer:
+            let
+              inherit (self."${peer.class}Configurations".${name}.config) nix;
+            in
+            {
               hostName = peer.fqdn;
-              sshUser = "nix-ssh";
               sshKey = host.keys.identityFile;
               systems = [ peer.system ];
-              inherit (self.nixosConfigurations.${name}.config.nix.sshServe) protocol;
               inherit (peer.builder) speedFactor;
               maxJobs = peer.jobs;
-              supportedFeatures = peer.builder.features ++ lib.optionals (peer.class == "nixos") nixosFeatures;
+              supportedFeatures = nix.settings.system-features;
             }
+            // {
+              darwin = {
+                sshUser = deployUser peer;
+                protocol = "ssh-ng";
+              };
+              nixos = {
+                sshUser = "nix-ssh";
+                inherit (nix.sshServe) protocol;
+              };
+            }
+            .${peer.class}
           );
         distributedBuilds = config.nix.buildMachines != [ ];
         settings = sharedNixSettings // {
+          keep-build-log = host.homeManager;
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
           min-free = "10G";
           max-free = "30G";
           max-jobs = host.jobs;
           cores = lib.mkIf (host.cores != null) host.cores;
+          system-features = lib.mkIf (host.builder != null) (lib.mkForce host.builder.features);
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
@@ -268,8 +279,10 @@ in
             auto-allocate-uids = true;
             use-cgroups = true;
             system-features = lib.mkForce (
-              host.builder.features or [ ]
-              ++ nixosFeatures
+              [
+                "nixos-test"
+                "uid-range"
+              ]
               ++ lib.optional (lib.any (lib.hasPrefix "kvm-") config.boot.kernelModules) "kvm"
             );
           };
@@ -289,12 +302,20 @@ in
     # --- [ROLE_SERVER]
 
     role-server =
-      { pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
+      let
+        serviceOnly = lib.mkIf (!lib.elem "agent-host" config.local.host.roles);
+      in
       {
         environment.systemPackages = [ pkgs.dix ];
         nix = {
-          daemonCPUSchedPolicy = "batch";
-          daemonIOSchedClass = "idle";
+          daemonCPUSchedPolicy = serviceOnly "batch";
+          daemonIOSchedClass = serviceOnly "idle";
           settings.timeout = 14400;
         };
       };

@@ -7,7 +7,13 @@ let
 
   # --- [DEPLOY_LOGIN] -------------------------------------------------------------------
 
-  deployUser = peer: self.nixosConfigurations.${peer.name}.config.users.users.root.name;
+  deployUser =
+    peer:
+    {
+      darwin = peer.user;
+      nixos = self.nixosConfigurations.${peer.name}.config.users.users.root.name;
+    }
+    .${peer.class};
 
   # --- [KEYS] ---------------------------------------------------------------------------
 
