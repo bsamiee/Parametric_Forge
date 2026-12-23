@@ -116,9 +116,6 @@ in
   config.perSystem =
     { pkgs, ... }:
     {
-      local.generatedFiles.".github/workflows/runners.json" =
-        (pkgs.formats.json { }).generate "runners.json"
-          runners;
       legacyPackages.ci-plan = pkgs.writeShellApplication {
         name = "ci-plan";
         runtimeInputs = [

@@ -38,33 +38,12 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [RUNNERS]
-
-    runners:
-        name: Read runner table
-        runs-on: ubuntu-slim
-        timeout-minutes: 5
-        permissions:
-            contents: read
-        outputs:
-            runners: ${{ steps.read.outputs.runners }}
-        steps:
-            - name: Read runner table
-              id: read
-              timeout-minutes: 5
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/runners.json?ref=$GITHUB_SHA" \
-                    --header 'Accept: application/vnd.github.raw+json' --jq '"runners=\(tojson)"' >>"$GITHUB_OUTPUT"
-
     # --- [UPDATE]
 
     update:
         name: Update pins
-        needs: runners
-        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['x86_64-linux'].runner }}
-        timeout-minutes: ${{ fromJSON(needs.runners.outputs.runners)['x86_64-linux'].timeout }}
+        runs-on: ubuntu-26.04
+        timeout-minutes: 60
         environment:
             name: pins
             deployment: false
