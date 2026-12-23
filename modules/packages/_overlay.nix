@@ -800,11 +800,7 @@ in
             __structuredAttrs = true;
             src = lib.fileset.toSource {
               inherit root;
-              fileset = lib.fileset.unions [
-                (root + "/package.json")
-                (root + "/pnpm-lock.yaml")
-                (root + "/pnpm-workspace.yaml")
-              ];
+              fileset = lib.fileset.difference root (root + "/package.nix");
             };
             pnpmDeps = final.fetchPnpmDeps {
               inherit (finalAttrs) pname version src;

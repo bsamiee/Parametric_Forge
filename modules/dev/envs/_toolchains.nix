@@ -442,7 +442,13 @@ in
             packageManager = lib.mapNullable (
               range:
               lib.defaultTo (lib.head (family pkgs.local "pnpm_")) (
-                lib.mapNullable (m: pkgs.local."pnpm_${m}" or pkgs."pnpm_${m}") (major range)
+                lib.mapNullable (
+                  m:
+                  {
+                    ${lib.versions.major pkgs.local.pnpm.version} = pkgs.local.pnpm;
+                  }
+                  .${m} or pkgs.local."pnpm_${m}" or pkgs."pnpm_${m}"
+                ) (major range)
               )
             ) pnpmRange;
           }
