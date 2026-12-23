@@ -41,6 +41,7 @@ let
 
   # --- [PUBLICATION] --------------------------------------------------------------------
 
+  largePath = 64 * 1024 * 1024;
   publishable = ''
     def publishable:
       (.env + .structuredAttrs) as $attrs
@@ -133,6 +134,7 @@ in
       upload = config.services.niks3-auto-upload;
       publishOutputs = pkgs.writeShellApplication {
         name = "publish-outputs";
+        bashOptions = [ "nounset" ];
         runtimeInputs = [
           config.nix.package
           pkgs.jq
@@ -140,11 +142,13 @@ in
         ];
         text = ''
           [[ -e $DRV_PATH ]] || {
-            printf 'publish-outputs: left to the host holding %s: %s\n' "$DRV_PATH" "$OUT_PATHS" >&2
-            exit 0
+            OUT_PATHS=$(nix path-info --stdin --json --json-format 1 <<<"''${OUT_PATHS// /$'\n'}" |
+              jq -r '[to_entries[] | select(.value.narSize >= ${toString largePath}).key] | join(" ")')
+            printf 'publish-outputs: %s is not in this store, queueing its large outputs alone: %s\n' "$DRV_PATH" "''${OUT_PATHS:-none}" >&2
+            DRV_PATH=""
           }
-          publishable=$(nix derivation show "$DRV_PATH" | jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) || publishable=true
-          [[ $publishable == false ]] || exec niks3-hook send --socket ${lib.escapeShellArg upload.socketPath}
+          [[ -z $DRV_PATH || $(nix derivation show "$DRV_PATH" | jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) != false ]] || exit 0
+          exec niks3-hook send --socket ${lib.escapeShellArg upload.socketPath}
         '';
       };
       hostCaches =
@@ -225,7 +229,7 @@ in
           max-jobs = host.jobs;
           cores = lib.mkIf (host.cores != null) host.cores;
           system-features = lib.mkIf (host.builder != null) (lib.mkForce host.builder.features);
-          warn-large-path-threshold = "64M";
+          warn-large-path-threshold = largePath;
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
           substituters = lib.catAttrs "readUrl" hostCaches;
