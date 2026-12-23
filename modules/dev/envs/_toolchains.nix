@@ -488,7 +488,7 @@ in
           packages = [ spec.package ] ++ lib.optional (spec.packageManager != null) spec.packageManager;
           path = lib.optional (exists "package.json") "${root}/node_modules/.bin";
           setup = lib.optionalAttrs (spec.packageManager != null && pnpmLock) {
-            pnpm = "pnpm install --frozen-lockfile";
+            pnpm = "pnpm install --frozen-lockfile && pnpm run --if-present prepare";
           };
         };
       };
