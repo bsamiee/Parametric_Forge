@@ -468,6 +468,16 @@ let
           platforms = targets.go;
         };
       };
+      hk = {
+        completion = "completion {shell}";
+        description = "Git hook and project lint manager";
+        homepage = "https://hk.jdx.dev/";
+        source = {
+          repo = "jdx/hk";
+          asset = "hk-{plat}.tar.gz";
+          platforms = targets.rust;
+        };
+      };
       hostinger = {
         completion = "completion {shell}";
         man = [ "manpages/*.1" ];
