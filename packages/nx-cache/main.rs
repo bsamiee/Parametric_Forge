@@ -95,7 +95,9 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
 fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let (provider, telemetry) = Telemetry::start()?;
     let served = Runtime::new()?.block_on(serve(config, telemetry));
-    provider.shutdown()?;
+    _ = provider
+        .shutdown()
+        .inspect_err(|error| tracing::warn!(%error, "final metrics were not exported"));
     served
 }
 
