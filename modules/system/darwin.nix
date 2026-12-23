@@ -46,7 +46,7 @@ in
         [[ ''${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
         install -m 0644 ${sysctlConf} /etc/sysctl.conf
         [[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||
-          /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain ${previewCA}
+          /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain ${previewCA}
       '';
 
       config.services.onepassword-secrets.secrets.previewCA.reference = refs.PREVIEW_CA.ref;

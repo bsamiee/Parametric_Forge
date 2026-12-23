@@ -12,8 +12,8 @@ in
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   local.secrets.refs = {
-    ATUIN_PASSWORD.field = "credential";
-    ATUIN_KEY.field = "credential";
+    ATUIN_PASSWORD = { };
+    ATUIN_KEY = { };
   };
 
   # --- [WRAPPERS] -----------------------------------------------------------------------

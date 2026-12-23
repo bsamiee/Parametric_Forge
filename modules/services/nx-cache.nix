@@ -13,7 +13,7 @@ in
 
   local.secrets.refs = {
     NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = true;
-    NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN.field = "credential";
+    NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN = { };
     NX_CACHE_S3_ACCESS_KEY = {
       item = "NX_CACHE_R2";
       field = "username";

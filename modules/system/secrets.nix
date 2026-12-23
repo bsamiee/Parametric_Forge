@@ -123,28 +123,16 @@ in
           "MICROSOFT_AGENT_CERTIFICATE"
           "NODE_AUTH_TOKEN"
           "CARGO_REGISTRY_TOKEN"
+          "AWS_ACCESS_KEY_ID"
+          "AWS_SECRET_ACCESS_KEY"
+          "DIGITALOCEAN_ACCESS_TOKEN"
+          "DOPPLER_TOKEN"
         ] (_: { })
         // {
-          DOPPLER_TOKEN.item = "DOPPLER_PERSONAL_TOKEN";
           TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
-          TSCLI_OAUTH_CLIENT_SECRET = {
-            item = "TAILSCALE_OAUTH_CLIENT_SECRET";
-            field = "credential";
-          };
-          AWS_ACCESS_KEY_ID.field = "credential";
-          AWS_SECRET_ACCESS_KEY.field = "credential";
-          DIGITALOCEAN_ACCESS_TOKEN = {
-            item = "DIGITALOCEAN_TOKEN";
-            field = "credential";
-          };
-          XCODES_USERNAME = {
-            item = "APPLE_ID";
-            field = "credential";
-          };
-          XCODES_PASSWORD = {
-            item = "APPLE_ID_PASSWORD";
-            field = "password";
-          };
+          TSCLI_OAUTH_CLIENT_SECRET.item = "TAILSCALE_OAUTH_CLIENT_SECRET";
+          XCODES_USERNAME.item = "APPLE_ID";
+          XCODES_PASSWORD.item = "APPLE_ID_PASSWORD";
         }
       )
       // {
@@ -265,6 +253,8 @@ in
           }
           (nixDaemonSecrets config)
         ];
+        config.system.activationScripts.extraActivation.text =
+          "${config.launchd.daemons.opnix-secrets.command}";
       };
 
     # --- [HOME_MANAGER]
