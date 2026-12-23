@@ -94,20 +94,28 @@ let
         receivers.host_metrics.scrapers =
           lib.genAttrs [
             "cpu"
-            "disk"
             "filesystem"
-            "load"
             "memory"
-            "network"
             "paging"
             "system"
           ] (_: { })
           // {
-            network.metrics."system.network.connections".enabled = false;
+            disk.exclude = {
+              devices = [ "^(loop|sr|zram)" ];
+              match_type = "regexp";
+            };
+            load.cpu_average = true;
+            network = {
+              include = {
+                interfaces = [ "^(en|wl)" ];
+                match_type = "regexp";
+              };
+              metrics."system.network.connections".enabled = false;
+            };
           };
         processors = {
           filter.trace_conditions = [
-            ''resource.attributes["service.name"] == "t3code-server" and span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000 and not IsMatch(span.span_id.string, "00$")''
+            ''span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000 and not IsMatch(span.span_id.string, "00$")''
           ];
           resource.attributes =
             lib.mapAttrsToList (key: value: {
@@ -160,7 +168,7 @@ let
             host_metrics.scrapers.memory.metrics."system.linux.memory.available".enabled = true;
             journald.convert_to_semantic_conventions = true;
             file_log = {
-              include = [ "/proc/pressure/{cpu,io,memory}" ];
+              include = [ "/proc/pressure/*" ];
               start_at = "beginning";
               on_truncate = "read_whole_file";
               poll_interval = "1m";
@@ -168,20 +176,18 @@ let
           };
           connectors.signal_to_metrics.logs =
             map
-              (name: {
-                inherit name;
+              (resource: {
+                name = "system.${resource}.linux.pressure.some_time";
                 unit = "s";
                 conditions = [
-                  ''Format("system.%s.linux.pressure.%s_time", [log.attributes["log.file.name"], Substring(log.body, 0, 4)]) == "${name}"''
+                  ''log.attributes["log.file.name"] == "${resource}" and IsMatch(log.body, "^some")''
                 ];
                 gauge.value = ''Double(ExtractPatterns(log.body, "total=(?P<total>[0-9]+)")["total"]) / 1000000.0'';
               })
               [
-                "system.cpu.linux.pressure.some_time"
-                "system.io.linux.pressure.full_time"
-                "system.io.linux.pressure.some_time"
-                "system.memory.linux.pressure.full_time"
-                "system.memory.linux.pressure.some_time"
+                "cpu"
+                "io"
+                "memory"
               ];
           exporters."otlp_http/logs" = {
             logs_endpoint = logs;
@@ -221,10 +227,25 @@ let
           }
         )
       ];
+      fieldConfig.defaults = {
+        inherit unit;
+        min = 0;
+      };
+    };
+  shapes = {
+    lines = {
+      type = "timeseries";
+      options.tooltip.mode = "multi";
+      fieldConfig.defaults.custom.lineWidth = 2;
+    };
+    bars = lib.recursiveUpdate shapes.lines {
+      interval = "15m";
       fieldConfig = {
-        defaults = {
-          inherit unit;
-          min = 0;
+        defaults.custom = {
+          drawStyle = "bars";
+          fillOpacity = 80;
+          lineWidth = 0;
+          stacking.mode = "normal";
         };
         overrides =
           lib.mapAttrsToList
@@ -244,30 +265,15 @@ let
               ];
             })
             {
-              green = "success|completed";
-              red = "failure|failed|.* ERROR";
-              gray = "stopped|interrupted";
+              green = "success";
+              red = ".*fail(ure|ed)";
+              gray = ".*(stopped|interrupted|cancelled)";
               blue = "local_hit";
               dark-blue = "remote_hit";
               super-light-blue = "local_kept";
               orange = "miss";
               purple = "uncacheable";
             };
-      };
-    };
-  shapes = {
-    lines = {
-      type = "timeseries";
-      options.tooltip.mode = "multi";
-      fieldConfig.defaults.custom.lineWidth = 2;
-    };
-    bars = lib.recursiveUpdate shapes.lines {
-      interval = "15m";
-      fieldConfig.defaults.custom = {
-        drawStyle = "bars";
-        fillOpacity = 80;
-        lineWidth = 0;
-        stacking.mode = "normal";
       };
     };
     ranks = {
@@ -322,6 +328,7 @@ let
         }
       ) panels;
     };
+  cacheLegend = "{{cache.operation}} {{cache.outcome}}";
   views = {
     Build = {
       title = "Nx and caches";
@@ -333,12 +340,15 @@ let
           WITH (tasks = sum_over_time({"nx.tasks","nx.task.outcome"=~"local.*|remote.*|miss"}[1h]))
           sum by ("host.name") (label_mismatch(tasks, "nx.task.outcome", "miss") or 0 * tasks) / sum by ("host.name") (tasks)
         '')
-        (logRanks "Tasks run again at a hash that ran before" "short" "{{nx.task.id}}" ''
-          _msg:="nx.task" nx.task.outcome:in(miss,failure) | stats by (nx.task.id,nx.task.hash) count() runs | math runs - 1 as repeats
-            | filter repeats:>0 | stats by (nx.task.id) sum(repeats) repeats | sort by (repeats desc) | limit 10
-        '')
-        (ranks "Task time by target, overlaps counted in full" "s" "{{nx.task.target}}" ''
-          topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum","nx.task.outcome"!~"local.*|remote.*"}[$__range])))
+        (logRanks "Tasks that failed again with nothing changed" "short"
+          "{{nx.task.project}}:{{nx.task.target}}"
+          ''
+            service.name:=nx nx.task.hash:* | stats by (nx.task.project,nx.task.target,nx.task.hash) count() runs | math runs - 1 as repeats
+              | filter repeats:>0 | stats by (nx.task.project,nx.task.target) sum(repeats) repeats | sort by (repeats desc) | limit 10
+          ''
+        )
+        (ranks "Time spent running each target" "s" "{{nx.task.target}}" ''
+          topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum","nx.task.project"=""}[$__range])))
         '')
         (bars "Run time by outcome" "s" "{{nx.run.outcome}}" ''
           sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))
@@ -346,17 +356,19 @@ let
         (ranks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
           topk(10, sum by ("nx.task.project","nx.task.target") (sum_over_time({"nx.tasks","nx.task.outcome"="failure"}[$__range])))
         '')
-        (bars "Nx cache requests" "short" "{{cache.operation}} {{cache.outcome}}" ''
-          sum by ("cache.operation","cache.outcome") (increase({"cache.requests"}[$__interval]))
+        (bars "Nx cache requests, and transfers with object storage" "short" cacheLegend ''
+          sum by ("cache.operation","cache.outcome") (increase({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval]))
         '')
-        (bars "Nx cache bytes restored (transmit) and stored (receive)" "bytes" "{{network.io.direction}}"
+        (bars "Nx cache bytes delivered, stored and discarded" "bytes" cacheLegend ''
+          sum by ("cache.operation","cache.outcome") (increase({__name__=~"cache.io|cache.remote.io"}[$__interval])) > 0
+        '')
+        (lines "Nx cache response time through the last byte, and to the first, 95th percentile" "s"
+          cacheLegend
           ''
-            sum by ("network.io.direction") (increase({"cache.io"}[$__interval]))
+            (histogram_quantile(0.95, sum by (le,"cache.operation","cache.outcome") (increase({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
+              label_replace(histogram_quantile(0.95, sum by (le,"cache.tier") (increase({"cache.first_byte.duration_bucket"}[1h]))), "cache.outcome", "first byte from $1", "cache.tier", "(.+)"))
           ''
         )
-        (lines "Nx cache response time, 95th percentile" "s" "{{http.request.method}} {{cache.outcome}}" ''
-          histogram_quantile(0.95, sum by (le,"http.request.method","cache.outcome") (increase({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h])))
-        '')
         (lines "Nx cache disk in use" "percentunit" "{{host.name}}" ''
           max by ("host.name") ({"cache.disk.usage"}) / max by ("host.name") ({"cache.disk.limit"})
         '')
@@ -387,10 +399,10 @@ let
           ''
         )
         (lines "Load per logical CPU" "short" "{{host.name}}" ''
-          max by ("host.name") ({"system.cpu.load_average.1m"}) / max by ("host.name") ({"system.cpu.logical.count"})
+          max by ("host.name") ({"system.cpu.load_average.1m"})
         '')
-        (lines "Memory in use" "percentunit" "{{host.name}}" ''
-          max by ("host.name") ({"system.memory.usage",state="used"}) / sum by ("host.name") (max by ("host.name",state) ({"system.memory.usage"}))
+        (lines "Memory free to start more work" "bytes" "{{host.name}}" ''
+          max by ("host.name") ({"system.linux.memory.available"}) or sum by ("host.name") ({"system.memory.usage",state=~"free|inactive"})
         '')
         (lines "Swap in use" "bytes" "{{host.name}}" ''
           sum by ("host.name") ({"system.paging.usage",state="used"})
@@ -398,19 +410,14 @@ let
         (lines "Free disk space" "bytes" "{{host.name}} {{mountpoint}}" ''
           max by ("host.name",mountpoint) ({"system.filesystem.usage",state="free",mountpoint=~"/|/home"})
         '')
-        (lines "Busiest disk I/O time, a sum of overlapping requests on macOS" "percentunit" "{{host.name}}"
-          ''
-            max by ("host.name") (rate({"system.disk.io_time"}))
-          ''
-        )
         (lines "Busiest disk throughput" "Bps" "{{host.name}} {{direction}}" ''
           max by ("host.name",direction) (rate({"system.disk.io"}))
         '')
         (lines "Busiest network interface" "Bps" "{{host.name}} {{direction}}" ''
-          max by ("host.name",direction) (rate({"system.network.io",device!~"lo.*"}))
+          max by ("host.name",direction) (rate({"system.network.io"}))
         '')
-        (logBars "Nix cache upload batches (INFO) and failures (ERROR)" "short" "{{host.name}} {{level}}" ''
-          journald._SYSTEMD_UNIT:="niks3-auto-upload.service" ("Upload complete" or "level=ERROR") | extract "level=<level> " from _msg | stats by (host.name,level) count() uploads
+        (logBars "Nix cache uploads, and paths never queued" "short" "{{host.name}} {{event}}" ''
+          journald._SYSTEMD_UNIT:="niks3-auto-upload.service" | extract_regexp "msg=\"(?P<event>Upload (complete|failed)|Not queueing path)" from _msg | filter event:* | stats by (host.name,event) count() events
         '')
         (records "Failed units" ''
           syslog.identifier:=systemd "Failed with result" | fields _time, _msg, severity_text, host.name
@@ -421,22 +428,13 @@ let
       title = "Agents and telemetry";
       panels = [
         (ranks "Time since each sender's last sample" "s" "{{service.name}} on {{host.name}}" ''
-          sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.entries|t3_server_resident_bytes|process.uptime"}[$__range])))
+          sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes|process.uptime"}[$__range])))
         '')
-        (bars "Metric points and log records collectors failed to send" "short" "{{host.name}}" ''
-          sum by ("host.name") (increase({__name__=~"otelcol_exporter_send_failed_.+"}[$__interval]))
+        (bars "Telemetry each sender failed to deliver" "short" "{{service.name}} on {{host.name}}" ''
+          sum by ("service.name","host.name") (increase({__name__=~"otelcol_exporter_send_failed_.+|t3_otlp_export_attempt_failures_total"}[$__interval]))
         '')
-        (bars "T3 export failures" "short" "{{host.name}} {{signal}} {{reason}}" ''
-          sum by ("host.name",signal,reason) (increase(t3_otlp_export_attempt_failures_total[$__interval]))
-        '')
-        (bars "Agent runs by outcome" "short" "{{outcome}}" ''
-          sum by (outcome) (increase(t3_runs_total[$__interval]))
-        '')
-        (bars "Agent runs that failed or were interrupted" "short" "{{provider}} {{outcome}}" ''
-          sum by (provider,outcome) (increase(t3_runs_total{outcome!="completed"}[$__interval]))
-        '')
-        (bars "Provider sessions opened and released" "short" "{{operation}} {{outcome}}" ''
-          sum by (operation,outcome) (increase(t3_provider_sessions_total[$__interval]))
+        (bars "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
+          sum by (provider,outcome) (increase(t3_runs_total[$__interval]))
         '')
         (lines "Wait before a run starts, 95th percentile" "ms" "{{provider}}" ''
           histogram_quantile(0.95, sum by (provider,le) (increase(t3_run_queue_wait_bucket[1h])))
@@ -450,8 +448,8 @@ let
         (bars "Failed MCP calls" "short" "{{service.name}} {{error.type}}" ''
           sum by ("service.name","error.type") (increase({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
         '')
-        (records "Failed tasks, warnings and errors with a trace" ''
-          (severity_text:~"(?i)^(warn|error|fatal)" or nx.task.outcome:=failure) trace_id:* | fields _time, _msg, severity_text, host.name, service.name, nx.task.id, trace_id, span_id
+        (records "Errors logged by services and failed Nx tasks" ''
+          service.name:* severity_text:~"(?i)^(error|fatal)" | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id
         '')
       ];
     };
@@ -490,17 +488,20 @@ in
         inherit (config.local.site.network.tailnet) services;
         urls = origins config.local;
         grafanaKeyPath = "${config.services.grafana.dataDir}/secret-key";
-        dashboards = pkgs.runCommandLocal "grafana-dashboards" { } ''
-          ${lib.concatMapAttrsStringSep "\n" (folder: view: ''
-            install -Dm644 ${
+        dashboards = pkgs.linkFarm "grafana-dashboards" (
+          lib.mapAttrs' (
+            folder: view:
+            lib.nameValuePair "${folder}/fleet.json" (
               (pkgs.formats.json { }).generate "fleet.json" (dashboard folder view)
-            } $out/${folder}/fleet.json
-          '') views}
-          ${lib.concatMapStringsSep "\n" (name: ''
-            sed 's/version=~\\"victoria-[a-z]*-\.\*\\"/job=\\"${name}\\"/; s/short_version/version/g; s/min_over_time(up{/present_over_time(vm_app_version{/' \
-              ${config.services.${name}.package.src}/dashboards/vm/${name}.json >$out/Services/${name}.json
-          '') stores}
-        '';
+            )
+          ) views
+          // lib.genAttrs' stores (
+            name:
+            lib.nameValuePair "Services/${name}.json" "${
+              config.services.${name}.package.src
+            }/dashboards/vm/${name}.json"
+          )
+        );
         ensureGrafanaKey = pkgs.writeShellApplication {
           name = "grafana-secret-key";
           runtimeInputs = [ pkgs.coreutils ];
@@ -528,18 +529,26 @@ in
 
         # --- [SERVICES]
 
-        services =
-          lib.genAttrs stores (name: {
+        services = lib.mkMerge [
+          (lib.genAttrs stores (name: {
             enable = true;
+            package = pkgs.local.${name};
             listenAddress = socket config.local name;
-            extraOptions = [
-              "-http.idleConnTimeout=5m"
-              "-pushmetrics.interval=1m"
-              "-pushmetrics.url=${urls.victoriametrics}/api/v1/import/prometheus"
-              ''-pushmetrics.extraLabel=job="${name}",instance="${host.name}"''
-            ];
-          })
-          // {
+            extraOptions = [ "-http.idleConnTimeout=5m" ];
+          }))
+          {
+
+            # --- [VICTORIAMETRICS]
+
+            victoriametrics.prometheusConfig.scrape_configs = map (name: {
+              job_name = name;
+              static_configs = [
+                {
+                  targets = [ (socket config.local name) ];
+                  labels.instance = host.name;
+                }
+              ];
+            }) stores;
 
             # --- [TAILSCALE]
 
@@ -640,7 +649,8 @@ in
               };
             };
 
-          };
+          }
+        ];
 
         systemd.services.grafana.serviceConfig.ExecStartPre = lib.mkBefore [
           (lib.getExe ensureGrafanaKey)
@@ -678,6 +688,7 @@ in
       { osConfig, ... }:
       {
         home.sessionVariables = telemetry osConfig.local // {
+          OTEL_LOGS_EXPORTER = "otlp";
           OTEL_METRICS_EXPORTER = "otlp";
           T3CODE_OTLP_EXPORT_INTERVAL_MS = "60000";
         };
