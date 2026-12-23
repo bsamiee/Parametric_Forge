@@ -55,13 +55,21 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 ### [02.2]-[T3]
 
-Forge declares the T3 Nightly app on the Mac, and T3 installs its own service on each agent host it runs on. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3` on each machine, and Forge writes none of them. Claude runs as T3's one default instance on the terminal home `~/.claude`, so changing its account is a new sign-in there.
+Forge declares the T3 Nightly app on the Mac, and T3 installs its own service on each agent host it runs on. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3` on each machine, and Forge writes none of them. Claude and Codex each run as one default instance on the terminal homes `~/.claude` and `~/.codex`, and the model hub chooses the account. Antigravity runs one instance per Google account, since Google bans accounts that sign in through a proxy.
 
 Each machine joins the owner's T3 Connect account and links to every other machine, so threads start, continue and hand off in both directions. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
 
 Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a T3 thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
-### [02.3]-[GOOGLE_AND_COLAB]
+### [02.3]-[MODEL_HUB]
+
+The host with the `model-hub` aspect runs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) and holds every Claude and Codex sign-in. Tailscale Serve publishes it to the tailnet on port 8317, and Forge points Claude Code and Codex on each workstation and agent host at it. Each session keeps one account, and a new session goes to the account whose weekly quota resets soonest. Run it on a residential connection. [Hub](modules/dev/model-hub.nix)
+
+- Open `https://<hub>:8317/management.html` with the key in `op://Tokens/MODEL_HUB_MANAGEMENT_KEY/token` to add, pause or remove an account
+- Sign in on the hub with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login`, or `-codex-login`
+- Add the hub in T3 under Settings, Providers, Usage providers with the same address and key, once per environment
+
+### [02.4]-[GOOGLE]
 
 Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
 
@@ -69,13 +77,10 @@ Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refr
 
 - List notebooks with `google <account> notebooklm list`
 - Run `google <account> gemini-api` to pay with that account's API key, and keep the same account when resuming a job
-- Run `google <account> colab usage --json` for available compute units and assignments
 
-`google serve` runs once on the Mac and on each agent host, as a launchd agent or a systemd user service, on `127.0.0.1:7493`. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
+`google serve` runs once on the Mac and on each agent host, as a launchd agent or a systemd user service, on `127.0.0.1:7493`. It serves Google's Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>` and lists them at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
 
-Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account> pi-colab` to name the payer. The [service](modules/cli/google/colab.py) serves abliterated DeepSeek V4.1 Flash 1214 on Colab G4 through [server.py](modules/cli/google/server.py), reusing any warm G4 runtime across sessions and falling back across funded accounts by highest compute-unit balance. Pi runs tools on the project host and sends model requests through the service over SSH, releasing the runtime after its idle window or on explicit `google <account> colab stop`.
-
-### [02.4]-[INVENTORY]
+### [02.5]-[INVENTORY]
 
 Use `nix eval --json .#lib.inventory` for host identities and site data, `lib.nixosInventory` for routes, runners and listeners, and `lib.infrastructure` for cloud inputs. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services come from each host's Tailscale Serve settings. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
 

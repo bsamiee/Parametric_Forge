@@ -1,5 +1,6 @@
-{ lib, ... }:
+{ config, lib, ... }:
 let
+  inherit (config.local) modelHub;
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
 in
@@ -22,6 +23,7 @@ in
             trust_level = "trusted";
           });
         }
+        // modelHub.codex
         // lib.optionalAttrs host.homeManager {
           shell_environment_policy.set.BASH_ENV =
             config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;

@@ -5,7 +5,10 @@
   local.hosts.macbook = {
     system = "aarch64-darwin";
     roles = [ "workstation" ];
-    aspects = [ "media" ];
+    aspects = [
+      "media"
+      "model-hub"
+    ];
     cores = 8;
     jobs = 2;
     stateVersion = {

@@ -12,7 +12,7 @@
   ...
 }:
 let
-  inherit (config.local) manifest;
+  inherit (config.local) manifest modelHub;
 in
 {
 
@@ -248,6 +248,7 @@ in
               sshKnownHosts
               sshLoginKeys
               tailscaledEnv
+              modelHub
               row
               share
               paths
