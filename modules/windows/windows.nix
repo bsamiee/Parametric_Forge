@@ -639,12 +639,12 @@ in
             done
             held=''${ guest powershell -NoProfile -EncodedCommand "''${ encode "
               \$ErrorActionPreference = 'Stop'
-              \$volume = Get-Volume -FileSystemLabel '${vm.devDrive.label}' -ErrorAction Ignore
+              \$volume = Get-Volume -FileSystemLabel '${vm.devDrive.label}' -ErrorAction Ignore | Where-Object DriveLetter | Select-Object -First 1
               if (-not \$volume) {
-                \$disk = @(Get-Disk | Where-Object Size -EQ ${toString vm.devDrive.sizeMiB}MB)
-                if (\$disk.Count -ne 1) { throw 'Expected one ${toString vm.devDrive.sizeMiB} MiB disk for the Dev Drive' }
+                \$disk = Get-Disk | Where-Object { -not \$_.IsBoot -and \$_.Size -eq ${toString vm.devDrive.sizeMiB}MB } | Sort-Object { \$_.PartitionStyle -ne 'RAW' } | Select-Object -First 1
+                if (-not \$disk) { throw 'No ${toString vm.devDrive.sizeMiB} MiB disk and no volume labeled ${vm.devDrive.label} for the Dev Drive' }
                 \$null = \$disk | Where-Object PartitionStyle -EQ RAW | Initialize-Disk -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -AssignDriveLetter | Format-Volume -DevDrive -NewFileSystemLabel '${vm.devDrive.label}' -Confirm:\$false
-                \$volume = \$disk | Get-Partition | Where-Object DriveLetter | Get-Volume
+                \$volume = \$disk | Get-Partition | Where-Object DriveLetter | Get-Volume | Select-Object -First 1
               }
               \$null = fsutil.exe devdrv trust \"\$(\$volume.DriveLetter):\"
               Set-MpPreference -PerformanceModeStatus Enabled
