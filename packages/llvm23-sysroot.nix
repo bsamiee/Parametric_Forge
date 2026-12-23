@@ -2,6 +2,7 @@
   lib,
   llvmPackages_23,
   makeBinaryWrapper,
+  makeShellWrapper,
   overrideCC,
   stdenv,
   symlinkJoin,
@@ -19,10 +20,6 @@ let
     }
   );
 
-  loader = "${
-    { x86_64 = "/lib64"; }.${hostPlatform.parsed.cpu.name} or "/lib"
-  }/${baseNameOf stdenv.cc.bintools.dynamicLinker}";
-
   # --- [LIBC] ---------------------------------------------------------------------------
 
   inherit (stdenv.cc) libc_dev libc_lib;
@@ -32,6 +29,16 @@ let
     "${libc_dev}/include"
     "-B${libc_lib}/lib"
   ];
+
+  # --- [LINKER] -------------------------------------------------------------------------
+
+  # Shared libraries and links naming a loader run outside Nix, and clang moves long links into a response file
+  hostRuntime = ''
+    runtime=(--dynamic-linker=${stdenv.cc.bintools.dynamicLinker} --rpath=${libc_lib}/lib --rpath=${placeholder "out"}/lib)
+    link=" $* "
+    for argument; do [[ $argument != @* ]] || link+=" $(<"''${argument#@}") "; done
+    [[ ! $link =~ [[:space:]\"]--?(shared|(no-)?dynamic-linker)[[:space:]\"=] ]] || runtime=()
+  '';
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -56,7 +63,10 @@ symlinkJoin {
     llvm.libunwind
     llvm.libunwind.dev
   ];
-  nativeBuildInputs = [ makeBinaryWrapper ];
+  nativeBuildInputs = [
+    makeBinaryWrapper
+    makeShellWrapper
+  ];
   postBuild = ''
     resource_dir="$out/lib/clang/${major}"
     rm -rf "$resource_dir"
@@ -77,8 +87,9 @@ symlinkJoin {
   ''
   + lib.optionalString hostPlatform.isLinux ''
     rm -f "$out/bin/ld.lld"
-    makeBinaryWrapper "${lib.getExe' llvm.lld "ld.lld"}" "$out/bin/ld.lld" \
-      --add-flag "--dynamic-linker=${loader}" \
+    makeShellWrapper "${lib.getExe' llvm.lld "ld.lld"}" "$out/bin/ld.lld" \
+      --run ${lib.escapeShellArg hostRuntime} \
+      --add-flags '"''${runtime[@]}"' \
       --add-flag "-L$out/lib"${wrapperFlags [ "-L${libc_lib}/lib" ]}
   '';
   passthru = {
