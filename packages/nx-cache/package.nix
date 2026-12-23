@@ -1,14 +1,14 @@
 {
-  cmake,
   lib,
   mkCrate,
+  pkgs,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkCrate {
   root = ./.;
-  cargo.nativeBuildInputs = [ cmake ];
+  cargo.nativeBuildInputs = [ pkgs.cmake ];
   package = {
     meta = {
       description = "Streaming remote artifact cache server with local NVMe LRU and S3-compatible backing store";

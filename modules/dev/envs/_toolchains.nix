@@ -519,16 +519,16 @@ in
         render =
           spec: _:
           let
-            cppPackages = [
-              pkgs.cmake
-              pkgs.ninja
-              pkgs.pkg-config
-            ]
-            ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc)
-            ++ lib.optional spec.vcpkg pkgs.local.vcpkg;
-            environmentId = builtins.hashString "sha256" (
-              toString (cppPackages ++ spec.environmentPackages ++ spec.environmentIdentity)
-            );
+            abiPackages = [ pkgs.local.cmake ] ++ spec.environmentPackages;
+            cppPackages =
+              abiPackages
+              ++ [
+                pkgs.ninja
+                pkgs.pkg-config
+              ]
+              ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc)
+              ++ lib.optional spec.vcpkg pkgs.local.vcpkg;
+            environmentId = builtins.hashString "sha256" (toString (cppPackages ++ spec.environmentIdentity));
             developerDir = "/var/db/xcode_select_link";
             # Archives, downloads, and registry clones are keyed by ABI hash and commit, so checkouts share one store
             vcpkgCaches = lib.mapAttrs (_: dir: "${userCache}/vcpkg/${dir}") {
@@ -538,7 +538,7 @@ in
             };
           in
           {
-            packages = spec.environmentPackages ++ cppPackages;
+            packages = cppPackages;
             watch = [
               "/Applications/Xcode.app/Contents/version.plist"
               developerDir
@@ -551,7 +551,7 @@ in
                 // {
                   VCPKG_ROOT = pkgs.local.vcpkg.root;
                   VCPKG_FORCE_SYSTEM_BINARIES = "1";
-                  VCPKG_ABI_ENVIRONMENT_ID = builtins.hashString "sha256" (toString spec.environmentPackages);
+                  VCPKG_ABI_ENVIRONMENT_ID = builtins.hashString "sha256" (toString abiPackages);
                 }
               )
               // lib.optionalAttrs (exists "CMakePresets.json") {

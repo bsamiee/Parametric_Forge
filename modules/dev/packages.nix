@@ -56,7 +56,7 @@
 
           # --- [BUILD_TOOLS]
 
-          pkgs.cmake
+          (pkgFor "cmake")
           pkgs.gnumake
           pkgs.ninja
           (pkgFor "pkl")

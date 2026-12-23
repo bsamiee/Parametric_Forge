@@ -47,8 +47,6 @@ symlinkJoin {
     llvm.lld
     llvm.libcxx
     llvm.libcxx.dev
-    llvm.libclang.lib
-    llvm.libclang.dev
     runtime
     runtime.dev
     llvm.openmp

@@ -10,7 +10,7 @@
 mkPackageOverride
   (pkgs.vcpkg.override {
     makeWrapper = makeBinaryWrapper;
-    vcpkg-tool = (pkgs.vcpkg-tool.override { doWrap = false; }).overrideAttrs (old: {
+    vcpkg-tool = pkgs.vcpkg-tool-unwrapped.overrideAttrs (old: {
       cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeFeature "VCPKG_BASE_VERSION" old.version) ];
     });
   })

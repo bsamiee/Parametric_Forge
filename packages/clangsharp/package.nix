@@ -1,5 +1,4 @@
 {
-  cmake,
   dotnetCorePackages,
   fetchFromGitHub,
   lib,
@@ -7,6 +6,7 @@
   mkDotnetModule,
   ninja,
   nix-update-script,
+  pkgs,
   stdenv,
   zstd,
 }:
@@ -31,7 +31,7 @@ let
     pname = "libClangSharp";
     inherit version src;
     nativeBuildInputs = [
-      cmake
+      pkgs.cmake
       ninja
     ];
     buildInputs = [
