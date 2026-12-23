@@ -16,8 +16,8 @@ in
         enableCompletion = false;
         promptInit = "";
         shellInit = lib.optionalString host.homeManager ''
-          (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} && ( -z ''${ZDOTDIR-} || $ZDOTDIR == ${lib.escapeShellArg "${home.xdg.configHome}/zsh"} ) ]] &&
-            typeset +x ZDOTDIR=''${''${:-${lib.escapeShellArg "${home.home.profileDirectory}/${startupDir}"}}:A}
+          (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} ]] &&
+            typeset +x "''${ZDOTDIR:+USER_}ZDOTDIR=''${''${:-${home.home.profileDirectory}/${startupDir}}:A}"
         '';
       };
     };
@@ -90,11 +90,6 @@ in
       startupFiles = {
         ".zshenv" = zsh.envExtra;
         ".zshrc" = zsh.initContent;
-      }
-      // lib.filterAttrs (_: script: script != "") {
-        ".zprofile" = zsh.profileExtra;
-        ".zlogin" = zsh.loginExtra;
-        ".zlogout" = zsh.logoutExtra;
       };
       startup = pkgs.runCommandLocal "zsh-startup" { } ''
         mkdir "$out"
@@ -272,15 +267,10 @@ in
       '';
       config.home.file = {
         ".zshenv".enable = false;
-        "${dotDirRel}/.zprofile".enable = zsh.profileExtra != "";
+        "${dotDirRel}/.zshenv".enable = false;
+        "${dotDirRel}/.zprofile".enable = false;
+        "${dotDirRel}/.zshrc".enable = false;
         ".hushlogin" = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin { text = ""; };
-      }
-      //
-        lib.genAttrs'
-          (lib.concatMap (name: [
-            name
-            "${name}.zwc"
-          ]) (lib.attrNames startupFiles))
-          (name: lib.nameValuePair "${dotDirRel}/${name}" { source = "${startup}/${name}"; });
+      };
     };
 }

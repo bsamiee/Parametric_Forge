@@ -22,6 +22,9 @@ in
       zshOrder,
       ...
     }:
+    let
+      load = "source ${lib.escapeShellArg (integrationFile config)}";
+    in
     {
 
       # --- [PACKAGES]
@@ -37,8 +40,13 @@ in
 
       # --- [ZSH_INIT]
 
-      programs.zsh.initContent = lib.mkOrder zshOrder.shellfish ''
-        [[ ! -r ${lib.escapeShellArg (integrationFile config)} ]] || source ${lib.escapeShellArg (integrationFile config)}
-      '';
+      programs.zsh = {
+        initContent = lib.mkOrder zshOrder.shellfish ''
+          [[ ''${LC_TERMINAL-} != ShellFish ]] || ${load}
+        '';
+        siteFunctions = lib.genAttrs [ "notify" "thumbnail" "widget" ] (name: ''
+          ${load} && ${name} "$@"
+        '');
+      };
     };
 }
