@@ -276,11 +276,6 @@ fn open_lock(path: &Path) -> Result<File, Error> {
         .map_err(at(path))
 }
 
-fn attribute(key: &str) -> bool {
-    key.starts_with("__")
-        || key.starts_with(|first: char| first.is_ascii_lowercase()) && !key.contains('_')
-}
-
 // --- [STAMPS] --------------------------------------------------------------------------
 
 fn digest(value: &impl Hash) -> u128 {
@@ -734,8 +729,11 @@ impl Checkout {
             variables: exported
                 .into_iter_owned()
                 .filter(|(key, value)| {
+                    let attribute = key.starts_with("__")
+                        || key.starts_with(|first: char| first.is_ascii_lowercase())
+                            && !key.contains('_');
                     identifier(key)
-                        && !attribute(key)
+                        && !attribute
                         && !BOOKKEEPING.contains(&key.as_str())
                         && input.get(key) != Some(value)
                 })
