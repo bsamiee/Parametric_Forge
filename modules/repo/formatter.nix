@@ -43,7 +43,6 @@ let
           "for-loop-set-mutations"
           "repeated-append"
           "any-type"
-          "undefined-name"
           "batched-without-explicit-strict"
           "zip-without-explicit-strict"
           "compare-with-tuple"
@@ -53,10 +52,7 @@ let
           "os-path-abspath"
           "implicit-namespace-package"
         ];
-        per-file-ignores = {
-          "/**/tests/**" = [ "assert" ];
-          "/**/debug_endpoint.py" = [ "debugger" ];
-        };
+        per-file-ignores."/**/tests/**" = [ "assert" ];
         flake8-bandit.check-typed-exception = true;
         flake8-import-conventions = {
           extend-aliases = {
@@ -221,22 +217,7 @@ let
         oxfmt.enable = true;
       };
       settings = {
-        excludes = [
-          ".editorconfig"
-          "pnpm-lock.yaml"
-        ]
-        ++ map (name: "**/${name}") [
-          ".editorconfig"
-          ".gitattributes"
-          ".gitignore"
-          ".gitmodules"
-          "*.rb.in"
-          "LICENSE"
-          "go.mod"
-          "go.sum"
-          "package-lock.json"
-          "pnpm-lock.yaml"
-        ];
+        excludes = [ "*pnpm-lock.yaml" ];
         formatter.ruff-format.options = [ "--no-cache" ];
       };
     };
