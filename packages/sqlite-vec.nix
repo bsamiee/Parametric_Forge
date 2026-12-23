@@ -21,10 +21,12 @@ mkPackageOverride pkgs.sqlite-vec (
     makeFlags = old.makeFlags ++ [ "OMIT_SIMD=1" ];
     env.NIX_CFLAGS_COMPILE = toString (
       [ "-DSQLITE_VEC_EXPERIMENTAL_IVF_ENABLE=1" ]
-      ++ lib.optional stdenv.hostPlatform.isAarch64 "-DSQLITE_VEC_ENABLE_NEON"
+      ++ lib.optionals stdenv.hostPlatform.isAarch64 [
+        "-DSQLITE_VEC_ENABLE_NEON"
+        "-flax-vector-conversions"
+      ]
       ++ lib.optional stdenv.hostPlatform.avx2Support "-DSQLITE_VEC_ENABLE_AVX"
     );
-    patches = (old.patches or [ ]) ++ [ ./neon-unsigned-differences.patch ];
     passthru.updateScript = nix-update-script { extraArgs = [ "--version=unstable" ]; };
   }
 )
