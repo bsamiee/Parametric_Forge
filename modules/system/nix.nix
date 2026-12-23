@@ -61,10 +61,6 @@ in
   config._module.args = {
     inherit publishable;
     nixFor = pkgs: pkgs.nixVersions.git;
-    nhCleanArgs = lib.cli.toCommandLineGNU { } {
-      keep = 0;
-      optimise = true;
-    };
   };
 
   config.flake.lib.ciNixConf = {
