@@ -934,6 +934,14 @@ in
         mpv = final.mpv.override { yt-dlp = self.yt-dlp or final.yt-dlp; };
         inherit python;
       }
+      // lib.genAttrs [ "victorialogs" "victoriametrics" "victoriatraces" ] (
+        name:
+        mkPackageOverride final.${name} (old: {
+          ldflags = old.ldflags ++ [
+            "-X github.com/VictoriaMetrics/VictoriaMetrics/lib/buildinfo.Version=${old.meta.mainProgram}-tags-${old.src.tag}"
+          ];
+        })
+      )
       // lib.mapAttrs (_: path: callRecipe path { }) (
         removeAttrs manifest.recipes (lib.optionals (!isDarwin) manifest.darwinOnlyPackages)
       );
