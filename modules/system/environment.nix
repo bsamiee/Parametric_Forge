@@ -1,7 +1,6 @@
 {
   lib,
   mkDerived,
-  siteOptions,
   ...
 }:
 let
@@ -391,7 +390,6 @@ in
               '';
         in
         {
-          imports = [ siteOptions ];
 
           # --- [OPTIONS]
 

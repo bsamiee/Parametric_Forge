@@ -1,237 +1,137 @@
 {
+  config,
   lib,
   mkDerived,
   self,
-  siteOptions,
   webPorts,
   ...
 }:
 let
   inherit (lib) mkOption types;
+  inherit (config.local) network;
+  inherit (self.lib) nixosInventory;
   option = type: default: mkOption { inherit type default; };
 
-  # --- [NETWORK_SCHEMA] -----------------------------------------------------------------
+  # --- [ADDRESSES] ----------------------------------------------------------------------
 
-  # --- [CACHES]
-
-  appendQuery =
-    base: query:
-    "${base}${
-      {
-        true = "&";
-        false = "?";
-      }
-      .${lib.boolToString (lib.hasInfix "?" base)}
-    }${query}";
-
-  cacheType = types.submodule (
-    { config, ... }:
-    {
-      options = {
-        store = mkOption { type = types.str; };
-        publicKey = mkOption { type = types.str; };
-        priority = mkOption { type = types.int; };
-        workstationOnly = option types.bool false;
-        readUrl = mkDerived types.str (appendQuery config.store "priority=${toString config.priority}") // {
-          defaultText = lib.literalMD "the read store URL with its cache priority";
-        };
-      };
-    }
-  );
-
-  # --- [SERVICES]
-
-  serviceType =
-    network:
-    types.submodule (
-      { name, config, ... }:
-      let
-        port = self.nixosConfigurations.${config.owner}.config.local.traefik.ports.websecure;
-      in
-      {
-        options = {
-          host = mkOption {
-            type = types.str;
-            default = "${name}.${network.domain}";
-            defaultText = lib.literalMD "the service name under the site domain";
-          };
-          url =
-            mkDerived types.str "https://${config.host}${
-              lib.optionalString (port != webPorts.websecure) ":${toString port}"
-            }"
-            // {
-              defaultText = lib.literalMD "the service host and its public HTTPS port";
-            };
-          owner = mkOption {
-            type = types.str;
-            default =
-              lib.findSingle (host: self.lib.nixosInventory.${host}.routes ? ${name})
-                (throw "No route for ${name}")
-                (throw "Select a DNS owner for ${name}")
-                (lib.attrNames self.lib.nixosInventory);
-            defaultText = lib.literalMD "the host serving this route through Traefik";
-          };
-        };
-      }
-    );
-
-  # --- [NETWORK]
-
-  endpoint = types.submodule {
-    options = {
-      port = option types.port webPorts.websecure;
-      transport = option (types.enum [
-        "tcp"
-        "udp"
-      ]) "tcp";
-      proxy = option types.str "tls-terminated-tcp";
-    };
-  };
-  tailnetService =
-    network:
-    types.submodule (
-      { name, config, ... }:
-      let
-        port = config.endpoints.https.port;
-      in
-      {
-        options = {
-          endpoints = option (types.attrsOf endpoint) { https = { }; };
-          host = mkDerived types.str "${name}.${network.tailnet.magicDnsSuffix}";
-          url = mkDerived types.str "https://${config.host}${
-            lib.optionalString (port != webPorts.websecure) ":${toString port}"
-          }";
-        };
-      }
-    );
-  listener = types.submodule {
-    options = {
-      address = option types.nonEmptyStr "127.0.0.1";
-      port = mkOption { type = types.port; };
-      transport = option (types.enum [
-        "tcp"
-        "udp"
-      ]) "tcp";
-      public = option types.bool false;
-    };
-  };
-  listeners = option (types.attrsOf (types.nonEmptyListOf listener)) { };
-  networkType = types.submodule (
-    { config, ... }:
-    {
-      options = {
-        preview = {
-          ports = lib.mapAttrs (_: port: option types.port port) webPorts;
-          address = option types.str "127.0.0.1";
-          socket = option types.str "/var/run/docker.sock";
-        };
-        reverseDns = mkOption { type = types.str; };
-        domain = mkOption { type = types.str; };
-        services = option (types.lazyAttrsOf (serviceType config)) { };
-        github.owner = mkOption { type = types.str; };
-        chromeWebStore.publisherId = mkOption { type = types.str; };
-        cloudflare = {
-          accountId = mkOption { type = types.str; };
-          r2Endpoint =
-            mkDerived types.str "https://${config.cloudflare.accountId}.r2.cloudflarestorage.com"
-            // {
-              defaultText = lib.literalMD "the Cloudflare R2 HTTPS endpoint for the configured account";
-            };
-          buckets = option (types.attrsOf types.str) { };
-        };
-        tailnet = {
-          magicDnsSuffix = option (types.nullOr types.str) null;
-          cidrs = option (types.listOf types.str) [ ];
-          serverTags = option (types.listOf types.str) [ ];
-          services = option (types.lazyAttrsOf (tailnetService config)) { };
-          peerRelayPort = option (types.nullOr types.port) null;
-          dockerPort = option types.port 2375;
-        };
-        caches = option (types.lazyAttrsOf cacheType) { };
-      };
-    }
-  );
-  networkOption = option networkType { };
-
-  # --- [NETWORK_DEFAULTS] ---------------------------------------------------------------
-
-  networkDefaults =
-    { config, ... }:
+  address =
+    domain: name:
     let
-      inherit (lib) mkDefault;
-      declared =
-        field:
-        lib.attrValues self.lib.nixosInventory
-        |> lib.concatMap (host: lib.attrNames host.${field})
-        |> lib.flip lib.genAttrs (_: { });
+      host = "${name}.${domain}";
     in
     {
-      reverseDns = mkDefault "dev.${config.github.owner}";
-      domain = mkDefault "parametric-arsenal.cloud";
-      services = declared "routes";
-      github.owner = mkDefault "bsamiee";
-      chromeWebStore.publisherId = mkDefault "ead12e33-919c-497e-b162-59d21db1294a";
-      cloudflare = {
-        accountId = mkDefault "e04239eae80b99670a656ccd11e546c8";
-        buckets = {
-          nixCache = mkDefault "nix-cache";
-          nxCache = mkDefault "nx-cache";
-        };
-      };
-      tailnet = {
-        magicDnsSuffix = mkDefault "tailec0014.ts.net";
-        cidrs = mkDefault [
-          "100.64.0.0/10"
-          "fd7a:115c:a1e0::/48"
-        ];
-        serverTags = mkDefault [ "tag:server" ];
-        services = declared "tailscaleServices";
-        peerRelayPort = mkDefault 40000;
-      };
-      caches = {
-        private = {
-          store = mkDefault "https://${config.cloudflare.buckets.nixCache}.${config.domain}";
-          publicKey = mkDefault "${config.cloudflare.buckets.nixCache}.${config.domain}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
-          priority = mkDefault 45;
-        };
-        numtide = {
-          store = mkDefault "https://cache.numtide.com";
-          publicKey = mkDefault "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
-          priority = mkDefault 50;
-          workstationOnly = mkDefault true;
-        };
-      };
+      inherit host;
+      url = "https://${host}";
     };
 
-  # --- [PORT_OPTIONS] -------------------------------------------------------------------
+  # --- [LISTENERS] ----------------------------------------------------------------------
 
-  portOptions = {
-    key = "local:port-options";
-    imports = [ siteOptions ];
-    options.local.listeners = listeners;
-  };
+  listeners = option (types.attrsOf (
+    types.nonEmptyListOf (
+      types.submodule {
+        options = {
+          address = option types.nonEmptyStr "127.0.0.1";
+          port = mkOption { type = types.port; };
+          transport = option (types.enum [
+            "tcp"
+            "udp"
+          ]) "tcp";
+          public = option types.bool false;
+        };
+      }
+    )
+  )) { };
 in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local.network = networkOption // {
-    readOnly = true;
-    default = networkDefaults;
+  options.local.network = {
+    preview = {
+      ports = lib.mapAttrs (_: option types.port) webPorts;
+      address = option types.str "127.0.0.1";
+      socket = option types.str "/var/run/docker.sock";
+    };
+    reverseDns = option types.str "dev.${network.github.owner}";
+    domain = option types.str "parametric-arsenal.cloud";
+    services = mkDerived (types.lazyAttrsOf types.raw) (
+      nixosInventory
+      |> lib.mapAttrsToList (
+        owner: machine:
+        lib.mapAttrs (name: _: address network.domain name // { inherit owner; }) machine.routes
+      )
+      |> lib.foldl' lib.attrsets.unionOfDisjoint { }
+    );
+    github.owner = option types.str "bsamiee";
+    chromeWebStore.publisherId = option types.str "ead12e33-919c-497e-b162-59d21db1294a";
+    cloudflare = {
+      accountId = option types.str "e04239eae80b99670a656ccd11e546c8";
+      r2Endpoint = mkDerived types.str "https://${network.cloudflare.accountId}.r2.cloudflarestorage.com";
+      buckets = option (types.attrsOf types.str) {
+        nixCache = "nix-cache";
+        nxCache = "nx-cache";
+      };
+    };
+    tailnet = {
+      magicDnsSuffix = option types.str "tailec0014.ts.net";
+      cidrs = option (types.listOf types.str) [
+        "100.64.0.0/10"
+        "fd7a:115c:a1e0::/48"
+      ];
+      serverTags = option (types.listOf types.str) [ "tag:server" ];
+      services = mkDerived (types.lazyAttrsOf types.raw) (
+        lib.genAttrs (lib.concatMap (machine: lib.attrNames machine.tailscaleServices) (
+          lib.attrValues nixosInventory
+        )) (address network.tailnet.magicDnsSuffix)
+      );
+      peerRelayPort = option types.port 40000;
+      dockerPort = option types.port 2375;
+    };
+    caches = mkOption {
+      type = types.lazyAttrsOf (
+        types.submodule (
+          { config, ... }:
+          {
+            options = {
+              store = mkOption { type = types.str; };
+              publicKey = mkOption { type = types.str; };
+              priority = mkOption { type = types.int; };
+              workstationOnly = option types.bool false;
+              readUrl = mkDerived types.str "${config.store}?priority=${toString config.priority}";
+            };
+          }
+        )
+      );
+    };
   };
 
-  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+  # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  config._module.args = { inherit networkDefaults networkOption portOptions; };
+  config.local.network.caches = {
+    private =
+      let
+        name = "${network.cloudflare.buckets.nixCache}.${network.domain}";
+      in
+      {
+        store = "https://${name}";
+        publicKey = "${name}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
+        priority = 45;
+      };
+    numtide = {
+      store = "https://cache.numtide.com";
+      publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
+      priority = 50;
+      workstationOnly = true;
+    };
+  };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config.flake.modules.homeManager.base.options.local.listeners = listeners;
-  config.flake.modules.darwin.base.options.local.listeners = listeners;
+  config.flake.modules = {
+    generic.base.options.local.listeners = listeners;
+    homeManager.base.options.local.listeners = listeners;
 
-  config.flake.modules.nixos = {
-
-    base =
+    nixos.base =
       { config, lib, ... }:
       let
         inherit (config.local.host) uplink;
@@ -244,21 +144,21 @@ in
           |> lib.unique;
       in
       {
-        imports = [ portOptions ];
-        options.local.routes = mkOption {
-          type = types.attrsOf (
-            types.submodule (
-              { name, ... }: {
-                options = {
-                  host = mkDerived types.str config.local.site.network.services.${name}.host;
-                  address = option types.str (lib.head config.local.listeners.${name}).address;
-                  port = option types.port (lib.head config.local.listeners.${name}).port;
-                };
-              }
-            )
-          );
-          default = { };
-        };
+        options.local.routes = option (types.attrsOf (
+          types.submodule (
+            { name, ... }:
+            let
+              socket = lib.head config.local.listeners.${name};
+            in
+            {
+              options = {
+                host = mkDerived types.str config.local.site.network.services.${name}.host;
+                address = option types.str socket.address;
+                port = option types.port socket.port;
+              };
+            }
+          )
+        )) { };
         config = {
           networking.firewall.allowedTCPPorts = publicPorts "tcp";
           networking.firewall.allowedUDPPorts = publicPorts "udp";
@@ -267,7 +167,7 @@ in
 
           hardware.facter.detected.dhcp.enable = lib.mkIf (uplink != null) false;
           networking = {
-            useNetworkd = lib.mkDefault true;
+            useNetworkd = true;
             useDHCP = lib.mkIf (uplink != null) false;
           };
           systemd.network = {
@@ -301,6 +201,5 @@ in
           };
         };
       };
-
   };
 }

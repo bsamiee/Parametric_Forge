@@ -1,7 +1,5 @@
 {
   config,
-  portOptions,
-  siteOptions,
   ...
 }:
 let
@@ -165,10 +163,6 @@ in
         };
       in
       {
-        imports = [
-          portOptions
-          siteOptions
-        ];
 
         # --- [DEFINITIONS]
 
@@ -248,7 +242,6 @@ in
         '';
       in
       {
-        imports = [ siteOptions ];
 
         # --- [PACKAGES]
 

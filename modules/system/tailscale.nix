@@ -1,6 +1,4 @@
 {
-  portOptions,
-  siteOptions,
   ...
 }:
 let
@@ -60,7 +58,6 @@ in
         policyFile = "tailscale/syspolicy.json";
       in
       {
-        imports = [ portOptions ];
 
         # --- [DEFINITIONS]
 
@@ -85,7 +82,7 @@ in
               address = "*";
               transport = "udp";
               public = true;
-            }) ([ tailscale.port ] ++ lib.optional (relayPort != null) relayPort);
+            }) ([ tailscale.port ] ++ lib.optional (server) relayPort);
             networking.firewall.trustedInterfaces = [ tailscale.interfaceName ];
 
             # --- [CONFIG_FILES]
@@ -154,7 +151,6 @@ in
         envFile = "/private/var/root/Library/Containers/${config.local.site.applications.tailscale.id}.network-extension/Data/tailscaled-env.txt";
       in
       {
-        imports = [ siteOptions ];
 
         # --- [ACTIVATION]
 

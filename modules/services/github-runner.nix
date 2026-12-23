@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  siteOptions,
   ...
 }:
 let
@@ -90,7 +89,6 @@ in
         };
     in
     {
-      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 

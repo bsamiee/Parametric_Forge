@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  siteOptions,
   ...
 }:
 let
@@ -434,7 +433,6 @@ in
     darwin.base =
       { config, ... }:
       {
-        imports = [ siteOptions ];
         system.defaults.CustomSystemPreferences."/Library/Preferences/${config.local.site.applications.onedrive.id}".MinDiskSpaceLimitInMB =
           10240;
       };

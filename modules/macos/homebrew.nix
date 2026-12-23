@@ -1,4 +1,4 @@
-{ config, siteOptions, ... }:
+{ config, ... }:
 let
   inherit (config.local.manifest) pins;
 in
@@ -86,7 +86,6 @@ in
       };
     in
     {
-      imports = [ siteOptions ];
 
       # --- [HOMEBREW] -------------------------------------------------------------------
 

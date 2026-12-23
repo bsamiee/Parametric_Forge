@@ -3,7 +3,6 @@
   mkDerived,
   nhCleanArgs,
   self,
-  siteOptions,
   ...
 }:
 {
@@ -274,7 +273,6 @@
       };
     in
     {
-      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 

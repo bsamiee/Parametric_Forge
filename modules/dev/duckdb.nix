@@ -1,4 +1,4 @@
-{ config, siteOptions, ... }:
+{ config, ... }:
 let
   inherit (config.local) manifest;
 in
@@ -91,7 +91,6 @@ in
       '';
     in
     {
-      imports = [ siteOptions ];
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

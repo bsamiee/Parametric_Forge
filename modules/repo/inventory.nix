@@ -2,6 +2,7 @@
   config,
   lib,
   self,
+  webPorts,
   ...
 }:
 let
@@ -33,10 +34,17 @@ let
         ) config.local.routes
       );
       runners = config.local.runnerGroups or { };
-      ingress = lib.mapNullable (entry: {
-        port = entry.ports.websecure;
-        alpn = lib.optional entry.http3 "h3" ++ [ "h2" ];
-      }) (if config.services.traefik.enable then config.local.traefik else null);
+      ingress =
+        if config.services.traefik.enable then
+          {
+            port = webPorts.websecure;
+            alpn = [
+              "h3"
+              "h2"
+            ];
+          }
+        else
+          null;
       docker = config.virtualisation.docker.enable;
       tailscaleServices = config.services.tailscale.serve.services;
       userListeners =
@@ -75,22 +83,13 @@ in
           ;
       }) hosts;
       network = {
-        inherit (network) domain github tailnet;
-        services = lib.mapAttrs (_: s: {
-          inherit (s)
-            host
-            url
-            owner
-            ;
-        }) network.services;
-        caches = lib.mapAttrs (_: c: {
-          inherit (c)
-            store
-            priority
-            readUrl
-            workstationOnly
-            ;
-        }) network.caches;
+        inherit (network)
+          caches
+          domain
+          github
+          services
+          tailnet
+          ;
       };
       users = lib.mapAttrs (_: u: {
         inherit (u) username flakeRepository repositories;
@@ -135,10 +134,9 @@ in
       inherit (network) domain chromeWebStore;
       cloudflare = { inherit (network.cloudflare) accountId buckets; };
       inherit (network.tailnet) serverTags;
-      tailscaleServices = lib.mapAttrs (
-        _: service:
-        lib.mapAttrsToList (_: entry: "${entry.transport}:${toString entry.port}") service.endpoints
-      ) network.tailnet.services;
+      tailscaleServices = lib.concatMapAttrs (
+        _: machine: lib.mapAttrs (_: service: lib.attrNames service.endpoints) machine.tailscaleServices
+      ) machines;
       publicServices =
         network.services
         |> lib.mapAttrs' (_: service: lib.nameValuePair service.host "${service.owner}.${network.domain}");

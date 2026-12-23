@@ -1,6 +1,5 @@
 {
   config,
-  portOptions,
   secretName,
   telemetry,
   ...
@@ -46,7 +45,6 @@ in
       };
     in
     {
-      imports = [ portOptions ];
 
       # --- [DEFINITIONS]
 

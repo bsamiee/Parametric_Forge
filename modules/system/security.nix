@@ -1,4 +1,3 @@
-{ siteOptions, ... }:
 {
   flake.modules = {
 
@@ -119,7 +118,6 @@
         };
       in
       {
-        imports = [ siteOptions ];
 
         # --- [SUDO]
 

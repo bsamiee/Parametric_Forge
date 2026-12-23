@@ -1,4 +1,4 @@
-{ fileProviderDirectories, siteOptions, ... }:
+{ fileProviderDirectories, ... }:
 {
 
   # --- [WRAPPERS] -----------------------------------------------------------------------
@@ -79,7 +79,6 @@
       ) remotes;
     in
     {
-      imports = [ siteOptions ];
 
       # --- [PACKAGES]
 

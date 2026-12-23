@@ -1,8 +1,6 @@
 {
   lib,
-  portOptions,
   self,
-  siteOptions,
   ...
 }:
 let
@@ -46,8 +44,6 @@ let
     { network, ... }:
     {
       MaxSessions = 64;
-    }
-    // lib.optionalAttrs (network.tailnet.cidrs != [ ]) {
       PerSourcePenaltyExemptList = lib.concatStringsSep "," network.tailnet.cidrs;
     };
   renderSshdConfig =
@@ -134,7 +130,6 @@ in
           |> lib.unique;
       in
       {
-        imports = [ siteOptions ];
 
         # --- [CLIENT]
 
@@ -193,7 +188,6 @@ in
       base =
         { config, lib, ... }:
         {
-          imports = [ portOptions ];
 
           # --- [CLIENT]
 
@@ -272,7 +266,6 @@ in
         inherit (config.local.site.network.tailnet) magicDnsSuffix;
       in
       {
-        imports = [ siteOptions ];
 
         # --- [DEFINITIONS]
 
@@ -286,8 +279,6 @@ in
           package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
           settings."*" = {
             StrictHostKeyChecking = "accept-new";
-          }
-          // lib.optionalAttrs (magicDnsSuffix != null) {
             CanonicalizeHostname = true;
             CanonicalizeMaxDots = 0;
             CanonicalDomains = [ magicDnsSuffix ];

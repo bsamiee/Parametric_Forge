@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  siteOptions,
   ...
 }:
 let
@@ -535,7 +534,6 @@ in
   flake.modules.homeManager.base =
     { config, pkgs, ... }:
     {
-      imports = [ siteOptions ];
 
       # --- [MODULE_ARGUMENTS]
 

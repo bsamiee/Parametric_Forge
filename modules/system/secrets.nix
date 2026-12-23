@@ -4,7 +4,6 @@
   inputs,
   lib,
   mkDerived,
-  siteOptions,
   ...
 }:
 let
@@ -284,7 +283,6 @@ in
       {
         imports = [
           inputs.opnix.homeManagerModules.default
-          siteOptions
         ];
 
         # --- [OPTIONS]

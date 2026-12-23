@@ -1,4 +1,3 @@
-{ siteOptions, ... }:
 {
 
   # --- [DARWIN] -------------------------------------------------------------------------
@@ -40,7 +39,6 @@
       );
     in
     {
-      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 
@@ -78,7 +76,6 @@
       sessionEnv = lib.filterAttrs (_: value: value != "") config.local.shell.session;
     in
     {
-      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 

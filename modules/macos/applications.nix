@@ -1,9 +1,4 @@
-{
-  config,
-  lib,
-  siteOptions,
-  ...
-}:
+{ lib, ... }:
 let
 
   # --- [APPLICATION_SCHEMA] -------------------------------------------------------------
@@ -20,7 +15,12 @@ let
       default = [ ];
     }
   );
-  applicationOption = lib.mkOption {
+in
+{
+
+  # --- [OPTIONS] ------------------------------------------------------------------------
+
+  options.local.applications = lib.mkOption {
     type = lib.types.attrsOf (
       lib.types.submodule {
         options = handlerOptions // {
@@ -76,29 +76,6 @@ let
     );
     default = { };
   };
-
-  # --- [APPLICATION_DEFAULTS] -----------------------------------------------------------
-
-  fields = lib.mapAttrs (_: lib.mkDefault);
-  applicationDefaults = lib.mapAttrs (
-    _: app:
-    fields app
-    // {
-      appBins = fields app.appBins;
-      defaults = fields app.defaults;
-    }
-    // lib.optionalAttrs (app.mas != null) { mas = fields app.mas; }
-  ) config.local.applications;
-in
-{
-
-  # --- [OPTIONS] ------------------------------------------------------------------------
-
-  options.local.applications = applicationOption;
-
-  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
-
-  config._module.args = { inherit applicationDefaults applicationOption; };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
@@ -194,7 +171,6 @@ in
         };
     in
     {
-      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 

@@ -2,9 +2,8 @@
   aspects,
   config,
   lib,
-  portOptions,
-  siteOptions,
   self,
+  webPorts,
   ...
 }:
 let
@@ -149,7 +148,6 @@ in
     nixos.telemetry-agent =
       { config, pkgs, ... }:
       {
-        imports = [ siteOptions ];
         services.opentelemetry-collector = {
           enable = true;
           package = pkgs.local.opentelemetry-collector-contrib;
@@ -193,11 +191,7 @@ in
         };
       in
       {
-        imports = [
-          aspects.nixos.telemetry-agent
-          portOptions
-          siteOptions
-        ];
+        imports = [ aspects.nixos.telemetry-agent ];
 
         # --- [PORTS]
 
@@ -228,10 +222,7 @@ in
             # --- [TAILSCALE]
 
             tailscale.serve.services = lib.genAttrs ([ "grafana" ] ++ stores) (name: {
-              endpoints = lib.mapAttrs' (
-                _: endpoint:
-                lib.nameValuePair "${endpoint.transport}:${toString endpoint.port}" "${endpoint.proxy}://${socket name}"
-              ) services.${name}.endpoints;
+              endpoints."tcp:${toString webPorts.websecure}" = "tls-terminated-tcp://${socket name}";
             });
 
             # --- [GRAFANA]
@@ -345,7 +336,6 @@ in
         settings = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (hostCollector config.local);
       in
       {
-        imports = [ siteOptions ];
 
         # --- [LAUNCHD]
 

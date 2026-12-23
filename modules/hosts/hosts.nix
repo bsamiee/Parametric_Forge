@@ -1,12 +1,8 @@
 {
-  applicationDefaults,
-  applicationOption,
   config,
   inputs,
   self,
   lib,
-  networkDefaults,
-  networkOption,
   withSystem,
   ...
 }:
@@ -21,7 +17,7 @@ let
     users
     ;
 
-  # --- [ASPECTS_AND_SITE_OPTIONS] -------------------------------------------------------
+  # --- [ASPECTS] ------------------------------------------------------------------------
 
   defaultOption = type: default: mkOption { inherit type default; };
   nullable = type: defaultOption (types.nullOr type) null;
@@ -37,14 +33,6 @@ let
       }
     )
   ) config.flake.modules;
-  siteOptions = {
-    key = "local:site-options";
-    options.local.site = defaultOption (record {
-      network = networkOption;
-      hosts = defaultOption (types.lazyAttrsOf types.raw) { };
-      applications = applicationOption;
-    }) { };
-  };
   namesWithPrefix =
     prefix: names: names |> lib.filter (lib.hasPrefix prefix) |> map (lib.removePrefix prefix);
   classesFor =
@@ -114,7 +102,6 @@ let
       spec = classSpec.${config.class};
       directory = types.strMatching (if config.class == "windows" then "[A-Za-z]:/.+" else "/.+");
       userNames = lib.attrNames users;
-      inherit (network.tailnet) magicDnsSuffix;
       dockerPeers =
         lib.attrValues hosts
         |> lib.filter (peer: peer.name != name && peer.class == "nixos" && lib.elem "agent-host" peer.roles)
@@ -225,9 +212,7 @@ let
         devRoot = defaultOption directory "${config.homeDir}/Developer";
         flakeRoot = mkDerived types.str "${config.devRoot}/${users.${config.user}.flakeRepository}";
         shell = mkDerived types.str "/run/current-system/sw/bin/zsh";
-        fqdn = mkDerived types.str (
-          name + lib.optionalString (magicDnsSuffix != null) ".${magicDnsSuffix}"
-        );
+        fqdn = mkDerived types.str "${name}.${network.tailnet.magicDnsSuffix}";
         peers = mkDerived (types.listOf types.str) (lib.remove name (lib.attrNames hosts));
         addresses = mkDerived (types.listOf types.str) (
           map (cidr: lib.head (lib.splitString "/" cidr)) (config.uplink.addresses or [ ])
@@ -241,15 +226,7 @@ let
 
   # --- [HOST_BUILDER] -------------------------------------------------------------------
 
-  identityOptions = lib.mapAttrs (
-    name: default:
-    mkOption {
-      type = types.raw;
-      inherit default;
-      defaultText = lib.literalMD "derived ${name} identity";
-      readOnly = true;
-    }
-  );
+  site = { inherit (config.local) applications hosts network; };
   mkHost =
     _: host:
     let
@@ -263,7 +240,10 @@ let
       ++ host.aspects;
       select =
         class: lib.attrVals (lib.filter (lib.flip lib.hasAttr aspects.${class}) requested) aspects.${class};
-      unmatchedRoles = lib.subtractLists (roleNames host.class host.homeManager) host.roles;
+      identity = lib.mapAttrs (_: mkDerived types.raw) {
+        inherit host site;
+        user = users.${host.user};
+      };
     in
     withSystem host.system (
       { pkgs, ... }:
@@ -273,52 +253,31 @@ let
           ++ [
             {
               key = "local:host-identity:${host.name}";
-              imports = [ siteOptions ];
-              options.local = identityOptions {
-                inherit host;
-                user = users.${host.user};
-              };
+              options.local = identity;
               config = {
-                local.site = {
-                  network = networkDefaults;
-                  hosts = lib.mapAttrs (_: lib.mkDefault) hosts;
-                  applications = applicationDefaults;
-                };
                 nixpkgs.pkgs = pkgs;
                 networking.hostName = host.name;
                 system.configurationRevision = self.lib.revision;
                 system.stateVersion = host.stateVersion.os;
-                assertions = [
-                  {
-                    assertion = unmatchedRoles == [ ];
-                    message = "host ${host.name}: roles without a module of an active class: ${toString unmatchedRoles}";
-                  }
-                ];
               };
             }
           ]
           ++ lib.optionals host.homeManager [
             inputs.home-manager."${host.class}Modules".home-manager
-            (
-              { config, ... }:
-              {
-                home-manager = {
-                  useGlobalPkgs = true;
-                  useUserPackages = true;
-                  sharedModules = [
-                    {
-                      disabledModules = [ siteOptions ];
-                      options.local = identityOptions { inherit (config.local) host user site; };
-                    }
-                  ];
-                  users.${host.user}.imports = [
-                    { home.stateVersion = host.stateVersion.hm; }
-                  ]
-                  ++ select "homeManager"
-                  ++ host.hm;
-                };
-              }
-            )
+            {
+              home-manager = {
+                useGlobalPkgs = true;
+                useUserPackages = true;
+                users.${host.user}.imports = [
+                  {
+                    options.local = identity;
+                    config.home.stateVersion = host.stateVersion.hm;
+                  }
+                ]
+                ++ select "homeManager"
+                ++ host.hm;
+              };
+            }
           ]
           ++ select "generic"
           ++ select host.class
@@ -340,11 +299,7 @@ in
   config._module.args = {
     bracket =
       address: if lib.hasInfix ":" address && !lib.hasPrefix "[" address then "[${address}]" else address;
-    inherit
-      aspects
-      mkDerived
-      siteOptions
-      ;
+    inherit aspects mkDerived;
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

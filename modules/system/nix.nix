@@ -6,7 +6,6 @@
   nixFor,
   self,
   sshAuthorizedKeys,
-  siteOptions,
   ...
 }:
 let
@@ -129,7 +128,6 @@ in
 
     in
     {
-      imports = [ siteOptions ];
 
       # --- [OPTIONS]
 
@@ -202,12 +200,7 @@ in
   # --- [DARWIN] -------------------------------------------------------------------------
 
   config.flake.modules.darwin.base =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { config, lib, ... }:
     {
 
       # --- [OPTIONS]

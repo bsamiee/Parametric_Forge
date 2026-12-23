@@ -1,7 +1,6 @@
 {
   bracket,
   config,
-  portOptions,
   ...
 }:
 let
@@ -31,44 +30,35 @@ in
     let
       inherit (config.local) routes;
       inherit (config.local.site.network) domain;
-      cfg = config.local.traefik;
+      inherit (config.local.host) addresses;
       bindings = map (
-        address: lib.mapAttrs (_: port: "${bracket address}:${toString port}") cfg.ports
-      ) config.local.host.addresses;
+        address: lib.mapAttrs (_: port: "${bracket address}:${toString port}") webPorts
+      ) addresses;
     in
     {
-      imports = [ portOptions ];
-
-      # --- [OPTIONS]
-
-      options.local.traefik.http3 = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-      };
-      options.local.traefik.ports = lib.mapAttrs (
-        _: default:
-        lib.mkOption {
-          type = lib.types.port;
-          inherit default;
-        }
-      ) webPorts;
 
       # --- [DEFINITIONS]
 
       config = {
-        local.listeners.traefik = lib.concatMap (
-          address:
-          map (port: {
-            inherit address port;
-            public = true;
-          }) (lib.attrValues cfg.ports)
-          ++ lib.optional cfg.http3 {
-            inherit address;
-            port = cfg.ports.websecure;
-            transport = "udp";
-            public = true;
-          }
-        ) config.local.host.addresses;
+        local.listeners.traefik =
+          lib.mapCartesianProduct
+            (
+              socket:
+              socket.endpoint
+              // {
+                inherit (socket) address;
+                public = true;
+              }
+            )
+            {
+              address = addresses;
+              endpoint = map (port: { inherit port; }) (lib.attrValues webPorts) ++ [
+                {
+                  port = webPorts.websecure;
+                  transport = "udp";
+                }
+              ];
+            };
         services.onepassword-secrets.secrets.cloudflareDnsToken = {
           reference = refs.CLOUDFLARE_DNS_TOKEN.ref;
           services = [ "traefik" ];
@@ -97,7 +87,7 @@ in
                       certResolver = "acme";
                       domains = [ { main = "*.${domain}"; } ];
                     };
-                    http3 = lib.mkIf cfg.http3 { };
+                    http3 = { };
                   };
                 }
               )
@@ -124,15 +114,9 @@ in
         systemd.services.traefik = {
           stopIfChanged = false;
           environment.CF_DNS_API_TOKEN_FILE = "%d/cloudflare";
-          serviceConfig = {
-            LoadCredential = [
-              "cloudflare:${config.services.onepassword-secrets.secretPaths.cloudflareDnsToken}"
-            ];
-          }
-          // lib.mapAttrs (_: lib.mkDefault) {
-            OOMScoreAdjust = -300;
-            CPUWeight = 200;
-          };
+          serviceConfig.LoadCredential = [
+            "cloudflare:${config.services.onepassword-secrets.secretPaths.cloudflareDnsToken}"
+          ];
         };
       };
     };
