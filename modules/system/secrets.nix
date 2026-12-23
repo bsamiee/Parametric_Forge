@@ -151,6 +151,7 @@ in
         NIX_CACHE_SIGNING_KEY = { };
         OP_SERVICE_ACCOUNT_TOKEN = { };
         NIKS3_TOKEN.field = "password";
+        BOAT_API_KEY = { };
         GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS = { };
         GOOGLE_WORKSPACE_SERVICE_ACCOUNT = { };
       };
@@ -262,6 +263,7 @@ in
       }:
       let
         inherit (config.local) host;
+        controller = host.class == "nixos" && lib.elem "agent-host" host.roles;
         opnix = config.programs.onepassword-secrets;
         sessionNames = refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames;
         sessionPaths = lib.genAttrs sessionNames (name: opnix.secretPaths.${secretName name}) // {
@@ -310,20 +312,26 @@ in
           enable = true;
           inherit (osConfig.services.onepassword-secrets) tokenFile;
           secrets =
-            secretRows sessionNames
+            secretRows (sessionNames ++ lib.optional controller "BOAT_API_KEY")
             // stored "${gamDir}/client_secrets.json" [ "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS" ]
             // stored gamServiceAccount [ "GOOGLE_WORKSPACE_SERVICE_ACCOUNT" ];
           templates.session = {
             path = sessionFile;
             content =
               lib.concatMapAttrsStringSep "" (name: path: ''
-                [ -n "''${${name}-}" ] || export ${name}="$(cat ${lib.escapeShellArg path})"
+                [ -n "''${${name}-}" ] || export ${name}="$(<${lib.escapeShellArg path})"
               '') sessionPaths
               + ''
                 [ -n "''${GH_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
               '';
           };
         };
+
+        # --- [BOAT]
+
+        config.home.sessionVariables.BOAT_API_KEY_FILE =
+          lib.mkIf controller
+            opnix.secretPaths.${secretName "BOAT_API_KEY"};
 
         # --- [PACKAGES]
 
