@@ -566,6 +566,16 @@ let
           platforms = targets.rust;
         };
       };
+      nodejs-standalone = {
+        mainProgram = "node";
+        bin.node = "bin/node";
+        description = "Node.js release build linking system libraries alone, which single executable applications embed";
+        homepage = "https://nodejs.org/";
+        source = nodeRelease // {
+          regex = ''"version":"v([^"]+)"'';
+          platforms = { inherit (targets.node) aarch64-darwin; };
+        };
+      };
       openstudio = {
         bundle.exclude = [
           "Examples"
@@ -912,6 +922,17 @@ let
     platforms = targets.dotnet;
   };
 
+  # --- [NODE_RELEASES] ------------------------------------------------------------------
+
+  nodeRelease = {
+    kind = "index";
+    url = "https://nodejs.org/dist/index.json";
+    semverSort = true;
+    verifyAssets = true;
+    unpack = true;
+    assetUrl = "https://nodejs.org/dist/v{ver}/node-v{ver}-{plat}.tar.xz";
+  };
+
   # --- [RHINO] --------------------------------------------------------------------------
 
   rhinoDaily = {
@@ -955,14 +976,8 @@ let
       pkg = "debugpy";
       wheel = "cp313-cp313-macosx_15_0_universal2.whl";
     };
-    github-runner-node24 = {
-      kind = "index";
-      url = "https://nodejs.org/dist/index.json";
+    github-runner-node24 = nodeRelease // {
       regex = ''"version":"v(24\.[0-9]+\.[0-9]+)"'';
-      semverSort = true;
-      verifyAssets = true;
-      unpack = true;
-      assetUrl = "https://nodejs.org/dist/v{ver}/node-v{ver}-{plat}.tar.xz";
       platforms = removeAttrs targets.node [ "aarch64-darwin" ];
     };
   };

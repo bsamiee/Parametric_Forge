@@ -686,6 +686,15 @@
         },
         "version": "0.12.0"
     },
+    "nodejs-standalone": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-YUPHp0UHFUs6C4Cw33TUUBk+5WJjCowe7oCQEd1Z6fE=",
+                "url": "https://nodejs.org/dist/v27.0.0-alpha.0.4.0/node-v27.0.0-alpha.0.4.0-darwin-arm64.tar.xz"
+            }
+        },
+        "version": "27.0.0-alpha.0.4.0"
+    },
     "nullaway": {
         "hash": "sha256-mMLv/8aJ/mBhti2lOQ9rvVPd2IRFsi1G6JRmZWaQRO0=",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/com/uber/nullaway/nullaway/0.14.4/nullaway-0.14.4.jar",
