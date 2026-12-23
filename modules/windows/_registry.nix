@@ -1,6 +1,8 @@
 {
   lib,
   config,
+  environmentKey,
+  packageRoot,
   tailnetPolicy,
   vm,
   paths,
@@ -35,7 +37,7 @@
     EnableScripts = 1;
     ExecutionPolicy = "Bypass";
   };
-  "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment" =
+  ${environmentKey} =
     lib.filterAttrs (name: _: lib.hasInfix "TELEMETRY" name) config.home.sessionVariables
     |> lib.mapAttrs (_: toString)
     |> lib.mergeAttrs (
@@ -44,7 +46,7 @@
         POWERSHELL_UPDATECHECK = "Off";
       }
       // lib.optionalAttrs (row.dockerUrl != null) { DOCKER_HOST = row.dockerUrl; }
-      // lib.mapAttrs (_: dir: "${vm.devDrive.letter}:\\packages\\${dir}") {
+      // lib.mapAttrs (_: dir: "${packageRoot}\\${dir}") {
         NUGET_PACKAGES = "nuget";
         npm_config_cache = "npm";
         UV_CACHE_DIR = "uv";

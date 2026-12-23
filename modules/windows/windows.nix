@@ -111,6 +111,8 @@ in
               "${config.home.homeDirectory}/MEGA"
             ];
           };
+          packageRoot = "${vm.devDrive.letter}:\\packages";
+          folders = "${packageRoot}\\folders";
           pins = [
             { link = "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\File Explorer.lnk"; }
             { app = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"; }
@@ -224,10 +226,13 @@ in
 
           # --- [CONFIGURATION]
 
+          environmentKey = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment";
           registry = import ./_registry.nix {
             inherit
               lib
               config
+              environmentKey
+              packageRoot
               tailnetPolicy
               vm
               paths
@@ -364,7 +369,7 @@ in
           };
           setup = {
             inherit (vm) devDrive hostname;
-            inherit state;
+            inherit folders state;
             files = lib.mapAttrs (target: _: builtins.hashString "sha256" target) files;
             theme = guest.theme.target;
             restartOnChange = {
@@ -388,7 +393,7 @@ in
                   "--location"
                   "global"
                   "store-dir"
-                  "${vm.devDrive.letter}:\\packages\\pnpm-store"
+                  "${packageRoot}\\pnpm-store"
                 ];
               }
             ];
@@ -481,14 +486,13 @@ in
             } $out/setup.cmd
             cp ${fonts}/share/fonts/truetype/* ${fonts}/share/windows/fonts.json $out/fonts/
           '';
-          toolchain =
+          toolchains =
             user.repositories
             |> lib.filterAttrs (_: repository: repository.windowsToolchain)
             |> lib.mapAttrsToList (
               repo: _:
-              "nix eval --json ${lib.escapeShellArg "git+file://${config.local.host.devRoot}/${repo}#legacyPackages.${pkgs.stdenv.hostPlatform.system}.windows-toolchain"}"
-            )
-            |> lib.concatMapStrings (command: "${command}; ");
+              "git+file://${config.local.host.devRoot}/${repo}#legacyPackages.${pkgs.stdenv.hostPlatform.system}.windows-toolchain"
+            );
           rows = pkgs.writeText "rows.jq" ''
             ${builtins.toJSON packages.toolchain} as $managers
             | [inputs | (.exact | to_entries[]), (.channels[] | {key: ., value: null})]
@@ -525,6 +529,8 @@ in
                     Info: (["${architecture}", ($version | select(.) | "Held package")] | join(", "))}] as $apps
             | ${builtins.toJSON configuration}
             | .resources += [($packages.present[] | package(.; {useLatest: true})), ($packages.absent | to_entries[] | .value as $after | package(.key; {_exist: false}) | .dependsOn += $after), ($winget[] | package(.id; {version}))]
+            | .resources += [$folders[0] | to_entries[] | {type: "Microsoft.Windows/Registry", name: "folder: \(.key)",
+                properties: {keyPath: ${builtins.toJSON environmentKey}, valueName: .key, valueData: {String: ([${builtins.toJSON folders}] + (.value | split("/")[3:]) | join("\\"))}}}]
             | .resources += $packages.scoop.units + [$apps | select(length > 0) | $packages.scoop.apps]
             | .resources += [$rows[] | . as $row | $packages.tools[.manager] // empty
                 | (.. | strings) |= (gsub("\\{id\\}"; $row.id) | gsub("\\{version\\}"; $row.version)) | .dependsOn += [$winget[].id]]
@@ -587,7 +593,17 @@ in
 
             # --- [TOOLCHAIN]
 
-            { :; ${toolchain}} | jq -n -f ${rows} >"$stage/rows.json"
+            { :; ${
+              lib.concatMapStrings (row: "nix eval --json ${lib.escapeShellArg row}; ") toolchains
+            }} | jq -n -f ${rows} >"$stage/rows.json"
+            { :; ${
+              lib.concatMapStrings (
+                row: "nix build --no-link --print-out-paths ${lib.escapeShellArg "${row}.folders"}; "
+              ) toolchains
+            }} | xargs -r -I {} find {} -type l -printf '%f\t%l\n' |
+              jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}' >"$stage/folders.json"
+            mkdir "$stage/folders"
+            jq --raw-output0 '[.[] | split("/")[:4] | join("/")] | unique[]' "$stage/folders.json" | xargs -0 -r cp -RL --no-preserve=mode -t "$stage/folders"
 
             # --- [HOST]
 
@@ -637,7 +653,7 @@ in
               ((SECONDS < deadline)) || exit 69
               sleep 5
             done
-            mapfile -t -d "" documents < <(jq -n --raw-output0 --slurpfile rows "$stage/rows.json" --slurpfile ledger "$stage/applied.json" -f ${document})
+            mapfile -t -d "" documents < <(jq -n --raw-output0 --slurpfile rows "$stage/rows.json" --slurpfile folders "$stage/folders.json" --slurpfile ledger "$stage/applied.json" -f ${document})
             wait "$!"
             printf '%s\n' "''${documents[0]}" >"$stage/configuration.winget"
             printf '%s\n' "''${documents[1]}" >"$stage/scoopfile.json"

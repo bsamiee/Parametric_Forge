@@ -126,6 +126,15 @@ $devVolume = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? (
     Set-MpPreference -PerformanceModeStatus Enabled
 }
 
+$folders = [IO.Directory]::CreateDirectory($setup.folders).FullName
+$staged = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'folders') -Directory)
+$staged.Where({ -not (Test-Path -LiteralPath (Join-Path $folders $_.Name)) }).ForEach({
+    $pending = Join-Path $folders ([IO.Path]::GetRandomFileName())
+    Copy-Item -LiteralPath $_.FullName -Destination $pending -Recurse
+    Move-Item -LiteralPath $pending -Destination (Join-Path $folders $_.Name)
+})
+Get-ChildItem -LiteralPath $folders | Where-Object Name -NotIn $staged.ForEach('Name') | Remove-Item -Recurse -Force
+
 $setup.inits.ForEach({ ((& $_.program $_.args) -join "`n") -replace ($_.omit -join '|') }) -join "`n" |
     Set-Content -LiteralPath (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1')
 

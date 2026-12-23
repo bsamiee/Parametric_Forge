@@ -92,7 +92,7 @@ Use `nix eval --json .#lib.inventory` for host identities and site data, `lib.ni
 
 Derby exposes Atuin, Nx Cache and niks3 through public Traefik. GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby. Grafana and telemetry use tailnet Services. Local clients send telemetry directly to the local listeners. Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token. Both host platforms use the upstream automatic uploader.
 
-Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. LLVM follows the native channel. Desktop apps update independently. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
+Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. LLVM follows the native channel. Each entry of an export's `folders` is copied to the Dev Drive, and the machine environment variable of that name holds its path. Desktop apps update independently. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
 
 ## [03]-[MAC_BOOTSTRAP]
 
