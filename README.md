@@ -67,14 +67,14 @@ The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/rou
 
 - Open `https://<host>:8317/management.html` with the key in `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token` to add, pause or remove an account
 - Sign in on that host with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login`, or `-codex-login`, and turn on WebSockets for each new Codex account
-- Add the hub in T3 under Settings, Providers, Usage providers with the same address, once per environment. Give the key as its `op://` reference, which needs `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`
+- Add the proxy in T3 under Settings, Providers, Usage providers with the same address, once per environment. Give the key as its `op://` reference, which needs `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`
 - Move it to another host by moving the aspect, copying `~/.cli-proxy-api/{claude,codex}-*.json` while the proxy is stopped, and running `tailscale serve --https=8317 off` on the old host
 
 ### [02.4]-[GOOGLE_AND_COLAB]
 
-Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
+Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`, which signs in through the desktop OAuth client stored in 1Password. [Account selection](modules/cli/google/accounts.py)
 
-Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. [Secrets](modules/system/secrets.nix)
+Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. For a host without a browser, run `ssh -L 8085:localhost:8085 <host> DISPLAY=:0 BROWSER=echo google <account> login` on the Mac and open the link it prints. [Secrets](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
 - Run `google <account> colab usage --json` for available compute units and assignments

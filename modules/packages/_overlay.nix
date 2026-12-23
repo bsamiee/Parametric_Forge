@@ -316,6 +316,8 @@ let
 
   jar = row: { install = ''install -Dm644 "$src" "$out/share/java/${row.pname}.jar"''; };
 
+  library.install = ''install -Dm644 -t "$out/lib" "$src"/*${hostPlatform.extensions.sharedLibrary}'';
+
   # --- [RECIPES] ------------------------------------------------------------------------
 
   recipes = {
@@ -411,7 +413,7 @@ let
         dontStrip = true;
         dontPatchELF = true;
       };
-    sqlean.install = ''install -Dm644 -t "$out/lib" "$src"/*${hostPlatform.extensions.sharedLibrary}'';
+    sqlean = library;
     swift-toolchain =
       row:
       let
@@ -595,6 +597,7 @@ let
           ];
         }
       );
+    expiring-quota-first = library;
     ifcconvert =
       row:
       bundle (

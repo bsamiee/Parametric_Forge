@@ -400,6 +400,17 @@ let
           };
         };
       };
+      expiring-quota-first = {
+        mainProgram = null;
+        description = "CLIProxyAPI scheduler that sends each new session to the account whose weekly quota resets soonest";
+        source = {
+          repo = "stavarengo/CLIProxyAPI-Expiring-Quota-First";
+          unpack = true;
+          stripRoot = false;
+          asset = "expiring-quota-first_{ver}_{plat}.zip";
+          platforms = targets.go;
+        };
+      };
       extendscript-debug = {
         mainProgram = null;
         sourceProvenance = [ "binaryBytecode" ];

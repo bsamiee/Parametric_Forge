@@ -53,7 +53,7 @@ SERVERS = {
     "notebook": "https://notebook.googleapis.com/mcp",
     "docs": "https://developerknowledge.googleapis.com/mcp",
 }
-LOOPBACK = "127.0.0.1"
+SCOPES = {"colab": "colaboratory", "drive": "drive", "notebook": "notebook"}
 
 
 def identity(name: str, /) -> tuple[str, str]:
@@ -65,7 +65,7 @@ def identity(name: str, /) -> tuple[str, str]:
             raise ValueError(f"Set account and project in gcloud configuration {name}")
 
 
-def environment(name: str, gemini: Path | None = None, /) -> dict[str, str]:
+def environment(name: str, gemini: str | None = None, /) -> dict[str, str]:
     inherited = {
         key: value
         for key, value in os.environ.items()
@@ -85,24 +85,20 @@ def environment(name: str, gemini: Path | None = None, /) -> dict[str, str]:
         }
         and not key.startswith("CLOUDSDK_AUTH_")
     }
-    key = {"GEMINI_API_KEY": gemini.read_text().strip()} if gemini else {}
+    key = {"GEMINI_API_KEY": Path(gemini).read_text().strip()} if gemini else {}
     return inherited | key | dict.fromkeys(("CLOUDSDK_ACTIVE_CONFIG_NAME", "GOG_ACCOUNT", "NOTEBOOKLM_PROFILE", "GOOGLE_ACCOUNT"), name)
 
 
-def login(name: str, services: list[str], adc: Path, client: str | None, /) -> None:
+def login(name: str, services: list[str], adc: Path, client: str, /) -> None:
     """Gcloud validates the chosen email. Replace only this account's ADC after quota setup."""
     email, project = identity(name)
-    scopes = {"colab": "colaboratory", "notebook": "notebook"} | ({"drive": "drive"} if client else {})
-    requested = [scopes[service] for service in services if service in scopes]
-    if not requested:
-        raise ValueError(f"Drive needs a desktop OAuth client. Run google {name} login CLIENT.json")
-    scope = ",".join(["openid", *(f"https://www.googleapis.com/auth/{kind}" for kind in ["cloud-platform", "userinfo.email", *requested])])
+    granted = ["cloud-platform", "userinfo.email", *(SCOPES[service] for service in services)]
+    scope = ",".join(["openid", *(f"https://www.googleapis.com/auth/{kind}" for kind in granted)])
     consent = ["gcloud", "auth", "application-default"]
-    flags = [f"--client-id-file={client}"] if client else []
     adc.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with TemporaryDirectory(dir=adc.parent) as directory:
         env = environment("default") | {"CLOUDSDK_CONFIG": directory}
-        subprocess.run([*consent, "login", email, f"--scopes={scope}", *flags], env=env, check=True)
+        subprocess.run([*consent, "login", email, f"--scopes={scope}", f"--client-id-file={client}"], env=env, check=True)
         subprocess.run([*consent, "set-quota-project", project], env=env, check=True)
         Path(directory, "application_default_credentials.json").replace(adc)
 
@@ -155,19 +151,18 @@ def gateway(service: str, grants: dict[str, Path], /) -> FastMCP:
     return server
 
 
-def serve(config: dict[str, Any], profiles: dict[str, Path], /) -> None:
-    accounts: dict[str, list[str]] = config["accounts"]
+def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict[str, Path], /) -> None:
     cloud = Path(os.environ.get("CLOUDSDK_CONFIG", Path.home() / ".config/gcloud"))
-    grants = {service: {name: profiles[name] for name in accounts if service in accounts[name]} for service in SERVERS} | {"docs": {"": cloud / "application_default_credentials.json"}}
+    grants = {service: {name: profiles[name] for name in profiles if service in services[name]} for service in SERVERS} | {"docs": {"": cloud / "application_default_credentials.json"}}
     servers = {service: gateway(service, grants[service]).http_app(path=f"/mcp/{service}") for service in SERVERS}
-    broker = colab.Broker({name: profiles[name].parent for name in accounts if "colab" in accounts[name]}, Path(config["program"]), config["model"], config["idleMinutes"])
+    broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["program"]), config["model"], config["idleMinutes"])
 
     async def status(_: Request) -> JSONResponse:
         return JSONResponse({"mcp": {service: sorted(names) for service, names in grants.items()}, "colab": broker.status()})
 
     routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items()), *broker.routes()]
     application = Starlette(routes=routes, lifespan=combine_lifespans(*(app.lifespan for app in servers.values()), broker.lifespan))
-    uvicorn.run(application, host=LOOPBACK, port=config["port"], log_level="warning", timeout_graceful_shutdown=15)
+    uvicorn.run(application, host=config["listener"]["address"], port=config["listener"]["port"], log_level="warning", timeout_graceful_shutdown=15)
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------
@@ -175,33 +170,31 @@ def serve(config: dict[str, Any], profiles: dict[str, Path], /) -> None:
 
 def main(settings: str, /, *args: str) -> None:
     config = json.loads(Path(settings).read_bytes())
-    accounts: dict[str, list[str]] = config["accounts"]
-    profiles = {name: Path(config["stateHome"], "google", name, "adc.json") for name in accounts}
+    accounts = config["accounts"]
+    services = {name: account["services"] for name, account in accounts.items()}
+    profiles = {name: Path(account["adc"]) for name, account in accounts.items()}
     match args:
         case () | ("--help",):
-            print("google serve\ngoogle ACCOUNT COMMAND [ARG ...]\ngoogle ACCOUNT login [CLIENT.json]\ngoogle ACCOUNT open", "|".join(SITES))
-            print("\n".join(f"{name:<16}{' '.join(services)}" for name, services in accounts.items()))
+            print("google serve\ngoogle ACCOUNT COMMAND [ARG ...]\ngoogle ACCOUNT login\ngoogle ACCOUNT open", "|".join(SITES))
+            print("\n".join(f"{name:<16}{' '.join(held)}" for name, held in services.items()))
         case ("serve",):
-            serve(config, profiles)
+            serve(config, services, profiles)
         case name, "login" if name in accounts:
-            login(name, accounts[name], profiles[name], None)
-        case name, "login", client if name in accounts:
-            login(name, accounts[name], profiles[name], client)
+            login(name, services[name], profiles[name], config["client"])
         case name, "open", site if name in accounts and site in SITES:
             browse(name, site)
-        case name, "colab", *rest if name in accounts and "colab" in accounts[name]:
+        case name, "colab", *rest if name in accounts and "colab" in services[name]:
             colab.command(profiles[name].parent, config["identity"], rest)
         case name, "gwscli", "drive", *rest if name in accounts:
             bearer = authorization(profiles[name], SERVERS["drive"])["authorization"]
             os.execvp("gwscli", ["gwscli", "--oauth_token", bearer.removeprefix("Bearer "), "drive", *rest])
         case name, ("agy" | "gam" | "gwscli") as tool, *_ if name in accounts:
             raise ValueError(f"Run {tool} directly with its own sign-in")
-        case name, ("notebooklm" | "colab") as tool, *_ if name in accounts and tool.removesuffix("lm") not in accounts[name]:
+        case name, ("notebooklm" | "colab") as tool, *_ if name in accounts and tool.removesuffix("lm") not in services[name]:
             raise ValueError(f"No {tool} profile for {name}")
         case name, command, *rest if name in accounts and command not in {"open", "login"}:
             adc = {"GOOGLE_APPLICATION_CREDENTIALS": str(profiles[name])} if profiles[name].is_file() else {}
-            gemini = config["geminiKeys"].get(name)
-            os.execvpe(command, [command, *rest], environment(name, gemini and Path(gemini)) | adc)
+            os.execvpe(command, [command, *rest], environment(name, accounts[name]["gemini"]) | adc)
         case _:
             raise ValueError("Run google to list accounts and commands")
 

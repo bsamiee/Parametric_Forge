@@ -8,29 +8,25 @@ in
 
   # --- [CODEX] --------------------------------------------------------------------------
 
-  flake.modules.generic = lib.genAttrs [ "role-workstation" "role-agent-host" ] (
-    _:
+  flake.modules.generic.base =
     { config, pkgs, ... }:
     let
       inherit (config.local) host user;
     in
-    {
+    lib.mkIf host.homeManager {
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" (
-        {
+        cliproxyapi.codex
+        // {
           approval_policy = "never";
           sandbox_mode = "danger-full-access";
           projects = lib.genAttrs (trustedDirs host user) (_: {
             trust_level = "trusted";
           });
-        }
-        // cliproxyapi.codex
-        // lib.optionalAttrs host.homeManager {
           shell_environment_policy.set.BASH_ENV =
             config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
         }
       );
-    }
-  );
+    };
 
   # --- [DEV] ----------------------------------------------------------------------------
 
@@ -50,7 +46,7 @@ in
       trusted = trustedDirs host user;
       agentEnvRel = "etc/profile.d/agent-env.sh";
       claudeState = "${homeDir}/.claude.json";
-      antigravitySettings = "${config.local.antigravity.home}/settings.json";
+      antigravitySettings = "${homeDir}/.gemini/antigravity-cli/settings.json";
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
 
       # --- [HOOKS]

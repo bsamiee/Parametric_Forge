@@ -53,12 +53,7 @@
             "owner": "blender",
             "repo": "blender",
             "rev": "6ec9a916cdbce68095023b3b1449345716eb2680",
-            "sparseCheckout": [
-                "doc/python_api",
-                "release/license/spdx",
-                "scripts/templates_py",
-                "source/blender/bmesh/intern"
-            ]
+            "sparseCheckout": ["doc/python_api", "release/license/spdx", "scripts/templates_py", "source/blender/bmesh/intern"]
         },
         "version": "5.4.0-alpha+main.6ec9a916cdbc"
     },
@@ -80,12 +75,7 @@
             "owner": "blender",
             "repo": "blender",
             "rev": "6ec9a916cdbce68095023b3b1449345716eb2680",
-            "sparseCheckout": [
-                "doc/python_api",
-                "release/license/spdx",
-                "scripts/templates_py",
-                "source/blender/bmesh/intern"
-            ]
+            "sparseCheckout": ["doc/python_api", "release/license/spdx", "scripts/templates_py", "source/blender/bmesh/intern"]
         },
         "hash": "sha256-YqbmktEUbUe9lCD1ntp66PU+71hlcuTlC5bhwa0P5us=",
         "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.6ec9a916cdbc-macos.arm64-release.dmg",
@@ -415,6 +405,23 @@
         "hash": "sha256-C0EmVrdY2OpXl4rz6mzSjbhEMxjIbPUjdVRdQ0HpdZE=",
         "url": "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1",
         "version": "3.11.1"
+    },
+    "expiring-quota-first": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-jfgb6H3oOSFULa9BejgPhSYokTPbAYPrN+G1qeL6gMM=",
+                "url": "https://github.com/stavarengo/CLIProxyAPI-Expiring-Quota-First/releases/download/v0.2.1/expiring-quota-first_0.2.1_darwin_arm64.zip"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-B7K11VeGY1i05ikXtQ2rFxirbYv+coTjoTYVo7Orogg=",
+                "url": "https://github.com/stavarengo/CLIProxyAPI-Expiring-Quota-First/releases/download/v0.2.1/expiring-quota-first_0.2.1_linux_arm64.zip"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-mSoyWOSGsBpy4Sd0RL4VkXzmFUhnDXQES4ADc4bSuHU=",
+                "url": "https://github.com/stavarengo/CLIProxyAPI-Expiring-Quota-First/releases/download/v0.2.1/expiring-quota-first_0.2.1_linux_amd64.zip"
+            }
+        },
+        "version": "0.2.1"
     },
     "expression": {
         "hash": "sha256-mycKdYWECoz/Q6cHdYufPDnXlDhKRaNeGLQXUV4w/3k=",
