@@ -59,7 +59,7 @@ let
   # --- [HOST_COLLECTOR] -----------------------------------------------------------------
 
   collectorListener.opentelemetry-collector = [ { port = 14318; } ];
-  panelQueries = lib.concatMapStringsSep "\n" (view: (lib.head view.targets).expr) (
+  panelQueries = lib.concatMapStringsSep "\n" (view: (lib.head view.targets).expr or "") (
     lib.concatMap (view: view.panels) (lib.attrValues views)
   );
   hostCollector =
@@ -109,6 +109,7 @@ let
         filter = {
           metric_conditions = [ "Index(${builtins.toJSON panelQueries}, metric.name) < 0" ];
           trace_conditions = [
+            ''resource.attributes["service.name"] == "buildx"''
             ''span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000 and not IsMatch(span.span_id.string, "00$")''
           ];
         };
@@ -321,6 +322,25 @@ let
   logBars = panel "logs" { queryType = "statsRange"; } shapes.bars;
   logRanks = panel "logs" { queryType = "stats"; } shapes.ranks;
   records = title: panel "logs" { queryType = "instant"; } shapes.records title "short" "";
+  runs = title: service: minDuration: {
+    inherit title;
+    type = "table";
+    datasource = datasource "traces";
+    targets = [
+      {
+        inherit service minDuration;
+        refId = "A";
+        queryType = "search";
+        limit = 50;
+      }
+    ];
+    options.sortBy = [
+      {
+        displayName = "Duration";
+        desc = true;
+      }
+    ];
+  };
   dashboard =
     folder:
     { title, panels }:
@@ -381,25 +401,26 @@ let
           ''
         )
         (ranks "Time spent running each target" "s" "{{nx.task.target}}" ''
-          topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum","nx.task.project"=""}[$__range])))
+          topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum"}[$__range])))
         '')
         (bars "Run time by outcome" "s" "{{nx.run.outcome}}" ''
           sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))
         '')
+        (runs "Slowest Nx runs" "nx" "30s")
         (ranks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
           topk(10, sum by ("nx.task.project","nx.task.target") (sum_over_time({"nx.tasks","nx.task.outcome"="failure"}[$__range])))
         '')
         (bars "Nx cache requests, and transfers with object storage" "short" cacheLegend ''
-          sum by ("cache.operation","cache.outcome") (increase({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval]))
+          sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval]))
         '')
         (bars "Nx cache bytes delivered, stored and discarded" "bytes" cacheLegend ''
-          sum by ("cache.operation","cache.outcome") (increase({__name__=~"cache.io|cache.remote.io"}[$__interval])) > 0
+          sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.io|cache.remote.io"}[$__interval])) > 0
         '')
         (lines "Nx cache response time through the last byte, and to the first, 95th percentile" "s"
           cacheLegend
           ''
-            (histogram_quantile(0.95, sum by (le,"cache.operation","cache.outcome") (increase({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
-              label_replace(histogram_quantile(0.95, sum by (le,"cache.tier") (increase({"cache.first_byte.duration_bucket"}[1h]))), "cache.outcome", "first byte from $1", "cache.tier", "(.+)"))
+            (histogram_quantile(0.95, sum by (le,"cache.operation","cache.outcome") (increase_pure({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
+              label_replace(histogram_quantile(0.95, sum by (le,"cache.tier") (increase_pure({"cache.first_byte.duration_bucket"}[1h]))), "cache.outcome", "first byte from $1", "cache.tier", "(.+)"))
           ''
         )
         (lines "Nx cache disk in use" "percentunit" "{{host.name}}" ''
@@ -464,13 +485,13 @@ let
           sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes"}[$__range])))
         '')
         (bars "Telemetry each sender failed to deliver" "short" "{{service.name}} on {{host.name}}" ''
-          sum by ("service.name","host.name") (increase({__name__=~"${undelivered}|t3_otlp_export_attempt_failures_total"}[$__interval]))
+          sum by ("service.name","host.name") (increase_pure({__name__=~"${undelivered}|t3_otlp_export_attempt_failures_total"}[$__interval]))
         '')
         (bars "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
-          sum by (provider,outcome) (increase(t3_runs_total[$__interval]))
+          sum by (provider,outcome) (increase_pure(t3_runs_total[$__interval]))
         '')
         (lines "Wait before a run starts, 95th percentile" "ms" "{{provider}}" ''
-          histogram_quantile(0.95, sum by (provider,le) (increase(t3_run_queue_wait_bucket[1h])))
+          histogram_quantile(0.95, sum by (provider,le) (increase_pure(t3_run_queue_wait_bucket[1h])))
         '')
         (lines "Agent process memory" "bytes" "{{host.name}} {{group}}" ''
           max by ("host.name",group) (t3_process_group_resident_bytes)
@@ -487,11 +508,11 @@ let
         (ranks "MCP response time, 95th percentile" "s"
           "{{service.name}} {{mcp.method.name}} {{gen_ai.tool.name}}"
           ''
-            topk(10, histogram_quantile(0.95, sum by (le,"service.name","mcp.method.name","gen_ai.tool.name") (increase({"mcp.server.operation.duration_bucket"}[$__range]))))
+            topk(10, histogram_quantile(0.95, sum by (le,"service.name","mcp.method.name","gen_ai.tool.name") (increase_pure({"mcp.server.operation.duration_bucket"}[$__range]))))
           ''
         )
         (bars "Failed MCP calls" "short" "{{service.name}} {{error.type}}" ''
-          sum by ("service.name","error.type") (increase({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
+          sum by ("service.name","error.type") (increase_pure({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
         '')
         (records "Errors of services, units and Nx tasks" ''
           severity_number:>=17 | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id
@@ -675,10 +696,16 @@ in
                       inherit (datasource "traces") uid type;
                       name = "VictoriaTraces";
                       url = "${urls.victoriatraces}/select/jaeger";
-                      jsonData.tracesToLogsV2 = {
-                        datasourceUid = (datasource "logs").uid;
-                        customQuery = true;
-                        query = ''trace_id:="''$''${__trace.traceId}" AND span_id:="''$''${__span.spanId}"'';
+                      jsonData = {
+                        spanBar = {
+                          type = "Tag";
+                          tag = "nx.task.project";
+                        };
+                        tracesToLogsV2 = {
+                          datasourceUid = (datasource "logs").uid;
+                          customQuery = true;
+                          query = ''trace_id:="''$''${__trace.traceId}" AND span_id:="''$''${__span.spanId}"'';
+                        };
                       };
                     }
                   ];
