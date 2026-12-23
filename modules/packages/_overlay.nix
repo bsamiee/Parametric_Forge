@@ -221,6 +221,14 @@ let
         passthru = removeAttrs (old.passthru or { }) [ "updateScript" ];
       });
   dotnetTools = lib.mapAttrs mkDotnetTool manifest.tools.dotnet;
+  # NuGet ignores build metadata when it compares versions, so patches enter as a prerelease label
+  patchedRelease =
+    version: patches:
+    "${version}${if lib.hasInfix "-" version then "." else "-"}p${
+      builtins.substring 0 8 (
+        builtins.hashString "sha256" (lib.concatMapStrings builtins.readFile patches)
+      )
+    }";
 
   # --- [POWERSHELL] ---------------------------------------------------------------------
 
@@ -906,6 +914,7 @@ in
             mkDotnetModule
             mkPackageOverride
             mkPnpmTools
+            patchedRelease
             ;
           inherit (manifest) pins;
           inherit (flakeInputs) pyproject-nix uv2nix;

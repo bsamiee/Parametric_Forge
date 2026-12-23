@@ -6,6 +6,8 @@
   mkDotnetModule,
   ninja,
   nix-update-script,
+  nuget,
+  patchedRelease,
   pkgs,
   stdenv,
   zstd,
@@ -46,43 +48,108 @@ let
     ]
     ++ lib.optional stdenv.hostPlatform.isDarwin "-DPATH_TO_LLVM=${llvm.llvm.lib}";
   };
-in
 
-# --- [PACKAGE] --------------------------------------------------------------------------
+  # --- [GENERATOR] ----------------------------------------------------------------------
 
-mkDotnetModule {
-  pname = "clangsharp";
-  inherit version src dotnet-sdk;
   patches = [
     ./enum-member-names.patch
     ./flag-enum-attribute.patch
   ];
-  projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
-  nugetDeps = ./deps.json;
-  dotnet-runtime = dotnet-sdk.runtime;
-  dotnetFlags = [
-    "-mt"
-    "-p:PublishAot=false"
-    "-p:TargetFrameworks=net11.0"
-  ];
-  executables = [ "ClangSharpPInvokeGenerator" ];
-  runtimeDeps = [
-    libClangSharp
-    llvm.libclang.lib
-    zstd
-  ];
-  postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
-    ln -sf "${libClangSharp}/lib/libClangSharp${shlib}" "$out/lib/clangsharp/libClangSharp${shlib}"
-    ln -sf "${llvm.libclang.lib}/lib/libclang${shlib}" "$out/lib/clangsharp/libclang${shlib}"
-  '';
-  passthru = {
-    inherit libClangSharp;
-    updateScript = nix-update-script { extraArgs = [ "--version-regex=^v(23\\.[0-9.]+)$" ]; };
+  release = patchedRelease version patches;
+  generator = {
+    inherit
+      version
+      src
+      patches
+      dotnet-sdk
+      ;
+    projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
+    nugetDeps = ./deps.json;
+    dotnetFlags = [
+      "-mt"
+      "-p:PublishAot=false"
+      "-p:TargetFrameworks=net11.0"
+    ];
+    meta = {
+      description = "ClangSharp P/Invoke binding generator and native libClangSharp against LLVM 23";
+      homepage = "https://github.com/dotnet/ClangSharp";
+      mainProgram = "ClangSharpPInvokeGenerator";
+      platforms = lib.platforms.unix;
+    };
   };
-  meta = {
-    description = "ClangSharp P/Invoke binding generator and native libClangSharp against LLVM 23";
-    homepage = "https://github.com/dotnet/ClangSharp";
-    mainProgram = "ClangSharpPInvokeGenerator";
-    platforms = lib.platforms.unix;
-  };
-}
+
+  # --- [WINDOWS_FEED] -------------------------------------------------------------------
+
+  feed =
+    let
+      windows = "win-arm64;win-x64";
+      runtimes = rids: ''-p:RuntimeIdentifiers="${rids}"'';
+      flags = lib.escapeShellArgs (
+        generator.dotnetFlags
+        ++ [
+          "-p:EnableAppHostPackDownload=false"
+          "-p:EnableRuntimePackDownload=false"
+          "-p:EnableTrimAnalyzer=false"
+          "-p:IsTrimmable=false"
+          "-p:UseAppHost=false"
+        ]
+      );
+    in
+    mkDotnetModule (
+      generator
+      // {
+        pname = "clangsharp-feed";
+        nativeBuildInputs = [ nuget ];
+        env.SKIP_USE_CURRENT_RUNTIME = "1";
+        configurePhase = ''
+          runHook preConfigure
+          dotnet restore "$dotnetProjectFiles" ${flags} \
+            -p:NuGetAudit=false '${runtimes "linux-arm64;linux-x64;osx-arm64;${windows}"}'
+          runHook postConfigure
+        '';
+        buildPhase = ''
+          runHook preBuild
+          dotnet pack "$dotnetProjectFiles" -c Release --no-restore --output packed ${flags} \
+            -p:Version=${release} '${runtimes windows}'
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          HOME="$TMPDIR" nuget init packed "$out" -Expand
+          runHook postInstall
+        '';
+        dontFixup = true;
+      }
+    );
+in
+
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+(mkDotnetModule (
+  generator
+  // {
+    pname = "clangsharp";
+    dotnet-runtime = dotnet-sdk.runtime;
+    executables = [ "ClangSharpPInvokeGenerator" ];
+    runtimeDeps = [
+      libClangSharp
+      llvm.libclang.lib
+      zstd
+    ];
+    postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
+      ln -sf "${libClangSharp}/lib/libClangSharp${shlib}" "$out/lib/clangsharp/libClangSharp${shlib}"
+      ln -sf "${llvm.libclang.lib}/lib/libclang${shlib}" "$out/lib/clangsharp/libclang${shlib}"
+    '';
+    passthru = {
+      inherit feed libClangSharp;
+      versions = release;
+      updateScript = nix-update-script { extraArgs = [ "--version-regex=^v(23\\.[0-9.]+)$" ]; };
+    };
+  }
+)).overrideAttrs
+  (old: {
+    # The feed restores every platform either build needs, so its snapshot serves both
+    passthru = old.passthru // {
+      inherit (feed) fetch-deps;
+    };
+  })

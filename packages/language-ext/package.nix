@@ -3,7 +3,9 @@
   fetchFromGitHub,
   fetchurl,
   lib,
+  nix-update-script,
   nuget,
+  patchedRelease,
   stdenvNoCC,
   unzip,
   zip,
@@ -43,17 +45,29 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     runHook postBuild
   '';
 
-  installPhase = ''
-    runHook preInstall
-    unzip -q "$published" -d package -x .signature.p7s
-    substituteInPlace package/*.nuspec --replace-fail "<version>${finalAttrs.version}</version>" "<version>${finalAttrs.version}.2</version>"
-    cp built/LanguageExt.Core.dll package/lib/net10.0/
-    find package -type f -exec chmod 644 {} + -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-    mkdir feed
-    (cd package && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "../feed/languageext.core.${finalAttrs.version}.2.nupkg")
-    HOME="$TMPDIR" nuget init feed "$out" -Expand
-    runHook postInstall
-  '';
+  installPhase =
+    let
+      release = patchedRelease finalAttrs.version finalAttrs.patches;
+    in
+    ''
+      runHook preInstall
+      unzip -q "$published" -d package -x .signature.p7s
+      substituteInPlace package/*.nuspec --replace-fail "<version>${finalAttrs.version}</version>" "<version>${release}</version>"
+      cp built/LanguageExt.Core.dll package/lib/net10.0/
+      find package -type f -exec chmod 644 {} + -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
+      mkdir feed
+      (cd package && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "../feed/languageext.core.${release}.nupkg")
+      HOME="$TMPDIR" nuget init feed "$out" -Expand
+      runHook postInstall
+    '';
+
+  passthru.updateScript = nix-update-script {
+    extraArgs = [
+      "--version=unstable"
+      "--version-regex=^v(5\\.0\\.0-beta-[0-9]+)$"
+      "--custom-dep=published"
+    ];
+  };
 
   meta = {
     description = "LanguageExt.Core whose trait resolver reads partly loaded assemblies and whose concatenated sequences read as spans";
