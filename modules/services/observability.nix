@@ -1,5 +1,4 @@
 {
-  aspects,
   config,
   lib,
   self,
@@ -63,21 +62,14 @@ let
       "os.type" = platform.parsed.kernel.name;
       "host.arch" = platform.go.GOARCH;
     };
-  telemetry =
-    local:
-    lib.mapAttrs' (signal: lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT") (
-      endpoints local
-      // lib.optionalAttrs (local.listeners ? opentelemetry-collector) {
-        traces = "http://${socket local "opentelemetry-collector"}/v1/traces";
-      }
-    )
-    // {
-      OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
-      OTEL_RESOURCE_ATTRIBUTES =
-        hostAttributes local.host
-        |> lib.mapAttrsToList (key: value: "${key}=${value}")
-        |> lib.concatStringsSep ",";
-    };
+  telemetry = local: {
+    OTEL_EXPORTER_OTLP_ENDPOINT = "http://${socket local "opentelemetry-collector"}";
+    OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
+    OTEL_RESOURCE_ATTRIBUTES =
+      hostAttributes local.host
+      |> lib.mapAttrsToList (key: value: "${key}=${value}")
+      |> lib.concatStringsSep ",";
+  };
 
   # --- [HOST_COLLECTOR] -----------------------------------------------------------------
 
@@ -132,8 +124,16 @@ let
             ''set(datapoint.attributes["host.configuration.revision"], "${self.lib.revision}") where metric.name == "system.uptime"''
           ];
         };
-        exporters."otlp_http/metrics".metrics_endpoint = metrics;
-        exporters."otlp_http/traces".traces_endpoint = traces;
+        exporters = {
+          "otlp_http/logs" = {
+            logs_endpoint = logs;
+            headers."VL-Stream-Fields" = "service.name,host.name,journald._SYSTEMD_UNIT";
+          };
+          otlp_http = {
+            metrics_endpoint = metrics;
+            traces_endpoint = traces;
+          };
+        };
         service = {
           telemetry = {
             resource.attributes = lib.attrsToList attributes;
@@ -147,18 +147,28 @@ let
               }
             ];
           };
-          pipelines.metrics = {
-            receivers = [ "host_metrics" ];
-            processors = [
-              "resource"
-              "transform"
-            ];
-            exporters = [ "otlp_http/metrics" ];
-          };
-          pipelines.traces = {
-            receivers = [ "otlp" ];
-            processors = [ "filter" ];
-            exporters = [ "otlp_http/traces" ];
+          pipelines = {
+            metrics = {
+              receivers = [ "host_metrics" ];
+              processors = [
+                "resource"
+                "transform"
+              ];
+              exporters = [ "otlp_http" ];
+            };
+            "metrics/programs" = {
+              receivers = [ "otlp" ];
+              exporters = [ "otlp_http" ];
+            };
+            "logs/programs" = {
+              receivers = [ "otlp" ];
+              exporters = [ "otlp_http/logs" ];
+            };
+            traces = {
+              receivers = [ "otlp" ];
+              processors = [ "filter" ];
+              exporters = [ "otlp_http" ];
+            };
           };
         };
       }
@@ -189,10 +199,6 @@ let
                 "io"
                 "memory"
               ];
-          exporters."otlp_http/logs" = {
-            logs_endpoint = logs;
-            headers."VL-Stream-Fields" = "service.name,host.name,journald._SYSTEMD_UNIT";
-          };
           service.pipelines = {
             metrics.receivers = [
               "host_metrics"
@@ -465,7 +471,7 @@ in
 
     # --- [NIXOS]
 
-    nixos.telemetry-agent =
+    nixos.base =
       { config, pkgs, ... }:
       {
         local.listeners = collectorListener;
@@ -512,8 +518,6 @@ in
         };
       in
       {
-        imports = [ aspects.nixos.telemetry-agent ];
-
         # --- [PORTS]
 
         local.listeners =

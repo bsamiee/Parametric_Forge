@@ -9,7 +9,6 @@
       "server"
       "agent-host"
     ];
-    aspects = [ "telemetry-agent" ];
     stateVersion = "27.05";
     activate = true;
     install = {
