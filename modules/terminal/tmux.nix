@@ -5,10 +5,12 @@
 
     programs.tmux = {
       enable = true;
+      clock24 = true;
       disableConfirmationPrompt = true;
       escapeTime = 0;
       focusEvents = true;
       historyLimit = 100000;
+      mouse = true;
       terminal = "tmux-256color";
       extraConfig = ''
         set -s extended-keys on
