@@ -88,7 +88,7 @@
           AllowSuspend = "no";
           AllowHibernation = "no";
         };
-        coredump.settings.Coredump = {
+        coredump.settings.Coredump = lib.mkIf (!lib.elem "agent-host" config.local.host.roles) {
           Storage = "none";
           ProcessSizeMax = 0;
         };
