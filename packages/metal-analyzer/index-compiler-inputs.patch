@@ -14,9 +14,6 @@ The AST dump takes the arguments diagnostics compile with, --config resolved aga
  .../metal-analyzer/src/server/diagnostics.rs  |  26 +-
  crates/metal-analyzer/src/server/handler.rs   | 102 ++++----
  crates/metal-analyzer/src/server/state.rs     |  14 +-
- .../tests/src/definition/index_cache_tests.rs |   9 +-
- .../tests/src/definition/provider_tests.rs    |   8 +-
- 10 files changed, 564 insertions(+), 339 deletions(-)
 
 diff --git a/crates/metal-analyzer/src/definition/compiler.rs b/crates/metal-analyzer/src/definition/compiler.rs
 index 668480d..755087b 100644
@@ -1486,72 +1483,3 @@ index b1f8f36..14a1b72 100644
              include_paths_cache,
              workspace_generation,
              settings,
-diff --git a/crates/metal-analyzer/tests/src/definition/index_cache_tests.rs b/crates/metal-analyzer/tests/src/definition/index_cache_tests.rs
-index 4627d00..b36d652 100644
---- a/crates/metal-analyzer/tests/src/definition/index_cache_tests.rs
-+++ b/crates/metal-analyzer/tests/src/definition/index_cache_tests.rs
-@@ -41,16 +41,20 @@ fn disk_cache_roundtrip_and_invalidation() {
-         file_to_refs: HashMap::from([("/tmp/shader.metal".to_owned(), vec![0])]),
-     };
- 
--    save_to_root(&root, &file, "source-hash-1", &include_paths, &index);
-+    let key = IndexKey::new("source-hash-1".to_owned(), &include_paths, Some("metal-1"));
-+    save_to_root(&root, &file, &key, &index);
- 
--    let loaded = load_from_root(&root, &file, "source-hash-1", &include_paths);
-+    let loaded = load_from_root(&root, &file, &key).map(|(_, index)| index);
-     assert!(loaded.is_some(), "cache should load for matching key");
-     assert_eq!(loaded.expect("cache payload").defs.len(), 1);
- 
--    let stale_source = load_from_root(&root, &file, "source-hash-2", &include_paths);
-+    let stale_source = load_from_root(&root, &file, &IndexKey::new("source-hash-2".to_owned(), &include_paths, Some("metal-1")));
-     assert!(stale_source.is_none(), "cache must invalidate by source hash");
- 
--    let stale_include = load_from_root(&root, &file, "source-hash-1", &["/tmp/other".to_owned()]);
-+    let stale_include = load_from_root(&root, &file, &IndexKey::new("source-hash-1".to_owned(), &["/tmp/other".to_owned()], Some("metal-1")));
-     assert!(stale_include.is_none(), "cache must invalidate by include path fingerprint");
- 
-+    let stale_toolchain = load_from_root(&root, &file, &IndexKey::new("source-hash-1".to_owned(), &include_paths, Some("metal-2")));
-+    assert!(stale_toolchain.is_none(), "cache must invalidate by toolchain signature");
-+
-     let _ = std::fs::remove_dir_all(root);
-diff --git a/crates/metal-analyzer/tests/src/definition/provider_tests.rs b/crates/metal-analyzer/tests/src/definition/provider_tests.rs
-index 51a734d..e43091e 100644
---- a/crates/metal-analyzer/tests/src/definition/provider_tests.rs
-+++ b/crates/metal-analyzer/tests/src/definition/provider_tests.rs
-@@ -475,8 +475,8 @@ fn project_index_fallback_prefers_graph_scoped_candidates() {
-     };
- 
-     let project_index = ProjectIndex::new();
--    project_index.update_file(near_file.clone(), mk_index(&near_file, 10));
--    project_index.update_file(far_file.clone(), mk_index(&far_file, 200));
-+    project_index.update_file(near_file.clone(), IndexKey::new(String::new(), &[], None), Arc::new(mk_index(&near_file, 10)));
-+    project_index.update_file(far_file.clone(), IndexKey::new(String::new(), &[], None), Arc::new(mk_index(&far_file, 200)));
- 
-     let project_graph = ProjectGraph::new();
-     project_graph.update_file(&main_file, "#include \"near.h\"\n", &include_paths);
-@@ -760,6 +760,7 @@ fn concurrent_goto_definition_for_same_file_runs_single_ast_dump() {
-     let provider = Arc::new(DefinitionProvider::new());
- 
-     let cursor = position_of(source.as_str(), "transform(data[id].position");
-+    provider.begin_document(&uri, source.as_str());
-     let workers = 8usize;
-     let barrier = Arc::new(std::sync::Barrier::new(workers));
-     let before = super::super::compiler::ast_dump_counter();
-@@ -810,6 +811,7 @@ fn concurrent_index_document_and_provide_share_single_ast_dump() {
-     let source = Arc::new(source);
-     let provider = Arc::new(DefinitionProvider::new());
-     let cursor = position_of(source.as_str(), "transform(data[id].position");
-+    let revision = provider.begin_document(&uri, source.as_str());
-     let barrier = Arc::new(std::sync::Barrier::new(2));
-     let before = super::super::compiler::ast_dump_counter();
- 
-@@ -821,7 +823,7 @@ fn concurrent_index_document_and_provide_share_single_ast_dump() {
-         let barrier = Arc::clone(&barrier);
-         std::thread::spawn(move || {
-             barrier.wait();
--            provider.index_document(&uri, source.as_str(), include_paths.as_slice());
-+            provider.index_revision(&uri, source.as_str(), include_paths.as_slice(), revision);
-         })
-     };
- 
