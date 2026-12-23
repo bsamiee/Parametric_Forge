@@ -121,12 +121,14 @@
 
         # --- [SUDO]
 
-        security.sudo.extraConfig = ''
-          Defaults env_keep += "NIX_CONFIG"
-          Defaults always_set_home
-          Defaults verifypw=any
-          ${user.username} ALL=(ALL) NOPASSWD: ALL
-        '';
+        security.sudo = {
+          adminNeedsPassword = false;
+          extraConfig = ''
+            Defaults env_keep += "NIX_CONFIG"
+            Defaults always_set_home
+            Defaults verifypw=any
+          '';
+        };
         security.pam.services.sudo_local.enable = false;
 
         # --- [FIREWALL]

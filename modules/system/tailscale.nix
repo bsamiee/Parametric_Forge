@@ -52,7 +52,9 @@ in
             RunSSHServer = false;
             AdvertiseRoutes = [ ];
             AdvertiseExitNode = true;
-            AdvertiseServices = map (name: "svc:${name}") (lib.attrNames tailscale.serve.services);
+            AdvertiseServices =
+              lib.filterAttrs (_: service: service.advertised != false) tailscale.serve.services
+              |> lib.mapAttrsToList (name: _: "svc:${name}");
             RelayServerPort = relayPort;
           };
         };
