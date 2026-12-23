@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  self,
   webPorts,
   ...
 }:
@@ -84,6 +83,7 @@ let
     in
     lib.recursiveUpdate
       {
+        receivers.file_stats.include = "/etc/configuration-revision/*";
         receivers.otlp.protocols.http.endpoint = socket local "opentelemetry-collector";
         receivers.host_metrics.scrapers =
           lib.genAttrs [
@@ -122,9 +122,6 @@ let
                 action = "delete";
               }
             ];
-          transform.metric_statements = [
-            ''set(datapoint.attributes["host.configuration.revision"], "${self.lib.revision}") where metric.name == "system.uptime"''
-          ];
         };
         exporters = {
           "otlp_http/logs" = {
@@ -157,13 +154,11 @@ let
             };
             metrics = {
               receivers = [
+                "file_stats"
                 "host_metrics"
                 "otlp"
               ];
-              processors = [
-                "resource"
-                "transform"
-              ];
+              processors = [ "resource" ];
               exporters = [ "otlp_http" ];
             };
             traces = {
@@ -216,6 +211,7 @@ let
               "otlp"
             ];
             metrics.receivers = [
+              "file_stats"
               "host_metrics"
               "otlp"
               "signal_to_metrics"
@@ -397,8 +393,8 @@ let
     Infrastructure = {
       title = "Hosts";
       panels = [
-        (ranks "Uptime and running revision" "s" "{{host.name}} {{host.configuration.revision}}" ''
-          max by ("host.name","host.configuration.revision") ({"system.uptime"})
+        (ranks "Uptime and running revision" "s" "{{host.name}} {{file.name}}" ''
+          ({"file.mtime"} >= bool 0) * on ("host.name") group_left() max by ("host.name") ({"system.uptime"})
         '')
         (logBars "Processes the kernel or systemd-oomd killed for memory" "short"
           "{{host.name}} {{service.name}}"
@@ -479,6 +475,14 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.modules = {
+
+    # --- [GENERIC]
+
+    generic.base =
+      { config, ... }:
+      {
+        environment.etc."configuration-revision/${config.system.configurationRevision}".text = "";
+      };
 
     # --- [NIXOS]
 
