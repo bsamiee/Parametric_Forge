@@ -12,13 +12,14 @@ let
 
   accounts =
     lib.mapAttrs
-      (_: geminiKey: {
+      (name: geminiKey: {
         inherit geminiKey;
         services = [
           "drive"
           "colab"
           "notebook"
-        ];
+        ]
+        ++ lib.optional (name == "personal") "docs";
       })
       {
         personal = "GEMINI_API_KEY";
@@ -56,12 +57,12 @@ in
     }:
     let
       inherit (config.programs.onepassword-secrets) secretPaths;
+      socket = lib.head config.local.listeners.google;
       settings = (pkgs.formats.json { }).generate "google.json" {
         inherit (colab) model;
         client = secretPaths.${secretName oauthClient};
         active = "${config.xdg.stateHome}/colab/adc.json";
         idleMinutes = 60;
-        listener = lib.head config.local.listeners.google;
         accounts = lib.mapAttrs (name: account: {
           inherit (account) services;
           adc = "${config.xdg.stateHome}/google/${name}/adc.json";
@@ -75,6 +76,7 @@ in
         fileset = lib.fileset.unions [
           ./accounts.py
           ./colab.py
+          ./gateway.py
         ];
       };
       google =
@@ -108,10 +110,30 @@ in
 
       # --- [SERVICE]
 
-      home.services.google.process.argv = [
-        (lib.getExe google)
-        "serve"
-      ];
+      home.services.google = {
+        process.argv = [
+          (lib.getExe google)
+          "serve"
+        ];
+        systemd = {
+          service = {
+            wantedBy = [ ];
+            requires = [ "google.socket" ];
+            serviceConfig.Restart = "on-failure";
+          };
+          sockets."" = {
+            wantedBy = [ "sockets.target" ];
+            listenStreams = [ "${socket.address}:${toString socket.port}" ];
+          };
+        };
+      };
+      launchd.agents.google.config = {
+        KeepAlive = false;
+        Sockets.http = {
+          SockNodeName = socket.address;
+          SockServiceName = toString socket.port;
+        };
+      };
 
       # --- [PACKAGES]
 

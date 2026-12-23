@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shlex
 import socket
+import sys
 import tempfile
 from typing import Any
 from urllib.parse import urljoin
@@ -21,15 +22,17 @@ from colab_cli.client import Client, ColabRequestError, ListRuntimesResponse, Op
 from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command
 from colab_cli.consumption import ConsumptionUserInfo
 from colab_cli.state import SessionState
+from colab_cli.utils import get_status_code
 from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.credentials import Credentials
 import httpx2
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, PydanticUserError, ValidationError
 from requests.exceptions import RequestException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
+from typer import Exit
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -39,7 +42,7 @@ SERVER_PORT = 18080
 SETUP_SECONDS = 47 * 60
 KEEPALIVE_SECONDS = 15
 ALLOC_ROUNDS = 4
-ALLOC_BACKOFF_SECONDS = 15
+ALLOC_BACKOFF_SECONDS = 5 * 60
 WAITS = 6
 
 # --- [ACCOUNTS] -------------------------------------------------------------------------
@@ -524,9 +527,20 @@ class Broker:
 def command(directory: Path, identity: str, args: list[str], /) -> None:
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(directory / "adc.json")
     os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "90")
-    match args:
-        case ["usage", "--json"]:
-            report = Account(directory).client.get_consumption_user_info()
-            print(json.dumps({"balance_cu": report.paid_compute_units_balance, "usage_rate": report.consumption_rate_hourly, "active_assignments": report.assignments_count}, allow_nan=False))
-        case _:
-            app(prog_name="colab", args=args, default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}})
+    try:
+        match args:
+            case ["usage", "--json"]:
+                report = Account(directory).client.get_consumption_user_info()
+                print(json.dumps({"balance_cu": report.paid_compute_units_balance, "usage_rate": report.consumption_rate_hourly, "active_assignments": report.assignments_count}, allow_nan=False))
+            case _:
+                app(prog_name="colab", args=args, default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}})
+    except Exit as error:
+        sys.exit(error.exit_code)
+    except ColabRequestError as error:
+        sys.exit(f"Colab refused the operation (HTTP {status})" if (status := get_status_code(error)) else "Colab refused the operation")
+    except RequestException:
+        sys.exit("The Colab service did not return a complete response")
+    except (ValidationError, PydanticUserError):
+        sys.exit("Colab returned invalid state or an invalid response")
+    except GoogleAuthError as error:
+        sys.exit(str(error))

@@ -1,38 +1,13 @@
 """Act as one Google account, or serve every account's Google tools and Colab models from one process."""
 
-from asyncio import to_thread
-from collections.abc import AsyncGenerator
-from functools import cache, partial
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from typing import Any
 from urllib.parse import urlencode
 import webbrowser
-
-from colab_cli.client import ColabRequestError
-from colab_cli.utils import get_status_code
-from fastmcp import FastMCP
-from fastmcp.client.transports.http import StreamableHttpTransport
-from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
-from fastmcp.utilities.lifespan import combine_lifespans
-from google.auth.exceptions import GoogleAuthError
-import google.auth.transport.requests
-from google.oauth2.credentials import Credentials
-import httpx2
-from pydantic import PydanticUserError, ValidationError
-from requests.exceptions import RequestException
-from starlette.applications import Starlette
-from starlette.requests import Request
-from starlette.responses import JSONResponse
-from starlette.routing import Route
-from typer import Exit
-import uvicorn
-
-import colab
 
 # --- [ACCOUNTS] -------------------------------------------------------------------------
 
@@ -47,13 +22,7 @@ SITES = {
     "spend": "https://aistudio.google.com/spend",
     "studio": "https://aistudio.google.com/prompts/new_chat",
 }
-SERVERS = {
-    "colab": "https://colaboratory.googleapis.com/mcp",
-    "drive": "https://drivemcp.googleapis.com/mcp/v1",
-    "notebook": "https://notebook.googleapis.com/mcp",
-    "docs": "https://developerknowledge.googleapis.com/mcp",
-}
-SCOPES = {"colab": "colaboratory", "drive": "drive", "notebook": "notebook"}
+SCOPES = {"colab": "colaboratory", "docs": "cloud-platform", "drive": "drive", "notebook": "notebook"}
 
 
 def identity(name: str, /) -> tuple[str, str]:
@@ -92,7 +61,7 @@ def environment(name: str, gemini: str | None = None, /) -> dict[str, str]:
 def login(name: str, services: list[str], adc: Path, client: str, /) -> None:
     """Gcloud validates the chosen email. Replace only this account's ADC after quota setup."""
     email, project = identity(name)
-    granted = ["cloud-platform", "userinfo.email", *(SCOPES[service] for service in services)]
+    granted = {"cloud-platform", "userinfo.email", *(SCOPES[service] for service in services)}
     scope = ",".join(["openid", *(f"https://www.googleapis.com/auth/{kind}" for kind in granted)])
     consent = ["gcloud", "auth", "application-default"]
     adc.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -110,61 +79,6 @@ def browse(name: str, service: str, /) -> None:
         print(url)
 
 
-# --- [AUTHORIZATION] --------------------------------------------------------------------
-
-
-@cache
-def credentials(adc: Path, written: int, /) -> Credentials:
-    """Read an account's sign-in once per write, so a fresh login replaces the cached one."""
-    return Credentials.from_authorized_user_file(adc)
-
-
-def authorization(adc: Path, url: str, /) -> dict[str, str]:
-    headers: dict[str, str] = {}
-    credentials(adc, adc.stat().st_mtime_ns).before_request(google.auth.transport.requests.Request(), "POST", url, headers)
-    return headers
-
-
-class Grant(httpx2.Auth):
-    """Sign each request to a hosted MCP server with the account's current token."""
-
-    def __init__(self, adc: Path, /) -> None:
-        self.adc = adc
-
-    async def async_auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
-        request.headers.update(await to_thread(authorization, self.adc, str(request.url)))
-        yield request
-
-
-# --- [SERVICE] --------------------------------------------------------------------------
-
-
-def upstream(url: str, adc: Path, /) -> ProxyClient:
-    return ProxyClient(StreamableHttpTransport(url, auth=Grant(adc)), timeout=660)
-
-
-def gateway(service: str, grants: dict[str, Path], /) -> FastMCP:
-    """One hosted server for every account holding the service, each tool prefixed by its account."""
-    server = FastMCP(service)
-    for name, adc in grants.items():
-        server.add_provider(ProxyProvider(partial(upstream, SERVERS[service], adc)), namespace=name)
-    return server
-
-
-def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict[str, Path], /) -> None:
-    cloud = Path(os.environ.get("CLOUDSDK_CONFIG", Path.home() / ".config/gcloud"))
-    grants = {service: {name: profiles[name] for name in profiles if service in services[name]} for service in SERVERS} | {"docs": {"": cloud / "application_default_credentials.json"}}
-    servers = {service: gateway(service, grants[service]).http_app(path=f"/mcp/{service}") for service in SERVERS}
-    broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["active"]), Path(config["program"]), config["model"], config["idleMinutes"])
-
-    async def status(_: Request) -> JSONResponse:
-        return JSONResponse({"mcp": {service: sorted(names) for service, names in grants.items()}, "colab": broker.status()})
-
-    routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items()), *broker.routes()]
-    application = Starlette(routes=routes, lifespan=combine_lifespans(*(app.lifespan for app in servers.values()), broker.lifespan))
-    uvicorn.run(application, host=config["listener"]["address"], port=config["listener"]["port"], log_level="warning", timeout_graceful_shutdown=15)
-
-
 # --- [COMMANDS] -------------------------------------------------------------------------
 
 
@@ -178,16 +92,21 @@ def main(settings: str, /, *args: str) -> None:
             print("google serve\ngoogle ACCOUNT COMMAND [ARG ...]\ngoogle ACCOUNT login\ngoogle ACCOUNT open", "|".join(SITES))
             print("\n".join(f"{name:<16}{' '.join(held)}" for name, held in services.items()))
         case ("serve",):
+            from gateway import serve
+
             serve(config, services, profiles)
         case name, "login" if name in accounts:
             login(name, services[name], profiles[name], config["client"])
         case name, "open", site if name in accounts and site in SITES:
             browse(name, site)
         case name, "colab", *rest if name in accounts and "colab" in services[name]:
+            import colab
+
             colab.command(profiles[name].parent, config["identity"], rest)
         case name, "gwscli", "drive", *rest if name in accounts:
-            bearer = authorization(profiles[name], SERVERS["drive"])["authorization"]
-            os.execvp("gwscli", ["gwscli", "--oauth_token", bearer.removeprefix("Bearer "), "drive", *rest])
+            from gateway import token
+
+            os.execvp("gwscli", ["gwscli", "--oauth_token", token(profiles[name]), "drive", *rest])
         case name, ("agy" | "gam" | "gwscli") as tool, *_ if name in accounts:
             raise ValueError(f"Run {tool} directly with its own sign-in")
         case name, ("notebooklm" | "colab") as tool, *_ if name in accounts and tool.removesuffix("lm") not in services[name]:
@@ -202,17 +121,9 @@ def main(settings: str, /, *args: str) -> None:
 if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
-    except Exit as error:
-        sys.exit(error.exit_code)
     except KeyboardInterrupt:
         sys.exit(130)
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
-    except ColabRequestError as error:
-        sys.exit(f"Colab refused the operation (HTTP {status})" if (status := get_status_code(error)) else "Colab refused the operation")
-    except RequestException:
-        sys.exit("The Colab service did not return a complete response")
-    except (ValidationError, PydanticUserError):
-        sys.exit("Colab returned invalid state or an invalid response")
-    except (GoogleAuthError, OSError, ValueError) as error:
+    except (OSError, ValueError) as error:
         sys.exit(str(error))
