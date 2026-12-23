@@ -12,7 +12,7 @@ in
     }:
     let
       inherit (config) xdg;
-      inherit (config.local) host site;
+      inherit (config.local) site;
       inherit (pkgs.stdenv.hostPlatform) system;
       dataDir = "${xdg.dataHome}/duckdb";
       sql =
@@ -41,15 +41,13 @@ in
       settings = {
         temp_directory = "${xdg.cacheHome}/duckdb";
         secret_directory = "${dataDir}/stored_secrets";
-        max_temp_directory_size = "64GiB";
         memory_limit = "50%";
         external_file_cache_spill = true;
         parquet_metadata_cache = true;
         enable_http_metadata_cache = true;
         progress_bar_time = 1000;
         geometry_always_xy = true;
-      }
-      // lib.optionalAttrs (host.cores != null) { threads = host.cores; };
+      };
       baseRc = lib.concatLines (
         [
           ".startup_text none"
