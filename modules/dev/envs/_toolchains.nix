@@ -33,8 +33,8 @@ let
                 paths = lib.subtractLists (map (target: toString (dist._components.${target}.rustc-dev or "")) (
                   lib.remove host selection.targets
                 )) old.paths;
-                postBuild =
-                  old.postBuild
+                buildCommand =
+                  old.buildCommand
                   + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
                     for driver in "$out"/lib/librustc_driver-*.so; do
                       rpath=$(patchelf --print-rpath "$driver")
