@@ -30,6 +30,7 @@ let
           lib.getAttrs [
             "host"
             "port"
+            "proxied"
           ]
         ) config.local.routes
       );
@@ -139,7 +140,13 @@ in
       ) machines;
       publicServices =
         network.services
-        |> lib.mapAttrs' (_: service: lib.nameValuePair service.host "${service.owner}.${network.domain}");
+        |> lib.mapAttrs' (
+          _: service:
+          lib.nameValuePair service.host {
+            target = "${service.owner}.${network.domain}";
+            inherit (service) proxied;
+          }
+        );
       docker = {
         inherit (network) preview;
         engines = lib.attrNames (lib.filterAttrs (_: machine: machine.docker) machines);
@@ -181,7 +188,7 @@ in
         |> lib.mapAttrs (_: repo: { inherit (repo) owner doppler; })
       ) users;
       nixCacheUrl = network.caches.private.store;
-      nxCacheUrl = network.services.nx-cache.url;
+      nxCacheUrl = network.services.nx-cache-ci.url;
     };
   };
 }

@@ -58,7 +58,9 @@ in
       nixosInventory
       |> lib.mapAttrsToList (
         owner: machine:
-        lib.mapAttrs (name: _: address network.domain name // { inherit owner; }) machine.routes
+        lib.mapAttrs (
+          name: { proxied, ... }: address network.domain name // { inherit owner proxied; }
+        ) machine.routes
       )
       |> lib.foldl' lib.attrsets.unionOfDisjoint { }
     );
@@ -155,6 +157,7 @@ in
                 host = mkDerived types.str config.local.site.network.services.${name}.host;
                 address = option types.str socket.address;
                 port = option types.port socket.port;
+                proxied = option types.bool false;
               };
             }
           )

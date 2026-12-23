@@ -47,7 +47,13 @@ in
       # --- [DEFINITIONS]
 
       local.listeners.nx-cache = [ { port = 3000; } ];
-      local.routes.nx-cache = { };
+      local.routes = {
+        nx-cache = { };
+        nx-cache-ci = {
+          inherit (socket) address port;
+          proxied = true;
+        };
+      };
       services.onepassword-secrets = {
         secrets = lib.mapAttrs' (
           _: row: lib.nameValuePair (secretName row) { reference = refs.${row}.ref; }

@@ -20,7 +20,7 @@ in
     {
       imports = [ inputs.niks3.nixosModules.niks3 ];
       local.listeners.niks3 = [ { port = 5751; } ];
-      local.routes.niks3 = { };
+      local.routes.niks3.proxied = true;
       services.onepassword-secrets = {
         secrets =
           lib.mapAttrs (_: name: {
