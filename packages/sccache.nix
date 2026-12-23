@@ -19,6 +19,11 @@ mkPackageOverride pkgs.sccache (
     cargoHash = "sha256-xKxV4SQc1R8v221EF6aoVT+Wnj4gRPLThIyzhca82RM=";
     patches = [ ];
     postPatch = old.postPatch or "" + ''
+      substituteInPlace src/server.rs --replace-fail \
+        'self.cache_misses += rhs.cache_misses;' \
+        'self.cache_misses += rhs.cache_misses;
+        self.direct_cache_hits += rhs.direct_cache_hits;
+        self.direct_cache_misses += rhs.direct_cache_misses;'
       substituteInPlace src/compiler/rust.rs --replace-fail \
         'if var == "CARGO_MAKEFLAGS"' \
         'if !["BIN_", "CRATE_NAME", "MANIFEST_", "PKG_", "PRIMARY_PACKAGE", "RUSTC_CURRENT_DIR", "TARGET_TMPDIR"]
