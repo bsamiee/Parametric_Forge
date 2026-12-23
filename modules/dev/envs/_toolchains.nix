@@ -572,12 +572,7 @@ in
             };
           in
           {
-            packages =
-              cppPackages
-              ++ lib.optionals (spec.vcpkg && isLinux) [
-                pkgs.unzip
-                pkgs.zip
-              ];
+            packages = cppPackages;
             route_watches = lib.optional isDarwin "Package.swift";
             route_probes = [
               "CMakePresets.json"
@@ -672,17 +667,7 @@ in
               SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
               SCCACHE_CACHE_PROC_MACROS = "1";
             }
-            // lib.genAttrs (map (language: "CMAKE_${language}_COMPILER_LAUNCHER") spec.languages) (_: active)
-            // lib.optionalAttrs isLinux (
-              lib.mapAttrs
-                (_: value: {
-                  command = "[[ -e \"\${XDG_CONFIG_HOME:-$HOME/.config}/sccache/config\" ]] || ${value}";
-                })
-                {
-                  SCCACHE_DIR = "printf %s \"\${XDG_CACHE_HOME:-$HOME/.cache}/sccache\"";
-                  SCCACHE_CACHE_SIZE = "{ free=$(${lib.getExe' pkgs.coreutils "df"} --output=avail -k -- \"$HOME\") && printf %sK $((\${free##*[^0-9]} / 4)); }";
-                }
-            );
+            // lib.genAttrs (map (language: "CMAKE_${language}_COMPILER_LAUNCHER") spec.languages) (_: active);
           };
       };
 

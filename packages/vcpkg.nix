@@ -16,6 +16,14 @@ mkPackageOverride
   })
   (
     finalAttrs: _: {
+      postInstall = ''
+        wrapProgram "$out/bin/vcpkg" --suffix PATH : ${
+          lib.makeBinPath [
+            pkgs.unzip
+            pkgs.zip
+          ]
+        }
+      '';
       passthru.root = "${finalAttrs.finalPackage}/share/vcpkg";
     }
   )
