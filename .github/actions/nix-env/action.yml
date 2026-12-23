@@ -13,7 +13,8 @@ inputs:
         description: Enable the strict evaluator settings
         default: "false"
     dev-shell:
-        description: Local flake shell whose exports and PATH extend later steps
+        description: Local flake shell whose added and changed variables and PATH extend later steps, one per job
+
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
 outputs:
@@ -83,17 +84,15 @@ runs:
                   const { mkdtempSync, readFileSync } = require('node:fs');
                   const { join } = require('node:path');
                   const { DEV_SHELL, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
-                  // A host daemon must see the same job-temporary path as the container, and the profile roots the shell until the job ends.
                   const work = mkdtempSync(join(NIX_JOB_TEMP, 'nix-shell-'));
                   const [snapshot, profile] = ['environment.json', 'profile'].map(name => join(work, name));
                   await exec.exec('nix', ['develop', `.#${DEV_SHELL}`, '--no-update-lock-file',
                     '--profile', profile, '--command', process.execPath, '-e',
                     "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
                   const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
-                  // Keep precedence when a hook promotes an inherited directory.
                   const prefix = shellPath.endsWith(':' + PATH) ? shellPath.slice(0, -PATH.length - 1) : shellPath === PATH ? '' : shellPath;
                   [...new Set(prefix.split(':').filter(Boolean))].toReversed().forEach(path => core.addPath(path));
-                  const ignored = /^(?:TMPDIR|TEMP|TMP|NIX_BUILD_TOP|SHLVL|PWD|OLDPWD|_|IN_NIX_SHELL|SHELL|NODE_OPTIONS|(?:GITHUB|RUNNER|ACTIONS)_\w*)$/;
+                  const ignored = /^(?:TMPDIR|TEMP|TMP|NIX_BUILD_TOP|SHLVL|PWD|OLDPWD|_|IN_NIX_SHELL|NIX_GCROOT|shellHook|SHELL|NODE_OPTIONS|(?:GITHUB|RUNNER|ACTIONS)_\w*)$/;
                   Object.entries(variables)
                     .filter(([name, value]) => value !== process.env[name] && !ignored.test(name) && /^[A-Za-z_]\w*$/.test(name)
                       && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))

@@ -168,7 +168,7 @@ jobs:
     # --- [BUILD_DARWIN]
 
     build-darwin:
-        name: Build & assemble ${{ matrix.system }}
+        name: Build ${{ matrix.system }}
         needs: plan
         if: ${{ !cancelled() && needs.plan.outputs.derivations && (needs.plan.outputs.darwin || '[]') != '[]' }}
         runs-on: ${{ matrix.runner }}
