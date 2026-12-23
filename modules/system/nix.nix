@@ -1,6 +1,5 @@
 {
   config,
-  deployUser,
   inputs,
   lib,
   mkDerived,
@@ -134,14 +133,16 @@ in
           upload.package
         ];
         text = ''
-          if [[ -e $DRV_PATH ]]; then
-            [[ $(nix derivation show "$DRV_PATH" | jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) != false ]] || exit 0
-          else
-            OUT_PATHS=$(nix path-info --stdin --json --json-format 1 <<<"''${OUT_PATHS// /$'\n'}" |
-              jq -r 'to_entries[] | select(.value.narSize >= ${toString largePath}).key')
-            printf 'publish-outputs: %s is not in this store, queueing its large outputs alone: %s\n' "$DRV_PATH" "''${OUT_PATHS:-none}" >&2
-            DRV_PATH=""
-          fi
+          case $([[ -e $DRV_PATH ]] && nix derivation show "$DRV_PATH" |
+            jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) in
+            true) ;;
+            false) exit ;;
+            *)
+              OUT_PATHS=$(nix path-info --stdin --json --json-format 1 <<<"''${OUT_PATHS// /$'\n'}" |
+                jq -r 'to_entries[] | select(.value.narSize >= ${toString largePath}).key')
+              DRV_PATH=""
+              ;;
+          esac
           exec niks3-hook send --socket ${lib.escapeShellArg upload.socketPath}
         '';
       };
@@ -188,21 +189,26 @@ in
             && (peer.system != host.system || peer.builder.speedFactor > (host.builder.speedFactor or 0))
           )
           |> lib.mapAttrsToList (
-            name: peer: {
+            name: peer:
+            let
+              inherit (self."${peer.class}Configurations".${name}.config) nix;
+            in
+            {
               hostName = peer.fqdn;
-              sshUser =
-                {
-                  darwin = deployUser peer;
-                  nixos = "nix-ssh";
-                }
-                .${peer.class};
               sshKey = host.keys.identityFile;
-              protocol = "ssh-ng";
               systems = [ peer.system ];
               inherit (peer.builder) speedFactor;
               maxJobs = peer.jobs;
-              supportedFeatures = self."${peer.class}Configurations".${name}.config.nix.settings.system-features;
+              supportedFeatures = nix.settings.system-features;
             }
+            // {
+              darwin.sshUser = peer.user;
+              nixos = {
+                sshUser = "nix-ssh";
+                inherit (nix.sshServe) protocol;
+              };
+            }
+            .${peer.class}
           );
         distributedBuilds = config.nix.buildMachines != [ ];
         settings = sharedNixSettings // {
@@ -214,7 +220,6 @@ in
           max-free = "30G";
           max-jobs = host.jobs;
           cores = lib.mkIf (host.cores != null) host.cores;
-          system-features = lib.mkIf (host.builder != null) (lib.mkForce host.builder.features);
           warn-large-path-threshold = largePath;
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
@@ -316,6 +321,8 @@ in
             use-cgroups = true;
             system-features = lib.mkForce (
               [
+                "benchmark"
+                "big-parallel"
                 "nixos-test"
                 "uid-range"
               ]
@@ -323,6 +330,7 @@ in
             );
           };
         };
+        nix.buildLogRetention = "30d";
         nix.sshServe = lib.mkIf (host.builder != null) {
           enable = true;
           protocol = "ssh-ng";

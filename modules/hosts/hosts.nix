@@ -195,10 +195,6 @@ let
             };
         builder = nullable (record {
           speedFactor = defaultOption types.ints.positive 1;
-          features = defaultOption (types.listOf (types.strMatching "[^,[:space:]]+")) [
-            "benchmark"
-            "big-parallel"
-          ];
         });
         launchHost =
           nullable (types.enum (lib.attrNames hosts))
