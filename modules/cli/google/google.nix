@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  secretName,
   ...
 }:
 let
@@ -40,6 +41,11 @@ in
             notebook = mkOption {
               type = types.bool;
               default = false;
+            };
+            geminiKey = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "Secret holding the account's Gemini API key.";
             };
           };
         }
@@ -146,19 +152,32 @@ in
       priority = 1;
       colab = true;
       notebook = true;
+      geminiKey = "GEMINI_API_KEY";
     };
     behyadehto = {
       priority = 2;
       colab = true;
       notebook = true;
+      geminiKey = "GEMINI_API_KEY_BEHYADEHTO";
     };
     asghar = {
       priority = 3;
       colab = true;
       notebook = true;
+      geminiKey = "GEMINI_API_KEY_ASGHAR";
     };
     work = { };
   };
+
+  config.local.secrets.refs =
+    lib.catAttrs "geminiKey" (lib.attrValues accounts)
+    |> lib.remove null
+    |> (
+      names:
+      lib.genAttrs names (_: {
+        session = true;
+      })
+    );
 
   # --- [CATALOG] ------------------------------------------------------------------------
 
@@ -185,6 +204,12 @@ in
           port
           ;
         inherit (config.xdg) stateHome;
+        geminiKeys =
+          accounts
+          |> lib.filterAttrs (_: account: account.geminiKey != null)
+          |> lib.mapAttrs (
+            _: account: config.programs.onepassword-secrets.secrets.${secretName account.geminiKey}.path
+          );
         identity = config.local.host.keys.identityFile;
         program = ./server.py;
       };

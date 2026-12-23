@@ -188,13 +188,8 @@
           ];
           output = "'%(title).180B [%(id)s].%(ext)s'";
           write-info-json = true;
-          write-comments = true;
-          parse-metadata = "'video::(?P<automatic_captions>)'";
           embed-metadata = true;
-          extractor-args = [
-            "youtubetab:approximate_date"
-            "'youtube:max_comments=500,all,100,10;comment_sort=top'"
-          ];
+          extractor-args = "youtubetab:approximate_date";
           remote-components = "ejs:github";
           cookies-from-browser = "chrome";
           concurrent-fragments = 4;

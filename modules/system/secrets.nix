@@ -83,7 +83,10 @@ in
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  config._module.args.injectBundle = names: bundle (map inject names);
+  config._module.args = {
+    inherit secretName;
+    injectBundle = names: bundle (map inject names);
+  };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -261,15 +264,6 @@ in
           }
           (nixDaemonSecrets config)
         ];
-        config.launchd.daemons.nix-tokens-reload.serviceConfig = {
-          WatchPaths = [ config.local.nix.secretFiles.tokens ];
-          ProgramArguments = [
-            "/bin/launchctl"
-            "kickstart"
-            "-k"
-            "system/${config.launchd.daemons.nix-daemon.serviceConfig.Label}"
-          ];
-        };
       };
 
     # --- [HOME_MANAGER]

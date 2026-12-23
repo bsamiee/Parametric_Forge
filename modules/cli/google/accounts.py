@@ -65,7 +65,7 @@ def identity(name: str, /) -> tuple[str, str]:
             raise ValueError(f"Set account and project in gcloud configuration {name}")
 
 
-def environment(name: str, /) -> dict[str, str]:
+def environment(name: str, gemini: Path | None = None, /) -> dict[str, str]:
     inherited = {
         key: value
         for key, value in os.environ.items()
@@ -74,6 +74,7 @@ def environment(name: str, /) -> dict[str, str]:
             "CLOUDSDK_CORE_ACCOUNT",
             "CLOUDSDK_CORE_PROJECT",
             "CLOUDSDK_BILLING_QUOTA_PROJECT",
+            "GEMINI_API_KEY",
             "GOG_ACCESS_TOKEN",
             "GOG_QUOTA_PROJECT",
             "GOOGLE_APPLICATION_CREDENTIALS",
@@ -84,7 +85,8 @@ def environment(name: str, /) -> dict[str, str]:
         }
         and not key.startswith("CLOUDSDK_AUTH_")
     }
-    return inherited | dict.fromkeys(("CLOUDSDK_ACTIVE_CONFIG_NAME", "GOG_ACCOUNT", "NOTEBOOKLM_PROFILE", "GOOGLE_ACCOUNT"), name)
+    key = {"GEMINI_API_KEY": gemini.read_text().strip()} if gemini else {}
+    return inherited | key | dict.fromkeys(("CLOUDSDK_ACTIVE_CONFIG_NAME", "GOG_ACCOUNT", "NOTEBOOKLM_PROFILE", "GOOGLE_ACCOUNT"), name)
 
 
 def login(name: str, services: list[str], adc: Path, client: str | None, /) -> None:
@@ -199,7 +201,8 @@ def main(settings: str, /, *args: str) -> None:
             raise ValueError(f"No {tool} profile for {name}")
         case name, command, *rest if name in accounts and command not in {"open", "login"}:
             adc = {"GOOGLE_APPLICATION_CREDENTIALS": str(profiles[name])} if profiles[name].is_file() else {}
-            os.execvpe(command, [command, *rest], environment(name) | adc)
+            gemini = config["geminiKeys"].get(name)
+            os.execvpe(command, [command, *rest], environment(name, gemini and Path(gemini)) | adc)
         case _:
             raise ValueError("Run google to list accounts and commands")
 
