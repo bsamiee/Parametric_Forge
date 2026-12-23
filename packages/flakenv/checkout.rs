@@ -410,7 +410,8 @@ impl Checkout {
                     output(git(args).env("GIT_INDEX_FILE", &index).envs(author.clone()))
                         .map(|text| String::from_utf8_lossy(text.trim_ascii_end()).into_owned())
                 };
-                _ = git(&["add", "--all", "--ignore-errors"]);
+                _ = git(&["add", "--all", "--ignore-errors"])
+                    .inspect_err(|error| eprintln!("flakenv: {error}"));
                 git(&["write-tree"])
                     .and_then(|tree| git(&["commit-tree", "-m", "", &tree]))
                     .map(|commit| format!("?rev={commit}"))
