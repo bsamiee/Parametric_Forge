@@ -177,7 +177,7 @@ in
             description = user.fullName;
             shell = config.programs.zsh.package;
             extraGroups = [ config.users.groups.wheel.name ];
-            linger = host.homeManager || lib.elem "agent-host" host.roles;
+            linger = host.homeManager;
           };
           root = {
             openssh.authorizedKeys.keys = sshAuthorizedKeys config.local;

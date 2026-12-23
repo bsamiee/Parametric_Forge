@@ -8,10 +8,7 @@ in
   local.hosts.derby = {
     system = "x86_64-linux";
     modality = "vps-hostinger";
-    roles = [
-      "server"
-      "agent-host"
-    ];
+    roles = [ "server" ];
     aspects = [
       "niks3"
       "traefik"

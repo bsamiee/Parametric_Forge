@@ -49,6 +49,17 @@
         pkgs.rsync
       ];
 
+      # --- [REMOTE_ACCESS]
+
+      systemd.slices.system.sliceConfig.MemoryLow = "512M";
+      systemd.services = lib.genAttrs [ "sshd" "tailscaled" ] (_: {
+        serviceConfig = {
+          MemoryLow = "256M";
+          OOMScoreAdjust = -900;
+          ManagedOOMPreference = "omit";
+        };
+      });
+
       # --- [KERNEL_AND_NETWORK]
 
       boot.kernelModules = [ "softdog" ];

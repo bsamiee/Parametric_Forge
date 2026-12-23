@@ -65,13 +65,13 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 
 Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
 
-Sign in on each host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. [Secrets](modules/system/secrets.nix)
+Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. [Secrets](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
 - Run `google <account> gemini-api` to pay with that account's API key, and keep the same account when resuming a job
 - Run `google <account> colab usage --json` for available compute units and assignments
 
-Each host runs `google serve` once, as a launchd agent on the Mac and a systemd user service on Linux, on `127.0.0.1:7493`. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
+The Mac and each agent host run `google serve` once, as a launchd agent or a systemd user service, on `127.0.0.1:7493`. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
 
 Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account> pi-colab` to name the payer. The [service](modules/cli/google/colab.py) serves abliterated DeepSeek V4.1 Flash 1214 on Colab G4 through [server.py](modules/cli/google/server.py), reusing any warm G4 runtime across sessions and falling back across funded accounts by highest compute-unit balance. Pi runs tools on the project host and sends model requests through the service over SSH, releasing the runtime after its idle window or on explicit `google <account> colab stop`.
 
@@ -115,7 +115,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 |  [07]   | `redeploy build`            | Build this host without activating it       |
 |  [08]   | `redeploy repl`             | Inspect local host configuration            |
 
-`redeploy switch` runs the command the checkout holds, then builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server. From a server it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
+`redeploy switch` runs the command the checkout holds, then builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server, and from an agent host it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
 
 Each switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision in host telemetry.
 

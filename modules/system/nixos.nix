@@ -140,13 +140,7 @@
       { config, lib, ... }:
       let
         inherit (config.users.users.${config.local.user.username}) uid;
-        shielded = -900;
         session.MemoryLow = "2G";
-        remote = {
-          MemoryLow = "256M";
-          OOMScoreAdjust = shielded;
-          ManagedOOMPreference = "omit";
-        };
         dropin =
           settings:
           {
@@ -158,19 +152,13 @@
         systemd = {
           slices = {
             user.sliceConfig = session;
-            system.sliceConfig.MemoryLow = "512M";
             "user-${toString uid}" = dropin { sliceConfig = session; };
           };
-          services =
-            lib.optionalAttrs config.services.tailscale.enable { tailscaled.serviceConfig = remote; }
-            // lib.optionalAttrs config.services.openssh.enable { sshd.serviceConfig = remote; }
-            // {
-              "user@${toString uid}" = dropin {
-                serviceConfig = session // {
-                  OOMScoreAdjust = shielded;
-                };
-              };
+          services."user@${toString uid}" = dropin {
+            serviceConfig = session // {
+              OOMScoreAdjust = -900;
             };
+          };
           user = {
             settings.Manager.DefaultOOMScoreAdjust = 200;
             slices.app.sliceConfig = session;
