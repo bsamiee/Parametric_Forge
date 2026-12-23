@@ -1,6 +1,7 @@
 {
   config,
   portOptions,
+  secretName,
   telemetry,
   ...
 }:
@@ -34,12 +35,9 @@ in
       ...
     }:
     let
-      inherit (lib) mkOption types;
       inherit (config.local.site.network) cloudflare;
-      cfg = config.services.nx-cache;
       opnix = config.services.onepassword-secrets;
-      name = "nx-cache";
-      option = type: default: mkOption { inherit type default; };
+      socket = lib.head config.local.listeners.nx-cache;
       credentials = {
         SERVICE_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
         READ_ONLY_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN";
@@ -50,96 +48,47 @@ in
     {
       imports = [ portOptions ];
 
-      # --- [OPTIONS]
+      # --- [DEFINITIONS]
 
-      options.services.nx-cache = {
-        enable = lib.mkEnableOption "Nx remote cache server";
-        settings = mkOption {
-          type = types.submodule {
-            freeformType = types.attrsOf (
-              types.oneOf [
-                types.str
-                types.int
-              ]
-            );
-            options = {
-              BIND_ADDRESS = option types.str "127.0.0.1";
-              PORT = option types.port 3000;
-              S3_BUCKET_NAME = option types.str cloudflare.buckets.nxCache;
-              S3_ENDPOINT_URL = option types.str cloudflare.r2Endpoint;
-              AWS_REGION = option types.str "auto";
-              SHUTDOWN_DRAIN_SECS = option types.ints.positive 120;
-            };
-          };
-          default = { };
+      local.listeners.nx-cache = [ { port = 3000; } ];
+      local.routes.nx-cache = { };
+      services.onepassword-secrets = {
+        secrets = lib.mapAttrs' (
+          _: row: lib.nameValuePair (secretName row) { reference = refs.${row}.ref; }
+        ) credentials;
+        templates.nx-cache = {
+          path = "nx-cache.env";
+          content = lib.concatMapAttrsStringSep "" (
+            var: row: "${var}=${opnix.placeholder.${secretName row}}\n"
+          ) credentials;
+          services = [ "nx-cache" ];
         };
       };
 
-      # --- [DEFINITIONS]
+      # --- [NX_CACHE]
 
-      config = lib.mkMerge [
-        { services.nx-cache.enable = lib.mkDefault true; }
-        (lib.mkIf cfg.enable {
-          local.listeners.${name} = [
-            {
-              address = cfg.settings.BIND_ADDRESS;
-              port = cfg.settings.PORT;
-            }
-          ];
-          local.routes.${name} = { };
-
-          # --- [SECRETS]
-
-          services.onepassword-secrets = {
-            secrets = lib.mapAttrs' (
-              _: row: lib.nameValuePair (lib.toCamelCase row) { reference = refs.${row}.ref; }
-            ) credentials;
-            templates.${name} = {
-              path = "${name}.env";
-              content = lib.concatLines (
-                lib.mapAttrsToList (var: row: "${var}=${opnix.placeholder.${lib.toCamelCase row}}") credentials
-              );
-              services = [ name ];
-            };
-          };
-
-          # --- [NX_CACHE]
-
-          systemd.services.${name} = {
-            description = "Nx remote cache server";
-            wantedBy = [ "multi-user.target" ];
-            wants = [
-              "network-online.target"
-            ]
-            ++ lib.optional config.services.victoriametrics.enable "victoriametrics.service";
-            after = [
-              "network-online.target"
-            ]
-            ++ lib.optional config.services.victoriametrics.enable "victoriametrics.service";
-            environment =
-              lib.mapAttrs (_: toString) cfg.settings
-              // lib.optionalAttrs config.services.victoriametrics.enable (
-                lib.getAttrs [ "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" "OTEL_RESOURCE_ATTRIBUTES" ] (
-                  telemetry config.local pkgs.stdenv.hostPlatform
-                )
-              );
-            serviceConfig = {
-              ExecStart = lib.getExe pkgs.local.nx-cache;
-              EnvironmentFile = opnix.templatePaths.${name};
-              DynamicUser = true;
-              CacheDirectory = name;
-              Restart = "on-failure";
-              TimeoutStopSec = "${toString (cfg.settings.SHUTDOWN_DRAIN_SECS + 15)}s";
-            }
-            // lib.mapAttrs (_: lib.mkDefault) {
-              LimitNOFILE = 65536;
-              OOMScoreAdjust = -200;
-              CPUWeight = 200;
-              MemoryMax = "2G";
-              RestartSec = "2s";
-            };
-          };
-        })
-      ];
+      systemd.services.nx-cache = {
+        description = "Nx remote cache server";
+        wantedBy = [ "multi-user.target" ];
+        wants = [ "network-online.target" ];
+        after = [ "network-online.target" ];
+        environment = telemetry config.local // {
+          BIND_ADDRESS = socket.address;
+          PORT = toString socket.port;
+          S3_BUCKET_NAME = cloudflare.buckets.nxCache;
+          S3_ENDPOINT_URL = cloudflare.r2Endpoint;
+          AWS_REGION = "auto";
+        };
+        serviceConfig = {
+          ExecStart = lib.getExe pkgs.local.nx-cache;
+          EnvironmentFile = opnix.templatePaths.nx-cache;
+          DynamicUser = true;
+          CacheDirectory = "nx-cache";
+          MemoryMax = "2G";
+          Restart = "on-failure";
+          RestartSec = "2s";
+          TimeoutStopSec = "135s";
+        };
+      };
     };
 }

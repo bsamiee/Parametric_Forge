@@ -10,20 +10,27 @@
 let
   inherit (config.local) theme;
   loopback = "127.0.0.1";
+
+  # --- [SIGNALS] ------------------------------------------------------------------------
+
   signals = {
     metrics = {
       service = "victoriametrics";
+      port = 8428;
       path = "/opentelemetry/v1/metrics";
     };
     logs = {
       service = "victorialogs";
+      port = 9428;
       path = "/insert/opentelemetry/v1/logs";
     };
     traces = {
       service = "victoriatraces";
+      port = 10428;
       path = "/insert/opentelemetry/v1/traces";
     };
   };
+  stores = lib.catAttrs "service" (lib.attrValues signals);
   origins =
     local:
     lib.mapAttrs (
@@ -36,80 +43,76 @@ let
       else
         service.url
     ) local.site.network.tailnet.services;
+
+  # --- [CLIENT_ENVIRONMENT] -------------------------------------------------------------
+
+  hostAttributes =
+    host:
+    let
+      platform = lib.systems.elaborate host.system;
+    in
+    {
+      "host.name" = host.name;
+      "host.configuration.revision" = self.lib.revision;
+      "os.type" = platform.parsed.kernel.name;
+      "host.arch" = platform.go.GOARCH;
+    };
   telemetry =
-    local: platform:
+    local:
     let
       urls = origins local;
     in
     lib.mapAttrs' (
-      signal:
-      { service, path }:
-      lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT" "${urls.${service}}${path}"
+      signal: store:
+      lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT" "${urls.${store.service}}${store.path}"
     ) signals
     // {
       OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
       OTEL_METRICS_EXPORTER = "otlp";
       OTEL_RESOURCE_ATTRIBUTES =
-        hostAttributes local.host platform
+        hostAttributes local.host
         |> lib.mapAttrsToList (key: value: "${key}=${value}")
         |> lib.concatStringsSep ",";
     };
-  hostAttributes = host: platform: {
-    "host.name" = host.name;
-    "host.configuration.revision" = self.lib.revision;
-    "os.type" = platform.parsed.kernel.name;
-    "host.arch" = platform.go.GOARCH;
-  };
-  hostMetricsScrapers =
-    host: platform:
-    lib.genAttrs [
-      "cpu"
-      "disk"
-      "filesystem"
-      "load"
-      "network"
-      "paging"
-      "processes"
-      "system"
-    ] (_: { })
-    // {
-      memory = lib.optionalAttrs platform.isLinux {
-        metrics."system.linux.memory.available".enabled = true;
-      };
-    }
-    // lib.optionalAttrs (platform.isLinux && host.modality == "bare-metal") { hardware = { }; };
-  mkHostAgent =
-    {
-      host,
-      platform,
-      metricsEndpoint,
-      logsEndpoint ? null,
-      journalctlPath ? null,
-    }:
+
+  # --- [HOST_COLLECTOR] -----------------------------------------------------------------
+
+  hostCollector =
+    local:
     let
-      attributes = hostAttributes host platform;
-      hasLogs = logsEndpoint != null && journalctlPath != null;
+      attributes = hostAttributes local.host;
+      endpoints = telemetry local;
+      metrics = endpoints.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
+      onLinux = lib.optionalAttrs (local.host.class == "nixos");
     in
     {
       receivers = {
-        host_metrics.scrapers = hostMetricsScrapers host platform;
+        host_metrics.scrapers =
+          lib.genAttrs [
+            "cpu"
+            "disk"
+            "filesystem"
+            "load"
+            "memory"
+            "network"
+            "paging"
+            "processes"
+            "system"
+          ] (_: { })
+          // onLinux { memory.metrics."system.linux.memory.available".enabled = true; }
+          // lib.optionalAttrs (local.host.modality == "bare-metal") { hardware = { }; };
       }
-      // lib.optionalAttrs hasLogs {
-        journald = {
-          journalctl_path = journalctlPath;
-          convert_to_semantic_conventions = true;
-        };
-      };
+      // onLinux { journald.convert_to_semantic_conventions = true; };
       processors.resource.attributes = lib.mapAttrsToList (key: value: {
         inherit key value;
         action = "upsert";
       }) attributes;
       exporters = {
-        "otlp_http/metrics".metrics_endpoint = metricsEndpoint;
+        "otlp_http/metrics".metrics_endpoint = metrics;
       }
-      // lib.optionalAttrs hasLogs {
+      // onLinux {
         "otlp_http/logs" = {
-          logs_endpoint = logsEndpoint;
+          logs_endpoint = endpoints.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
           headers."VL-Stream-Fields" = "service.name,host.name,journald._SYSTEMD_UNIT";
         };
       };
@@ -120,25 +123,16 @@ let
             {
               periodic.exporter.otlp = {
                 protocol = "http/protobuf";
-                endpoint = metricsEndpoint;
+                endpoint = metrics;
               };
             }
           ];
         };
-        pipelines = {
-          metrics = {
-            receivers = [ "host_metrics" ];
-            processors = [ "resource" ];
-            exporters = [ "otlp_http/metrics" ];
-          };
-        }
-        // lib.optionalAttrs hasLogs {
-          logs = {
-            receivers = [ "journald" ];
-            processors = [ "resource" ];
-            exporters = [ "otlp_http/logs" ];
-          };
-        };
+        pipelines = lib.mapAttrs (signal: receiver: {
+          receivers = [ receiver ];
+          processors = [ "resource" ];
+          exporters = [ "otlp_http/${signal}" ];
+        }) ({ metrics = "host_metrics"; } // onLinux { logs = "journald"; });
       };
     };
 in
@@ -153,28 +147,13 @@ in
     # --- [NIXOS]
 
     nixos.telemetry-agent =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        destinations = telemetry config.local pkgs.stdenv.hostPlatform;
-      in
+      { config, pkgs, ... }:
       {
         imports = [ siteOptions ];
-
         services.opentelemetry-collector = {
           enable = true;
           package = pkgs.local.opentelemetry-collector-contrib;
-          settings = mkHostAgent {
-            inherit (config.local) host;
-            platform = pkgs.stdenv.hostPlatform;
-            metricsEndpoint = destinations.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
-            logsEndpoint = destinations.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
-            journalctlPath = lib.getExe' config.systemd.package "journalctl";
-          };
+          settings = hostCollector config.local;
         };
       };
 
@@ -187,7 +166,7 @@ in
       }:
       let
         inherit (config.local) host listeners;
-        inherit (config.local.site.network.tailnet) magicDnsSuffix services;
+        inherit (config.local.site.network.tailnet) services;
         urls = origins config.local;
         socket =
           name:
@@ -196,18 +175,13 @@ in
           in
           "${listener.address}:${toString listener.port}";
         grafanaKeyPath = "${config.services.grafana.dataDir}/secret-key";
-        victoriaServices = lib.catAttrs "service" (lib.attrValues signals);
-        pushMetrics = job: [
-          "-pushmetrics.url=${urls.victoriametrics}/api/v1/import/prometheus"
-          ''-pushmetrics.extraLabel=job="${job}",instance="${host.name}"''
-        ];
         dashboards = pkgs.runCommandLocal "grafana-dashboards" { } (
           lib.concatMapStringsSep "\n" (
             name:
             ''install -Dm644 ${
               config.services.${name}.package.src
             }/dashboards/vm/${name}.json "$out/${name}.json"''
-          ) victoriaServices
+          ) stores
         );
         ensureGrafanaKey = pkgs.writeShellApplication {
           name = "grafana-secret-key";
@@ -225,169 +199,136 @@ in
           siteOptions
         ];
 
-        # --- [PORTS_AND_SERVICES]
+        # --- [PORTS]
 
-        local.listeners = {
-          grafana = [
-            {
-              port = config.services.grafana.settings.server.http_port;
-              address = config.services.grafana.settings.server.http_addr;
-            }
-          ];
-          victoriametrics = [ { port = 8428; } ];
-          victorialogs = [ { port = 9428; } ];
-          victoriatraces = [ { port = 10428; } ];
-        };
-        services.tailscale.serve.services = lib.genAttrs ([ "grafana" ] ++ victoriaServices) (name: {
-          endpoints = lib.mapAttrs' (
-            _: endpoint:
-            lib.nameValuePair "${endpoint.transport}:${toString endpoint.port}" "${endpoint.proxy}://${socket name}"
-          ) config.local.site.network.tailnet.services.${name}.endpoints;
-        });
-
-        # --- [VICTORIAMETRICS]
-
-        services.victoriametrics = {
-          enable = true;
-          listenAddress = socket "victoriametrics";
-          extraOptions = pushMetrics "victoriametrics";
-        };
-
-        # --- [VICTORIALOGS]
-
-        services.victorialogs = {
-          enable = true;
-          listenAddress = socket "victorialogs";
-          extraOptions = pushMetrics "victorialogs";
-        };
-
-        # --- [VICTORIATRACES]
-
-        services.victoriatraces = {
-          enable = true;
-          listenAddress = socket "victoriatraces";
-          extraOptions = pushMetrics "victoriatraces";
-        };
-
-        # --- [GRAFANA]
-
-        services.grafana = {
-          enable = true;
-          declarativePlugins = with pkgs.grafanaPlugins; [
-            jaeger
-            victoriametrics-logs-datasource
-            victoriametrics-metrics-datasource
-          ];
-          settings = {
-            server = {
-              http_port = 3001;
-              http_addr = loopback;
-            }
-            // lib.optionalAttrs (magicDnsSuffix != null) {
-              domain = services.grafana.host;
-              root_url = "${services.grafana.url}/";
-            };
-            "auth.anonymous" = {
-              enabled = true;
-              org_role = "Admin";
-            };
-            auth = {
-              disable_login_form = true;
-              disable_signout_menu = true;
-            };
-            "auth.basic".enabled = false;
-            users.default_theme = theme.polarity;
-            security = {
-              disable_initial_admin_creation = true;
-              cookie_secure = magicDnsSuffix != null;
-              secret_key = "$__file{${grafanaKeyPath}}";
-            };
-          };
-          provision = {
-            enable = true;
-            datasources.settings = {
-              prune = true;
-              datasources = [
-                {
-                  name = "VictoriaMetrics";
-                  uid = "victoriametrics";
-                  type = "victoriametrics-metrics-datasource";
-                  url = urls.victoriametrics;
-                  isDefault = true;
-                  jsonData.exemplarTraceIdDestinations = [
-                    {
-                      name = "trace_id";
-                      datasourceUid = "victoriatraces";
-                    }
-                  ];
-                }
-                {
-                  name = "VictoriaLogs";
-                  uid = "victorialogs";
-                  type = "victoriametrics-logs-datasource";
-                  url = urls.victorialogs;
-                  jsonData.otelPreset = {
-                    enabled = true;
-                    tracesDatasourceUid = "victoriatraces";
-                    detection = {
-                      traceIdField = "trace_id";
-                      severity = {
-                        field = "severity_text";
-                        valueCase = "string";
-                        source = "manual";
-                      };
-                    };
-                  };
-                }
-                {
-                  name = "VictoriaTraces";
-                  uid = "victoriatraces";
-                  type = "jaeger";
-                  url = "${urls.victoriatraces}/select/jaeger";
-                  jsonData.tracesToLogsV2 = {
-                    datasourceUid = "victorialogs";
-                    customQuery = true;
-                    query = ''trace_id:="''$''${__trace.traceId}" AND span_id:="''$''${__span.spanId}"'';
-                  };
-                }
-              ];
-            };
-            dashboards.settings.providers = [
+        local.listeners =
+          lib.mapAttrs' (_: store: lib.nameValuePair store.service [ { inherit (store) port; } ]) signals
+          // {
+            grafana = [
               {
-                disableDeletion = true;
-                options.path = dashboards;
+                port = config.services.grafana.settings.server.http_port;
+                address = config.services.grafana.settings.server.http_addr;
               }
             ];
           };
-        };
 
-        # --- [SYSTEMD]
+        # --- [SERVICES]
 
-        systemd.services = {
-          victorialogs = {
-            after = [ "victoriametrics.service" ];
-            wants = [ "victoriametrics.service" ];
-          };
-          victoriatraces = {
-            after = [ "victoriametrics.service" ];
-            wants = [ "victoriametrics.service" ];
-          };
-          opentelemetry-collector = {
-            after = [
-              "victorialogs.service"
-              "victoriametrics.service"
+        services =
+          lib.genAttrs stores (name: {
+            enable = true;
+            listenAddress = socket name;
+            extraOptions = [
+              "-pushmetrics.url=${urls.victoriametrics}/api/v1/import/prometheus"
+              ''-pushmetrics.extraLabel=job="${name}",instance="${host.name}"''
             ];
-            wants = [
-              "victorialogs.service"
-              "victoriametrics.service"
-            ];
+          })
+          // {
+
+            # --- [TAILSCALE]
+
+            tailscale.serve.services = lib.genAttrs ([ "grafana" ] ++ stores) (name: {
+              endpoints = lib.mapAttrs' (
+                _: endpoint:
+                lib.nameValuePair "${endpoint.transport}:${toString endpoint.port}" "${endpoint.proxy}://${socket name}"
+              ) services.${name}.endpoints;
+            });
+
+            # --- [GRAFANA]
+
+            grafana = {
+              enable = true;
+              declarativePlugins = with pkgs.grafanaPlugins; [
+                jaeger
+                victoriametrics-logs-datasource
+                victoriametrics-metrics-datasource
+              ];
+              settings = {
+                server = {
+                  http_port = 3001;
+                  http_addr = loopback;
+                  domain = services.grafana.host;
+                  root_url = "${services.grafana.url}/";
+                };
+                "auth.anonymous" = {
+                  enabled = true;
+                  org_role = "Admin";
+                };
+                auth = {
+                  disable_login_form = true;
+                  disable_signout_menu = true;
+                };
+                "auth.basic".enabled = false;
+                users.default_theme = theme.polarity;
+                security = {
+                  disable_initial_admin_creation = true;
+                  cookie_secure = true;
+                  secret_key = "$__file{${grafanaKeyPath}}";
+                };
+              };
+              provision = {
+                enable = true;
+                datasources.settings = {
+                  prune = true;
+                  datasources = [
+                    {
+                      name = "VictoriaMetrics";
+                      uid = "victoriametrics";
+                      type = "victoriametrics-metrics-datasource";
+                      url = urls.victoriametrics;
+                      isDefault = true;
+                      jsonData.exemplarTraceIdDestinations = [
+                        {
+                          name = "trace_id";
+                          datasourceUid = "victoriatraces";
+                        }
+                      ];
+                    }
+                    {
+                      name = "VictoriaLogs";
+                      uid = "victorialogs";
+                      type = "victoriametrics-logs-datasource";
+                      url = urls.victorialogs;
+                      jsonData.otelPreset = {
+                        enabled = true;
+                        tracesDatasourceUid = "victoriatraces";
+                        detection = {
+                          traceIdField = "trace_id";
+                          severity = {
+                            field = "severity_text";
+                            valueCase = "string";
+                            source = "manual";
+                          };
+                        };
+                      };
+                    }
+                    {
+                      name = "VictoriaTraces";
+                      uid = "victoriatraces";
+                      type = "jaeger";
+                      url = "${urls.victoriatraces}/select/jaeger";
+                      jsonData.tracesToLogsV2 = {
+                        datasourceUid = "victorialogs";
+                        customQuery = true;
+                        query = ''trace_id:="''$''${__trace.traceId}" AND span_id:="''$''${__span.spanId}"'';
+                      };
+                    }
+                  ];
+                };
+                dashboards.settings.providers = [
+                  {
+                    disableDeletion = true;
+                    options.path = dashboards;
+                  }
+                ];
+              };
+            };
+
           };
-          grafana = {
-            after = map (name: "${name}.service") victoriaServices;
-            wants = map (name: "${name}.service") victoriaServices;
-            serviceConfig.ExecStartPre = lib.mkBefore [ (lib.getExe ensureGrafanaKey) ];
-          };
-        };
+
+        systemd.services.grafana.serviceConfig.ExecStartPre = lib.mkBefore [
+          (lib.getExe ensureGrafanaKey)
+        ];
       };
 
     # --- [DARWIN]
@@ -400,27 +341,20 @@ in
         ...
       }:
       let
-        inherit (config.local) host site;
-        inherit (site.network.tailnet) magicDnsSuffix;
-        collectorConfig = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (mkHostAgent {
-          inherit host;
-          platform = pkgs.stdenv.hostPlatform;
-          metricsEndpoint =
-            (telemetry config.local pkgs.stdenv.hostPlatform).OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
-        });
+        log = "/var/log/otelcol.log";
+        settings = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (hostCollector config.local);
       in
       {
         imports = [ siteOptions ];
 
         # --- [LAUNCHD]
 
-        config.launchd.daemons.otelcol = lib.mkIf (magicDnsSuffix != null) {
-          command = "${lib.getExe pkgs.local.opentelemetry-collector-contrib} --config=file:${collectorConfig}";
+        launchd.daemons.otelcol = {
+          command = "${lib.getExe pkgs.local.opentelemetry-collector-contrib} --config=file:${settings}";
           serviceConfig = {
             KeepAlive = true;
-            RunAtLoad = true;
-            StandardOutPath = "/var/log/otelcol.log";
-            StandardErrorPath = "/var/log/otelcol.log";
+            StandardOutPath = log;
+            StandardErrorPath = log;
           };
         };
       };
@@ -428,24 +362,9 @@ in
     # --- [HOME_MANAGER]
 
     homeManager.base =
+      { osConfig, ... }:
       {
-        osConfig,
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        inherit (config.local.site.network.tailnet) magicDnsSuffix;
-      in
-      {
-        imports = [ siteOptions ];
-
-        # --- [SESSION_VARIABLES]
-
-        home.sessionVariables = lib.mkIf (magicDnsSuffix != null) (
-          telemetry osConfig.local pkgs.stdenv.hostPlatform
-        );
+        home.sessionVariables = telemetry osConfig.local;
       };
   };
 }
