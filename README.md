@@ -70,16 +70,19 @@ The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/rou
 - Add the hub in T3 under Settings, Providers, Usage providers with the same address, once per environment. Give the key as its `op://` reference, which needs `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`
 - Move it to another host by moving the aspect, copying `~/.cli-proxy-api/{claude,codex}-*.json` while the proxy is stopped, and running `tailscale serve --https=8317 off` on the old host
 
-### [02.4]-[GOOGLE]
+### [02.4]-[GOOGLE_AND_COLAB]
 
 Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`. Include a desktop OAuth client file with `google <account> login CLIENT.json` for Drive. [Account selection](modules/cli/google/accounts.py)
 
 Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. [Secrets](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
+- Run `google <account> colab usage --json` for available compute units and assignments
 - Run `google <account> gemini-api` to pay with that account's API key, and keep the same account when resuming a job
 
-`google serve` runs once on the Mac and on each agent host, as a launchd agent or a systemd user service, on `127.0.0.1:7493`. It serves Google's Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>` and lists them at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
+`google serve` runs once on the Mac and on each agent host, as a launchd agent or a systemd user service, on `127.0.0.1:7493`. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
+
+Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account> pi-colab` to name the payer. The [service](modules/cli/google/colab.py) serves abliterated DeepSeek V4.1 Flash 1214 on Colab G4 through [server.py](modules/cli/google/server.py), reusing any warm G4 runtime across sessions and falling back across funded accounts by highest compute-unit balance. Pi runs tools on the project host and sends model requests through the service over SSH, releasing the runtime after its idle window or on explicit `google <account> colab stop`.
 
 ### [02.5]-[INVENTORY]
 
