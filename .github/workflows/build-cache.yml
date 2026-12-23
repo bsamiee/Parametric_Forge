@@ -120,24 +120,25 @@ jobs:
               with:
                   artifact-ids: ${{ needs.plan.outputs.derivations }}
                   path: ${{ runner.temp }}/derivations
-            - &cache
-              name: Connect the upload service
-              id: cache
-              if: ${{ github.ref == 'refs/heads/main' }}
-              uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
-              env:
-                  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=10000
-              with:
-                  server-url: ${{ steps.nix.outputs.upload-url }}
-                  skip-push: "true"
             - &build
               name: Build missing targets
+              id: build
               timeout-minutes: ${{ matrix.timeout }}
               env:
                   SYSTEM: ${{ matrix.system }}
               run: |
                   jq -r '.systems[$ENV.SYSTEM].builds[]' "$RUNNER_TEMP/derivations/plan.json" |
                     nix build --eval-store "file://$RUNNER_TEMP/derivations/store" --stdin --out-link "$RUNNER_TEMP/result"
+            - &cache
+              name: Connect the upload service
+              id: cache
+              if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.ref == 'refs/heads/main' }}
+              uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+              env:
+                  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=10000
+              with:
+                  server-url: ${{ steps.nix.outputs.upload-url }}
+                  skip-push: "true"
             - &publish
               name: Publish built outputs
               if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
@@ -149,15 +150,16 @@ jobs:
                   TOKEN: ${{ steps.cache.outputs.auth-token-script }}
               run: |
                   jq -r '.systems[$ENV.SYSTEM].publish[]' "$RUNNER_TEMP/derivations/plan.json" |
-                    xargs -r nix path-info --json --json-format 1 | jq -r 'to_entries[] | select(.value).key' |
+                    nix path-info --stdin --json --json-format 1 | jq -r 'to_entries[] | select(.value).key' |
                     "$NIKS3" push --stdin --auth-token-script "$TOKEN"
             - name: Export install closures
-              if: ${{ matrix.recovery }}
+              id: export
+              if: ${{ !cancelled() && steps.build.outcome != 'skipped' && matrix.recovery }}
               env:
                   RECOVERY: ${{ matrix.recovery }}
               run: nix copy --to "file://$RUNNER_TEMP/install?compression=zstd" "/nix/store/$RECOVERY"
             - name: Upload install closures
-              if: ${{ matrix.recovery }}
+              if: ${{ !cancelled() && steps.export.outcome == 'success' }}
               uses: actions/upload-artifact@v7
               with:
                   name: ${{ matrix.recovery }}
@@ -192,18 +194,18 @@ jobs:
             - *nix-env
             - *derivations
             - wait: simulators
-            - *cache
             - *build
+            - *cache
             - *publish
 
     # --- [RELEASE]
 
     release:
         name: Release
-        needs: [plan, build-linux, build-darwin]
+        needs: [runners, plan, build-linux, build-darwin]
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && !failure() && !cancelled() }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 15
+        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['x86_64-linux'].runner }}
+        timeout-minutes: ${{ fromJSON(needs.runners.outputs.runners)['x86_64-linux'].timeout }}
         concurrency:
             group: ${{ github.workflow }}-publish
             queue: max
@@ -228,7 +230,7 @@ jobs:
                   gh release view "$TAG" >/dev/null || gh release create "$TAG" --verify-tag --generate-notes --draft
                   jq -r '.[]' <<<"$RECOVERY" | while read -r archive; do
                     id=$(gh api "repos/$GH_REPO/actions/artifacts?name=$archive" --jq 'first(.artifacts[] | select(.expired | not)).id')
-                    gh api "repos/$GH_REPO/actions/artifacts/$id/zip" | split --bytes=1900M --numeric-suffixes - "$archive.zip."
+                    gh api "repos/$GH_REPO/actions/artifacts/${id:?$archive expired, run every job again}/zip" | split --bytes=1900M --numeric-suffixes - "$archive.zip."
                     gh release upload "$TAG" --clobber "$archive".zip.*
                   done
                   gh release edit "$TAG" --draft=false

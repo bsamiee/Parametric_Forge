@@ -211,7 +211,7 @@ in
               mkdir -p "$destination"
               cp "$dir/plan.json" "$destination"
               jq -r '.systems[].builds[]' "$dir/plan.json" |
-                xargs -r nix copy --derivation --to "file://$destination/store?compression=zstd"
+                nix copy --derivation --stdin --to "file://$destination/store?compression=zstd"
               jq -r '
                 "recovery=\(.recovery | tojson)",
                 (.systems | to_entries | group_by(.key / "-" | last)[]
