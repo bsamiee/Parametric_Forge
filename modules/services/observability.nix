@@ -81,7 +81,7 @@ let
 
   # --- [HOST_COLLECTOR] -----------------------------------------------------------------
 
-  collectorListener.opentelemetry-collector = [ { port = 4318; } ];
+  collectorListener.opentelemetry-collector = [ { port = 14318; } ];
   hostCollector =
     local:
     let
