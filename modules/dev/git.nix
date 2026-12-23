@@ -95,10 +95,6 @@
             };
             fsck.zeroPaddedFilemode = "ignore";
 
-            gc = {
-              reflogExpire = "90.days";
-              reflogExpireUnreachable = "30.days";
-            };
             maintenance.strategy = "geometric";
 
             lfs = {
@@ -184,8 +180,6 @@
           navigate = true;
           ${theme.polarity} = true;
           side-by-side = "hunk,140";
-          difftastic-command = lib.getExe config.programs.difftastic.package;
-          confirm-discard = "never";
 
           line-numbers = true;
           line-numbers-minus-style = git.deleted.color.hex;
