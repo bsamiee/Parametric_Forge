@@ -22,7 +22,7 @@ on:
                 type: boolean
                 default: true
             dry-run:
-                description: Resolve updates without publishing a patch or updating its pull request
+                description: Resolve updates without writing them or updating the pull request
                 type: boolean
                 default: true
 
@@ -58,23 +58,20 @@ jobs:
                   gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/runners.json?ref=$GITHUB_SHA" \
                     --header 'Accept: application/vnd.github.raw+json' --jq '"runners=\(tojson)"' >>"$GITHUB_OUTPUT"
 
-    # --- [UPDATE_LINUX]
+    # --- [UPDATE]
 
-    update-linux:
-        name: Update flake, pins, tools, packages & actions
+    update:
+        name: Update pins
         needs: runners
-        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-linux'].runner }}
-        timeout-minutes: 45
-        environment: &pins-env
+        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-darwin'].runner }}
+        timeout-minutes: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-darwin'].timeout }}
+        environment:
             name: pins
             deployment: false
         permissions:
             contents: read
-        outputs:
-            patch: ${{ steps.upload.outputs.artifact-id }}
         steps:
-            - &checkout
-              name: Checkout repository
+            - name: Checkout repository
               uses: actions/checkout@v7.0.1
               timeout-minutes: 5
               with:
@@ -82,96 +79,18 @@ jobs:
             - name: Set up Nix environment
               uses: $/.github/actions/nix-env
               timeout-minutes: 5
-            - name: Resolve non-cask pins
-              id: resolve
-              timeout-minutes: 35
-              env:
-                  GITHUB_TOKEN: ${{ github.token }}
-                  CADENCE: ${{ inputs.cadence || 'stable' }}
-                  FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
-                  DRY_RUN: ${{ case(inputs.dry-run, 'true', '') }}
-              run: |
-                  rc=0
-                  nix run .#update-pins -- --cadence="$CADENCE" --actions --packages --pins --tools ${FLAKE:+--flake} ${DRY_RUN:+--dry-run} || rc=$?
-                  git diff --stat
-                  [[ -n $DRY_RUN ]] || git diff --binary >"$RUNNER_TEMP/linux.patch"
-                  exit "$rc"
-            - name: Upload non-cask patch
-              id: upload
-              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' && inputs.dry-run != true }}
-              uses: actions/upload-artifact@v7
-              timeout-minutes: 5
-              with:
-                  name: pins-linux-patch
-                  path: ${{ runner.temp }}/linux.patch
-                  if-no-files-found: error
-                  retention-days: 1
-
-    # --- [UPDATE_CASKS]
-
-    update-casks:
-        name: Update local casks
-        needs: runners
-        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-darwin'].runner }}
-        timeout-minutes: 20
-        environment: *pins-env
-        permissions:
-            contents: read
-        outputs:
-            patch: ${{ steps.upload.outputs.artifact-id }}
-        steps:
-            - *checkout
-            - name: Set up Nix environment
-              uses: $/.github/actions/nix-env
-              timeout-minutes: 5
-            - name: Resolve local casks
-              id: resolve
-              timeout-minutes: 15
+            - name: Update pins
+              id: update
               env:
                   GITHUB_TOKEN: ${{ github.token }}
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+                  CADENCE: ${{ inputs.cadence || 'stable' }}
+                  FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
                   DRY_RUN: ${{ case(inputs.dry-run, 'true', '') }}
-              run: |
-                  rc=0
-                  nix run .#update-pins -- --casks ${DRY_RUN:+--dry-run} || rc=$?
-                  git diff --stat
-                  [[ -n $DRY_RUN ]] || git diff --binary >"$RUNNER_TEMP/casks.patch"
-                  exit "$rc"
-            - name: Upload casks patch
-              id: upload
-              if: ${{ !cancelled() && steps.resolve.outcome != 'skipped' && inputs.dry-run != true }}
-              uses: actions/upload-artifact@v7
-              timeout-minutes: 5
-              with:
-                  name: pins-casks-patch
-                  path: ${{ runner.temp }}/casks.patch
-                  if-no-files-found: error
-                  retention-days: 1
-
-    # --- [PULL_REQUEST]
-
-    pull-request:
-        name: Refresh pins pull request
-        needs: [update-linux, update-casks]
-        if: ${{ !cancelled() && needs.update-linux.outputs.patch != '' && needs.update-casks.outputs.patch != '' && inputs.dry-run != true && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 10
-        environment: *pins-env
-        permissions:
-            contents: read
-        steps:
-            - *checkout
-            - name: Download update patches
-              uses: actions/download-artifact@v8
-              timeout-minutes: 5
-              with:
-                  artifact-ids: ${{ needs.update-linux.outputs.patch }},${{ needs.update-casks.outputs.patch }}
-                  path: ${{ runner.temp }}/patches
-                  merge-multiple: true
-            - name: Apply patches
-              run: find "$RUNNER_TEMP/patches" -name '*.patch' -size +0 -exec git apply -- {} +
+              run: nix run .#update-pins -- --cadence="$CADENCE" --pins --tools --packages --actions --casks ${FLAKE:+--flake} ${DRY_RUN:+--dry-run}
             - name: Create pins App token
               id: app-token
+              if: ${{ !cancelled() && steps.update.outcome != 'skipped' && !inputs.dry-run }}
               uses: actions/create-github-app-token@v3.5.0
               timeout-minutes: 5
               with:
@@ -181,6 +100,7 @@ jobs:
                   permission-pull-requests: write
                   permission-workflows: write
             - name: Refresh pins pull request
+              if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
               uses: peter-evans/create-pull-request@v8.1.4
               timeout-minutes: 5
               with:

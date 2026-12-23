@@ -196,9 +196,9 @@ in
       path = "/Applications/Relay.app";
     };
     sfSymbols = {
-      id = "com.apple.SFSymbols-beta";
-      path = "/Applications/SF Symbols Beta.app";
-      cask = "sf-symbols@beta";
+      id = "com.apple.SFSymbols";
+      path = "/Applications/SF Symbols.app";
+      cask = "sf-symbols";
     };
     t3Code = {
       id = "com.t3tools.t3code";

@@ -1027,7 +1027,7 @@ let
     {
       kind = "index";
       url = "https://grafana.com/api/plugins/${id}/versions";
-      regex = ''"version":"([0-9]+\.[0-9]+\.[0-9]+)"'';
+      regex = ''"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"'';
       semverSort = true;
       assetUrl = "https://grafana.com/api/plugins/${id}/versions/{ver}/download{plat}";
     }

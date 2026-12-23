@@ -88,7 +88,6 @@ MAX_REDIRECTS = 10
 REQUEST_TIMEOUT = 60.0
 REQUEST_CONCURRENCY = 16
 BREW_CONCURRENCY = 4
-GITHUB_PAGE_SIZE = 100
 GITHUB_API_HOST = "api.github.com"
 STREAM_CHUNK_BYTES = 65536
 NIGHTLY_UPDATE_FLAGS = frozenset(("--version=branch", "--version=unstable"))
@@ -350,7 +349,7 @@ class LivecheckEntry(msgspec.Struct, frozen=True):
 
     status: str | None = None
     version: LivecheckVersion | None = None
-    messages: tuple[str, ...] = ()
+    messages: tuple[str, ...] | None = None
 
 
 # --- [DECODERS] -------------------------------------------------------------------------
@@ -516,12 +515,11 @@ class Resolver:
             event.set()
 
     async def page_batches(self, route: str, /) -> AsyncIterator[tuple[GitHubRelease, ...]]:
-        """Yield GitHub API release pages on demand, stopping once a page is shorter than the page size."""
+        """Yield GitHub API release pages on demand, stopping at the first empty page."""
         for page in count(1):
-            records = DECODE_RELEASES(await self.content(f"https://{GITHUB_API_HOST}/repos/{route}?per_page={GITHUB_PAGE_SIZE}&page={page}"))
-            yield records
-            if len(records) < GITHUB_PAGE_SIZE:
+            if not (records := DECODE_RELEASES(await self.content(f"https://{GITHUB_API_HOST}/repos/{route}?page={page}"))):
                 return
+            yield records
 
     async def pages(self, route: str, /) -> AsyncIterator[GitHubRelease]:
         """Yield GitHub API releases in order, reading further pages only on demand."""
@@ -957,7 +955,7 @@ async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern:
                             capture=False,
                         )
                     return ()
-                case LivecheckEntry(status="error", messages=messages):
+                case LivecheckEntry(status="error", messages=tuple(messages)):
                     return (StageFailure(label=f"cask:{token}", detail="; ".join(messages)),)
                 case _:
                     sys.stdout.write(f"cask {token}: {entry.status or 'current'}\n")
