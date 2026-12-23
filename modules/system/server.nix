@@ -52,13 +52,19 @@
       # --- [REMOTE_ACCESS]
 
       systemd.slices.system.sliceConfig.MemoryLow = "512M";
-      systemd.services = lib.genAttrs [ "sshd" "tailscaled" ] (_: {
-        serviceConfig = {
-          MemoryLow = "256M";
-          OOMScoreAdjust = -900;
-          ManagedOOMPreference = "omit";
-        };
-      });
+      systemd.services =
+        lib.mapAttrs
+          (_: serviceConfig: {
+            serviceConfig = {
+              MemoryLow = "256M";
+              ManagedOOMPreference = "omit";
+            }
+            // serviceConfig;
+          })
+          {
+            sshd = { };
+            tailscaled.OOMScoreAdjust = -900;
+          };
 
       # --- [KERNEL_AND_NETWORK]
 
