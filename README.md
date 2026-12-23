@@ -119,7 +119,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 
 Each switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision in host telemetry.
 
-Run `nix run .#hostinger-refresh` to refresh the VM and firewall IDs and addresses in [host data](modules/hosts/hostinger.json). Prefixes, gateways, interface and disk belong to the [machine declaration](modules/hosts/derby.nix). A bare-metal host reads its hardware from `modules/hosts/<host>.json`, which `nixos-facter` prints as root on the machine. Apply the cloud policy and provision cache credentials before enrollment.
+Addresses, disks, drivers and microcode belong to the machine's row in `modules/hosts/<host>.nix`. Apply the cloud policy and provision cache credentials before enrollment.
 
 Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. The `--force-wipe` option erases the disk and all Atuin records. The installer retires the previous tailnet device after installation and before reboot. Its first activation joins the tailnet with a one-time key, and the installer empties that key once the host is online.
 

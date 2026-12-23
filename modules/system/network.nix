@@ -165,7 +165,6 @@ in
 
           # --- [NETWORKD]
 
-          hardware.facter.detected.dhcp.enable = lib.mkIf (uplink != null) false;
           networking = {
             useNetworkd = true;
             useDHCP = lib.mkIf (uplink != null) false;

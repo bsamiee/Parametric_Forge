@@ -12,19 +12,18 @@ in
     base =
       { config, ... }:
       let
-        uefi = config.hardware.facter.detected.uefi.supported;
+        inherit (config.boot.loader.limine) efiSupport;
       in
       {
         boot.loader = {
           timeout = 1;
-          efi.canTouchEfiVariables = uefi;
+          efi.canTouchEfiVariables = efiSupport;
           limine = {
             enable = true;
             enableNg = true;
             enableEditor = true;
             maxGenerations = 1;
             validateChecksums = false;
-            biosSupport = !uefi;
             biosDevice = config.disko.devices.disk.main.device;
             style = {
               wallpapers = [ ];
@@ -46,9 +45,9 @@ in
     # --- [BARE_METAL] -------------------------------------------------------------------
 
     modality-bare-metal =
-      { config, ... }:
+      { modulesPath, ... }:
       {
-        hardware.facter.reportPath = ../hosts + "/${config.local.host.name}.json";
+        imports = [ (modulesPath + "/installer/scan/not-detected.nix") ];
         services.fwupd.enable = true;
       };
 
@@ -70,7 +69,10 @@ in
           pkgs.util-linux
           pkgs.procps
         ];
-        boot.loader.limine.extraConfig = "serial: yes";
+        boot.loader.limine = {
+          efiSupport = false;
+          extraConfig = "serial: yes";
+        };
         boot.kernelParams = [
           "console=tty0"
           "console=ttyS0,115200n8"

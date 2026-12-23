@@ -144,10 +144,11 @@ jobs:
               id: cache
               if: ${{ github.ref == 'refs/heads/main' }}
               uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+              env:
+                  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=10000
               with:
                   server-url: ${{ steps.nix.outputs.upload-url }}
                   skip-push: "true"
-                  cache-config-retries: "6"
             - &publish
               name: Publish built targets
               if: ${{ github.ref == 'refs/heads/main' }}

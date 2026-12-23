@@ -1,6 +1,3 @@
-let
-  machine = (builtins.fromJSON (builtins.readFile ./hostinger.json)).derby;
-in
 {
 
   # --- [DERBY] --------------------------------------------------------------------------
@@ -23,8 +20,8 @@ in
     uplink = {
       interface = "ens18";
       addresses = [
-        "${machine.address}/24"
-        "${machine.ipv6}/48"
+        "45.90.223.193/24"
+        "2a02:4780:10:bcf6::1/48"
       ];
       gateways = [
         "45.90.223.254"

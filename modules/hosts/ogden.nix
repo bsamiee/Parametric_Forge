@@ -24,5 +24,11 @@
     cores = 16;
     jobs = 8;
     builder.speedFactor = 8;
+    os = [
+      {
+        boot.kernelModules = [ "kvm-amd" ];
+        hardware.cpu.amd.updateMicrocode = true;
+      }
+    ];
   };
 }
