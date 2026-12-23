@@ -145,8 +145,12 @@ in
 
       # --- [EXTENSIONS]
 
+      remoteExtensions = [
+        "oxc.oxc-vscode"
+        "typescriptteam.native-preview"
+      ];
       extensionSpec = {
-        release = [
+        release = remoteExtensions ++ [
           "ast-grep.ast-grep-vscode"
           "astral-sh.ty"
           "charliermarsh.ruff"
@@ -159,12 +163,11 @@ in
           "justinwme.swiftlint-vsx"
           "llvm-vs-code-extensions.vscode-clangd"
           "mads-hartmann.bash-ide-vscode"
+          "ms-vscode-remote.remote-ssh"
           "ms-vscode.hexeditor"
-          "oxc.oxc-vscode"
           "pkief.material-icon-theme"
           "stylelint.vscode-stylelint"
           "tombi-toml.tombi"
-          "typescriptteam.native-preview"
           "xyqjay.vscode-xcconfig"
         ];
         preRelease = [
@@ -199,6 +202,8 @@ in
       };
       toolPaths = lib.mapAttrs (name: _: "${config.xdg.dataHome}/vscode/tools/${name}") tools;
       machineSettings = {
+        "oxc.path.node" = "${config.home.profileDirectory}/bin/node";
+        "remote.SSH.defaultExtensions" = remoteExtensions;
         "nix.serverPath" = [
           toolPaths.nixd
           "--log=error"
