@@ -15,6 +15,7 @@
         boot.kernelParams = [ "sysctl.vm.mem_profiling=never" ];
         boot.kernel.sysctl = {
           "fs.inotify.max_queued_events" = 32768;
+          "kernel.yama.ptrace_scope" = 0;
           "net.ipv4.tcp_congestion_control" = "bbr";
           "net.core.rmem_max" = socketBufferMax;
           "net.core.wmem_max" = socketBufferMax;
