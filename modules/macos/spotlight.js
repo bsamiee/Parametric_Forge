@@ -14,9 +14,14 @@ const isDirectory = (path) => ObjC.deepUnwrap(fm.attributesOfItemAtPathError(pat
 
 const isIndexable = (path) => isDirectory(path) && !path.split("/").some((part) => part.startsWith("."));
 
-const outermost = (paths) =>
+const isQueueable = (path) => {
+    const size = Number($(path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
+    return size <= 0x400 && (size & 0x80) === 0;
+};
+
+const outermost = (volume, paths) =>
     [...new Set(paths.map(key))]
-        .filter(isIndexable)
+        .filter((path) => isIndexable(path) && isQueueable(volume + path))
         .sort((a, b) => a.length - b.length)
         .reduce((kept, path) => (kept.some((parent) => path.startsWith(`${parent}/`)) ? kept : [...kept, path]), []);
 
@@ -27,10 +32,10 @@ const exclusions = (xml) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-globalThis.run = ([volumePlist, ...paths]) => {
+globalThis.run = ([volume, volumePlist, ...paths]) => {
     const stored = exclusions(volumePlist);
     const storedKeys = new Set(stored.map(key));
-    const desired = outermost(paths);
+    const desired = outermost(volume, paths);
     const desiredKeys = new Set(desired);
     const changes = [
         ...desired.filter((path) => !storedKeys.has(path)).map((path) => [path, 1]),

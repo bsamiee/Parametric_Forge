@@ -21,13 +21,17 @@
       command = pkgs.writeShellApplication {
         name = "spotlight-exclusions";
         text = ''
-          mapfile -d "" -t found < <(
-            /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe pkgs.fd} --no-ignore --one-file-system --prune \
-              --type directory --ignore-case --print0 ${lib.escapeShellArg "^(${lib.concatStringsSep "|" spotlight.names})$"} \
-              ${lib.escapeShellArg host.devRoot}
-          )
-          /usr/bin/osascript -l JavaScript ${./spotlight.js} "''${ /usr/bin/mdutil -P ${volume}; }" \
-            ${lib.escapeShellArgs paths} "''${found[@]}"
+          shopt -s nullglob
+          paths=(${lib.escapeShellArgs paths})
+          for repository in ${lib.escapeShellArg host.devRoot}/*/.git; do
+            mapfile -d "" -t ignored < <(
+              /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe pkgs.git} -C "''${repository%.git}" \
+                ls-files --others --ignored --exclude-standard --directory -z
+            )
+            wait "$!"
+            paths+=("''${ignored[@]/#/"''${repository%.git}"}")
+          done
+          /usr/bin/osascript -l JavaScript ${./spotlight.js} ${volume} "''${ /usr/bin/mdutil -P ${volume}; }" "''${paths[@]%/}"
         '';
       };
     in
@@ -35,35 +39,24 @@
 
       # --- [OPTIONS]
 
-      options.local.spotlight = {
-        paths = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
-        };
-        names = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
-        };
+      options.local.spotlight.paths = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
       };
 
       # --- [DEFINITIONS]
 
-      config.local.spotlight = {
-        paths = [
-          "Library/Caches"
-          "Library/Logs"
-          "Library/Application Support/FileProvider"
-          "Library/Developer/CoreSimulator"
-          "Library/Developer/Xcode/DerivedData"
-          "Library/Developer/Xcode/UserData/Previews"
-        ];
-        names = [ "sdks" ];
-      };
+      config.local.spotlight.paths = [
+        "Library/Caches"
+        "Library/Logs"
+        "Library/Application Support/FileProvider"
+        "Library/Developer/CoreSimulator"
+        "Library/Developer/Xcode/DerivedData"
+        "Library/Developer/Xcode/UserData/Previews"
+      ];
 
       # --- [ACTIVATION]
 
-      config.system.activationScripts.postActivation.text = ''
-        ${lib.getExe command} || printf '\e[1;31merror: spotlight-exclusions exited %d\e[0m\n' "$?" >&2
-      '';
+      config.system.activationScripts.postActivation.text = lib.getExe command;
     };
 }
