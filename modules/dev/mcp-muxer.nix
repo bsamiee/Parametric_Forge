@@ -1,40 +1,24 @@
 {
   flake.modules.homeManager.dev =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { config, ... }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
       muxer = "${config.xdg.binHome}/mcp-muxer";
     in
     {
 
-      # --- [LAUNCHD] --------------------------------------------------------------------
+      # --- [SERVICE] --------------------------------------------------------------------
 
-      launchd.agents.mcp-muxer = lib.mkIf isDarwin {
-        enable = true;
-        config = {
-          ProgramArguments = [ muxer ];
-          ProcessType = "Standard";
-          KeepAlive.PathState.${muxer} = true;
-        };
+      home.services.mcp-muxer = {
+        process.argv = [ muxer ];
+        systemd.service.wantedBy = [ ];
       };
 
-      # --- [USER_SERVICES] --------------------------------------------------------------
+      # --- [INSTALL_TRIGGERS] -----------------------------------------------------------
 
-      systemd.user = lib.mkIf isLinux {
-        services.mcp-muxer = {
-          Unit.Description = "Stdio MCP servers over HTTP for every agent session";
-          Service.ExecStart = muxer;
-        };
-        paths.mcp-muxer = {
-          Unit.Description = "Starts the MCP muxer once it is installed";
-          Path.PathExists = muxer;
-          Install.WantedBy = [ "default.target" ];
-        };
+      launchd.agents.mcp-muxer.config.KeepAlive.PathState.${muxer} = true;
+      systemd.user.paths.mcp-muxer = {
+        Path.PathExists = muxer;
+        Install.WantedBy = [ "default.target" ];
       };
     };
 }

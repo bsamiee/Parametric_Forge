@@ -233,10 +233,6 @@ in
             makeBinaryWrapper ${lib.getExe' pkgs.local.uv-tools.colabEnv "colab"} "$out/bin/colab" \
               --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]}
           '';
-      serve = [
-        (lib.getExe google)
-        "serve"
-      ];
     in
     {
 
@@ -280,27 +276,12 @@ in
             completion.positional = [ (lib.attrNames services ++ [ "serve" ]) ];
           };
 
-      # --- [USER_SERVICES]
+      # --- [SERVICE]
 
-      config.systemd.user.services.colab = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
-        Unit.Description = "Google MCP servers and Colab leases for every account";
-        Service = {
-          ExecStart = lib.escapeShellArgs serve;
-          Restart = "always";
-        };
-        Install.WantedBy = [ "default.target" ];
-      };
-
-      # --- [LAUNCHD]
-
-      config.launchd.agents.colab = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-        enable = true;
-        config = {
-          ProgramArguments = serve;
-          ProcessType = "Standard";
-          KeepAlive = true;
-        };
-      };
+      config.home.services.colab.process.argv = [
+        (lib.getExe google)
+        "serve"
+      ];
     };
 
   config.flake.modules.homeManager.darwin =

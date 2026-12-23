@@ -103,5 +103,16 @@
       # --- [DEFINITIONS]
 
       config.local.directories."755" = [ logDir ];
+
+      # --- [SERVICES]
+
+      config.launchd.agents = lib.mapAttrs (_: service: {
+        enable = true;
+        config = {
+          ProgramArguments = service.process.argv;
+          ProcessType = "Standard";
+          KeepAlive = lib.mkDefault true;
+        };
+      }) config.home.services;
     };
 }
