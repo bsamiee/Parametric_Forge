@@ -88,7 +88,7 @@ in
         in
         {
           inherit (self.legacyPackages.${system}) ci-plan;
-          shells = self.devShells.${system};
+          shells = lib.filterAttrs (name: _: !lib.hasPrefix "ci-" name) self.devShells.${system};
           tools = self.legacyPackages.${system}.ci-tools;
           packages = lib.filterAttrs (
             _: pkg: (pkg.meta.available or true) && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
