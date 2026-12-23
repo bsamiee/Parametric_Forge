@@ -227,6 +227,9 @@
             esac
           }
           Cmd.switch() {
+            exec ${lib.getExe osConfig.nix.package} run "$NH_FLAKE#"${lib.escapeShellArg "${host.class}Configurations.${host.name}.config.home-manager.users.${host.user}.local.redeploy.package"} -- activate "$@"
+          }
+          Cmd.activate() {
             local -i force=0 inspect=0
             local arg
             local -a flags=() hosts=() run=(--tag --line-buffer) forward=(--no-rom) upgrade=(${lib.optionalString isDarwin "signalled"})
@@ -254,7 +257,7 @@
               switch_host "''${hosts[0]}" "$@" || return
               return
             }
-            parallel -q "''${run[@]}" --halt never "$0" switch "''${flags[@]}" {} -- "''${forward[@]}" "$@" ::: "''${hosts[@]}"
+            parallel -q "''${run[@]}" --halt never "$0" activate "''${flags[@]}" {} -- "''${forward[@]}" "$@" ::: "''${hosts[@]}"
           }
           Cmd.clean() {
             case $* in

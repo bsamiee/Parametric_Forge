@@ -115,7 +115,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 |  [07]   | `redeploy build`            | Build this host without activating it       |
 |  [08]   | `redeploy repl`             | Inspect local host configuration            |
 
-`redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server. From a server it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
+`redeploy switch` runs the command the checkout holds, then builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server. From a server it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
 
 Each switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision in host telemetry.
 
