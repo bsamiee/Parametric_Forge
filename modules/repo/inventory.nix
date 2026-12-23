@@ -6,12 +6,7 @@
   ...
 }:
 let
-  inherit (config.local)
-    hosts
-    manifest
-    network
-    users
-    ;
+  inherit (config.local) hosts network users;
 
   machines = self.lib.nixosInventory;
   publisher = lib.findSingle (_: true) (throw "Missing publisher") (throw "Multiple publishers") (
@@ -98,38 +93,6 @@ in
           )
         )
         |> lib.filterAttrs (_: names: names != [ ]);
-      network = {
-        inherit (network)
-          caches
-          domain
-          github
-          services
-          tailnet
-          ;
-      };
-      users = lib.mapAttrs (_: u: {
-        inherit (u) username flakeRepository repositories;
-      }) users;
-      applications = lib.mapAttrs (_: a: {
-        inherit (a)
-          id
-          path
-          copyApp
-          greedy
-          mas
-          utis
-          extensions
-          schemes
-          ;
-        cask = a.cask.name or a.cask;
-        bins = lib.attrNames a.appBins;
-      }) config.local.applications;
-      packages = {
-        local = lib.attrNames manifest.recipes;
-        releases = lib.attrNames manifest.packages;
-        tools = lib.mapAttrs (_: lib.attrNames) manifest.tools;
-        devShells = lib.mapAttrs (_: lib.attrNames) config.flake.devShells;
-      };
     };
 
     nixosInventory = lib.mapAttrs nixosHostInventory self.nixosConfigurations;
