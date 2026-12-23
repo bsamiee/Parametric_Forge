@@ -13,7 +13,6 @@ in
 
   local.secrets.refs = {
     NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = true;
-    NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN = { };
     NX_CACHE_S3_ACCESS_KEY = {
       item = "NX_CACHE_R2";
       field = "username";
@@ -39,7 +38,6 @@ in
       socket = lib.head config.local.listeners.nx-cache;
       credentials = {
         SERVICE_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
-        READ_ONLY_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN";
         AWS_ACCESS_KEY_ID = "NX_CACHE_S3_ACCESS_KEY";
         AWS_SECRET_ACCESS_KEY = "NX_CACHE_S3_SECRET_KEY";
       };
