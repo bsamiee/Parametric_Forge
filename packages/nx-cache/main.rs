@@ -14,6 +14,7 @@ use std::error::Error;
 use std::io;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clap::Parser;
 use rustix::net::sockopt;
@@ -25,7 +26,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::auth::Authorizer;
 use crate::config::Config;
-use crate::disk::DiskCache;
+use crate::disk::{BUFFER_BYTES, DiskCache};
 use crate::remote::RemoteStore;
 use crate::server::AppState;
 use crate::telemetry::Telemetry;
@@ -44,23 +45,14 @@ async fn terminated() -> io::Result<()> {
 }
 
 async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn Error>> {
-    let (disk, unfinished) = DiskCache::load(
-        config.cache_directory,
-        config.max_disk_bytes,
-        config.stream_buffer_bytes.get(),
-        Arc::clone(&telemetry),
-    )
-    .await?;
+    let (disk, unfinished) =
+        DiskCache::load(config.cache_directory, Arc::clone(&telemetry)).await?;
     telemetry.observe(&disk);
     let remote = Arc::new(RemoteStore::new(&config.s3)?);
-    let (uploads, worker) = UploadQueue::spawn(
-        Arc::clone(&remote),
-        Arc::clone(&telemetry),
-        config.upload_concurrency,
-        unfinished,
-    );
+    let (uploads, worker) =
+        UploadQueue::spawn(Arc::clone(&remote), Arc::clone(&telemetry), unfinished);
     let listener = TcpListener::bind((config.bind_address, config.port)).await?;
-    sockopt::set_socket_send_buffer_size(&listener, config.stream_buffer_bytes.get())?;
+    sockopt::set_socket_send_buffer_size(&listener, BUFFER_BYTES)?;
     tracing::info!(address = %listener.local_addr()?, "listening");
     let router = server::router(AppState {
         auth: Authorizer::new(&config.service_access_token),
@@ -69,7 +61,6 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
         uploads,
         telemetry,
         fills: Arc::default(),
-        max_object_bytes: config.max_object_bytes.min(config.max_disk_bytes),
     });
 
     let stopping = CancellationToken::new();
@@ -84,7 +75,7 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
     let expired = async {
         terminated().await?;
         stopping.cancel();
-        tokio::time::sleep(config.shutdown_drain_timeout).await;
+        tokio::time::sleep(Duration::from_mins(2)).await;
         tracing::warn!("drain deadline passed; the next start resumes unfinished uploads");
         Ok(())
     };

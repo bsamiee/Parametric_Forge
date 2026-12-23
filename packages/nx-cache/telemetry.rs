@@ -15,7 +15,7 @@ use opentelemetry_semantic_conventions::attribute::{
 };
 use opentelemetry_semantic_conventions::metric::HTTP_SERVER_REQUEST_DURATION;
 
-use crate::disk::{DiskCache, DiskStats};
+use crate::disk::{DiskCache, DiskStats, MAX_BYTES};
 use crate::error::CacheError;
 use crate::server::CACHE_ROUTE;
 
@@ -290,7 +290,7 @@ impl Telemetry {
             "cache.disk.limit",
             "By",
             "Byte limit of the local disk cache",
-            |stats| stats.max_bytes,
+            |_| MAX_BYTES,
         );
         gauge(
             "cache.disk.entries",

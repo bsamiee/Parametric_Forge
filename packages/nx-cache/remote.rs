@@ -1,10 +1,11 @@
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use aws_credential_types::Credentials;
 use aws_s3_transfer::Client as TransferClient;
-use aws_s3_transfer::config::{ConcurrencyMode, PartSize, RuntimeConfig};
+use aws_s3_transfer::config::{ConcurrencyMode, RuntimeConfig};
 use aws_s3_transfer::error::{Error as TransferError, ErrorKind};
 use aws_s3_transfer::io::InputStream;
 use aws_sdk_s3::config::retry::RetryConfig;
@@ -34,50 +35,40 @@ pub(crate) struct RemoteStore {
 impl RemoteStore {
     pub(crate) fn new(settings: &S3Settings) -> Result<Self, TransferError> {
         let credentials = Credentials::new(
-            settings.access_key_id.clone(),
-            settings.secret_access_key.clone(),
-            settings.session_token().map(str::to_owned),
+            settings.aws_access_key_id.clone(),
+            settings.aws_secret_access_key.clone(),
+            None,
             None,
             env!("CARGO_PKG_NAME"),
         );
         let http_client = HttpClientBuilder::new()
             .tls_provider(tls::Provider::Rustls(CryptoMode::Ring))
-            .pool_idle_timeout(settings.pool_idle_timeout)
             .build_https();
-        let builder = S3Config::builder()
+        let config = S3Config::builder()
             .behavior_version_latest()
             .http_client(http_client)
-            .region(Region::new(settings.region.clone()))
+            .region(Region::new(settings.aws_region.clone()))
             .credentials_provider(credentials)
-            .retry_config(
-                RetryConfig::standard()
-                    .with_max_attempts(settings.max_attempts.get())
-                    .with_initial_backoff(settings.initial_backoff),
-            )
+            .retry_config(RetryConfig::standard().with_max_attempts(5))
             .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
             .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
             .timeout_config(
                 TimeoutConfig::builder()
-                    .operation_timeout(settings.timeout)
+                    .operation_timeout(Duration::from_mins(5))
                     .build(),
-            );
-        let config = match settings.endpoint_url() {
-            Some(endpoint) => builder.endpoint_url(endpoint).force_path_style(true),
-            None => builder,
-        }
-        .build();
+            )
+            .endpoint_url(&settings.s3_endpoint_url)
+            .force_path_style(true)
+            .build();
         let transfers = aws_s3_transfer::Config::builder()
             .s3_config(config.to_builder())
             .runtime_config(RuntimeConfig::multi_thread_tokio())
-            .concurrency(
-                settings
-                    .throughput
-                    .map_or(ConcurrencyMode::Auto, ConcurrencyMode::TargetThroughput),
-            )
-            .part_size(settings.part_bytes.map_or(PartSize::Auto, PartSize::Target))
+            .concurrency(ConcurrencyMode::TargetThroughput(
+                settings.s3_throughput_gbps,
+            ))
             .build()?;
         Ok(Self {
-            bucket: settings.bucket.clone(),
+            bucket: settings.s3_bucket_name.clone(),
             objects: Client::from_conf(config),
             transfers: TransferClient::new(transfers),
         })

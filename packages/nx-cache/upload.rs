@@ -1,4 +1,3 @@
-use std::num::NonZero;
 use std::sync::Arc;
 
 use futures_util::stream::{self, StreamExt};
@@ -51,12 +50,11 @@ impl UploadQueue {
     pub(crate) fn spawn(
         remote: Arc<RemoteStore>,
         telemetry: Arc<Telemetry>,
-        concurrency: NonZero<usize>,
         unfinished: Vec<(Reservation, u64)>,
     ) -> (Self, JoinHandle<()>) {
         let (jobs, mut accepted) = mpsc::unbounded_channel::<UploadJob>();
         let worker = stream::poll_fn(move |context| accepted.poll_recv(context))
-            .for_each_concurrent(concurrency.get(), move |job| job.run(Arc::clone(&remote)));
+            .for_each_concurrent(16, move |job| job.run(Arc::clone(&remote)));
         let queue = Self { jobs, telemetry };
         for (object, size) in unfinished {
             queue.enqueue(object, size);

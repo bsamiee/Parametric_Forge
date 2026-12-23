@@ -24,6 +24,8 @@ use crate::telemetry::{EvictionReason, Telemetry};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+pub(crate) const BUFFER_BYTES: usize = 512 << 10;
+pub(crate) const MAX_BYTES: u64 = 150 << 30;
 const MTIME_TOUCH_INTERVAL: Duration = Duration::from_hours(1);
 const PERSISTED_MODE: u32 = 0o400;
 
@@ -32,7 +34,6 @@ const PERSISTED_MODE: u32 = 0o400;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DiskStats {
     pub(crate) total_bytes: u64,
-    pub(crate) max_bytes: u64,
     pub(crate) entries: usize,
 }
 
@@ -67,10 +68,10 @@ pub(crate) struct Object {
 }
 
 impl Object {
-    fn read(file: Arc<File>, buffer_bytes: usize) -> io::Result<Self> {
+    fn read(file: Arc<File>) -> io::Result<Self> {
         let metadata = file.metadata()?;
         let identity = Identity::from(&metadata);
-        let head = read_chunk(&file, 0, identity.size, buffer_bytes)?;
+        let head = read_chunk(&file, 0, identity.size)?;
         _ = metadata
             .modified()?
             .elapsed()
@@ -206,8 +207,6 @@ impl Drop for Reservation {
 #[derive(Debug)]
 pub(crate) struct DiskCache {
     root: PathBuf,
-    max_bytes: u64,
-    buffer_bytes: usize,
     index: Mutex<Index>,
     pressure: Notify,
     released: Notify,
@@ -217,8 +216,6 @@ pub(crate) struct DiskCache {
 impl DiskCache {
     pub(crate) async fn load(
         root: PathBuf,
-        max_bytes: u64,
-        buffer_bytes: usize,
         telemetry: Arc<Telemetry>,
     ) -> Result<(Arc<Self>, Vec<(Reservation, u64)>), CacheError> {
         let (root, objects) = task::spawn_blocking(move || {
@@ -250,8 +247,6 @@ impl DiskCache {
 
         let cache = Arc::new(Self {
             root,
-            max_bytes,
-            buffer_bytes,
             index: Mutex::new(Index {
                 idle,
                 owned,
@@ -281,13 +276,8 @@ impl DiskCache {
             .filter(|owner| matches!(owner, Owner::Writer(Some(_)) | Owner::Evictor(Some(_))));
         DiskStats {
             total_bytes: index.total_bytes,
-            max_bytes: self.max_bytes,
             entries: index.idle.len() + held.count(),
         }
-    }
-
-    pub(crate) const fn buffer_bytes(&self) -> usize {
-        self.buffer_bytes
     }
 
     // --- [READS]
@@ -295,9 +285,8 @@ impl DiskCache {
     pub(crate) async fn open(self: &Arc<Self>, hash: &CacheHash) -> Option<Object> {
         let indexed = self.index().find(hash)?;
         let path = hash.object_path(&self.root);
-        let buffer_bytes = self.buffer_bytes;
         let opened = task::spawn_blocking(move || {
-            File::open(path).and_then(|file| Object::read(Arc::new(file), buffer_bytes))
+            File::open(path).and_then(|file| Object::read(Arc::new(file)))
         })
         .await
         .map_err(io::Error::from)
@@ -318,7 +307,6 @@ impl DiskCache {
         object: Object,
     ) -> impl Stream<Item = io::Result<Bytes>> + use<> {
         let cache = Arc::clone(self);
-        let buffer_bytes = self.buffer_bytes;
         let Object {
             file,
             identity,
@@ -326,9 +314,8 @@ impl DiskCache {
         } = object;
         let rest = stream::try_unfold(head.len() as u64, move |offset| {
             let file = Arc::clone(&file);
-            let read = (offset < identity.size).then(|| {
-                task::spawn_blocking(move || read_chunk(&file, offset, identity.size, buffer_bytes))
-            });
+            let read = (offset < identity.size)
+                .then(|| task::spawn_blocking(move || read_chunk(&file, offset, identity.size)));
             async move {
                 let chunk = OptionFuture::from(read).await.transpose()?.transpose()?;
                 Ok(chunk.map(|chunk| {
@@ -382,9 +369,7 @@ impl DiskCache {
         hash: &CacheHash,
         filled: File,
     ) -> Result<Object, CacheError> {
-        let buffer_bytes = self.buffer_bytes;
-        let object =
-            task::spawn_blocking(move || Object::read(Arc::new(filled), buffer_bytes)).await??;
+        let object = task::spawn_blocking(move || Object::read(Arc::new(filled))).await??;
         if let Ok(reservation) = self.reserve(hash).await
             && let Err(error) = reservation.commit(Arc::clone(&object.file), true).await
         {
@@ -400,7 +385,7 @@ impl DiskCache {
             self.pressure.notified().await;
             let cache = Arc::clone(&self);
             _ = task::spawn_blocking(move || {
-                let target = cache.max_bytes / 20 * 17;
+                let target = MAX_BYTES / 20 * 17;
                 let evicted = iter::from_fn(|| {
                     cache.withdraw(|index| {
                         (index.total_bytes > target)
@@ -414,7 +399,6 @@ impl DiskCache {
                 let DiskStats {
                     total_bytes,
                     entries,
-                    ..
                 } = cache.stats();
                 tracing::info!(evicted, total_bytes, entries, "completed eviction pass");
             })
@@ -451,7 +435,7 @@ impl DiskCache {
     }
 
     fn relieve(&self, index: &Index) {
-        if index.total_bytes > self.max_bytes / 20 * 19 {
+        if index.total_bytes > MAX_BYTES / 20 * 19 {
             self.pressure.notify_one();
         }
     }
@@ -463,8 +447,8 @@ impl DiskCache {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn read_chunk(file: &File, offset: u64, size: u64, buffer_bytes: usize) -> io::Result<Bytes> {
-    let length = usize::try_from(size - offset).map_or(buffer_bytes, |left| left.min(buffer_bytes));
+fn read_chunk(file: &File, offset: u64, size: u64) -> io::Result<Bytes> {
+    let length = usize::try_from(size - offset).map_or(BUFFER_BYTES, |left| left.min(BUFFER_BYTES));
     let mut chunk = vec![0; length];
     file.read_exact_at(&mut chunk, offset)
         .map(|()| Bytes::from(chunk))

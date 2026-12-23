@@ -17,7 +17,7 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use tracing::Instrument;
 
 use crate::auth::Authorizer;
-use crate::disk::{DiskCache, Object};
+use crate::disk::{BUFFER_BYTES, DiskCache, Object};
 use crate::error::CacheError;
 use crate::hash::CacheHash;
 use crate::remote::RemoteStore;
@@ -27,6 +27,7 @@ use crate::upload::UploadQueue;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const CACHE_ROUTE: &str = "/v1/cache/{hash}";
+const MAX_OBJECT_BYTES: u64 = 8 << 30;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,7 +41,6 @@ pub(crate) struct AppState {
     pub(crate) uploads: UploadQueue,
     pub(crate) telemetry: Arc<Telemetry>,
     pub(crate) fills: Arc<Mutex<HashMap<CacheHash, Fill>>>,
-    pub(crate) max_object_bytes: u64,
 }
 
 impl AppState {
@@ -125,12 +125,12 @@ impl AppState {
             .map(|chunk| {
                 let chunk = chunk.map_err(CacheError::Body)?;
                 *received += chunk.len() as u64;
-                (*received <= self.max_object_bytes)
+                (*received <= MAX_OBJECT_BYTES)
                     .then_some(chunk)
                     .ok_or(CacheError::PayloadTooLarge)
             })
             .try_fold(
-                BufWriter::with_capacity(self.disk.buffer_bytes(), staged),
+                BufWriter::with_capacity(BUFFER_BYTES, staged),
                 |mut writer, chunk| async move {
                     writer.write_all(&chunk).await?;
                     Ok(writer)
@@ -188,7 +188,7 @@ async fn put_artifact(
     let mut transfer = state.telemetry.begin(Operation::Put);
     let stored = async {
         let hash = state.requested(&headers, &hash)?;
-        if body.size_hint().lower() > state.max_object_bytes {
+        if body.size_hint().lower() > MAX_OBJECT_BYTES {
             return Err(CacheError::PayloadTooLarge);
         }
         let reservation = state.disk.reserve(&hash).await?;
