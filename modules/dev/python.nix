@@ -27,9 +27,10 @@
       local.directories."700" = [ (dirOf history) ];
 
       local.redeploy.cleaners.uv = ''
-        for cache in ${lib.escapeShellArg xdg.cacheHome}/{uv,uv-abi/*}/; do
+        for cache in ${lib.escapeShellArg xdg.cacheHome}/{uv,uv-abi/*}; do
+          [[ $cache == */uv ]] || ${lib.getExe pkgs.ripgrep} --quiet --fixed-strings "$cache" ${lib.escapeShellArg xdg.cacheHome}/flakenv && verb=prune || verb=clean
           [[ ! -d $cache ]] || ${lib.getExe config.programs.uv.package} --directory ${lib.escapeShellArg config.home.homeDirectory} \
-            --cache-dir "$cache" cache prune
+            --cache-dir "$cache" cache "$verb"
         done
       '';
 

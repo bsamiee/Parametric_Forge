@@ -1,138 +1,37 @@
 // --- [IMPORTS] -------------------------------------------------------------------------
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use siphasher::sip128::SipHasher24;
+use siphasher::sip128::{Hasher128, SipHasher24};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const PATH: &str = "PATH";
-pub(crate) const STATE: &str = "_FLAKENV_STATE";
-pub(crate) const REPORTED: &str = "_FLAKENV_REPORTED";
-const PRIORITY: &str = "SESSION_PATH_PRIORITY";
-const SESSION: &str = "SESSION_ENV_STAMP";
+const STATE: &str = "_FLAKENV_STATE";
+const STAMP: &str = "FLAKENV_STAMP";
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+pub(crate) type Env = BTreeMap<String, String>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(transparent)]
-pub(crate) struct EnvMap(BTreeMap<String, String>);
-
-impl EnvMap {
-    pub(crate) fn from_process() -> Self {
-        Self(
-            std::env::vars_os()
-                .filter_map(|(key, value)| {
-                    Some((key.into_string().ok()?, value.into_string().ok()?))
-                })
-                .collect(),
-        )
-    }
-
-    pub(crate) fn get(&self, key: &str) -> Option<&String> {
-        self.0.get(key)
-    }
-
-    pub(crate) fn contains_key(&self, key: &str) -> bool {
-        self.0.contains_key(key)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &String)> {
-        self.0.iter()
-    }
-
-    fn with(&self, entries: impl IntoIterator<Item = (String, String)>) -> Self {
-        Self(self.0.clone().into_iter().chain(entries).collect())
-    }
-
-    pub(crate) fn into_iter_owned(self) -> impl Iterator<Item = (String, String)> {
-        self.0.into_iter()
-    }
-
-    pub(crate) fn apply(mut self, patch: EnvPatch) -> Self {
-        self.0.retain(|key, _| !patch.0.contains_key(key));
-        self.0.extend(
-            patch
-                .0
-                .into_iter()
-                .filter_map(|(key, value)| value.map(|next| (key, next))),
-        );
-        self
-    }
-}
-
-impl FromIterator<(String, String)> for EnvMap {
-    fn from_iter<T: IntoIterator<Item = (String, String)>>(iter: T) -> Self {
-        Self(iter.into_iter().collect())
-    }
-}
-
-#[derive(Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub(crate) struct EnvPatch(BTreeMap<String, Option<String>>);
-
-impl EnvPatch {
-    pub(crate) const fn empty() -> Self {
-        Self(BTreeMap::new())
-    }
-
-    fn between(before: &EnvMap, after: &EnvMap) -> Self {
-        let removed = (before.0.keys())
-            .filter(|key| !after.contains_key(key))
-            .map(|key| (key.clone(), None));
-        let set = (after.iter())
-            .filter(|(key, value)| before.get(key) != Some(*value))
-            .map(|(key, value)| (key.clone(), Some(value.clone())));
-        removed.chain(set).collect()
-    }
-
-    pub(crate) fn plain(self) -> Self {
-        Self(
-            self.0
-                .into_iter()
-                .filter(|(key, value)| {
-                    value.is_none() || ![STATE, REPORTED].contains(&key.as_str())
-                })
-                .collect(),
-        )
-    }
-
-    pub(crate) fn render(&self) -> impl fmt::Display {
-        fmt::from_fn(move |out| {
-            self.0
-                .iter()
-                .filter(|(key, _)| identifier(key))
-                .try_for_each(|(key, value)| match value {
-                    Some(value) => {
-                        writeln!(out, "export {key}='{}';", value.replace('\'', r"'\''"))
-                    }
-                    None => writeln!(out, "unset {key};"),
-                })
-        })
-    }
-}
-
-impl FromIterator<(String, Option<String>)> for EnvPatch {
-    fn from_iter<T: IntoIterator<Item = (String, Option<String>)>>(iter: T) -> Self {
-        Self(iter.into_iter().collect())
-    }
-}
-
 #[derive(Debug, Default, Hash, Deserialize, Serialize)]
 pub(crate) struct Shell {
-    pub(crate) variables: EnvMap,
+    pub(crate) variables: Env,
     pub(crate) path: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Layer {
-    id: u64,
-    root: PathBuf,
-    attr: String,
+    id: u128,
+    pub(crate) root: PathBuf,
+    pub(crate) attr: String,
+    pub(crate) chosen: bool,
     path: Vec<String>,
     changes: BTreeMap<String, Change>,
 }
@@ -143,149 +42,109 @@ struct Change {
     after: String,
 }
 
-#[derive(Debug, Serialize)]
-struct ReportKey<'a> {
-    root: &'a Path,
-    attr: &'a str,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn entries(env: &EnvMap) -> impl Iterator<Item = &str> {
-    env.get(PATH)
-        .map_or("", String::as_str)
-        .split(':')
-        .filter(|entry| !entry.is_empty())
+pub(crate) fn digest(value: &impl Hash) -> u128 {
+    let mut hasher = SipHasher24::new();
+    value.hash(&mut hasher);
+    hasher.finish128().as_u128()
 }
 
-fn absent(env: &EnvMap, path: &[String]) -> Vec<String> {
-    let held = entries(env).collect::<HashSet<_>>();
-    path.iter()
-        .filter(|entry| !held.contains(entry.as_str()))
-        .cloned()
+pub(crate) fn current() -> Env {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
         .collect()
 }
 
-fn prepended(env: &EnvMap, added: &[String]) -> Option<(String, String)> {
-    let leading = (env.get(PRIORITY).map_or("", String::as_str).split(':'))
+pub(crate) fn entries(env: &Env) -> impl Iterator<Item = &str> {
+    env.get(PATH)
+        .into_iter()
+        .flat_map(|path| path.split(':'))
         .filter(|entry| !entry.is_empty())
-        .chain(added.iter().map(String::as_str))
-        .collect::<Vec<_>>();
-    let path = (leading.iter().copied())
-        .chain(entries(env).filter(|entry| !leading.contains(entry)))
-        .collect::<Vec<_>>()
-        .join(":");
+}
+
+fn fronted(env: &Env, front: &[String]) -> Option<(String, String)> {
+    let rest = entries(env).filter(|entry| !front.iter().any(|held| held == entry));
+    let path = front.iter().map(String::as_str).chain(rest);
+    let path = path.collect::<Vec<_>>().join(":");
     (!path.is_empty()).then(|| (PATH.to_owned(), path))
 }
 
-fn stripped_path(env: &EnvMap, added: &[String]) -> Option<String> {
-    (!added.is_empty() && env.contains_key(PATH)).then(|| {
-        let removed = added.iter().map(String::as_str).collect::<HashSet<_>>();
-        entries(env)
-            .filter(|entry| !removed.contains(entry))
-            .collect::<Vec<_>>()
-            .join(":")
-    })
-}
-
-fn layer_id(root: &Path, attr: &str, session: Option<&String>, shell: &Shell) -> u64 {
-    let mut hasher = SipHasher24::new();
-    (root, attr, session, shell).hash(&mut hasher);
-    hasher.finish()
-}
-
-fn report_marker(root: &Path, attr: &str) -> String {
-    serde_json::to_string(&ReportKey { root, attr })
-        .unwrap_or_else(|_| format!("{}\t{attr}", root.display()))
-}
-
 impl Layer {
-    pub(crate) fn of(env: &EnvMap) -> Option<Self> {
+    pub(crate) fn of(env: &Env) -> Option<Self> {
         serde_json::from_str(env.get(STATE)?).ok()
     }
 
-    pub(crate) fn is_resident(&self, root: &Path, attr: &str) -> bool {
-        self.root == root && self.attr == attr
-    }
-}
-
-pub(crate) fn leave_with(env: &EnvMap, layer: Option<&Layer>) -> EnvMap {
-    let restored_path = layer.and_then(|held| stripped_path(env, &held.path));
-    env.iter()
-        .filter(|(key, _)| ![STATE, REPORTED].contains(&key.as_str()))
-        .filter_map(|(key, value)| {
-            let restored = match layer.and_then(|held| held.changes.get(key)) {
-                Some(Change { before, after }) if after == value => before.clone(),
-                _ if key == PATH => restored_path.clone().or_else(|| Some(value.clone())),
-                _ => Some(value.clone()),
-            };
-            Some((key.clone(), restored?))
-        })
-        .collect()
-}
-
-pub(crate) fn leave_patch(env: &EnvMap, layer: Option<&Layer>) -> EnvPatch {
-    EnvPatch::between(env, &leave_with(env, layer))
-}
-
-pub(crate) fn enter_patch(
-    env: &EnvMap,
-    base: &EnvMap,
-    layer: Option<&Layer>,
-    root: &Path,
-    attr: &str,
-    shell: &Shell,
-) -> EnvPatch {
-    let id = layer_id(root, attr, env.get(SESSION), shell);
-    if let Some(held) = layer.filter(|held| held.id == id && held.is_resident(root, attr)) {
-        return EnvPatch::between(env, &env.with(prepended(env, &held.path)));
-    }
-    let next = Layer {
-        id,
-        root: root.to_path_buf(),
-        attr: attr.to_owned(),
-        path: absent(base, &shell.path),
-        changes: (shell.variables.iter())
-            .filter(|(key, after)| base.get(key) != Some(*after))
-            .map(|(key, after)| {
-                let change = Change {
-                    before: base.get(key).cloned(),
-                    after: after.clone(),
+    pub(crate) fn leave(held: Option<&Self>, env: &Env) -> Env {
+        env.iter()
+            .filter(|(key, _)| *key != STATE)
+            .filter_map(|(key, value)| {
+                let change = held.and_then(|layer| layer.changes.get(key));
+                let restored = match (change, held) {
+                    (Some(Change { before, after }), _) if after == value => before.clone(),
+                    (_, Some(Self { path, .. })) if key == PATH => Some(
+                        entries(env)
+                            .filter(|entry| !path.iter().any(|added| added == entry))
+                            .collect::<Vec<_>>()
+                            .join(":"),
+                    ),
+                    _ => Some(value.clone()),
                 };
-                (key.clone(), change)
+                Some((key.clone(), restored?))
             })
-            .collect(),
-    };
-    let state = serde_json::to_string(&next).ok();
-    let entered = (shell.variables.clone().into_iter_owned())
-        .chain(prepended(base, &next.path))
-        .chain(state.map(|state| (STATE.to_owned(), state)));
-    EnvPatch::between(env, &base.with(entered))
-}
-
-pub(crate) fn reported(env: &EnvMap, root: &Path, attr: &str) -> bool {
-    let marker = report_marker(root, attr);
-    env.get(REPORTED).is_some_and(|held| held == &marker)
-}
-
-pub(crate) fn report_patch(
-    env: &EnvMap,
-    layer: Option<&Layer>,
-    root: &Path,
-    attr: &str,
-) -> EnvPatch {
-    let marker = (REPORTED.to_owned(), report_marker(root, attr));
-    EnvPatch::between(env, &leave_with(env, layer).with([marker]))
-}
-
-pub(crate) fn identifier(key: &str) -> bool {
-    match key.as_bytes() {
-        [first, rest @ ..] => {
-            (first.is_ascii_alphabetic() || *first == b'_')
-                && rest
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-        }
-        [] => false,
+            .collect()
     }
+
+    pub(crate) fn enter(
+        held: Option<&Self>,
+        env: &Env,
+        (root, attr, chosen): (&Path, &str, bool),
+        shell: Shell,
+    ) -> Env {
+        let id = digest(&(root, attr, chosen, env.get(STAMP), &shell));
+        if let Some(layer) = held.filter(|layer| layer.id == id) {
+            return env
+                .clone()
+                .into_iter()
+                .chain(fronted(env, &layer.path))
+                .collect();
+        }
+        let base = Self::leave(held, env);
+        let changes = shell.variables.iter().map(|(key, after)| {
+            let before = base.get(key).cloned();
+            let after = after.clone();
+            (key.clone(), Change { before, after })
+        });
+        let layer = Self {
+            id,
+            root: root.to_path_buf(),
+            attr: attr.to_owned(),
+            chosen,
+            changes: changes.collect(),
+            path: (shell.path.into_iter())
+                .filter(|entry| !entries(&base).any(|held| held == entry))
+                .collect(),
+        };
+        let state = serde_json::to_string(&layer).ok();
+        let path = fronted(&base, &layer.path);
+        base.into_iter()
+            .chain(shell.variables)
+            .chain(path)
+            .chain(state.map(|state| (STATE.to_owned(), state)))
+            .collect()
+    }
+}
+
+pub(crate) fn render(before: &Env, after: &Env) -> impl fmt::Display {
+    fmt::from_fn(move |out| {
+        (before.keys().filter(|key| !after.contains_key(*key)))
+            .try_for_each(|key| writeln!(out, "unset {key};"))
+            .and_then(|()| {
+                (after
+                    .iter()
+                    .filter(|(key, value)| before.get(*key) != Some(*value)))
+                .map(|(key, value)| (key, value.replace('\'', r"'\''")))
+                .try_for_each(|(key, value)| writeln!(out, "export {key}='{value}';"))
+            })
+    })
 }

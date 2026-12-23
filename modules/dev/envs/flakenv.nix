@@ -54,7 +54,8 @@ in
       hook = ''
         _flakenv_sync() {
           [[ -z ''${IN_NIX_SHELL-}''${CLAUDE_PLUGIN_ROOT-}''${PLUGIN_ROOT-} && -x ${flakenv} ]] || return 0
-          [[ $PWD == ${lib.escapeShellArg host.devRoot} || $PWD == ${lib.escapeShellArg host.devRoot}/* || -n ''${_FLAKENV_STATE-} || -n ''${_FLAKENV_REPORTED-} ]] || return 0
+          [[ $PWD == ${lib.escapeShellArg host.devRoot} || $PWD == ${lib.escapeShellArg host.devRoot}/* || -n ''${_FLAKENV_STATE-} ]] || return 0
+          export FLAKENV_STAMP=''${SESSION_ENV_STAMP-}
           eval "$(command ${flakenv} sync --within ${lib.escapeShellArg host.devRoot})"
           _flakenv_path=$PATH _flakenv_fresh=1
         }

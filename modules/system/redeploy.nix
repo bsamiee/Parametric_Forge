@@ -109,7 +109,7 @@ in
       jobs =
         cleaners
         // {
-          environments = "${lib.getExe pkgs.local.flakenv} prune";
+          environments = "${lib.getExe pkgs.local.flakenv} prune --days 14";
           generations = "${nh} ${retire}";
           store = ''${nh} clean all --keep 0 --optimise "$@"'';
         }

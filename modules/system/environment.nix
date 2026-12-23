@@ -238,7 +238,6 @@ in
           resolved =
             literalEnv osConfig config.home.sessionVariables config.home.homeDirectory
               config.home.username;
-          inherit (config.local.shell) prependPath;
           pathEntries = lib.optionals isDarwin (
             [
               xdg.binHome
@@ -246,30 +245,24 @@ in
             ]
             ++ lib.splitString ":" osConfig.environment.systemPath
             |> lib.unique
-            |> lib.subtractLists prependPath
           );
           sessionNames = builtins.attrNames resolved;
-          paths = {
-            SESSION_PATH_MANAGED = lib.concatStringsSep ":" pathEntries;
-            SESSION_PATH_PRIORITY = lib.concatStringsSep ":" prependPath;
-          };
+          managed = lib.concatStringsSep ":" pathEntries;
           session =
             resolved
-            // paths
             // {
+              SESSION_PATH_MANAGED = managed;
               SESSION_ENV_STAMP = envStamp;
               SESSION_ENV_NAMES = toString sessionNames;
             }
             // lib.optionalAttrs isDarwin {
-              PATH = lib.concatStringsSep ":" (prependPath ++ pathEntries);
+              PATH = managed;
               NIX_PROFILES = nixProfiles;
             };
-          basePath = lib.escapeShellArg paths.SESSION_PATH_MANAGED;
-          priorityPath = lib.escapeShellArg paths.SESSION_PATH_PRIORITY;
-          baselinePath = lib.escapeShellArg (lib.concatStringsSep ":" (prependPath ++ pathEntries));
+          basePath = lib.escapeShellArg managed;
           envStamp =
             {
-              inherit resolved paths;
+              inherit resolved managed;
             }
             |> builtins.toJSON
             |> builtins.hashString "sha256"
@@ -289,44 +282,27 @@ in
               }
               unset _session_prev
             fi
-            if [[ ''${SESSION_PATH_PRIORITY-} != ${priorityPath} || ( -n ${priorityPath} && "''${PATH-}:" != ${priorityPath}:* ) ]] || {
-              [[ ''${IN_NIX_SHELL-} != pure ]] &&
-                [[ ''${SESSION_PATH_MANAGED-} != ${basePath} || ( -n ${basePath} && ":''${PATH-}:" != *:${basePath}:* ) ]]
-            }; then
+            if [[ ''${IN_NIX_SHELL-} != pure ]] &&
+              [[ ''${SESSION_PATH_MANAGED-} != ${basePath} || ( -n ${basePath} && ":''${PATH-}:" != *:${basePath}:* ) ]]; then
               () {
-                local -a _priority=(${lib.escapeShellArgs prependPath})
-                local -a _owned_priority=(''${(s.:.)''${SESSION_PATH_PRIORITY-}} "''${_priority[@]}")
-                local -a _path=("''${(@)path:|_owned_priority}")
-                if [[ ''${IN_NIX_SHELL-} != pure ]] &&
-                  [[ ''${SESSION_PATH_MANAGED-} != ${basePath} || ( -n ${basePath} && ":''${(j.:.)_path}:" != *:${basePath}:* ) ]]; then
-                  local -a _desired=(${lib.escapeShellArgs pathEntries})
-                  local -a _managed=(''${(s.:.)''${SESSION_PATH_MANAGED-}} "''${_desired[@]}")
-                  local _i=''${_path[(i)(''${(j:|:)~''${(@b)_managed}})]}
-                  _path=("''${(@)_path[1,_i-1]}" "''${_desired[@]}" "''${(@)''${(@)_path[_i,-1]}:|_managed}")
-                  export SESSION_PATH_MANAGED=${basePath}
-                fi
-                path=("''${_priority[@]}" "''${_path[@]}")
-                export SESSION_PATH_PRIORITY=${priorityPath}
+                local -a _desired=(${lib.escapeShellArgs pathEntries})
+                local -a _managed=(''${(s.:.)''${SESSION_PATH_MANAGED-}} "''${_desired[@]}")
+                local _i=''${path[(i)(''${(j:|:)~''${(@b)_managed}})]}
+                path=("''${(@)path[1,_i-1]}" "''${_desired[@]}" "''${(@)''${(@)path[_i,-1]}:|_managed}")
+                export SESSION_PATH_MANAGED=${basePath}
               }
             fi
           '';
           sessionEnvShText = ''
             # shellcheck shell=sh
-            case "''${SESSION_ENV_STAMP-}::''${IN_NIX_SHELL-}::''${SESSION_PATH_PRIORITY-}::''${SESSION_PATH_MANAGED-}::''${PATH-}:" in
+            case "''${SESSION_ENV_STAMP-}::''${IN_NIX_SHELL-}::''${SESSION_PATH_MANAGED-}::''${PATH-}:" in
               ${
-                lib.concatMapStringsSep " | "
-                  (
-                    rest:
-                    lib.escapeShellArg "${envStamp}::::${paths.SESSION_PATH_PRIORITY}::${paths.SESSION_PATH_MANAGED}::${paths.SESSION_PATH_PRIORITY}${
-                      lib.optionalString (prependPath != [ ]) ":"
-                    }"
-                    + rest
-                  )
+                lib.concatMapStringsSep " | " (rest: lib.escapeShellArg "${envStamp}::::${managed}::" + rest)
                   {
                     true = [ "*" ];
                     false = [
-                      "${lib.escapeShellArg "${paths.SESSION_PATH_MANAGED}:"}*"
-                      "*${lib.escapeShellArg ":${paths.SESSION_PATH_MANAGED}:"}*"
+                      "${lib.escapeShellArg "${managed}:"}*"
+                      "*${lib.escapeShellArg ":${managed}:"}*"
                     ];
                   }
                   .${lib.boolToString (pathEntries == [ ])}
@@ -342,11 +318,8 @@ in
               unset _k
               ${exportSession}
             fi
-            if [ "''${PATH-}" != ${baselinePath} ] ||
-               [ "''${SESSION_PATH_PRIORITY-}" != ${priorityPath} ] ||
-               [ "''${SESSION_PATH_MANAGED-}" != ${basePath} ]; then
-              _session_path=${lib.escapeShellArg (lib.concatMapStrings (p: "${p}:") prependPath)}
-              _session_priority=":''${SESSION_PATH_PRIORITY:+$SESSION_PATH_PRIORITY:}$_session_path"
+            if [ "''${PATH-}" != ${basePath} ] || [ "''${SESSION_PATH_MANAGED-}" != ${basePath} ]; then
+              _session_path=""
               _session_rest=''${PATH+"$PATH:"}
               _session_wanted=""
               _session_managed=""
@@ -358,7 +331,6 @@ in
               while [ -n "$_session_rest" ]; do
                 _session_entry=''${_session_rest%%:*}
                 _session_rest=''${_session_rest#*:}
-                case $_session_priority in *":$_session_entry:"*) continue ;; esac
                 case $_session_managed in
                   *":$_session_entry:"*)
                     _session_path=$_session_path$_session_wanted
@@ -369,8 +341,8 @@ in
                 _session_path=$_session_path$_session_entry:
               done
               _session_path=$_session_path$_session_wanted
-              export PATH="''${_session_path%:}" SESSION_PATH_PRIORITY=${priorityPath}
-              unset _session_path _session_priority _session_rest _session_entry _session_wanted _session_managed
+              export PATH="''${_session_path%:}"
+              unset _session_path _session_rest _session_entry _session_wanted _session_managed
             fi
           '';
           sessionEnvPkg =
@@ -412,11 +384,6 @@ in
                 description = "Environment variables indicating a non-interactive or agent-driven shell.";
               };
               pathEntries = mkInternal (lib.types.listOf lib.types.str) pathEntries;
-              prependPath = lib.mkOption {
-                type = lib.types.listOf lib.types.str;
-                default = [ ];
-                apply = lib.unique;
-              };
               sessionEnvZsh = mkInternal lib.types.str sessionEnvZshText;
               sessionEnvPkg = mkInternal lib.types.package sessionEnvPkg;
               session = mkInternal (lib.types.attrsOf lib.types.str) session;
