@@ -70,7 +70,10 @@
 
       boot.kernelModules = [ "softdog" ];
       boot.kernelParams = [ "panic=10" ];
-      boot.tmp.useTmpfs = true;
+      boot.tmp = {
+        cleanOnBoot = true;
+        useTmpfs = !lib.elem "agent-host" config.local.host.roles;
+      };
       boot.kernel.sysctl."net.core.default_qdisc" = "fq";
 
       services.resolved.settings.Resolve = {
