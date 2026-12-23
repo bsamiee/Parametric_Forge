@@ -11,10 +11,6 @@ let
 
   # --- [RUNNERS] ------------------------------------------------------------------------
 
-  maxWorkers = 4;
-  workerMemoryGiB = 3;
-  workerMemoryMib = workerMemoryGiB * 1024;
-
   runners = {
     aarch64-linux = {
       runner = "ubuntu-26.04-arm";
@@ -123,29 +119,6 @@ in
 
   config.perSystem =
     { pkgs, ... }:
-    let
-      workerBudgetScript = ''
-        ram_gib() {
-          case $OSTYPE in
-            linux*)
-              local _ kb
-              read -r _ kb _ </proc/meminfo
-              REPLY=$((kb / 1048576))
-              ;;
-            darwin*)
-              local bytes
-              bytes=''${ /usr/sbin/sysctl -n hw.memsize; }
-              REPLY=$((bytes / 1073741824))
-              ;;
-            *) REPLY=${toString (maxWorkers * workerMemoryGiB)} ;;
-          esac
-        }
-        ram_gib
-        budget=$((REPLY / ${toString workerMemoryGiB}))
-        workers=$((budget < 1 ? 1 : budget > ${toString maxWorkers} ? ${toString maxWorkers} : budget))
-        mem=${toString workerMemoryMib}
-      '';
-    in
     {
       local.generatedFiles.".github/workflows/runners.json" =
         (pkgs.formats.json { }).generate "runners.json"
@@ -165,13 +138,12 @@ in
           enable mktemp rm
           destination=''${1-}
 
-          ${workerBudgetScript}
           dir=""
           mktemp -d -v dir >/dev/null
           trap 'rm -rf -- "$dir"' EXIT
 
           nix-eval-jobs --flake .#hydraJobs --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
-            --workers "$workers" --max-memory-size "$mem" >"$dir/jobs"
+            --workers 4 --max-memory-size 3072 >"$dir/jobs"
           jq -r '.neededBuilds[]?' "$dir/jobs" | nix derivation show --stdin >"$dir/derivations"
           jq -r 'select(.attrPath[1] == "recovery").outputs.out | values / "/" | last' "$dir/jobs" |
             xargs -r -I @ gh api 'repos/{owner}/{repo}/actions/artifacts?name=@' --jq '.artifacts[] | select(.expired | not).name' >"$dir/archives"
@@ -214,8 +186,7 @@ in
                 nix copy --derivation --stdin --to "file://$destination/store?compression=zstd"
               jq -r '
                 "recovery=\(.recovery | tojson)",
-                (.systems | to_entries | group_by(.key / "-" | last)[]
-                  | "\(.[0].key / "-" | last)=\(map({system: .key} + (.value | del(.builds, .publish))) | tojson)")
+                "systems=\(.systems | to_entries | map({system: .key} + (.value | del(.builds, .publish))) | tojson)"
               ' "$dir/plan.json"
               jq -r '.errors[] | "::error title=Nix evaluation::\(gsub("%"; "%25") | gsub("\n"; "%0A"))"' "$dir/plan.json" >&2
               ;;
