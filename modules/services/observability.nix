@@ -31,10 +31,17 @@ let
     };
   };
   stores = lib.catAttrs "service" (lib.attrValues signals);
-  datasource = signal: {
-    uid = signals.${signal}.service;
-    type = signals.${signal}.plugin;
-  };
+  datasources =
+    lib.mapAttrs (_: store: {
+      uid = store.service;
+      type = store.plugin;
+    }) signals
+    // {
+      spans = {
+        uid = "victoriatraces-spans";
+        type = signals.logs.plugin;
+      };
+    };
   socket =
     local: name:
     let
@@ -69,15 +76,20 @@ let
       delivery = {
         retry_on_failure.max_elapsed_time = 0;
         sending_queue = {
+          queue_size = lib.fromHexString "7fffffffffffffff";
           storage = "file_storage";
           batch = { };
         };
       };
     in
     {
-      extensions.file_storage = {
+      extensions.file_storage = rec {
         directory = "/var/lib/opentelemetry-collector";
         create_directory = true;
+        compaction = {
+          inherit directory;
+          on_rebound = true;
+        };
       };
       receivers = {
         file_stats.include = "/etc/configuration-revision/*";
@@ -109,8 +121,8 @@ let
         filter = {
           metric_conditions = [ "Index(${builtins.toJSON panelQueries}, metric.name) < 0" ];
           trace_conditions = [
-            ''resource.attributes["service.name"] == "buildx"''
-            ''span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000 and not IsMatch(span.span_id.string, "00$")''
+            ''IsMatch(resource.attributes["service.name"], "^(buildx|core:.*)$")''
+            "span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000"
           ];
         };
         resource.attributes = [
@@ -215,6 +227,7 @@ let
         on_truncate = "read_whole_file";
         poll_interval = "1m";
       };
+      systemd = { };
     };
     connectors.signal_to_metrics.logs = lib.mapAttrsToList (name: resource: {
       inherit name;
@@ -226,7 +239,10 @@ let
     }) pressures;
     service.pipelines = {
       logs.receivers = [ "journald" ];
-      metrics.receivers = [ "signal_to_metrics" ];
+      metrics.receivers = [
+        "signal_to_metrics"
+        "systemd"
+      ];
       "logs/pressure" = {
         receivers = [ "file_log" ];
         exporters = [ "signal_to_metrics" ];
@@ -240,7 +256,7 @@ let
     signal: query: shape: title: unit: legendFormat: expr:
     lib.recursiveUpdate shape {
       inherit title;
-      datasource = datasource signal;
+      datasource = datasources.${signal};
       targets = [
         (
           query
@@ -322,22 +338,24 @@ let
   logBars = panel "logs" { queryType = "statsRange"; } shapes.bars;
   logRanks = panel "logs" { queryType = "stats"; } shapes.ranks;
   records = title: panel "logs" { queryType = "instant"; } shapes.records title "short" "";
-  runs = title: service: minDuration: {
-    inherit title;
-    type = "table";
-    datasource = datasource "traces";
-    targets = [
+  spanRanks = panel "spans" { queryType = "stats"; } shapes.ranks;
+  linked = lib.recursiveUpdate {
+    fieldConfig.defaults.links = [
       {
-        inherit service minDuration;
-        refId = "A";
-        queryType = "search";
-        limit = 50;
-      }
-    ];
-    options.sortBy = [
-      {
-        displayName = "Duration";
-        desc = true;
+        title = "Open trace";
+        url = "/explore?schemaVersion=1&panes=${
+          builtins.toJSON {
+            trace = {
+              datasource = datasources.traces.uid;
+              queries = [
+                {
+                  refId = "A";
+                  query = "\${__field.labels.trace_id}";
+                }
+              ];
+            };
+          }
+        }";
       }
     ];
   };
@@ -368,6 +386,13 @@ let
         }
       ) panels;
     };
+  inputKinds = [
+    "project"
+    "dependencies"
+    "packages"
+    "workspace"
+    "environment"
+  ];
   cacheLegend = "{{cache.operation}} {{cache.outcome}}";
   undelivered = lib.concatStringsSep "|" (
     lib.mapCartesianProduct ({ step, item }: "otelcol_exporter_${step}_failed_${item}") {
@@ -389,10 +414,40 @@ let
         (bars "Tasks by outcome" "short" "{{nx.task.outcome}}" ''
           sum by ("nx.task.outcome") (sum_over_time({"nx.tasks"}[$__interval]))
         '')
-        (lines "Cache hits among successful cacheable tasks, by hour" "percentunit" "{{host.name}}" ''
-          WITH (tasks = sum_over_time({"nx.tasks","nx.task.outcome"=~"local.*|remote.*|miss"}[1h]))
-          sum by ("host.name") (label_mismatch(tasks, "nx.task.outcome", "miss") or 0 * tasks) / sum by ("host.name") (tasks)
+        (lines "Lookups each cache answers, by hour" "percentunit" "{{host.name}} {{cache}}" ''
+          WITH (
+            tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
+            compiles(outcomes) = increase({"compiler.cache.requests","compiler.cache.outcome"=~outcomes}[1h]),
+            share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
+          )
+          (
+            share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
+            share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
+            share("compiler", compiles("hit"), compiles("hit|miss"))
+          )
         '')
+        (spanRanks "Tasks that ran for a new value of each kind of input" "short" "{{__name__}}" ''
+          "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":*
+            | stats by ("span_attr:nx.task.project","span_attr:nx.task.target","span_attr:nx.task.configuration") count() runs, count_uniq("span_attr:nx.task.hash") keys, ${
+              lib.concatMapStringsSep ", " (
+                kind: ''count_uniq("span_attr:nx.task.input.${kind}") ${kind}''
+              ) inputKinds
+            }
+            | math runs - keys as "none, the key had run before", ${
+              lib.concatMapStringsSep ", " (kind: "max(${kind} - 1, 0) as ${kind}") inputKinds
+            }
+            | stats ${
+              lib.concatMapStringsSep ", " (kind: ''sum("${kind}") "${kind}"'') (
+                [ "none, the key had run before" ] ++ inputKinds
+              )
+            }
+        '')
+        (ranks "Compiler cache misses and refusals" "short"
+          "{{compiler.cache.outcome}} {{compiler.cache.subject}}"
+          ''
+            topk(10, sum by ("compiler.cache.outcome","compiler.cache.subject") (increase({"compiler.cache.requests","compiler.cache.outcome"!="hit"}[$__range])))
+          ''
+        )
         (logRanks "Tasks that failed again with nothing changed" "short"
           "{{nx.task.project}}:{{nx.task.target}}"
           ''
@@ -406,9 +461,19 @@ let
         (bars "Run time by outcome" "s" "{{nx.run.outcome}}" ''
           sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))
         '')
-        (runs "Slowest Nx runs" "nx" "30s")
-        (ranks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
-          topk(10, sum by ("nx.task.project","nx.task.target") (sum_over_time({"nx.tasks","nx.task.outcome"="failure"}[$__range])))
+        (linked (
+          spanRanks "Slowest Nx runs" "s" "{{host}} {{name}} {{checkout}}" ''
+            "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name",name,"span_attr:process.working_directory",trace_id) max(duration) duration
+              | sort by (duration desc) | limit 10 | rename "resource_attr:host.name" as host, "span_attr:process.working_directory" as checkout
+              | math duration / 1e9 as seconds | delete duration
+          ''
+        ))
+        (spanRanks "CPU time of Nx commands on Linux, compiler servers apart" "s" "{{host}} {{name}}" ''
+          "span_attr:process.cpu.time":* | stats by ("resource_attr:host.name",name) sum("span_attr:process.cpu.time") cpu
+            | sort by (cpu desc) | limit 10 | rename "resource_attr:host.name" as host
+        '')
+        (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
+          service.name:=nx nx.task.outcome:=failure | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
         '')
         (bars "Nx cache requests, and transfers with object storage" "short" cacheLegend ''
           sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval]))
@@ -474,7 +539,7 @@ let
           service.name:="niks3-auto-upload" | extract_regexp "msg=\"(?P<event>Upload (complete|failed)|Not queueing path)" from _msg | filter event:* | stats by (host.name,event) count() events
         '')
         (records "Failed units" ''
-          syslog.identifier:=systemd "Failed with result" | fields _time, _msg, severity_text, host.name, service.name
+          syslog.identifier:=systemd "Failed with result" !~"^run-" | fields _time, _msg, severity_text, host.name, service.name
         '')
       ];
     };
@@ -496,15 +561,16 @@ let
         (lines "Agent process memory" "bytes" "{{host.name}} {{group}}" ''
           max by ("host.name",group) (t3_process_group_resident_bytes)
         '')
-        (lines "Agent process CPU" "percent" "{{host.name}} {{group}}" ''
-          max by ("host.name",group) (t3_process_group_cpu_percent)
-        '')
         (lines "Memory by service" "bytes" "{{host.name}} {{service.name}}" ''
           max by ("host.name","service.name") ({"process.memory.usage"})
         '')
-        (lines "CPU cores in use by service" "short" "{{host.name}} {{service.name}}" ''
-          sum by ("host.name","service.name") (rate({"process.cpu.time"}))
-        '')
+        (lines "CPU cores in use by systemd unit, or by program where it reports itself" "short"
+          "{{host.name}} {{unit}}"
+          ''
+            topk_max(10, sum by ("host.name",unit) (label_replace(rate({"systemd.service.cpu.time"}) / 1e6, "unit", "$1", "systemd.unit.name", "(.+)[.]service")
+              or label_replace(rate({"process.cpu.time"}), "unit", "$1", "service.name", "(.+)")))
+          ''
+        )
         (ranks "MCP response time, 95th percentile" "s"
           "{{service.name}} {{mcp.method.name}} {{gen_ai.tool.name}}"
           ''
@@ -664,24 +730,18 @@ in
                   prune = true;
                   datasources = [
                     {
-                      inherit (datasource "metrics") uid type;
+                      inherit (datasources.metrics) uid type;
                       name = "VictoriaMetrics";
                       url = urls.victoriametrics;
                       isDefault = true;
-                      jsonData.exemplarTraceIdDestinations = [
-                        {
-                          name = "trace_id";
-                          datasourceUid = (datasource "traces").uid;
-                        }
-                      ];
                     }
                     {
-                      inherit (datasource "logs") uid type;
+                      inherit (datasources.logs) uid type;
                       name = "VictoriaLogs";
                       url = urls.victorialogs;
                       jsonData.otelPreset = {
                         enabled = true;
-                        tracesDatasourceUid = (datasource "traces").uid;
+                        tracesDatasourceUid = datasources.traces.uid;
                         detection = {
                           traceIdField = "trace_id";
                           severity = {
@@ -693,7 +753,12 @@ in
                       };
                     }
                     {
-                      inherit (datasource "traces") uid type;
+                      inherit (datasources.spans) uid type;
+                      name = "VictoriaTraces spans";
+                      url = urls.victoriatraces;
+                    }
+                    {
+                      inherit (datasources.traces) uid type;
                       name = "VictoriaTraces";
                       url = "${urls.victoriatraces}/select/jaeger";
                       jsonData = {
@@ -702,7 +767,7 @@ in
                           tag = "nx.task.project";
                         };
                         tracesToLogsV2 = {
-                          datasourceUid = (datasource "logs").uid;
+                          datasourceUid = datasources.logs.uid;
                           customQuery = true;
                           query = ''trace_id:="''$''${__trace.traceId}" AND span_id:="''$''${__span.spanId}"'';
                         };
