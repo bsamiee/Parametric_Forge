@@ -105,7 +105,6 @@ in
           pkgs.runCommand "nix-bootstrap.tar.xz"
             {
               closure = pkgs.closureInfo { rootPaths = [ nix ]; };
-              nativeBuildInputs = [ pkgs.xz ];
               meta.description = "Fleet Nix with its registration, unpacked into an empty /nix";
             }
             ''
@@ -347,6 +346,7 @@ in
           Delegate = true;
           OOMScoreAdjust = 250;
         };
+        systemd.tmpfiles.settings.nix-builds."/nix/var/nix/builds/*"."R!" = { };
       };
 
     # --- [ROLE_SERVER]
