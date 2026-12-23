@@ -59,15 +59,12 @@ let
   # --- [HOST_COLLECTOR] -----------------------------------------------------------------
 
   collectorListener.opentelemetry-collector = [ { port = 14318; } ];
+  panelQueries = lib.concatMapStringsSep "\n" (view: (lib.head view.targets).expr) (
+    lib.concatMap (view: view.panels) (lib.attrValues views)
+  );
   hostCollector =
     local:
     let
-      platform = lib.systems.elaborate local.host.system;
-      attributes = {
-        "host.name" = local.host.name;
-        "os.type" = platform.parsed.kernel.name;
-        "host.arch" = platform.go.GOARCH;
-      };
       inherit (endpoints local) logs metrics traces;
       delivery = {
         retry_on_failure.max_elapsed_time = 0;
@@ -77,15 +74,15 @@ let
         };
       };
     in
-    lib.recursiveUpdate
-      {
-        extensions.file_storage = {
-          directory = "/var/lib/opentelemetry-collector";
-          create_directory = true;
-        };
-        receivers.file_stats.include = "/etc/configuration-revision/*";
-        receivers.otlp.protocols.http.endpoint = socket local "opentelemetry-collector";
-        receivers.host_metrics.scrapers =
+    {
+      extensions.file_storage = {
+        directory = "/var/lib/opentelemetry-collector";
+        create_directory = true;
+      };
+      receivers = {
+        file_stats.include = "/etc/configuration-revision/*";
+        otlp.protocols.http.endpoint = socket local "opentelemetry-collector";
+        host_metrics.scrapers =
           lib.genAttrs [
             "cpu"
             "filesystem"
@@ -107,139 +104,134 @@ let
               metrics."system.network.connections".enabled = false;
             };
           };
-        processors = {
-          filter.metric_conditions = [
-            ''IsMatch(metric.name, "^(t3_(git|rpc|orchestration|provider|terminal)_|t3_run_duration|t3_server_|tokio\\.|cpython\\.|process\\.runtime\\.|nodejs\\.|v8js\\.|child_fiber|process\\.(context_switches|disk\\.io|paging\\.faults|memory\\.virtual|thread\\.count|unix\\.file_descriptor\\.count|open_file_descriptor\\.count|cpu\\.utilization)$)") and metric.name != "t3_server_resident_bytes"''
-          ];
-          filter.trace_conditions = [
+      };
+      processors = {
+        filter = {
+          metric_conditions = [ "Index(${builtins.toJSON panelQueries}, metric.name) < 0" ];
+          trace_conditions = [
             ''span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000 and not IsMatch(span.span_id.string, "00$")''
           ];
-          resource.attributes =
-            lib.mapAttrsToList (key: value: {
-              inherit key value;
-              action = "upsert";
-            }) attributes
-            ++ [
-              {
-                key = "signal_to_metrics.service.instance.id";
-                action = "delete";
-              }
-            ];
         };
-        exporters = {
-          "otlp_http/logs" = delivery // {
-            logs_endpoint = logs;
-            headers."VL-Stream-Fields" = "service.name,host.name";
-          };
-          otlp_http = delivery // {
-            metrics_endpoint = metrics;
-            traces_endpoint = traces;
-          };
+        resource.attributes = [
+          {
+            key = "host.name";
+            value = local.host.name;
+            action = "upsert";
+          }
+          {
+            key = "signal_to_metrics.service.instance.id";
+            action = "delete";
+          }
+        ];
+      };
+      exporters = {
+        "otlp_http/logs" = delivery // {
+          logs_endpoint = logs;
+          headers."VL-Stream-Fields" = "service.name,host.name";
         };
-        service = {
-          extensions = [ "file_storage" ];
-          telemetry = {
-            resource.attributes = lib.attrsToList attributes;
-            logs.level = "warn";
-            metrics.readers = [
-              {
-                periodic.exporter.otlp = {
-                  protocol = "http/protobuf";
-                  endpoint = metrics;
-                };
-              }
-            ];
-          };
-          pipelines = {
-            logs = {
-              receivers = [ "otlp" ];
-              processors = [ "resource" ];
-              exporters = [ "otlp_http/logs" ];
-            };
-            metrics = {
-              receivers = [
-                "file_stats"
-                "host_metrics"
-                "otlp"
-              ];
-              processors = [
-                "filter"
-                "resource"
-              ];
-              exporters = [ "otlp_http" ];
-            };
-            traces = {
-              receivers = [ "otlp" ];
-              processors = [
-                "filter"
-                "resource"
-              ];
-              exporters = [ "otlp_http" ];
-            };
-          };
+        otlp_http = delivery // {
+          metrics_endpoint = metrics;
+          traces_endpoint = traces;
         };
-      }
-      (
-        lib.optionalAttrs (local.host.class == "nixos") {
-          receivers = {
-            host_metrics.scrapers.memory.metrics."system.linux.memory.available".enabled = true;
-            journald = {
-              convert_to_semantic_conventions = true;
-              storage = "file_storage";
-              matches =
-                map (level: { PRIORITY = toString level; }) (lib.range 0 4)
-                ++ map (unit: { _SYSTEMD_UNIT = unit; }) [
-                  "niks3-auto-upload.service"
-                  "systemd-oomd.service"
-                ];
-              operators = [
-                {
-                  type = "add";
-                  field = ''resource["service.name"]'';
-                  value = ''EXPR(trimSuffix(attributes["journald.USER_UNIT"] ?? attributes["journald.UNIT"] ?? attributes["journald._SYSTEMD_USER_UNIT"] ?? attributes["journald._SYSTEMD_UNIT"] ?? attributes["syslog.identifier"], ".service"))'';
-                }
-              ];
-            };
-            file_log = {
-              include = [ "/proc/pressure/*" ];
-              start_at = "beginning";
-              on_truncate = "read_whole_file";
-              poll_interval = "1m";
-            };
+      };
+      service = {
+        extensions = [ "file_storage" ];
+        telemetry = {
+          resource.attributes = [
+            {
+              name = "host.name";
+              value = local.host.name;
+            }
+          ];
+          logs.level = "warn";
+          metrics.readers = [
+            {
+              periodic.exporter.otlp = {
+                protocol = "http/protobuf";
+                endpoint = metrics;
+              };
+            }
+          ];
+        };
+        pipelines = {
+          logs = {
+            receivers = [ "otlp" ];
+            processors = [ "resource" ];
+            exporters = [ "otlp_http/logs" ];
           };
-          connectors.signal_to_metrics.logs =
-            map
-              (resource: {
-                name = "system.${resource}.linux.pressure.some_time";
-                unit = "s";
-                conditions = [
-                  ''log.attributes["log.file.name"] == "${resource}" and IsMatch(log.body, "^some")''
-                ];
-                gauge.value = ''Double(ExtractPatterns(log.body, "total=(?P<total>[0-9]+)")["total"]) / 1000000.0'';
-              })
-              [
-                "cpu"
-                "io"
-                "memory"
-              ];
-          service.pipelines = {
-            logs.receivers = [
-              "journald"
-              "otlp"
-            ];
-            metrics.receivers = [
+          metrics = {
+            receivers = [
               "file_stats"
               "host_metrics"
               "otlp"
-              "signal_to_metrics"
             ];
-            "logs/pressure" = {
-              receivers = [ "file_log" ];
-              exporters = [ "signal_to_metrics" ];
-            };
+            processors = [
+              "filter"
+              "resource"
+            ];
+            exporters = [ "otlp_http" ];
           };
-        }
-      );
+          traces = {
+            receivers = [ "otlp" ];
+            processors = [
+              "filter"
+              "resource"
+            ];
+            exporters = [ "otlp_http" ];
+          };
+        };
+      };
+    };
+
+  # --- [LINUX_COLLECTOR] ----------------------------------------------------------------
+
+  pressures = lib.genAttrs' [ "cpu" "io" "memory" ] (
+    resource: lib.nameValuePair "system.${resource}.linux.pressure.some_time" resource
+  );
+  linuxCollector = {
+    receivers = {
+      host_metrics.scrapers.memory.metrics."system.linux.memory.available".enabled = true;
+      journald = {
+        convert_to_semantic_conventions = true;
+        storage = "file_storage";
+        matches =
+          map (level: { PRIORITY = toString level; }) (lib.range 0 4)
+          ++ map (unit: { _SYSTEMD_UNIT = unit; }) [
+            "niks3-auto-upload.service"
+            "systemd-oomd.service"
+          ];
+        operators = [
+          {
+            type = "add";
+            field = ''resource["service.name"]'';
+            value = ''EXPR(trimSuffix(attributes["journald.USER_UNIT"] ?? attributes["journald.UNIT"] ?? attributes["journald._SYSTEMD_USER_UNIT"] ?? attributes["journald._SYSTEMD_UNIT"] ?? attributes["syslog.identifier"], ".service"))'';
+          }
+        ];
+      };
+      file_log = {
+        include = [ "/proc/pressure/*" ];
+        start_at = "beginning";
+        on_truncate = "read_whole_file";
+        poll_interval = "1m";
+      };
+    };
+    connectors.signal_to_metrics.logs = lib.mapAttrsToList (name: resource: {
+      inherit name;
+      unit = "s";
+      conditions = [
+        ''log.attributes["log.file.name"] == "${resource}" and IsMatch(log.body, "^some")''
+      ];
+      gauge.value = ''Double(ExtractPatterns(log.body, "total=(?P<total>[0-9]+)")["total"]) / 1000000.0'';
+    }) pressures;
+    service.pipelines = {
+      logs.receivers = [ "journald" ];
+      metrics.receivers = [ "signal_to_metrics" ];
+      "logs/pressure" = {
+        receivers = [ "file_log" ];
+        exporters = [ "signal_to_metrics" ];
+      };
+    };
+  };
 
   # --- [FLEET_DASHBOARDS] ---------------------------------------------------------------
 
@@ -271,11 +263,14 @@ let
     bars = lib.recursiveUpdate shapes.lines {
       interval = "15m";
       fieldConfig = {
-        defaults.custom = {
-          drawStyle = "bars";
-          fillOpacity = 80;
-          lineWidth = 0;
-          stacking.mode = "normal";
+        defaults = {
+          color.mode = "palette-classic-by-name";
+          custom = {
+            drawStyle = "bars";
+            fillOpacity = 80;
+            lineWidth = 0;
+            stacking.mode = "normal";
+          };
         };
         overrides =
           lib.mapAttrsToList
@@ -298,11 +293,6 @@ let
               green = "success";
               red = ".*fail(ure|ed)";
               gray = ".*(stopped|interrupted|cancelled)";
-              blue = "local_hit";
-              dark-blue = "remote_hit";
-              super-light-blue = "local_kept";
-              orange = "miss";
-              purple = "uncacheable";
             };
       };
     };
@@ -359,6 +349,19 @@ let
       ) panels;
     };
   cacheLegend = "{{cache.operation}} {{cache.outcome}}";
+  undelivered = lib.concatStringsSep "|" (
+    lib.mapCartesianProduct ({ step, item }: "otelcol_exporter_${step}_failed_${item}") {
+      step = [
+        "enqueue"
+        "send"
+      ];
+      item = [
+        "log_records"
+        "metric_points"
+        "spans"
+      ];
+    }
+  );
   views = {
     Build = {
       title = "Nx and caches";
@@ -425,7 +428,7 @@ let
         (lines "Time work stalled for CPU, memory or I/O on Linux" "percentunit"
           "{{host.name}} {{resource}}"
           ''
-            max by ("host.name",resource) (label_replace(rate({__name__=~"system.+pressure.some_time"}) keep_metric_names, "resource", "$1", "__name__", "system.(.+).linux.+"))
+            max by ("host.name",resource) (label_replace(rate({__name__=~"${lib.concatStringsSep "|" (lib.attrNames pressures)}"}) keep_metric_names, "resource", "$1", "__name__", "system.(.+).linux.+"))
           ''
         )
         (lines "Load per logical CPU" "short" "{{host.name}}" ''
@@ -458,10 +461,10 @@ let
       title = "Agents and telemetry";
       panels = [
         (ranks "Time since each sender's last sample" "s" "{{service.name}} on {{host.name}}" ''
-          sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes|process.uptime"}[$__range])))
+          sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes"}[$__range])))
         '')
         (bars "Telemetry each sender failed to deliver" "short" "{{service.name}} on {{host.name}}" ''
-          sum by ("service.name","host.name") (increase({__name__=~"otelcol_exporter_send_failed_.+|t3_otlp_export_attempt_failures_total"}[$__interval]))
+          sum by ("service.name","host.name") (increase({__name__=~"${undelivered}|t3_otlp_export_attempt_failures_total"}[$__interval]))
         '')
         (bars "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
           sum by (provider,outcome) (increase(t3_runs_total[$__interval]))
@@ -522,7 +525,10 @@ in
         services.opentelemetry-collector = {
           enable = true;
           package = pkgs.local.opentelemetry-collector-contrib;
-          settings = hostCollector config.local;
+          settings = lib.mkMerge [
+            (hostCollector config.local)
+            linuxCollector
+          ];
         };
       };
 
@@ -627,17 +633,9 @@ in
                   enabled = true;
                   org_role = "Admin";
                 };
-                auth = {
-                  disable_login_form = true;
-                  disable_signout_menu = true;
-                };
-                "auth.basic".enabled = false;
+                auth.disable_login_form = true;
                 users.default_theme = theme.polarity;
-                security = {
-                  disable_initial_admin_creation = true;
-                  cookie_secure = true;
-                  secret_key = "$__file{${grafanaKeyPath}}";
-                };
+                security.secret_key = "$__file{${grafanaKeyPath}}";
               };
               provision = {
                 enable = true;
