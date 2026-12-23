@@ -10,6 +10,7 @@
     let
       inherit (config) xdg;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      compileCache = "${xdg.cacheHome}/node-compile-cache";
       storeDir = "${xdg.cacheHome}/pnpm/store";
       pnpm = lib.getExe config.programs.pnpm.package;
     in
@@ -17,6 +18,8 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
+      local.redeploy.cleaners.node.command =
+        "[[ ! -d ${lib.escapeShellArg compileCache} ]] || ${lib.getExe pkgs.fd} --type file --hidden --no-ignore --changed-before 30d . ${lib.escapeShellArg compileCache} --exec-batch rm -f --";
       local.redeploy.cleaners.pnpm.command =
         "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
 
@@ -37,7 +40,7 @@
 
       home.sessionVariables = {
         CF_SEND_TELEMETRY = "false";
-        NODE_COMPILE_CACHE = "${if isDarwin then "/tmp" else "/var/tmp"}/node-compile-cache";
+        NODE_COMPILE_CACHE = compileCache;
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_STORE_DIR = storeDir;
