@@ -52,23 +52,9 @@ let
 
   # --- [CLIENT_ENVIRONMENT] -------------------------------------------------------------
 
-  hostAttributes =
-    host:
-    let
-      platform = lib.systems.elaborate host.system;
-    in
-    {
-      "host.name" = host.name;
-      "os.type" = platform.parsed.kernel.name;
-      "host.arch" = platform.go.GOARCH;
-    };
   telemetry = local: {
     OTEL_EXPORTER_OTLP_ENDPOINT = "http://${socket local "opentelemetry-collector"}";
     OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
-    OTEL_RESOURCE_ATTRIBUTES =
-      hostAttributes local.host
-      |> lib.mapAttrsToList (key: value: "${key}=${value}")
-      |> lib.concatStringsSep ",";
   };
 
   # --- [HOST_COLLECTOR] -----------------------------------------------------------------
@@ -77,8 +63,24 @@ let
   hostCollector =
     local:
     let
-      attributes = hostAttributes local.host;
+      platform = lib.systems.elaborate local.host.system;
+      attributes = {
+        "host.name" = local.host.name;
+        "os.type" = platform.parsed.kernel.name;
+        "host.arch" = platform.go.GOARCH;
+      };
       inherit (endpoints local) logs metrics traces;
+      journal = {
+        convert_to_semantic_conventions = true;
+        operators = [
+          {
+            type = "move";
+            "if" = ''attributes["syslog.identifier"] != nil'';
+            from = ''attributes["syslog.identifier"]'';
+            to = ''resource["service.name"]'';
+          }
+        ];
+      };
     in
     lib.recursiveUpdate
       {
@@ -112,7 +114,7 @@ let
           resource.attributes =
             lib.mapAttrsToList (key: value: {
               inherit key value;
-              action = "upsert";
+              action = "insert";
             }) attributes
             ++ [
               {
@@ -127,7 +129,7 @@ let
         exporters = {
           "otlp_http/logs" = {
             logs_endpoint = logs;
-            headers."VL-Stream-Fields" = "service.name,host.name,journald._SYSTEMD_UNIT";
+            headers."VL-Stream-Fields" = "service.name,host.name";
           };
           otlp_http = {
             metrics_endpoint = metrics;
@@ -148,25 +150,28 @@ let
             ];
           };
           pipelines = {
+            logs = {
+              receivers = [ "otlp" ];
+              processors = [ "resource" ];
+              exporters = [ "otlp_http/logs" ];
+            };
             metrics = {
-              receivers = [ "host_metrics" ];
+              receivers = [
+                "host_metrics"
+                "otlp"
+              ];
               processors = [
                 "resource"
                 "transform"
               ];
               exporters = [ "otlp_http" ];
             };
-            "metrics/programs" = {
-              receivers = [ "otlp" ];
-              exporters = [ "otlp_http" ];
-            };
-            "logs/programs" = {
-              receivers = [ "otlp" ];
-              exporters = [ "otlp_http/logs" ];
-            };
             traces = {
               receivers = [ "otlp" ];
-              processors = [ "filter" ];
+              processors = [
+                "filter"
+                "resource"
+              ];
               exporters = [ "otlp_http" ];
             };
           };
@@ -176,7 +181,12 @@ let
         lib.optionalAttrs (local.host.class == "nixos") {
           receivers = {
             host_metrics.scrapers.memory.metrics."system.linux.memory.available".enabled = true;
-            journald.convert_to_semantic_conventions = true;
+            journald = journal // {
+              priority = "notice";
+            };
+            "journald/uploads" = journal // {
+              units = [ "niks3-auto-upload" ];
+            };
             file_log = {
               include = [ "/proc/pressure/*" ];
               start_at = "beginning";
@@ -200,15 +210,16 @@ let
                 "memory"
               ];
           service.pipelines = {
+            logs.receivers = [
+              "journald"
+              "journald/uploads"
+              "otlp"
+            ];
             metrics.receivers = [
               "host_metrics"
+              "otlp"
               "signal_to_metrics"
             ];
-            logs = {
-              receivers = [ "journald" ];
-              processors = [ "resource" ];
-              exporters = [ "otlp_http/logs" ];
-            };
             "logs/pressure" = {
               receivers = [ "file_log" ];
               exporters = [ "signal_to_metrics" ];
@@ -390,9 +401,9 @@ let
           max by ("host.name","host.configuration.revision") ({"system.uptime"})
         '')
         (logBars "Processes the kernel or systemd-oomd killed for memory" "short"
-          "{{host.name}} {{syslog.identifier}}"
+          "{{host.name}} {{service.name}}"
           ''
-            syslog.identifier:in(kernel,systemd-oomd) ("Killed process" or "for killing") | stats by (host.name,syslog.identifier) count() kills
+            service.name:in(kernel,systemd-oomd) ("Killed process" or "for killing") | stats by (host.name,service.name) count() kills
           ''
         )
         (lines "CPU in use" "percentunit" "{{host.name}}" ''
@@ -423,10 +434,10 @@ let
           max by ("host.name",direction) (rate({"system.network.io"}))
         '')
         (logBars "Nix cache uploads, and paths never queued" "short" "{{host.name}} {{event}}" ''
-          journald._SYSTEMD_UNIT:="niks3-auto-upload.service" | extract_regexp "msg=\"(?P<event>Upload (complete|failed)|Not queueing path)" from _msg | filter event:* | stats by (host.name,event) count() events
+          service.name:=niks3-hook | extract_regexp "msg=\"(?P<event>Upload (complete|failed)|Not queueing path)" from _msg | filter event:* | stats by (host.name,event) count() events
         '')
         (records "Failed units" ''
-          syslog.identifier:=systemd "Failed with result" | fields _time, _msg, severity_text, host.name
+          service.name:=systemd "Failed with result" | fields _time, _msg, severity_text, host.name
         '')
       ];
     };
@@ -454,8 +465,8 @@ let
         (bars "Failed MCP calls" "short" "{{service.name}} {{error.type}}" ''
           sum by ("service.name","error.type") (increase({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
         '')
-        (records "Errors logged by services and failed Nx tasks" ''
-          service.name:* severity_text:~"(?i)^(error|fatal)" | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id
+        (records "Errors of services, units and Nx tasks" ''
+          severity_text:~"(?i)^(err|crit|alert|emerg|fatal)" | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id
         '')
       ];
     };
