@@ -3,12 +3,12 @@
     "version": "0.1.0",
     "private": true,
     "dependencies": {
-        "@modelcontextprotocol/inspector": "^2.19.0",
-        "@n8n/cli": "^1.5.0",
+        "@modelcontextprotocol/inspector": "^2.20.0",
+        "@n8n/cli": "^1.7.1",
         "@pnp/cli-microsoft365": "^12.2.0-beta.27b1dab",
         "@tavily/cli": "^1.0.2",
-        "awwwards-mcp": "^1.23.0",
-        "ctx7": "^0.13.3",
+        "awwwards-mcp": "^1.24.0",
+        "ctx7": "^0.13.6",
         "defuddle": "^0.19.13"
     }
 }

@@ -4,7 +4,7 @@
 
 mkPnpmTools {
   root = ./.;
-  hash = "sha256-xK8VQ+LU9DC+2ee1Wdfo2fEHb+mikXbPaIfZzx00IOo=";
+  hash = "sha256-igiRuOtlE4OT77U6GkBsbfQqmet/VS0Cuzsg4GVXKxc=";
   tools = {
     arena = { };
     asar = { };

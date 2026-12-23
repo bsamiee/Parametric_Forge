@@ -7,7 +7,7 @@
         "@electron/asar": "^4.3.4",
         "@gltf-transform/cli": "^4.5.1",
         "@nexrender/cli": "^1.63.3",
-        "bambu-printer-mcp": "^1.1.120",
-        "hyperframes": "^0.10.43"
+        "bambu-printer-mcp": "^1.1.124",
+        "hyperframes": "^0.10.59"
     }
 }

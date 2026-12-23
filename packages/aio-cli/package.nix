@@ -4,7 +4,7 @@
 
 mkPnpmTools {
   root = ./.;
-  hash = "sha256-S8z6ZxDMzkVhRr/ae0JDrOifv9AcwIrppbYggpaUPew=";
+  hash = "sha256-HDJ5fN4wR5qXhOplk6CtVDOT/TNfplAk/OyDF+rrd6A=";
   tools.aio.env = {
     AIO_TELEMETRY_DISABLED = "1";
     AIO_SKIP_NEW_VERSION_CHECK = "1";

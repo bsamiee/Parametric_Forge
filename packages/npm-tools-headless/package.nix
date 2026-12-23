@@ -24,7 +24,7 @@ in
 
 (mkPnpmTools {
   root = ./.;
-  hash = "sha256-eDD056Y+Ki9/ZgCpSf3rTrJFBPWZuQJStIqfrK/Pi5c=";
+  hash = "sha256-9pWEKF7u17E4q4KMXZRhiGjD+bsGUyZiZZL7YP+83tw=";
   tools = {
     mcp-inspector = {
       commands = [

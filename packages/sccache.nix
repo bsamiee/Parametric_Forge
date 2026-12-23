@@ -9,14 +9,14 @@
 
 mkPackageOverride pkgs.sccache (
   finalAttrs: old: {
-    version = "0.21.0-unstable-2026-12-19";
+    version = "0.22.0-unstable-2026-12-22";
     src = fetchFromGitHub {
       owner = "mozilla";
       repo = "sccache";
-      rev = "a3556bce5379a194e7e0c811e9b27c443221943c";
-      hash = "sha256-OEYaIMmTsVOAPjqHbTqnezwNVFdmAfrpHOpH5JbhG7E=";
+      rev = "fc358bfb5ead3d6677c672f6dd9e316bbc3c85fd";
+      hash = "sha256-YCzyKtw549rCjJCV5nh3sPEUlgIVGRIdafeDxsc0bcE=";
     };
-    cargoHash = "sha256-JJD9nNVmUti2M1tILuqEgk00fixxAZ+9P4GhL7m1stQ=";
+    cargoHash = "sha256-xKxV4SQc1R8v221EF6aoVT+Wnj4gRPLThIyzhca82RM=";
     patches = [ ];
     passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
     meta = old.meta // {

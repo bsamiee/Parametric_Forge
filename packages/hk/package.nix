@@ -7,12 +7,12 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride pkgs.hk (finalAttrs: {
-  version = "2.17.0";
+  version = "2.18.0";
   src = fetchFromGitHub {
     owner = "jdx";
     repo = "hk";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-4AJASC4ERb5bMiozXxp0NE8NDQWtkU6GOGI/xdEJ+CY=";
+    hash = "sha256-QLBeX3OkQmcy6UlNIjmTT6Km5x2ul9td8EabXBRnyTg=";
   };
-  cargoHash = "sha256-0QoCOhUxMgwa0ikJZlUnYNnn1Ac/Nvrhj8gckywDPBU=";
+  cargoHash = "sha256-SWEms4lK/WpPgbIxJ9YlCiHu0Fdj5LCZcP2Wrsb9NUs=";
 })

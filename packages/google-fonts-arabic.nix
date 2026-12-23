@@ -10,11 +10,11 @@
 
 stdenvNoCC.mkDerivation {
   pname = "google-fonts-arabic";
-  version = "0.4.9-unstable-2026-12-11";
+  version = "0.4.9-unstable-2026-12-18";
   src = fetchFromGitHub {
     owner = "google";
     repo = "fonts";
-    rev = "97b86ff6f36da243cc5de16185f9e82eebec2970";
+    rev = "ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9";
     sparseCheckout = [
       "ofl/markazitext"
       "ofl/qahiri"
