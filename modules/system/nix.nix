@@ -98,23 +98,17 @@ in
         };
       };
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        nix-bootstrap =
-          let
-            nix = nixFor pkgs;
-          in
-          pkgs.runCommand "nix-bootstrap.tar.xz"
+        nix-bootstrap = pkgs.callPackage "${inputs.nixpkgs}/nixos/lib/make-system-tarball.nix" {
+          fileName = "nix-bootstrap";
+          contents = [ ];
+          storeContents = [
             {
-              closure = pkgs.closureInfo { rootPaths = [ nix ]; };
-              meta.description = "Fleet Nix with its registration, unpacked into an empty /nix";
+              object = nixFor pkgs;
+              symlink = "/nix/var/nix/gcroots/nix";
             }
-            ''
-              mkdir -p var/nix/gcroots
-              ln -s ${nix} var/nix/gcroots/nix
-              mapfile -t paths <"$closure/store-paths"
-              tar --create --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner --hard-dereference \
-                --directory="$closure" registration --directory="$PWD" var --directory=/nix "''${paths[@]#/nix/}" |
-                xz --threads=0 >"$out"
-            '';
+          ];
+          extraCommands = "mv nix-path-registration nix/registration";
+        };
       };
     };
 
@@ -140,13 +134,14 @@ in
           upload.package
         ];
         text = ''
-          [[ -e $DRV_PATH ]] || {
+          if [[ -e $DRV_PATH ]]; then
+            [[ $(nix derivation show "$DRV_PATH" | jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) != false ]] || exit 0
+          else
             OUT_PATHS=$(nix path-info --stdin --json --json-format 1 <<<"''${OUT_PATHS// /$'\n'}" |
-              jq -r '[to_entries[] | select(.value.narSize >= ${toString largePath}).key] | join(" ")')
+              jq -r 'to_entries[] | select(.value.narSize >= ${toString largePath}).key')
             printf 'publish-outputs: %s is not in this store, queueing its large outputs alone: %s\n' "$DRV_PATH" "''${OUT_PATHS:-none}" >&2
             DRV_PATH=""
-          }
-          [[ -z $DRV_PATH || $(nix derivation show "$DRV_PATH" | jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) != false ]] || exit 0
+          fi
           exec niks3-hook send --socket ${lib.escapeShellArg upload.socketPath}
         '';
       };
@@ -193,29 +188,21 @@ in
             && (peer.system != host.system || peer.builder.speedFactor > (host.builder.speedFactor or 0))
           )
           |> lib.mapAttrsToList (
-            name: peer:
-            let
-              inherit (self."${peer.class}Configurations".${name}.config) nix;
-            in
-            {
+            name: peer: {
               hostName = peer.fqdn;
+              sshUser =
+                {
+                  darwin = deployUser peer;
+                  nixos = "nix-ssh";
+                }
+                .${peer.class};
               sshKey = host.keys.identityFile;
+              protocol = "ssh-ng";
               systems = [ peer.system ];
               inherit (peer.builder) speedFactor;
               maxJobs = peer.jobs;
-              supportedFeatures = nix.settings.system-features;
+              supportedFeatures = self."${peer.class}Configurations".${name}.config.nix.settings.system-features;
             }
-            // {
-              darwin = {
-                sshUser = deployUser peer;
-                protocol = "ssh-ng";
-              };
-              nixos = {
-                sshUser = "nix-ssh";
-                inherit (nix.sshServe) protocol;
-              };
-            }
-            .${peer.class}
           );
         distributedBuilds = config.nix.buildMachines != [ ];
         settings = sharedNixSettings // {
