@@ -46,6 +46,7 @@ in
       units = lib.concatMap (group: lib.attrNames group.work) (lib.attrValues groups);
       tokenFile = config.services.onepassword-secrets.secretPaths.githubToken;
       docker = config.virtualisation.docker.package;
+      ciSlice = config.systemd.slices.ci-heavy.name;
       nixLd = builtins.intersectAttrs {
         NIX_LD = null;
         NIX_LD_LIBRARY_PATH = null;
@@ -114,7 +115,10 @@ in
 
         # --- [DOCKER]
 
-        virtualisation.docker.enable = true;
+        virtualisation.docker = {
+          enable = true;
+          daemon.settings.cgroup-parent = ciSlice;
+        };
 
         # --- [SECRETS]
 
@@ -125,7 +129,15 @@ in
 
         # --- [SYSTEMD]
 
-        systemd.services = lib.concatMapAttrs (
+        systemd.slices.ci-heavy.sliceConfig = {
+          MemoryHigh = "56%";
+          MemoryMax = "69%";
+          IOWeight = 50;
+        };
+        systemd.services = {
+          docker.serviceConfig.Slice = ciSlice;
+        }
+        // lib.concatMapAttrs (
           _: group:
           lib.mapAttrs (_: work: {
             restartIfChanged = false;

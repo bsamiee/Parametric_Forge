@@ -27,13 +27,11 @@ let
       darwin = config.local.host.class == "darwin";
     in
     {
-      secrets =
-        secretRows [ "GITHUB_TOKEN" ]
-        // lib.optionalAttrs config.services.niks3-auto-upload.enable {
-          niks3Token.reference = refs.NIKS3_TOKEN.ref;
-        };
+      secrets = secretRows [ "GITHUB_TOKEN" ] // {
+        niks3Token.reference = refs.NIKS3_TOKEN.ref;
+      };
       templates.nixTokens = {
-        path = config.local.nix.secretFiles.tokens;
+        path = config.local.nix.tokenFile;
         content = "access-tokens = github.com=${opnix.placeholder.githubToken}\n";
         owner = config.local.user.username;
         services = lib.optional (!darwin) "nix-daemon";

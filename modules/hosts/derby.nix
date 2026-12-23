@@ -33,37 +33,6 @@ in
     };
     jobs = 4;
     builder.speedFactor = 2;
-    os = [
-      (
-        { config, ... }:
-        let
-          ciSlice = config.systemd.slices.ci-heavy.name;
-        in
-        {
-          services.github-runners.unreal.repository = "Rasm";
-          virtualisation.docker.daemon.settings.cgroup-parent = ciSlice;
-          systemd = {
-            slices.ci-heavy.sliceConfig = {
-              MemoryHigh = "56%";
-              MemoryMax = "69%";
-              IOWeight = 50;
-            };
-            services = {
-              docker.serviceConfig.Slice = ciSlice;
-              atuin.serviceConfig = {
-                MemoryHigh = "3%";
-                MemoryMax = "6%";
-                CPUWeight = 50;
-                IOWeight = 50;
-              };
-              nix-daemon.serviceConfig = {
-                CPUWeight = 75;
-                IOWeight = 75;
-              };
-            };
-          };
-        }
-      )
-    ];
+    os = [ { services.github-runners.unreal.repository = "Rasm"; } ];
   };
 }

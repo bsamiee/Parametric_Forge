@@ -64,8 +64,8 @@ in
 
   config.flake.lib.ciNixConf = {
     base = sharedNixSettings // {
-      extra-substituters = map (cache: cache.readUrl) publicCaches;
-      extra-trusted-public-keys = map (cache: cache.publicKey) publicCaches;
+      extra-substituters = lib.catAttrs "readUrl" publicCaches;
+      extra-trusted-public-keys = lib.catAttrs "publicKey" publicCaches;
       max-jobs = "auto";
       max-substitution-jobs = 64;
       narinfo-cache-negative-ttl = 0;
@@ -108,34 +108,26 @@ in
     let
       inherit (config.local) host user;
       inherit (config.local.site) network hosts;
-      isServer = lib.elem "server" host.roles;
-      runsAgents = lib.elem "agent-host" host.roles;
-      hostCaches = lib.filterAttrs (
-        _: cache:
-        !cache.workstationOnly || runsAgents || (host.homeManager && lib.elem "workstation" host.roles)
-      ) network.caches;
-
-      # --- [PATHS]
-
-      secretFiles = {
-        tokens = "${
-          if host.class == "darwin" then
-            "${config.home-manager.users.${user.username}.xdg.stateHome}/secrets"
-          else
-            config.services.onepassword-secrets.outputDir
-        }/nix-tokens.conf";
-      };
-
+      hostCaches =
+        lib.attrValues network.caches |> lib.filter (cache: host.homeManager || !cache.workstationOnly);
     in
     {
 
       # --- [OPTIONS]
 
-      options.local.nix.secretFiles = mkDerived (lib.types.attrsOf lib.types.str) secretFiles;
+      options.local.nix.tokenFile = mkDerived lib.types.str "${
+        {
+          darwin = "${config.home-manager.users.${user.username}.xdg.stateHome}/secrets";
+          nixos = config.services.onepassword-secrets.outputDir;
+        }
+        .${host.class}
+      }/nix-tokens.conf";
+
+      # --- [CACHE_UPLOAD]
 
       config.services.niks3-auto-upload = {
-        enable = lib.mkDefault true;
-        authTokenFile = lib.mkIf config.services.niks3-auto-upload.enable config.services.onepassword-secrets.secretPaths.niks3Token;
+        enable = true;
+        authTokenFile = config.services.onepassword-secrets.secretPaths.niks3Token;
         serverUrl = network.services.niks3.url;
       };
 
@@ -144,8 +136,8 @@ in
       config.nix = {
         package = nixFor pkgs;
         channel.enable = false;
-        extraOptions = "!include ${secretFiles.tokens}";
-        registry = lib.optionalAttrs (!isServer) {
+        extraOptions = "!include ${config.local.nix.tokenFile}";
+        registry = lib.optionalAttrs (host.class == "darwin") {
           platform.to = {
             type = "git";
             url = "file://${host.flakeRoot}";
@@ -170,15 +162,15 @@ in
         settings = sharedNixSettings // {
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
-          min-free = lib.mkDefault "10G";
-          max-free = lib.mkDefault "30G";
+          min-free = "10G";
+          max-free = "30G";
           max-jobs = host.jobs;
           cores = lib.mkIf (host.cores != null) host.cores;
           warn-large-path-threshold = "64M";
           lint-url-literals = "warn";
           lint-short-path-literals = "warn";
-          substituters = lib.mapAttrsToList (_: cache: cache.readUrl) hostCaches;
-          trusted-public-keys = lib.mapAttrsToList (_: cache: cache.publicKey) hostCaches;
+          substituters = lib.catAttrs "readUrl" hostCaches;
+          trusted-public-keys = lib.catAttrs "publicKey" hostCaches;
         };
       };
 
@@ -207,10 +199,7 @@ in
 
       imports = [ inputs.niks3.darwinModules.niks3-auto-upload ];
       options.local.nix.storeUuid = lib.mkOption {
-        type = lib.types.nullOr (
-          lib.types.strMatching "[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}"
-        );
-        default = null;
+        type = lib.types.strMatching "[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}";
       };
 
       # --- [DAEMON]
@@ -221,7 +210,7 @@ in
 
       # --- [STORE_VOLUME]
 
-      config.launchd.daemons.darwin-store = lib.mkIf (config.local.nix.storeUuid != null) {
+      config.launchd.daemons.darwin-store = {
         script = ''
           set -eu
           uuid=${lib.toUpper config.local.nix.storeUuid}
@@ -260,17 +249,10 @@ in
       {
         config,
         lib,
-        options,
-        pkgs,
         ...
       }:
       let
         inherit (config.local) host;
-        upstreamFeatures =
-          (options.nix.settings.type.getSubOptions [
-            "nix"
-            "settings"
-          ]).system-features.default;
       in
       {
         imports = [ inputs.niks3.nixosModules.niks3-auto-upload ];
@@ -284,15 +266,9 @@ in
             auto-allocate-uids = true;
             use-cgroups = true;
             system-features = lib.mkForce (
-              lib.unique (
-                host.builder.features or (lib.remove "kvm" upstreamFeatures)
-                ++ nixosFeatures
-                ++ lib.filter (lib.hasPrefix "gccarch-") upstreamFeatures
-                ++ lib.optional (lib.any (lib.flip lib.elem config.boot.kernelModules) [
-                  "kvm-intel"
-                  "kvm-amd"
-                ]) "kvm"
-              )
+              host.builder.features or [ ]
+              ++ nixosFeatures
+              ++ lib.optional (lib.any (lib.hasPrefix "kvm-") config.boot.kernelModules) "kvm"
             );
           };
         };
@@ -304,7 +280,7 @@ in
         };
         systemd.services.nix-daemon.serviceConfig = {
           Delegate = true;
-          OOMScoreAdjust = lib.mkDefault 250;
+          OOMScoreAdjust = 250;
         };
       };
 
