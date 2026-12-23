@@ -47,9 +47,10 @@ in
       tokenFile = config.services.onepassword-secrets.secretPaths.githubToken;
       docker = config.virtualisation.docker.package;
       ciSlice = config.systemd.slices.ci-heavy.name;
-      nixLd = builtins.intersectAttrs {
+      runtime = builtins.intersectAttrs {
         NIX_LD = null;
         NIX_LD_LIBRARY_PATH = null;
+        PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = null;
       } config.environment.sessionVariables;
 
       # --- [RUNNER_DEFAULTS]
@@ -79,7 +80,7 @@ in
             package = mkDefault pkgs.local.github-runner;
             extraPackages = [ docker ];
             extraLabels = [ name ];
-            extraEnvironment = nixLd // {
+            extraEnvironment = runtime // {
               RUNNER_TOOL_CACHE = "${cache}/tools";
             };
             serviceOverrides = {

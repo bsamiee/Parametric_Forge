@@ -68,7 +68,12 @@
     # --- [AGENT_HOST] -------------------------------------------------------------------
 
     role-agent-host =
-      { config, lib, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (config.users.users.${config.local.user.username}) uid;
         session.MemoryLow = "2G";
@@ -78,7 +83,23 @@
 
         # --- [BROWSERS]
 
-        environment.variables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
+        programs.nix-ld.libraries =
+          let
+            inherit (pkgs.playwright-driver.components) chromium chromium-headless-shell firefox;
+            dependencies = lib.closePropagation (
+              chromium.buildInputs
+              ++ chromium-headless-shell.buildInputs
+              ++ firefox.buildInputs
+              ++ firefox.runtimeDependencies
+            );
+          in
+          map (package: package.lib or package.out or package) dependencies
+          ++ [
+            pkgs.ffmpeg.lib
+            pkgs.pipewire
+            pkgs.vulkan-loader
+          ];
+        environment.sessionVariables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
         fonts = {
           fontconfig.enable = true;
           enableDefaultPackages = true;

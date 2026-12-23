@@ -6,6 +6,7 @@
   flake.modules.homeManager = {
 
     dev.programs.claude-code.settings = {
+      promptCacheTtl = "1h";
       permissions.defaultMode = "bypassPermissions";
       skipDangerousModePermissionPrompt = true;
       cleanupPeriodDays = 1;

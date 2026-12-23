@@ -44,9 +44,9 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 
 Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) lists each peer once by its MagicDNS name. Each machine signs in with its own key.
 
-- Run a command with `ssh ogden <command>` or copy files with `rsync` using the same name
+- Run a command with `ssh <name> <command>` or copy files with `rsync` using the same name
 - Use `sudo` on either server or connect with `ssh root@<name>`. During a tailnet outage use `ssh root@<public-ip>`
-- Attach with `ssh -t ogden zellij attach --create main` or the WezTerm command palette
+- Attach with `ssh -t <name> zellij attach --create main` or the WezTerm command palette
 - Run `zellij action new-tab --layout peers` and press Enter in the host pane
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
@@ -57,19 +57,23 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 ### [02.2]-[T3]
 
-Forge declares the T3 Nightly app on the Mac, and T3 installs its own service on each agent host it runs on. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3` on each machine, and Forge writes none of them. Claude and Codex each run as one default instance on the terminal homes `~/.claude` and `~/.codex`, and CLIProxyAPI chooses the account. Antigravity runs one instance per Google account, since Google's terms bar proxied sign-ins and an account that uses one risks a ban.
+Forge installs T3 Nightly on the Mac. T3 owns its service, settings and provider instances in `~/.t3` on each machine. Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account.
 
-Each machine joins the owner's T3 Connect account and links to every other machine, so threads start, continue and hand off in both directions. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
+Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. Open each repository once under its Git remote. In project settings, use worktrees for new threads and run `nix run .#setup` before the agent starts where the flake provides it. A linked machine has its own checkout.
+
+Give dedicated Linux agent hosts the highest [load balancing](https://t3.codes/docs/remote-access#balance-new-threads-across-machines) preference and exclude interactive workstations from automatic placement. Choose an Apple host for work that needs its SDK or desktop. These preferences apply to new threads. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
 
 Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a T3 thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
 ### [02.3]-[CLIPROXYAPI]
 
-The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) and holds every Claude and Codex sign-in. Tailscale Serve publishes it to the tailnet on port 8317, and Forge points Claude Code and Codex on each workstation and agent host at it. Each session keeps one account, and a new session goes to the account whose weekly quota resets soonest. Run it on a residential connection. Claude and Codex stop on every machine while that host is asleep or offline. [Proxy](modules/dev/cliproxyapi.nix)
+The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) on a residential connection. Keep it awake. Tailscale Serve publishes the [proxy](modules/dev/cliproxyapi.nix) on port 8317. The scheduler favors the earliest weekly reset and keeps each session on an eligible account.
 
 - Open `https://<host>:8317/management.html` with the key in `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token` to add, pause or remove an account
 - Sign in on that host with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login`, or `-codex-login`, and turn on WebSockets for each new Codex account
-- Add the proxy in T3 under Settings, Providers, Usage providers with the same address, once per environment. Give the key as its `op://` reference, which needs `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`
+- In each environment’s **Settings → Providers**, select **Use existing CLI** for [Codex](https://t3.codes/docs/providers-codex) and set **Launch arguments** to `-c model_provider=cliproxyapi`
+- In [Claude](https://t3.codes/docs/providers-claude) **Environment variables**, set `ANTHROPIC_BASE_URL=https://<host>:8317` and `ANTHROPIC_AUTH_TOKEN=cliproxyapi`
+- Add the same URL under [Usage providers](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with the `op://` reference and `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`. The hub reports balances. CLIProxyAPI selects the account.
 - Move it to another host by moving the aspect, copying `~/.cli-proxy-api/{claude,codex}-*.json` while the proxy is stopped, and running `tailscale serve --https=8317 off` on the old host
 
 ### [02.4]-[GOOGLE_AND_COLAB]
@@ -101,15 +105,21 @@ Windows guests consume the participating repositories’ `windows-toolchain` exp
 3. Install Xcode Command Line Tools with `xcode-select --install` and install Homebrew
 4. Sign in to 1Password and enable its CLI integration
 5. Check out Forge at the location declared by the [site user](modules/system/users.nix)
-6. Set `local.nix.storeUuid` in the [Mac host](modules/hosts/macbook.nix) to the encrypted store volume UUID
+6. Set the Mac's Local Hostname to match its [host record](modules/hosts/macbook.nix) and enable Remote Login
+7. Read the store UUID with `diskutil info -plist /nix | plutil -extract VolumeUUID raw -`
+8. For a new Mac, add `modules/hosts/<name>.nix` with `system = "aarch64-darwin"`, the workstation role, its own state versions, cores, jobs and `local.nix.storeUuid`. Leave `builder` and `activate` unset. Keep media and the proxy on their owners. Set `local.hosts.windows.launchHost` in the [guest record](modules/hosts/windows.nix) to the Mac that owns it before adding a second Mac of the same architecture
+9. Include the host file in Git, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and include [the resulting public keys](modules/hosts/identities.json) in the fleet revision. [Identity provisioning](modules/hosts/install.nix) uses 1Password and GitHub CLI
+10. Set the [opnix](https://github.com/brizzbuzz/opnix) service account token with `sudo nix run --inputs-from . opnix -- token set` and open a new shell
 
-Get the mounted store UUID with `diskutil info -plist /nix | plutil -extract VolumeUUID raw -`. From the repository root, activate the Mac using the locked nix-darwin input. [nix-darwin installation](https://github.com/nix-darwin/nix-darwin#step-2-installing-nix-darwin)
+From the repository root, activate the Mac using the locked [nix-darwin input](https://github.com/nix-darwin/nix-darwin#step-2-installing-nix-darwin).
 
 ```sh
-sudo nix run --inputs-from . nix-darwin#darwin-rebuild -- switch --flake .#macbook
+sudo nix run --inputs-from . nix-darwin#darwin-rebuild -- switch --flake ".#$(scutil --get LocalHostName)"
 ```
 
-Before that first switch, write the 1Password service account token where [opnix](https://github.com/brizzbuzz/opnix) reads it with `sudo nix run --inputs-from . opnix -- token set`, then open a new shell. Each switch renders the session secrets, Nix daemon credentials and SSH key from 1Password. Run the same command after a token rotation, then switch. [Secrets](modules/system/secrets.nix)
+Join Tailscale under the same host name and [link the machine in T3](#022-t3). Each switch renders the [session secrets, Nix daemon credentials and SSH key](modules/system/secrets.nix) from 1Password. After a token rotation, repeat step 10 and switch.
+
+On an Apple build host, install and select the project's full Xcode, Metal Toolchain and required simulator runtimes. Complete Xcode first launch and sign in to the desktop for Keychain, signing and UI work. Activate each Mac from its own checkout. The NixOS install and remote switch targets apply to servers.
 
 ## [04]-[HOST_OPERATIONS]
 

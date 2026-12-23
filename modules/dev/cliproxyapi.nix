@@ -16,12 +16,10 @@ in
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local.cliproxyapi.codex = mkDerived lib.types.raw rec {
-    model_provider = "cliproxyapi";
-    openai_base_url = "${url}/v1";
+  options.local.cliproxyapi.codex = mkDerived lib.types.raw {
     model_providers.cliproxyapi = {
       name = "OpenAI";
-      base_url = openai_base_url;
+      base_url = "${url}/v1";
       supports_websockets = true;
     };
   };
@@ -34,18 +32,6 @@ in
 
   config.flake.modules.homeManager = {
 
-    # --- [DEV]
-
-    dev.programs.claude-code.settings = {
-      promptCacheTtl = "1h";
-      env = {
-        ANTHROPIC_BASE_URL = url;
-        ANTHROPIC_AUTH_TOKEN = "cliproxyapi";
-        ANTHROPIC_DEFAULT_HAIKU_MODEL = "claude-haiku-5-5";
-        CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1";
-      };
-    };
-
     # --- [CLIPROXYAPI]
 
     cliproxyapi =
@@ -56,7 +42,16 @@ in
         ...
       }:
       let
-        inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) cli-proxy-api;
+        cli-proxy-api =
+          inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.cli-proxy-api.overrideAttrs
+            (prev: {
+              __darwinAllowLocalNetworking = true;
+              postPatch = (prev.postPatch or "") + ''
+                substituteInPlace sdk/cliproxy/auth/conductor_cooldown.go \
+                  --replace-fail 'websocket.CloseAbnormalClosure:' 'websocket.CloseAbnormalClosure, websocket.CloseServiceRestart:' \
+                  --replace-fail 'strings.Contains(lower, "websocket: close 1006")' 'strings.Contains(lower, "websocket: close 1006") || strings.Contains(lower, "websocket: close 1012")'
+              '';
+            });
         inherit (pkgs.local) expiring-quota-first;
         socket = lib.head config.local.listeners.cliproxyapi;
         opnix = config.programs.onepassword-secrets;
@@ -100,12 +95,17 @@ in
               };
               routing = {
                 session-affinity = true;
+                cooldown.save-cooldown-status = true;
                 retry = {
-                  request-retry = 3;
+                  request-retry = 1;
                   max-retry-interval = 30;
                 };
               };
               upstream.claude.header-defaults.native-entrypoints = [ "t3-code" ];
+              upstream.codex = {
+                stream-bootstrap-buffering = true;
+                stream-bootstrap-timeout = "20s";
+              };
               plugins = {
                 enabled = true;
                 dir = "${expiring-quota-first}/lib";

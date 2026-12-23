@@ -40,6 +40,7 @@
         NODE_COMPILE_CACHE = "${if isDarwin then "/tmp" else "/var/tmp"}/node-compile-cache";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
+        PNPM_CONFIG_STORE_DIR = storeDir;
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";
       }
       // lib.optionalAttrs isDarwin {
@@ -81,12 +82,6 @@
       };
 
       # --- [ACTIVATION] -----------------------------------------------------------------
-
-      local.activationStamps.pnpmStore.existPaths = [ "${xdg.configHome}/pnpm/config.yaml" ];
-      home.activation.pnpmStore = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run env XDG_CONFIG_HOME=${lib.escapeShellArg xdg.configHome} ${pnpm} \
-          config set --location global store-dir ${lib.escapeShellArg storeDir}
-      '';
 
       local.initialFiles.m365 = {
         target = "${xdg.configHome}/configstore/cli-m365-config.json";
