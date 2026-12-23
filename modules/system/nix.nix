@@ -344,10 +344,6 @@ in
         systemd.tmpfiles.settings.nix-builds."/nix/var/nix/builds/*"."R!" = { };
       };
 
-    # --- [ROLE_AGENT_HOST]
-
-    role-agent-host.nix.gc.automatic = true;
-
     # --- [ROLE_SERVER]
 
     role-server =
