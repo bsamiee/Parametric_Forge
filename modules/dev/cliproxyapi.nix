@@ -10,7 +10,7 @@ let
   inherit (config.local) hosts secrets;
   port = 8317;
   owner = lib.findSingle (host: lib.elem "cliproxyapi" host.aspects) null null (lib.attrValues hosts);
-  url = "https://${owner.fqdn}:${toString port}";
+  api = "https://${owner.fqdn}:${toString port}/v1";
 in
 {
 
@@ -19,7 +19,10 @@ in
   options.local.cliproxyapi.codex = mkDerived lib.types.raw {
     model_providers.cliproxyapi = {
       name = "OpenAI";
-      base_url = "${url}/v1";
+      base_url = api;
+      model_catalog_url = "${api}/models";
+      experimental_bearer_token = "cliproxyapi";
+      supports_websockets = false;
     };
   };
 
@@ -30,8 +33,6 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config.flake.modules.homeManager = {
-
-    # --- [CLIPROXYAPI]
 
     cliproxyapi =
       {

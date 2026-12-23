@@ -126,14 +126,21 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 
 ### [02.3]-[CLIPROXYAPI]
 
-The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) on a residential connection. Keep it awake. Tailscale Serve publishes the [proxy](modules/dev/cliproxyapi.nix) on port 8317. The scheduler favors the earliest weekly reset and keeps each session on an eligible account.
+Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connection. Tailscale Serve controls access to port 8317. [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) keeps a session on an eligible account and favors the earliest weekly reset for new sessions.
 
-- Open `https://<host>:8317/management.html` with the key in `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token` to add, pause or remove an account
-- Sign in on that host with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login` or `-codex-login`. In the management UI, keep WebSockets and HTTP-to-WebSockets off on each pooled Codex account. Streaming HTTP avoids the upstream WebSocket session limit
-- In each environment’s Settings → Providers, select Use existing CLI for the pooled [Codex](https://t3.codes/docs/providers-codex) instance and set Launch arguments to `-c model_provider=cliproxyapi -c features.reasoning_effort_override=false`. Each request then uses the selected model’s effort. A fork can choose a different model without replaying its parent’s effort changes
-- In [Claude](https://t3.codes/docs/providers-claude) Environment variables, set `ANTHROPIC_BASE_URL=https://<host>:8317` and `ANTHROPIC_AUTH_TOKEN=cliproxyapi`
-- Add the same URL under [Usage providers](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with the `op://` reference and `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`. The hub reports balances. CLIProxyAPI selects the account
-- Move it to another host by moving the aspect, copying `~/.cli-proxy-api/{claude,codex}-*.json` while the proxy is stopped, and running `tailscale serve --https=8317 off` on the old host
+Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token`. For a terminal login on that host, run `cli-proxy-api -config ~/.cli-proxy-api/config.yaml` with `-claude-login` or `-codex-login`. Keep WebSockets and HTTP-to-WebSockets off on every Codex account. Both legs use streaming HTTP.
+
+In Settings → Providers, keep one pooled instance per harness. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers at the proxy. The picker selects the model and effort. The proxy selects the account.
+
+- Select Use existing CLI in [Codex](https://t3.codes/docs/providers-codex)
+- Set Launch arguments to `-c model_provider=cliproxyapi -c features.reasoning_effort_override=false`
+- In [Claude](https://t3.codes/docs/providers-claude), set `ANTHROPIC_BASE_URL=https://<host>:8317` and `ANTHROPIC_AUTH_TOKEN=cliproxyapi`
+- Add the host URL and management reference under [Usage providers](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub)
+- Enable `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env` for the reference
+
+After changing the transport, let active turns finish and reopen the provider. The running Codex app server keeps its previous configuration.
+
+To move the proxy, move the aspect, copy `~/.cli-proxy-api/{claude,codex}-*.json` with the proxy stopped and run `tailscale serve --https=8317 off` on the old host.
 
 ### [02.4]-[GOOGLE_AND_COLAB]
 
