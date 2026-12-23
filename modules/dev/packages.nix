@@ -131,6 +131,10 @@
             "${config.home.homeDirectory}/Library/Caches/ghidra/projects"
           else
             "${config.local.host.devRoot}/ghidra/projects";
+
+        # --- [COMPLETION]
+
+        xdg.configFile."carapace/choices/ipsw" = lib.mkIf isDarwin { text = "ipsw/cobra@bridge"; };
       };
 
     # --- [WORKSTATION] ------------------------------------------------------------------

@@ -151,9 +151,7 @@ in
     "%USERPROFILE%\\.config\\atuin\\config.toml" = toml.generate "atuin.toml" (
       (removeAttrs (portable config.programs.atuin.settings) [
         "daemon"
-        "interrupt"
         "output"
-        "threads"
       ])
       // {
         search_mode = "fuzzy";

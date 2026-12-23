@@ -204,5 +204,6 @@
         config.hwdec = "auto";
       };
       xdg.configFile."mpv/mpv.conf".force = true;
+      xdg.configFile."carapace/choices/pdfcpu".text = "pdfcpu/cobra@bridge";
     };
 }

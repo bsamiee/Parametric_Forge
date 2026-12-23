@@ -136,8 +136,6 @@
       // (lib.genAttrs' [
         "doppler"
         "hostinger"
-        "ipsw"
-        "pdfcpu"
         "regctl"
         "tscli"
         "yq"
