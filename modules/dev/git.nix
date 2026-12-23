@@ -61,7 +61,14 @@
             ".claude/worktrees/"
           ];
 
-          attributes = lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv;
+          attributes = lib.mkAfter (
+            lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv
+            ++ map (lock: "${lock} merge=text") [
+              "*.lock"
+              "*-lock.*"
+              "*.lock.json"
+            ]
+          );
 
           signing = {
             key = config.local.host.keys.identityFile;
