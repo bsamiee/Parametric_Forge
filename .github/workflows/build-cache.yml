@@ -52,11 +52,13 @@ jobs:
         runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-linux'].runner }}
         timeout-minutes: 15
         permissions:
+            actions: read
             contents: read
         outputs:
             derivations: ${{ steps.upload.outputs.artifact-id }}
             linux: ${{ steps.plan.outputs.linux }}
             darwin: ${{ steps.plan.outputs.darwin }}
+            recovery: ${{ steps.plan.outputs.recovery }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@v7.0.1
@@ -70,6 +72,8 @@ jobs:
             - name: Evaluate jobs and plan cache matrix
               id: plan
               timeout-minutes: 10
+              env:
+                  GH_TOKEN: ${{ github.token }}
               run: nix run --no-update-lock-file .#ci-plan -- "$RUNNER_TEMP/derivations" >>"$GITHUB_OUTPUT"
             - name: Upload missing derivations
               id: upload
@@ -116,29 +120,6 @@ jobs:
               with:
                   artifact-ids: ${{ needs.plan.outputs.derivations }}
                   path: ${{ runner.temp }}/derivations
-            - &build
-              name: Build missing targets
-              timeout-minutes: ${{ matrix.timeout }}
-              env:
-                  JOB: ${{ matrix.job }}
-              run: |
-                  jq -r '.[$ENV.JOB][].installable' "$RUNNER_TEMP/derivations/jobs.json" |
-                    nix build --eval-store "file://$RUNNER_TEMP/derivations/store" --stdin --out-link "$RUNNER_TEMP/result"
-            - name: Export install closures
-              if: ${{ matrix.install }}
-              env:
-                  JOB: ${{ matrix.job }}
-              run: |
-                  jq -r '.[$ENV.JOB][] | select(.category | IN("hosts", "disks")) | .paths[]' "$RUNNER_TEMP/derivations/jobs.json" |
-                    nix copy --stdin --to "file://$RUNNER_TEMP/install?compression=zstd"
-            - name: Upload install closures
-              if: ${{ matrix.install }}
-              uses: actions/upload-artifact@v7
-              with:
-                  name: install-${{ matrix.system }}-${{ github.sha }}
-                  path: ${{ runner.temp }}/install
-                  compression-level: 0
-                  overwrite: true
             - &cache
               name: Connect the upload service
               id: cache
@@ -149,18 +130,40 @@ jobs:
               with:
                   server-url: ${{ steps.nix.outputs.upload-url }}
                   skip-push: "true"
-            - &publish
-              name: Publish built targets
-              if: ${{ github.ref == 'refs/heads/main' }}
+            - &build
+              name: Build missing targets
               timeout-minutes: ${{ matrix.timeout }}
               env:
-                  JOB: ${{ matrix.job }}
+                  SYSTEM: ${{ matrix.system }}
+              run: |
+                  jq -r '.systems[$ENV.SYSTEM].builds[]' "$RUNNER_TEMP/derivations/plan.json" |
+                    nix build --eval-store "file://$RUNNER_TEMP/derivations/store" --stdin --out-link "$RUNNER_TEMP/result"
+            - &publish
+              name: Publish built outputs
+              if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+              timeout-minutes: ${{ matrix.timeout }}
+              env:
+                  SYSTEM: ${{ matrix.system }}
                   NIKS3: ${{ steps.cache.outputs.binary-dir }}/niks3
                   NIKS3_SERVER_URL: ${{ steps.nix.outputs.upload-url }}
                   TOKEN: ${{ steps.cache.outputs.auth-token-script }}
               run: |
-                  jq -r '.[$ENV.JOB][] | select(.category | IN("hosts", "disks") | not) | .paths[]' "$RUNNER_TEMP/derivations/jobs.json" |
+                  jq -r '.systems[$ENV.SYSTEM].publish[]' "$RUNNER_TEMP/derivations/plan.json" |
+                    xargs -r nix path-info --json --json-format 1 | jq -r 'to_entries[] | select(.value).key' |
                     "$NIKS3" push --stdin --auth-token-script "$TOKEN"
+            - name: Export install closures
+              if: ${{ matrix.recovery }}
+              env:
+                  RECOVERY: ${{ matrix.recovery }}
+              run: nix copy --to "file://$RUNNER_TEMP/install?compression=zstd" "/nix/store/$RECOVERY"
+            - name: Upload install closures
+              if: ${{ matrix.recovery }}
+              uses: actions/upload-artifact@v7
+              with:
+                  name: ${{ matrix.recovery }}
+                  path: ${{ runner.temp }}/install
+                  compression-level: 0
+                  overwrite: true
 
     # --- [BUILD_DARWIN]
 
@@ -189,8 +192,8 @@ jobs:
             - *nix-env
             - *derivations
             - wait: simulators
-            - *build
             - *cache
+            - *build
             - *publish
 
     # --- [RELEASE]
@@ -200,17 +203,19 @@ jobs:
         needs: [plan, build-linux, build-darwin]
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && !failure() && !cancelled() }}
         runs-on: ubuntu-slim
-        timeout-minutes: 10
+        timeout-minutes: 15
         concurrency:
             group: ${{ github.workflow }}-publish
             queue: max
         permissions:
+            actions: read
             contents: write
         steps:
             - name: Publish release
-              timeout-minutes: 5
               env:
+                  GH_REPO: ${{ github.repository }}
                   GH_TOKEN: ${{ github.token }}
+                  RECOVERY: ${{ needs.plan.outputs.recovery }}
                   TAG: ${{ inputs.release }}
               run: |
                   [[ $TAG =~ ^v1\.[0-9]+\.0$ ]] || { printf '::error title=Release::%s is not a v1.MINOR.0 tag\n' "$TAG"; exit 1; }
@@ -220,5 +225,10 @@ jobs:
                     printf '::error title=Release::%s points at %s and main at %s, not this run at %s\n' "$TAG" "$tag_sha" "$main_sha" "$GITHUB_SHA"
                     exit 1
                   }
-                  gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false \
-                    || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+                  gh release view "$TAG" >/dev/null || gh release create "$TAG" --verify-tag --generate-notes --draft
+                  jq -r '.[]' <<<"$RECOVERY" | while read -r archive; do
+                    id=$(gh api "repos/$GH_REPO/actions/artifacts?name=$archive" --jq 'first(.artifacts[] | select(.expired | not)).id')
+                    gh api "repos/$GH_REPO/actions/artifacts/$id/zip" | split --bytes=1900M --numeric-suffixes - "$archive.zip."
+                    gh release upload "$TAG" --clobber "$archive".zip.*
+                  done
+                  gh release edit "$TAG" --draft=false

@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  publishable,
   self,
   withSystem,
   ...
@@ -32,10 +33,6 @@ let
       timeout = 30;
     };
   };
-  nixRunners = lib.getAttrs config.systems runners;
-  darwinSystems = lib.unique (
-    lib.catAttrs "system" (lib.attrValues (lib.filterAttrs (_: host: host.class == "darwin") hosts))
-  );
 
   # --- [CACHED_TOOLS] -------------------------------------------------------------------
 
@@ -69,8 +66,11 @@ let
 
   # --- [JOBS] ---------------------------------------------------------------------------
 
-  onSystem = system: lib.filterAttrs (name: _: hosts.${name}.system == system);
-  nixosOn = system: onSystem system self.nixosConfigurations;
+  toplevels =
+    system: selects:
+    self.nixosConfigurations // self.darwinConfigurations
+    |> lib.filterAttrs (name: _: hosts.${name}.system == system && selects hosts.${name})
+    |> lib.mapAttrs (_: os: os.config.system.build);
 
   strictOptions =
     config.flake.lib.ciNixConf.strictEval
@@ -88,30 +88,36 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config.flake.hydraJobs = {
-    build = lib.mapAttrs (system: _: {
+  config.flake.hydraJobs = lib.genAttrs config.systems (
+    system:
+    let
+      enrolled = toplevels system (host: host.install != null);
+    in
+    {
       inherit (self.legacyPackages.${system}) ci-plan;
       shells = self.devShells.${system};
       tools = self.legacyPackages.${system}.ci-tools;
       packages = lib.filterAttrs (
-        _: pkg:
-        (pkg.meta.available or true)
-        && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
-        && (pkg.allowSubstitutes or true)
+        _: pkg: (pkg.meta.available or true) && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
       ) self.packages.${system};
       apps = withSystem system (
         { config, ... }:
         lib.filterAttrs (_: app: lib.elem system (app.meta.hydraPlatforms or [ system ])) config.local.apps
       );
-      hosts = lib.mapAttrs (_: os: os.config.system.build.toplevel) (nixosOn system);
-      disks = lib.mapAttrs (_: os: os.config.system.build.diskoScript) (
-        lib.filterAttrs (_: os: os.config.local.host.install != null) (nixosOn system)
+      hosts = lib.mapAttrs (_: build: build.toplevel) (toplevels system (host: host.install == null));
+    }
+    // lib.optionalAttrs (enrolled != { }) {
+      recovery = withSystem system (
+        { pkgs, ... }:
+        pkgs.linkFarm "install-${system}" (
+          lib.concatMapAttrs (name: build: {
+            "${name}/disko" = build.diskoScript;
+            "${name}/toplevel" = build.toplevel;
+          }) enrolled
+        )
       );
-    }) nixRunners;
-    assemble = lib.genAttrs darwinSystems (
-      system: lib.mapAttrs (_: darwin: darwin.system) (onSystem system self.darwinConfigurations)
-    );
-  };
+    }
+  );
 
   config.flake.lib.ciPlan = { inherit runners; };
 
@@ -148,6 +154,9 @@ in
         name = "ci-plan";
         runtimeInputs = [
           pkgs.coreutils
+          pkgs.findutils
+          pkgs.gh
+          pkgs.git
           pkgs.jq
           pkgs.nix-eval-jobs
         ];
@@ -163,47 +172,55 @@ in
 
           nix-eval-jobs --flake .#hydraJobs --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
             --workers "$workers" --max-memory-size "$mem" >"$dir/jobs"
-          jq -r 'select(.attrPath[0] == "assemble") | .neededBuilds[]?' "$dir/jobs" | nix derivation show --stdin >"$dir/derivations"
+          jq -r '.neededBuilds[]?' "$dir/jobs" | nix derivation show --stdin >"$dir/derivations"
+          jq -r 'select(.attrPath[1] == "recovery").outputs.out | values / "/" | last' "$dir/jobs" |
+            xargs -r -I @ gh api 'repos/{owner}/{repo}/actions/artifacts?name=@' --jq '.artifacts[] | select(.expired | not).name' >"$dir/archives"
+          jq -n --slurpfile derivations "$dir/derivations" --rawfile archives "$dir/archives" \
+            --argjson runners ${lib.escapeShellArg (builtins.toJSON runners)} '
+              ${publishable}
+              def name: . / "/" | last;
+              ($derivations[0].derivations | map_values(select(publishable) | [.env[.outputs | keys[]]])) as $outputs
+              | [inputs] as $jobs
+              | [$jobs[] | select(has("error") | not)] as $evaluated
+              | [$evaluated[] | select(.attrPath[1] == "recovery") | {system: .attrPath[0], drvPath, name: (.outputs.out | name)}] as $recoveries
+              | {
+                  errors: [$jobs[] | select(has("error")) | "\(.attr): \(.error)"],
+                  recovery: [$recoveries[].name],
+                  systems: (
+                    $evaluated | group_by(.attrPath[0]) | map(
+                      .[0].attrPath[0] as $system
+                      | (map(.neededBuilds[] | select($outputs[name])) | unique) as $needed
+                      | [$recoveries[] | select(.system == $system and (.name | IN($archives / "\n" | .[]) | not))] as $missing
+                      | {
+                          key: $system,
+                          value: ($runners[$system] + {
+                            recovery: $missing[0].name,
+                            builds: [$needed[], $missing[].drvPath | "\(.)^*"],
+                            publish: [$outputs[$needed[] | name][]]
+                          })
+                        }
+                      | select(.value.builds != [])
+                    ) | from_entries
+                  )
+                }
+            ' "$dir/jobs" >"$dir/plan.json"
 
-          mapfile -d "" -t parts < <(
-            jq -n --raw-output0 --slurpfile derivations "$dir/derivations" \
-              --arg destination "$destination" \
-              --argjson plan ${lib.escapeShellArg (builtins.toJSON config.flake.lib.ciPlan)} \
-              --arg gha "''${GITHUB_ACTIONS:-false}" '
-              [inputs] | map(select(has("error"))) as $errors | map(select(has("error") | not)) as $evaluated
-              | ($derivations[0].derivations | map_values(select((.env.preferLocalBuild // .structuredAttrs.preferLocalBuild) | IN("1", true)))) as $local
-              | INDEX($evaluated[] | select(.attrPath[0] != "assemble") | .neededBuilds[]?; .) as $covered
-              | ($evaluated | map(select((.cacheStatus != "cached" or (.attrPath[2] | IN("hosts", "disks"))) and (
-                  .attrPath[0] != "assemble" or any(.neededBuilds[]; ($covered[.] or $local[split("/") | last]) | not)
-                )))) as $missing
-              | ($missing
-                  | group_by(.attrPath[1])
-                  | map(.[0].attrPath[1] as $system
-                      | ($system | split("-") | last) as $kind
-                      | {kind: $kind, system: $system, job: "\($kind)-\($system)",
-                         install: any(.[]; .attrPath[2] == "disks"),
-                         targets: (group_by(.drvPath) | map(
-                           (map(.outputs) | add) as $outputs
-                           | {category: (.[0].attrPath | if .[0] == "assemble" then "hosts" else .[2] end), installable: "\(.[0].drvPath)^\($outputs | keys | join(","))", paths: [$outputs[]]}))}
-                        + $plan.runners[$system])) as $rows
-              | ($errors | map((select($gha == "true") | "::error title=Nix eval \(.attr)::\(.error | split("\n")[0])") // "\(.attr): \(.error)") | join("\n")),
-                ([
-                  ($rows | group_by(.kind)[]
-                    | "\(.[0].kind)=\(map(del(.kind) | if $destination == "" then . else del(.targets) end) | tojson)")
-                ] | join("\n")),
-                ($rows | map({key: .job, value: .targets}) | from_entries | tojson)
-            ' "$dir/jobs"
-          )
-          wait "$!"
-
-          if [[ -n $destination && ''${parts[2]} != '{}' ]]; then
-            mkdir -p "$destination"
-            printf '%s\n' "''${parts[2]}" >"$destination/jobs.json"
-            jq -r '.[][].installable' "$destination/jobs.json" \
-              | nix copy --derivation --stdin --to "file://$destination/store?compression=zstd"
-          fi
-          printf '%s\n' "''${parts[1]}"
-          [[ -z ''${parts[0]} ]] || { printf '%s\n' "''${parts[0]}" >&2; exit 1; }
+          case $destination in
+            "") jq . "$dir/plan.json" ;;
+            *)
+              mkdir -p "$destination"
+              cp "$dir/plan.json" "$destination"
+              jq -r '.systems[].builds[]' "$dir/plan.json" |
+                xargs -r nix copy --derivation --to "file://$destination/store?compression=zstd"
+              jq -r '
+                "recovery=\(.recovery | tojson)",
+                (.systems | to_entries | group_by(.key / "-" | last)[]
+                  | "\(.[0].key / "-" | last)=\(map({system: .key} + (.value | del(.builds, .publish))) | tojson)")
+              ' "$dir/plan.json"
+              jq -r '.errors[] | "::error title=Nix evaluation::\(gsub("%"; "%25") | gsub("\n"; "%0A"))"' "$dir/plan.json" >&2
+              ;;
+          esac
+          jq -e '.errors == []' "$dir/plan.json" >/dev/null
         '';
       };
       legacyPackages.ci-tools =
