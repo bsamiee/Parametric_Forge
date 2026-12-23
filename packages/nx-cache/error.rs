@@ -3,7 +3,8 @@ use std::io;
 use std::iter;
 use std::sync::Arc;
 
-use axum::http::StatusCode;
+use aws_s3_transfer::error::ErrorKind;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use thiserror::Error;
 use tokio::task::JoinError;
@@ -47,11 +48,24 @@ impl CacheError {
             Self::Fill(cause) => cause.status(),
         }
     }
+
+    pub(crate) fn is_io(&self) -> bool {
+        match self {
+            Self::Disk(_) => true,
+            Self::Remote(error) => matches!(error.kind(), ErrorKind::IOError),
+            _ => false,
+        }
+    }
 }
 
 impl IntoResponse for CacheError {
     fn into_response(self) -> Response {
-        (self.status(), self.to_string()).into_response()
+        (
+            self.status(),
+            [(header::CONTENT_TYPE, "text/plain")],
+            self.to_string(),
+        )
+            .into_response()
     }
 }
 

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs::File;
+use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
@@ -9,8 +10,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use bytes::Bytes;
 use futures_util::future::{FutureExt, RemoteHandle, Shared};
-use futures_util::stream::{StreamExt, TryStreamExt};
+use futures_util::stream::{BoxStream, StreamExt, TryStreamExt};
 use tokio::io::{AsyncWriteExt, BufWriter};
 use tracing::Instrument;
 
@@ -49,14 +51,24 @@ impl AppState {
 
     // --- [READS]
 
-    async fn locate(&self, hash: &CacheHash) -> Result<(CacheTier, Object), CacheError> {
-        match self.disk.open(hash).await {
-            Some(object) => Ok((CacheTier::Disk, object)),
-            None => self
-                .join_fill(hash)
-                .await
-                .map(|object| (CacheTier::R2, object))
-                .map_err(CacheError::Fill),
+    async fn read(
+        &self,
+        hash: &CacheHash,
+    ) -> Result<(CacheTier, u64, BoxStream<'static, io::Result<Bytes>>), CacheError> {
+        let stored = |tier, object: Object| {
+            let size = object.size();
+            (tier, size, self.disk.chunks(hash.clone(), object).boxed())
+        };
+        if let Some(object) = self.disk.open(hash).await {
+            return Ok(stored(CacheTier::Disk, object));
+        }
+        match self.join_fill(hash).await {
+            Ok(object) => Ok(stored(CacheTier::R2, object)),
+            Err(cause) if cause.is_io() => {
+                let (size, chunks) = self.remote.stream(hash).await?;
+                Ok((CacheTier::R2, size, chunks.boxed()))
+            }
+            Err(cause) => Err(CacheError::Fill(cause)),
         }
     }
 
@@ -147,19 +159,15 @@ async fn get_artifact(
     Path(hash): Path<String>,
 ) -> Result<Response, CacheError> {
     let mut transfer = state.telemetry.begin(Operation::Get);
-    let (hash, (tier, object)) = async {
+    let (tier, size, chunks) = async {
         let hash = state.requested(&headers, &hash)?;
-        state.locate(&hash).await.map(|located| (hash, located))
+        state.read(&hash).await
     }
     .await
     .inspect_err(|error| transfer.fail(error))?;
 
     transfer.respond(tier);
-    let size = object.size();
-    let body = state
-        .disk
-        .chunks(hash, object)
-        .inspect(move |chunk| transfer.deliver(chunk, size));
+    let body = chunks.inspect(move |chunk| transfer.deliver(chunk, size));
     let headers = [
         (
             header::CONTENT_TYPE,

@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::io;
 use std::path::Path;
 
 use aws_credential_types::Credentials;
@@ -9,10 +10,13 @@ use aws_s3_transfer::io::InputStream;
 use aws_sdk_s3::config::retry::RetryConfig;
 use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::{Region, RequestChecksumCalculation, ResponseChecksumValidation};
+use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::operation::head_object::HeadObjectError;
 use aws_sdk_s3::{Client, Config as S3Config};
 use aws_smithy_http_client::tls::rustls_provider::CryptoMode;
 use aws_smithy_http_client::{Builder as HttpClientBuilder, tls};
+use bytes::Bytes;
+use futures_util::stream::{self, Stream};
 
 use crate::config::S3Settings;
 use crate::error::CacheError;
@@ -95,6 +99,34 @@ impl RemoteStore {
                 Some("NoSuchKey") => CacheError::NotFound,
                 _ => CacheError::Remote(error),
             })
+    }
+
+    pub(crate) async fn stream(
+        &self,
+        hash: &CacheHash,
+    ) -> Result<(u64, impl Stream<Item = io::Result<Bytes>> + use<>), CacheError> {
+        let object = self
+            .objects
+            .get_object()
+            .bucket(&self.bucket)
+            .key(hash.as_str())
+            .send()
+            .await
+            .map_err(|error| match error.as_service_error() {
+                Some(GetObjectError::NoSuchKey(_)) => CacheError::NotFound,
+                _ => TransferError::new(ErrorKind::ServiceError, error).into(),
+            })?;
+        let size = object
+            .content_length()
+            .map(i64::cast_unsigned)
+            .ok_or_else(|| {
+                TransferError::new(ErrorKind::ObjectNotDiscoverable, "no content length")
+            })?;
+        let chunks = stream::try_unfold(object.body, |mut body| async move {
+            let chunk = body.next().await.transpose()?;
+            Ok(chunk.map(|chunk| (chunk, body)))
+        });
+        Ok((size, chunks))
     }
 
     pub(crate) async fn upload(
