@@ -87,12 +87,6 @@ let
       attributes = hostAttributes local.host;
       endpoints = telemetry local;
       metrics = endpoints.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
-      revision =
-        context: ''set(${context}.attributes["host.configuration.revision"], "${self.lib.revision}")'';
-      processors = [
-        "resource"
-        "transform"
-      ];
     in
     lib.recursiveUpdate
       {
@@ -121,12 +115,9 @@ let
                 action = "delete";
               }
             ];
-          transform = {
-            metric_statements = [
-              ''${revision "datapoint"} where metric.name == "system.uptime"''
-            ];
-            log_statements = [ (revision "resource") ];
-          };
+          transform.metric_statements = [
+            ''set(datapoint.attributes["host.configuration.revision"], "${self.lib.revision}") where metric.name == "system.uptime"''
+          ];
         };
         exporters."otlp_http/metrics".metrics_endpoint = metrics;
         service = {
@@ -143,8 +134,11 @@ let
             ];
           };
           pipelines.metrics = {
-            inherit processors;
             receivers = [ "host_metrics" ];
+            processors = [
+              "resource"
+              "transform"
+            ];
             exporters = [ "otlp_http/metrics" ];
           };
         };
@@ -188,8 +182,8 @@ let
               "signal_to_metrics"
             ];
             logs = {
-              inherit processors;
               receivers = [ "journald" ];
+              processors = [ "resource" ];
               exporters = [ "otlp_http/logs" ];
             };
             "logs/pressure" = {
