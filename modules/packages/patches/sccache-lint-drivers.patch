@@ -1,0 +1,48 @@
+--- a/src/compiler/compiler.rs
++++ b/src/compiler/compiler.rs
+@@ -1553,6 +1553,6 @@
+             .map(|s| s.to_string_lossy().to_lowercase())
+             .as_deref(),
+-        Some("rustc") | Some("clippy-driver")
+-    )
++        Some("rustc")
++    ) || Rust::is_lint_driver(p.as_ref())
+ }
+ 
+--- a/src/compiler/rust.rs
++++ b/src/compiler/rust.rs
+@@ -877,4 +877,11 @@
+ 
+ impl Rust {
++    pub(super) fn is_lint_driver(path: &Path) -> bool {
++        matches!(
++            path.file_stem().map(|s| s.to_ascii_lowercase()).as_deref().and_then(OsStr::to_str),
++            Some("clippy-driver" | "dylint-driver")
++        )
++    }
++
+     /// Create a new Rust compiler instance, calculating the hashes of
+     /// all the shared libraries in its sysroot.
+@@ -905,4 +912,5 @@
+             .arg("--print=target-libdir");
+         let hashed_archive = dist_archive.clone();
++        let driver = Self::is_lint_driver(&executable).then(|| executable.clone());
+         let sysroot_and_libs = async move {
+             let output = run_input_output(cmd, None).await?;
+@@ -935,4 +943,5 @@
+                 libs.push(path);
+             }
++            libs.extend(driver);
+             libs.sort();
+             Result::Ok((sysroot, target_libdir, libs))
+@@ -1020,4 +1029,10 @@
+         env_vars: &[(OsString, OsString)],
+     ) -> CompilerArguments<Box<dyn CompilerHasher<T> + 'static>> {
++        let arguments = match arguments {
++            [compiler, rest @ ..]
++                if Self::is_lint_driver(&self.executable)
++                    && Path::new(compiler).file_stem() == Some(OsStr::new("rustc")) => rest,
++            _ => arguments,
++        };
+         match parse_arguments(arguments, cwd, env_vars, &self.host) {
+             CompilerArguments::Ok(args) => CompilerArguments::Ok(Box::new(RustHasher {

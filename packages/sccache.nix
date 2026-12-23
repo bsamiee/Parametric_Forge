@@ -9,15 +9,15 @@
 
 mkPackageOverride pkgs.sccache (
   finalAttrs: old: {
-    version = "0.22.0-unstable-2026-12-22";
+    version = "0.23.0-unstable-2026-12-23";
     src = fetchFromGitHub {
       owner = "mozilla";
       repo = "sccache";
-      rev = "fc358bfb5ead3d6677c672f6dd9e316bbc3c85fd";
-      hash = "sha256-YCzyKtw549rCjJCV5nh3sPEUlgIVGRIdafeDxsc0bcE=";
+      rev = "d574a6d7df2c4a7949cb55b9ea401a195e89725b";
+      hash = "sha256-T70qktUXoame/FWE8VpchY/+rOK6OrfbPZq0BSoh54o=";
     };
-    cargoHash = "sha256-xKxV4SQc1R8v221EF6aoVT+Wnj4gRPLThIyzhca82RM=";
-    patches = [ ];
+    cargoHash = "sha256-a8+9zqhgpiszwXqTUI0/I3DlxL6IN/ZhPuFPWWVM5lg=";
+    patches = [ ../modules/packages/patches/sccache-lint-drivers.patch ];
     postPatch = old.postPatch or "" + ''
       substituteInPlace src/server.rs --replace-fail \
         'self.cache_misses += rhs.cache_misses;' \
