@@ -44,10 +44,8 @@ let
   publishable = ''
     def publishable:
       (.env + .structuredAttrs) as $attrs
-      | first(
-          ($attrs.allowSubstitutes | values | IN("1", true)),
-          (any(.outputs[]; .hash) or ($attrs.preferLocalBuild | IN("1", true) | not))
-        );
+      | all($attrs.allowSubstitutes | values; IN("1", true))
+        and (any(.outputs[]; .hash) or ($attrs.preferLocalBuild | IN("1", true) | not));
   '';
 
   # --- [NIX_INDEX] ----------------------------------------------------------------------

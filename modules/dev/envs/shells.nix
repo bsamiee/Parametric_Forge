@@ -241,7 +241,10 @@ let
                   "/share/pkgconfig"
                   "/share/zsh"
                 ];
-                derivationArgs.allowSubstitutes = true;
+                derivationArgs = {
+                  allowSubstitutes = true;
+                  preferLocalBuild = false;
+                };
               };
               declaration = (pkgs.formats.json { }).generate "${name}-declaration.json" {
                 inherit routes;
