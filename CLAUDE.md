@@ -90,7 +90,9 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 
 ## [04]-[RUNTIME_CONTRACTS]
 
-- Declare tools, variables, routes, and explicit setup in the project flake. [Development shells](modules/dev/envs/shells.nix)
+- Declare tools, variables, folders, and explicit setup in the project flake. [Development shells](modules/dev/envs/shells.nix)
+- Keep tools with state on the machine (`flakenv`, `sccache`) in Home Manager modules, out of project shells
+- State each file a flake reads outside imports with `builtins.traceVerbose`, which flakenv reads in place of watch lists
 - Keep daemon settings and `flake.lib.ciNixConf` in the Nix module. Derive remote builders from declared capabilities. [Nix](modules/system/nix.nix)
 - Inspect the effective daemon and worker configuration when changing build behavior
 - Keep cache and GitHub credentials out of the store, source, and general session environment. [Secrets](modules/system/secrets.nix)

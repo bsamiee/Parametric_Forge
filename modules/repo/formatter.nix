@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ inputs, lib, ... }:
 let
 
   # --- [LINT] ---------------------------------------------------------------------------
@@ -184,7 +184,12 @@ let
 
   # --- [TREEFMT] ------------------------------------------------------------------------
 
-  treefmt =
+  formatter = {
+    key = "platform:flakeModules.formatter";
+    imports = [ inputs.treefmt-nix.flakeModule ];
+    perSystem.treefmt.imports = [ settings ];
+  };
+  settings =
     { pkgs, ... }:
     let
       ruff =
@@ -226,14 +231,12 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
+  imports = [ formatter ];
+
   flake.lib = {
-    inherit
-      lint
-      mkLintFiles
-      mkLintHome
-      treefmt
-      ;
+    inherit lint mkLintFiles mkLintHome;
   };
+  flake.flakeModules = { inherit formatter; };
 
   perSystem.treefmt.settings.excludes = [ "*.md" ];
 }

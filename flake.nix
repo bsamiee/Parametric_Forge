@@ -86,64 +86,47 @@
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } (
       { config, lib, ... }:
+      let
+        user = lib.head (lib.attrValues config.local.users);
+        inherit (user.repositories.${user.flakeRepository}) doppler;
+      in
       {
         debug = builtins ? currentSystem;
         imports = [
           flake-parts.modules.flake.flakeModules
           flake-parts.modules.flake.touchup
-          (inputs.import-tree ./modules)
+          (builtins.traceVerbose (builtins.toJSON { read = [ "modules" ]; }) (inputs.import-tree ./modules))
         ];
-        devEnvs = {
-          repository = lib.head (lib.catAttrs "flakeRepository" (lib.attrValues config.local.users));
-          routes = {
-            rust = [
-              "packages/flakenv"
-              "packages/nx-cache"
-            ];
-            zellij-statusbar = [ "packages/zellij-statusbar" ];
-          };
-          watch = [
-            ./modules/dev/envs
-            ./modules/packages/_manifest.nix
-            ./modules/packages/_overlay.nix
-            ./modules/packages/nixpkgs.nix
-            ./modules/packages/pins.json
-            ./packages/flakenv/Cargo.lock
-            ./packages/flakenv/package.nix
-            ./packages/sccache.nix
-          ];
-        };
         perSystem =
           { pkgs, ... }:
           {
             devEnvs = {
-              slices = {
-                default.packages = [
+              default = {
+                packages = [
                   pkgs.jq
                   pkgs.nix-diff
                   pkgs.nix-tree
                   pkgs.shellcheck
                   pkgs.local.ty
                 ];
-                rust = {
-                  compilerCache = { };
-                  rust.components = [
-                    "clippy"
-                    "rustfmt"
-                    "rust-src"
-                    "rust-analyzer"
-                  ];
-                };
-                zellij-statusbar = {
-                  compilerCache = { };
-                  rust.project = "packages/zellij-statusbar";
+                variables = {
+                  DOPPLER_PROJECT = doppler.project;
+                  DOPPLER_CONFIG = doppler.config;
                 };
               };
-              shells = {
-                default = [ "default" ];
-                rust = [ "rust" ];
-                zellij-statusbar = [ "zellij-statusbar" ];
+              rust = {
+                folders = [
+                  "packages/flakenv"
+                  "packages/nx-cache"
+                ];
+                rust.components = [
+                  "clippy"
+                  "rustfmt"
+                  "rust-src"
+                  "rust-analyzer"
+                ];
               };
+              zellij-statusbar.rust.project = "packages/zellij-statusbar";
             };
           };
       }

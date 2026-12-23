@@ -4,7 +4,7 @@ Nix platform for macOS and NixOS hosts, reusable packages, and project developme
 
 ## [01]-[PROJECT_ENVIRONMENTS]
 
-Project flakes import the platform's flake module and name their shells. Run `nix flake lock` after writing it.
+Project flakes import the platform's flake module. Run `nix flake lock` after writing the flake.
 
 ```nix
 {
@@ -17,19 +17,74 @@ Project flakes import the platform's flake module and name their shells. Run `ni
     inputs:
     inputs.flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [ inputs.platform.flakeModules.default ];
-      perSystem.devEnvs = {
-        slices.default.rust = { };
-        shells.default = [ "default" ];
-      };
     };
 }
 ```
 
-Define tool sets in `devEnvs.slices`, each also a `ci-<slice>` shell, and combine them with `devEnvs.shells`. A slice's `rust`, `python`, `node`, `java`, `dotnet`, `cpp` or `swift` attribute takes its toolchain from `rust-toolchain.toml`, `.python-version` or the `pyproject.toml` `requires-python`, the major in `package.json` (`devEngines`, `engines`, `packageManager`), `global.json`, and `CMakePresets.json`, `vcpkg.json` and `Package.swift`. A slice's `compilerCache` attribute routes the CMake compilers, and rustc in a shell holding Rust, through sccache outside CI (or in CI when a remote sccache backend is configured), caching Rust procedural macros, allowing incremental Rust compiles to pass through uncached, stripping the project root from cache keys and reaching the per-user server. Within a shell, slices merge per language: lists join and switches such as `python.sync` and `cpp.vcpkg` turn on when any slice sets them. Variable strings expand `@root@` to the project root and `@cache@` to the user cache directory. A variable is a string, `null`, or `{ command = …; }`, whose output in the checkout root sets it and whose empty output leaves it unset. `inputs` beside `command` lists the caller's variables it reads (`CI`), and flakenv runs the command again for a caller setting one. `files` lists the files it reads, and a change to one enters the shell again. `devEnvs.routes` gives a folder, and the folders its uv workspace members name, a shell other than `default`. `devEnvs.watch` lists the Nix files and folders the shells import, and each language adds the manifests it reads. A project `hk.pkl` adds hk to every shell and narrows `nix fmt` to Nix files, and an `sgconfig.yml` builds its custom-language grammars for shells holding ast-grep. A shell holding emscripten sets `EM_CACHE` to `.cache/.build/emscripten/<store basename>`. A slice's `UV_CACHE_DIR` names a folder holding one uv cache per build ABI: each shell takes the child its wheel build variables key, as uv keys wheels by interpreter and platform itself. Entering the default shell links its executables at `.cache/editor-tools/bin`, and each link runs the tool of that name on the PATH `flakenv exec` sets. Each shell's `versions` maps its executables to their releases for runners outside Nix. `flakeModules.default` supplies the supported systems, Forge's package set, the environment builder and the formatter. Projects can override `systems`, `perSystem._module.args.pkgs` or `perSystem.formatter`. Import `flakeModules.envs` for environments alone or `overlays.default` for packages and wrappers. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [Tools](modules/dev/envs/_tools.nix) · [Flake exports](modules/repo/exports.nix)
+Without further declarations, `default` holds the toolchain of each manifest at the project root. Entries of `perSystem.devEnvs` replace it, each a shell of that name:
 
-Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. For a project with setup steps, run `dev-setup <step>…` in that shell or `nix run .#<shell>-setup -- <step>…` from outside it. Omit the steps to run them all. Independent steps run in parallel, a failing step sets the exit status, and a shell without steps has no setup app. Shells and agents under the development folder enter their folder's environment without waiting on a Nix evaluation: `flakenv` serves the captured environment, refreshes a stale one in the background, and evaluates a missing one there while the shell goes on with its own tools. `flakenv exec -- <command>` and `flakenv export json` wait for a current environment and fail with the error of its refresh, `flakenv reload` evaluates it again, and `flakenv status` shows its state. [CLI source](packages/flakenv/main.rs)
+| [INDEX] | [ATTRIBUTE] | [VALUE]                                                                            |
+| :-----: | :---------- | :--------------------------------------------------------------------------------- |
+|  [01]   | `<tool>`    | Toolchain from its manifest, options overriding it (`python.nativeLibs`)           |
+|  [02]   | `requires`  | Environments merged into this one, lists joined and switches on when one sets them |
+|  [03]   | `packages`  | Packages on `PATH`                                                                 |
+|  [04]   | `variables` | Bash words expanded on entry (`$PRJ_ROOT`, `$XDG_CACHE_HOME`, `$(<command>)`)      |
+|  [05]   | `links`     | Store paths linked in the checkout by path                                         |
+|  [06]   | `setup`     | `dev-setup` steps, each a command or `{ run, dir, needs }`                         |
+|  [07]   | `folders`   | Folders that enter this environment in place of `default`                          |
 
-Environments stay current while the files Nix read hold the same contents. Each evaluation reads a commit of the checkout as its files are, with changes, deletions and new files Git does not ignore. No ref names the commit, and the index stays as it was. `flakenv source` prints its flake reference, so `nix build "$(flakenv source)#<package>"` builds recipes Git does not track yet. A submodule enters at its checked-out commit, which Nix fetches from its remote. Checkouts with the contents of another reuse its evaluation, and entering one sets its tools at once. A changed `.venv`, link, Xcode or Blender runs the shell entry again without an evaluation. `flakenv prune` drops deleted checkouts, environments unused for 14 days, profile generations older than a day, and uv and Emscripten caches no environment names once nothing wrote to them for 14 days.
+Toolchains and the files deciding them:
+
+| [INDEX] | [TOOL]     | [SOURCE]                                                                                   |
+| :-----: | :--------- | :----------------------------------------------------------------------------------------- |
+|  [01]   | `ast-grep` | `sgconfig.yml`, grammars of its custom languages built from nixpkgs or `ast-grep.grammars` |
+|  [02]   | `cpp`      | `CMakePresets.json`, `vcpkg.json`, and the macOS deployment target of `Package.swift`      |
+|  [03]   | `dotnet`   | `global.json`                                                                              |
+|  [04]   | `java`     | Newest JDK, or `java.jdk`                                                                  |
+|  [05]   | `node`     | `devEngines`, `engines` and `packageManager` of `package.json`                             |
+|  [06]   | `python`   | `.python-version`, `requires-python` and `[tool.uv]` of `pyproject.toml`                   |
+|  [07]   | `rust`     | `rust-toolchain.toml`                                                                      |
+|  [08]   | `swift`    | Swift toolchain `swift.toolchain` on macOS                                                 |
+
+- Variables with an empty value stay unset, and `null` removes one a required environment sets
+- `python.project` and `rust.project` name a folder other than the root, which enters that environment with its uv workspace members
+- Native Python builds keep uv's cache per build ABI, as uv keys wheels by interpreter and platform alone
+- `editorTools` of a shell holds one link per executable for editors outside any shell. Projects link it where their editor settings look
+- `versions` of a shell maps executables to releases for runners outside Nix
+- `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
+- `overlays.default` holds packages and wrappers
+
+Projects pin what decides a result: compilers, SDKs, libraries, checkers. Tools with state on the machine come from the machine and stay out of project shells: `flakenv`, and `sccache` with its variables. Without them builds run uncached and `nix develop` enters the shells. `nix flake update platform` moves the pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+
+Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
+
+### [01.1]-[FLAKENV]
+
+Shells and agents under the development folder enter their folder's environment without waiting on Nix. `flakenv` works with every flake and lock file: it serves the captured environment, refreshes a stale one in the background, and evaluates a missing one there while the shell keeps its own tools. [CLI source](packages/flakenv/main.rs)
+
+| [INDEX] | [COMMAND]                     | [EFFECT]                                                                    |
+| :-----: | :---------------------------- | :-------------------------------------------------------------------------- |
+|  [01]   | `flakenv exec -- <command>`   | Waits for a current environment, `--dev-shell <shell>` holding for children |
+|  [02]   | `flakenv reload`              | Evaluates the environment again                                             |
+|  [03]   | `flakenv status`              | Shows the environment's state and its last error                            |
+|  [04]   | `flakenv source`              | Prints the flake reference `nix build` takes for recipes Git does not track |
+|  [05]   | `flakenv prune --days <days>` | Drops environments of deleted checkouts and those unused for that long      |
+
+- Evaluations read a commit of the checkout as its files are, new unignored files included. No ref names it, and the index stays as it was
+- Environments stay current while the files Nix read hold the same contents. Nix's log names each evaluated and copied file
+- Checkouts with the contents of another enter its evaluation at once
+- Submodules enter at their checked-out commit, which Nix fetches from their remote
+- Failed refreshes run again once a file they read changes or Nix's `narinfo-cache-negative-ttl` passes
+- `FLAKENV_STAMP` holds any text, and a change of it enters the environment again after a session exports its own variables
+
+Nix logs neither file reads nor existence tests. A flake states them with `builtins.traceVerbose (builtins.toJSON <fact>)`, as this module does for each manifest:
+
+| [INDEX] | [FACT]                          | [MEANING]                                                   |
+| :-----: | :------------------------------ | :---------------------------------------------------------- |
+|  [01]   | `{ read = [ <path> ]; }`        | File or folder with contents the evaluation depends on      |
+|  [02]   | `{ find = [ <path> ]; }`        | Path the evaluation tests for                               |
+|  [03]   | `{ watch = [ <path> ]; }`       | Path that runs the shell hook again when replaced (`.venv`) |
+|  [04]   | `{ enter.<folder> = <shell>; }` | Shell a folder enters                                       |
 
 ## [02]-[HOSTS]
 
@@ -38,7 +93,7 @@ Environments stay current while the files Nix read hold the same contents. Each 
 |  [01]   | [`macbook`](modules/hosts/macbook.nix) | Apple Silicon workstation | `darwinConfigurations.macbook` |
 |  [02]   | [`ogden`](modules/hosts/ogden.nix)     | Agents, Docker, builds    | `nixosConfigurations.ogden`    |
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
-|  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                 |
+|  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                |
 
 [Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Agent hosts also get Codex, Claude Code and Antigravity from Nix.
 
@@ -75,9 +130,9 @@ The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/rou
 
 - Open `https://<host>:8317/management.html` with the key in `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token` to add, pause or remove an account
 - Sign in on that host with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login`, or `-codex-login`, and turn on WebSockets for each new Codex account
-- In each environment’s **Settings → Providers**, select **Use existing CLI** for [Codex](https://t3.codes/docs/providers-codex) and set **Launch arguments** to `-c model_provider=cliproxyapi`
-- In [Claude](https://t3.codes/docs/providers-claude) **Environment variables**, set `ANTHROPIC_BASE_URL=https://<host>:8317` and `ANTHROPIC_AUTH_TOKEN=cliproxyapi`
-- Add the same URL under [Usage providers](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with the `op://` reference and `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`. The hub reports balances. CLIProxyAPI selects the account.
+- In each environment’s Settings → Providers, select Use existing CLI for [Codex](https://t3.codes/docs/providers-codex) and set Launch arguments to `-c model_provider=cliproxyapi`
+- In [Claude](https://t3.codes/docs/providers-claude) Environment variables, set `ANTHROPIC_BASE_URL=https://<host>:8317` and `ANTHROPIC_AUTH_TOKEN=cliproxyapi`
+- Add the same URL under [Usage providers](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with the `op://` reference and `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`. The hub reports balances. CLIProxyAPI selects the account
 - Move it to another host by moving the aspect, copying `~/.cli-proxy-api/{claude,codex}-*.json` while the proxy is stopped, and running `tailscale serve --https=8317 off` on the old host
 
 ### [02.4]-[GOOGLE_AND_COLAB]
@@ -142,7 +197,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 
 `redeploy switch` runs the command the checkout holds, then builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server, and from an agent host it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`. Take an agent host's one-time move of `/tmp` from memory to disk at a reboot, as a live switch unmounts `/tmp` with every file running processes keep there.
 
-Each switch prints the activated system path, retires old profile generations and runs `flakenv prune`. A failure there leaves the activated system in place. Runs against one host wait for each other, whichever machine starts them. Compare the path with `nix eval --json .#lib.deployment` and the revision Grafana's Hosts dashboard lists for each machine.
+Each switch prints the activated system path, retires old profile generations and drops project environments unused for 14 days. A failure there leaves the activated system in place. Runs against one host wait for each other, whichever machine starts them. Compare the path with `nix eval --json .#lib.deployment` and the revision Grafana's Hosts dashboard lists for each machine.
 
 Addresses, disks, drivers and microcode belong to the machine's row in `modules/hosts/<host>.nix`. Apply the cloud policy and provision cache credentials before enrollment.
 
@@ -154,7 +209,7 @@ Each host sends builds of its own system to builders with a higher `speedFactor`
 
 Mac switches upgrade casks that Homebrew stops by signal alone and reopen changed apps in the background. Homebrew handles cleanup during package operations.
 
-`redeploy clean` also prunes the pnpm and uv caches and .NET workloads, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+`redeploy clean` also prunes the pnpm and uv caches and .NET workloads, drops uv caches of build ABIs no project environment names, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 
