@@ -18,7 +18,6 @@ let
   inherit (config.local) theme;
   toml = pkgs.formats.toml { };
   json = pkgs.formats.json { };
-  atuin = config.programs.atuin.package.configuration;
   openssh = "C:/Program Files/OpenSSH";
   portable =
     let
@@ -150,7 +149,7 @@ in
     "%USERPROFILE%\\.config\\starship.toml" =
       toml.generate "starship.toml" config.programs.starship.settings;
     "%USERPROFILE%\\.config\\atuin\\config.toml" = toml.generate "atuin.toml" (
-      (removeAttrs (portable atuin.settings) [
+      (removeAttrs (portable config.programs.atuin.settings) [
         "daemon"
         "interrupt"
         "output"
@@ -161,7 +160,7 @@ in
       }
     );
     "%USERPROFILE%\\.config\\atuin\\themes\\${theme.name}.toml" =
-      toml.generate "atuin-theme.toml" atuin.constructFiles.theme.value;
+      config.xdg.configFile."atuin/themes/${theme.name}.toml".source;
     "%USERPROFILE%\\.gitconfig" = pkgs.writeText "gitconfig" (
       lib.generators.toGitINI (
         lib.recursiveUpdate (portable (removeAttrs config.programs.git.iniContent [ "alias" ])) {
