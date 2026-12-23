@@ -384,7 +384,9 @@ fn execute(config: &Config, effects: impl IntoIterator<Item = Effect>) {
             highlight,
             unhighlight,
         } => highlight_and_unhighlight_panes(highlight, unhighlight),
-        Effect::Act(action) => run_action(*action, BTreeMap::new()),
+        Effect::Act(action) => {
+            run_action(*action, BTreeMap::new()).unwrap_or_else(|error| eprintln!("{error}"));
+        }
         Effect::FocusPane(id) => focus_pane_with_id(id, false, false),
         Effect::SwitchTab(index) => switch_tab_to(index),
     });
