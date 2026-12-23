@@ -295,7 +295,7 @@
         quick_select = quickSelectRows;
         remote_sessions = lib.mapAttrsToList (name: args: {
           inherit name;
-          args = [ (lib.getExe' config.programs.ssh.package "ssh") ] ++ args;
+          args = [ (lib.getExe' pkgs.openssh "ssh") ] ++ args;
         }) config.local.zellij.agentSessions;
       };
       weztermLua = pkgs.writeText "wezterm.lua" ''

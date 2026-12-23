@@ -36,14 +36,16 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 |  [01]   | [`macbook`](modules/hosts/macbook.nix) | Apple Silicon workstation | `darwinConfigurations.macbook` |
 |  [02]   | [`ogden`](modules/hosts/ogden.nix)     | Agents, Docker, builds    | `nixosConfigurations.ogden`    |
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
+|  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                 |
 
 [Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Agent hosts also get Codex, Claude Code and Antigravity from Nix. Every host uploads its builds to the private cache.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
-Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) connects each short name to the regular user over the tailnet with the calling machine's own key. The `-direct` alias reaches root at the public address, the recovery route when Tailscale is down.
+Declare the `server` and `agent-host` roles and enroll the machine under its Forge name in Tailscale. [OpenSSH](modules/system/ssh.nix) lists each peer once by its MagicDNS name. Each machine signs in with its own key.
 
-- Run a command with `ssh ogden <command>` or copy files with `rsync` using the same alias
+- Run a command with `ssh ogden <command>` or copy files with `rsync` using the same name
+- Use `sudo` on either server or connect with `ssh root@<name>`. During a tailnet outage use `ssh root@<public-ip>`
 - Attach with `ssh -t ogden zellij attach --create main` or the WezTerm command palette
 - Run `zellij action new-tab --layout peers` and press Enter in the host pane
 

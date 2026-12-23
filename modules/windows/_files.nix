@@ -5,7 +5,6 @@
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
-  sshClientBlocks,
   sshKnownHosts,
   sshLoginKeys,
   tailscaledEnv,
@@ -111,7 +110,7 @@ in
       renderKnownHosts (sshKnownHosts config.local.site)
     );
     "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
-      renderSshConfig (sshClientBlocks config.local.site row)
+      renderSshConfig config.local.site row
     );
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" = pkgs.writeText "tailscaled-env.txt" (
       crlf "${tailscaledEnv}\n"

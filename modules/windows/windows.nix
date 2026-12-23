@@ -4,7 +4,6 @@
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
-  sshClientBlocks,
   sshKnownHosts,
   sshLoginKeys,
   tailnetPolicy,
@@ -244,7 +243,6 @@ in
               renderKnownHosts
               renderSshConfig
               renderSshdConfig
-              sshClientBlocks
               sshKnownHosts
               sshLoginKeys
               tailscaledEnv

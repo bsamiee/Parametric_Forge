@@ -31,7 +31,7 @@
         "sha256"
       ];
       sftp = name: {
-        ssh = "${lib.getExe' (lib.defaultTo pkgs.openssh config.programs.ssh.package) "ssh"} -oControlPath=none ${name}";
+        ssh = "${lib.getExe' pkgs.openssh "ssh"} -oControlPath=none ${name}";
         known_hosts_file = "none";
       };
       connection =

@@ -49,55 +49,39 @@ let
   renderSshdConfig =
     site: lib.concatMapAttrsStringSep "" (key: value: "${key} ${toString value}\n") (sshdSettings site);
 
-  # --- [CLIENT_BLOCKS] ------------------------------------------------------------------
+  # --- [CLIENT] -------------------------------------------------------------------------
 
-  sshValue = value: { bool = lib.boolToYesNo value; }.${builtins.typeOf value} or (toString value);
-  renderSshConfig = lib.concatMapStringsSep "\n" (
-    block:
-    "Host ${block.pattern}\n"
-    + lib.concatMapAttrsStringSep "" (key: value: "  ${key} ${sshValue value}\n") block.settings
-  );
-  sshClientBlocks =
-    { hosts, ... }:
+  renderSshConfig =
+    { hosts, network, ... }:
     source:
-    let
-      peers = lib.attrVals source.peers hosts;
-    in
-    map (peer: {
-      pattern = "${peer.name} ${peer.fqdn}";
-      settings = {
-        HostName = peer.fqdn;
-        User = peer.user;
-      };
-    }) peers
-    ++ map (peer: {
-      pattern = "${peer.name}-direct";
-      settings = {
-        HostName = lib.head peer.addresses;
-        User = deployUser peer;
-      };
-    }) (lib.filter (peer: peer.install != null) peers)
-    ++ [
-      {
-        pattern = "github.com";
-        settings.User = "git";
-      }
-      {
-        pattern = "*";
-        settings = {
-          BatchMode = true;
-          ConnectTimeout = 10;
-          ServerAliveInterval = 15;
-          ExitOnForwardFailure = true;
-          IdentityAgent = "none";
-        }
-        // lib.optionalAttrs (source.class != "windows") {
-          ControlMaster = "auto";
-          ControlPath = "/tmp/ssh-%i-%C";
-          ControlPersist = "10m";
-        };
-      }
-    ];
+    lib.concatMapAttrsStringSep "" (user: peers: ''
+      Host ${lib.concatStringsSep " " peers}
+        User ${user}
+        CanonicalizeHostname yes
+        CanonicalDomains ${network.tailnet.magicDnsSuffix}
+    '') (lib.groupBy (name: hosts.${name}.user) source.peers)
+    + lib.optionalString source.homeManager ''
+      Match localuser ${source.user}
+        StrictHostKeyChecking accept-new
+    ''
+    + ''
+      Host *
+        BatchMode yes
+        ConnectTimeout 10
+        ServerAliveInterval 15
+        ExitOnForwardFailure yes
+        IdentityAgent none
+    ''
+    + lib.optionalString (source.class != "windows") ''
+      Match !sessiontype subsystem,none !command "rsync --server*"
+        ControlMaster auto
+        ControlPath /tmp/ssh-%i-%C
+        ControlPersist 10m
+    ''
+    + ''
+      Match originalhost github.com
+        User git
+    '';
 in
 {
 
@@ -110,7 +94,6 @@ in
       renderSshConfig
       renderSshdConfig
       sshAuthorizedKeys
-      sshClientBlocks
       sshKnownHosts
       sshLoginKeys
       ;
@@ -134,19 +117,17 @@ in
         # --- [CLIENT]
 
         programs.ssh.knownHosts = sshKnownHosts config.local.site;
-        programs.ssh.extraConfig = lib.mkBefore (
-          ''
-            Match sessiontype subsystem,none
-              ControlPath none
-            Match command "rsync --server*"
-              ControlPath none
-          ''
-          + lib.optionalString (builderHosts != [ ]) ''
+        programs.ssh.extraConfig =
+          lib.optionalString (builderHosts != [ ]) ''
             Match localuser root originalhost ${lib.concatStringsSep "," builderHosts}
               ControlPath none
               ServerAliveInterval 5
           ''
-        );
+          + lib.optionalString (config.local.host.class == "nixos") ''
+            Match localuser root
+              IdentityFile ${config.local.host.keys.identityFile}
+          ''
+          + renderSshConfig config.local.site config.local.host;
 
         # --- [REMOTE_LOGIN]
 
@@ -158,10 +139,6 @@ in
     darwin.base =
       { config, lib, ... }:
       {
-
-        # --- [CLIENT]
-
-        programs.ssh.extraConfig = renderSshConfig (sshClientBlocks config.local.site config.local.host);
 
         # --- [REMOTE_LOGIN]
 
@@ -188,19 +165,6 @@ in
       base =
         { config, lib, ... }:
         {
-
-          # --- [CLIENT]
-
-          programs.ssh.hosts =
-            sshClientBlocks config.local.site config.local.host
-            |> lib.imap1 (
-              index: block: lib.nameValuePair block.pattern (block.settings // { order = 100 * index; })
-            )
-            |> lib.listToAttrs;
-          programs.ssh.extraConfig = ''
-            Match localuser root
-              IdentityFile ${config.local.host.keys.identityFile}
-          '';
 
           # --- [OPENSSH]
 
@@ -252,36 +216,6 @@ in
 
     # --- [HOME_MANAGER]
 
-    homeManager.base =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        inherit (config.local) host;
-        inherit (config.local.site.network.tailnet) magicDnsSuffix;
-      in
-      {
-
-        # --- [DEFINITIONS]
-
-        config.local.directories."700" = [ (dirOf host.keys.identityFile) ];
-
-        # --- [SSH]
-
-        config.programs.ssh = {
-          enable = true;
-          enableDefaultConfig = false;
-          package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin pkgs.openssh;
-          settings."*" = {
-            StrictHostKeyChecking = "accept-new";
-            CanonicalizeHostname = true;
-            CanonicalizeMaxDots = 0;
-            CanonicalDomains = [ magicDnsSuffix ];
-          };
-        };
-      };
+    homeManager.darwin = { pkgs, ... }: { home.packages = [ pkgs.openssh ]; };
   };
 }

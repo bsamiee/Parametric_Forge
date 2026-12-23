@@ -18,23 +18,30 @@ let
     names:
     lib.genAttrs' names (name: lib.nameValuePair (secretName name) { reference = refs.${name}.ref; });
 
-  # --- [NIX_CREDENTIALS] ----------------------------------------------------------------
+  # --- [SYSTEM_SECRETS] -----------------------------------------------------------------
 
-  nixDaemonSecrets =
+  systemSecrets =
     config:
     let
       opnix = config.services.onepassword-secrets;
-      darwin = config.local.host.class == "darwin";
+      inherit (config.local) host;
     in
     {
       secrets = secretRows [ "GITHUB_TOKEN" ] // {
         niks3Token.reference = refs.NIKS3_TOKEN.ref;
+        userSshKey.reference = refs.${host.keys.items.user}.ref;
+      };
+      templates.userSshKey = {
+        path = host.keys.identityFile;
+        content = "${opnix.placeholder.userSshKey}\n";
+        owner = host.user;
+        group = host.userGroup;
       };
       templates.nixTokens = {
         path = config.local.nix.tokenFile;
         content = "access-tokens = github.com=${opnix.placeholder.githubToken}\n";
-        owner = config.local.user.username;
-        services = lib.optional (!darwin) "nix-daemon";
+        owner = host.user;
+        services = lib.optional (host.class == "nixos") "nix-daemon";
       };
     };
 
@@ -170,7 +177,6 @@ in
         }:
         let
           cfg = config.local.machineSecrets;
-          opnix = config.services.onepassword-secrets;
           inherit (config.local) host user;
           inherit (config.users.users.${user.username}) group;
         in
@@ -199,18 +205,10 @@ in
               };
             };
             services.onepassword-secrets = lib.mkMerge [
-              (nixDaemonSecrets config)
+              (systemSecrets config)
               {
                 enable = true;
                 users = lib.mkIf host.homeManager [ user.username ];
-                secrets.userSshKey.reference = refs.${host.keys.items.user}.ref;
-                templates.userSshKey = {
-                  path = host.keys.identityFile;
-                  inherit group;
-                  content = "${opnix.placeholder.userSshKey}\n";
-                  owner = user.username;
-                  mode = "0600";
-                };
                 tokenFile = cfg.opServiceAccount;
                 outputDir = "/run/secrets";
                 systemdIntegration = {
@@ -232,6 +230,9 @@ in
     # opnix's default token path, /etc/opnix-token, stays readable to the user through its group.
     darwin.base =
       { config, ... }:
+      let
+        inherit (config.local) host;
+      in
       {
         imports = [ inputs.opnix.darwinModules.default ];
 
@@ -240,10 +241,12 @@ in
             enable = true;
             users = [ config.local.user.username ];
           }
-          (nixDaemonSecrets config)
+          (systemSecrets config)
         ];
-        config.system.activationScripts.extraActivation.text =
-          "${config.launchd.daemons.opnix-secrets.command}";
+        config.system.activationScripts.extraActivation.text = ''
+          install -d -m 0700 -o ${host.user} -g ${host.userGroup} ${lib.escapeShellArg (dirOf host.keys.identityFile)}
+          ${config.launchd.daemons.opnix-secrets.command}
+        '';
       };
 
     # --- [HOME_MANAGER]
@@ -258,12 +261,12 @@ in
         ...
       }:
       let
-        inherit (pkgs.stdenv.hostPlatform) isDarwin;
         inherit (config.local) host;
         opnix = config.programs.onepassword-secrets;
-        sessionNames = (refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames) ++ [
-          "OP_SERVICE_ACCOUNT_TOKEN"
-        ];
+        sessionNames = refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames;
+        sessionPaths = lib.genAttrs sessionNames (name: opnix.secretPaths.${secretName name}) // {
+          OP_SERVICE_ACCOUNT_TOKEN = opnix.tokenFile;
+        };
         secretDir = "${config.xdg.stateHome}/secrets";
         sessionFile = "${secretDir}/session.sh";
         gamDir = "${config.xdg.configHome}/gam";
@@ -309,29 +312,16 @@ in
           secrets =
             secretRows sessionNames
             // stored "${gamDir}/client_secrets.json" [ "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS" ]
-            // stored gamServiceAccount [ "GOOGLE_WORKSPACE_SERVICE_ACCOUNT" ]
-            // lib.optionalAttrs isDarwin {
-              userSshKey.reference = refs.${host.keys.items.user}.ref;
-            };
-          templates = {
-            session = {
-              path = sessionFile;
-              content =
-                lib.concatMapStrings (name: ''
-                  [ -n "''${${name}-}" ] || export ${name}="$(cat ${
-                    lib.escapeShellArg opnix.secrets.${secretName name}.path
-                  })"
-                '') sessionNames
-                + ''
-                  [ -n "''${GH_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
-                '';
-            };
-          }
-          // lib.optionalAttrs isDarwin {
-            userSshKey = {
-              path = host.keys.identityFile;
-              content = "${opnix.placeholder.userSshKey}\n";
-            };
+            // stored gamServiceAccount [ "GOOGLE_WORKSPACE_SERVICE_ACCOUNT" ];
+          templates.session = {
+            path = sessionFile;
+            content =
+              lib.concatMapAttrsStringSep "" (name: path: ''
+                [ -n "''${${name}-}" ] || export ${name}="$(cat ${lib.escapeShellArg path})"
+              '') sessionPaths
+              + ''
+                [ -n "''${GH_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
+              '';
           };
         };
 
