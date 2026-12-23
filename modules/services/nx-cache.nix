@@ -88,10 +88,10 @@ in
           EnvironmentFile = opnix.templatePaths.nx-cache;
           DynamicUser = true;
           CacheDirectory = "nx-cache";
-          MemoryMax = "2G";
+          MemoryMax = "6%";
           Restart = "on-failure";
           RestartSec = "2s";
-          TimeoutStopSec = "135s";
+          TimeoutStopSec = "2min";
         };
       };
     };

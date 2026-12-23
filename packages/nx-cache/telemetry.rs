@@ -15,7 +15,7 @@ use opentelemetry_semantic_conventions::attribute::{
 };
 use opentelemetry_semantic_conventions::metric::HTTP_SERVER_REQUEST_DURATION;
 
-use crate::disk::{DiskCache, DiskStats, MAX_BYTES};
+use crate::disk::DiskCache;
 use crate::error::CacheError;
 use crate::server::CACHE_ROUTE;
 
@@ -53,13 +53,6 @@ pub(crate) enum Outcome {
 pub(crate) enum CacheTier {
     Disk,
     R2,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
-#[strum(serialize_all = "snake_case", const_into_str)]
-pub(crate) enum EvictionReason {
-    Corrupt,
-    Capacity,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -162,9 +155,7 @@ pub(crate) struct Telemetry {
     first_byte: Histogram<f64>,
     served: (Counter<u64>, Histogram<f64>),
     remote: (Counter<u64>, Histogram<f64>),
-    coalesced: Counter<u64>,
     upload_depth: UpDownCounter<i64>,
-    disk_evictions: Counter<u64>,
 }
 
 impl Telemetry {
@@ -221,20 +212,10 @@ impl Telemetry {
                     "Time from the start of a fill or the acceptance of an upload to its end",
                 ),
             ),
-            coalesced: meter
-                .u64_counter("cache.fill.coalesced")
-                .with_unit("{request}")
-                .with_description("Artifact requests that joined a running fill")
-                .build(),
             upload_depth: meter
                 .i64_up_down_counter("cache.upload.queue.depth")
                 .with_unit("{job}")
                 .with_description("Accepted artifacts awaiting object storage")
-                .build(),
-            disk_evictions: meter
-                .u64_counter("cache.disk.evictions")
-                .with_unit("{eviction}")
-                .with_description("Local disk cache entries evicted")
                 .build(),
             meter,
         };
@@ -255,48 +236,26 @@ impl Telemetry {
         }
     }
 
-    pub(crate) fn coalesced(&self) {
-        self.coalesced.add(1, &[]);
-    }
-
-    pub(crate) fn evicted(&self, reason: EvictionReason) {
-        self.disk_evictions.add(
-            1,
-            &[KeyValue::new("cache.eviction.reason", reason.into_str())],
-        );
-    }
-
     pub(crate) fn observe(&self, disk: &Arc<DiskCache>) {
-        let gauge = |name: &'static str,
-                     unit: &'static str,
-                     description: &'static str,
-                     read: fn(DiskStats) -> u64| {
+        let gauge = |name: &'static str, description: &'static str, read: fn(&DiskCache) -> u64| {
             let disk = Arc::clone(disk);
             _ = self
                 .meter
                 .u64_observable_gauge(name)
-                .with_unit(unit)
+                .with_unit("By")
                 .with_description(description)
-                .with_callback(move |observer| observer.observe(read(disk.stats()), &[]))
+                .with_callback(move |observer| observer.observe(read(&disk), &[]))
                 .build();
         };
         gauge(
             "cache.disk.usage",
-            "By",
             "Bytes stored in the local disk cache",
-            |stats| stats.total_bytes,
+            DiskCache::usage,
         );
         gauge(
             "cache.disk.limit",
-            "By",
-            "Byte limit of the local disk cache",
-            |_| MAX_BYTES,
-        );
-        gauge(
-            "cache.disk.entries",
-            "{entry}",
-            "Artifacts stored in the local disk cache",
-            |stats| stats.entries as u64,
+            "Bytes the local disk cache may hold",
+            |disk| disk.capacity(disk.usage()),
         );
     }
 }

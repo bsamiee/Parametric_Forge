@@ -11,17 +11,14 @@ mod telemetry;
 mod upload;
 
 use std::error::Error;
-use std::io;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
 
 use clap::Parser;
 use rustix::net::sockopt;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
 use crate::auth::Authorizer;
@@ -34,19 +31,10 @@ use crate::upload::UploadQueue;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn terminated() -> io::Result<()> {
+async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn Error>> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
-    tokio::select! {
-        _ = interrupt.recv() => {}
-        _ = terminate.recv() => {}
-    }
-    Ok(())
-}
-
-async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn Error>> {
-    let (disk, unfinished) =
-        DiskCache::load(config.cache_directory, Arc::clone(&telemetry)).await?;
+    let (disk, unfinished) = DiskCache::load(config.cache_directory).await?;
     telemetry.observe(&disk);
     let remote = Arc::new(RemoteStore::new(&config.s3)?);
     let (uploads, worker) =
@@ -63,26 +51,17 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
         fills: Arc::default(),
     });
 
-    let stopping = CancellationToken::new();
-    let drained = async {
-        axum::serve(listener, router)
-            .with_graceful_shutdown(stopping.clone().cancelled_owned())
-            .await?;
-        worker.await?;
-        tracing::info!("every request and upload finished");
-        Ok(())
-    };
-    let expired = async {
-        terminated().await?;
-        stopping.cancel();
-        tokio::time::sleep(Duration::from_mins(2)).await;
-        tracing::warn!("drain deadline passed; the next start resumes unfinished uploads");
-        Ok(())
-    };
-    tokio::select! {
-        finished = drained => finished,
-        abandoned = expired => abandoned,
-    }
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
+        })
+        .await?;
+    worker.await?;
+    tracing::info!("every request and upload finished");
+    Ok(())
 }
 
 fn run(config: Config) -> Result<(), Box<dyn Error>> {

@@ -20,22 +20,14 @@ use tokio::task;
 
 use crate::error::CacheError;
 use crate::hash::CacheHash;
-use crate::telemetry::{EvictionReason, Telemetry};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const BUFFER_BYTES: usize = 512 << 10;
-pub(crate) const MAX_BYTES: u64 = 150 << 30;
 const MTIME_TOUCH_INTERVAL: Duration = Duration::from_hours(1);
 const PERSISTED_MODE: u32 = 0o400;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DiskStats {
-    pub(crate) total_bytes: u64,
-    pub(crate) entries: usize,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Identity {
@@ -178,7 +170,7 @@ impl Reservation {
         .map_err(CacheError::Disk)
     }
 
-    fn evict(self, reason: EvictionReason) -> bool {
+    fn evict(self) -> bool {
         match fs::remove_file(self.path()) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 tracing::warn!(hash = %self.hash, %error, "failed to unlink evicted cache entry");
@@ -186,7 +178,6 @@ impl Reservation {
             }
             _ => {
                 self.cache.index().settle(&self.hash, None);
-                self.cache.telemetry.evicted(reason);
                 true
             }
         }
@@ -210,14 +201,10 @@ pub(crate) struct DiskCache {
     index: Mutex<Index>,
     pressure: Notify,
     released: Notify,
-    telemetry: Arc<Telemetry>,
 }
 
 impl DiskCache {
-    pub(crate) async fn load(
-        root: PathBuf,
-        telemetry: Arc<Telemetry>,
-    ) -> Result<(Arc<Self>, Vec<(Reservation, u64)>), CacheError> {
+    pub(crate) async fn load(root: PathBuf) -> Result<(Arc<Self>, Vec<(Reservation, u64)>), CacheError> {
         let (root, objects) = task::spawn_blocking(move || {
             fs::create_dir_all(&root)?;
             let mut objects = scan(&root)?;
@@ -254,7 +241,6 @@ impl DiskCache {
             }),
             pressure: Notify::new(),
             released: Notify::new(),
-            telemetry,
         });
         cache.relieve(&cache.index());
         tokio::spawn(Arc::clone(&cache).reclaim());
@@ -268,16 +254,18 @@ impl DiskCache {
         Ok((cache, unfinished))
     }
 
-    pub(crate) fn stats(&self) -> DiskStats {
-        let index = self.index();
-        let held = index
-            .owned
-            .values()
-            .filter(|owner| matches!(owner, Owner::Writer(Some(_)) | Owner::Evictor(Some(_))));
-        DiskStats {
-            total_bytes: index.total_bytes,
-            entries: index.idle.len() + held.count(),
-        }
+    pub(crate) fn usage(&self) -> u64 {
+        self.index().total_bytes
+    }
+
+    pub(crate) fn capacity(&self, usage: u64) -> u64 {
+        rustix::fs::statvfs(&self.root).map_or(u64::MAX, |disk| {
+            (usage + disk.f_bavail * disk.f_frsize) / 2
+        })
+    }
+
+    pub(crate) fn object_limit(&self) -> u64 {
+        self.capacity(self.usage()) / 20
     }
 
     // --- [READS]
@@ -385,7 +373,7 @@ impl DiskCache {
             self.pressure.notified().await;
             let cache = Arc::clone(&self);
             _ = task::spawn_blocking(move || {
-                let target = MAX_BYTES / 20 * 17;
+                let target = cache.capacity(cache.usage()) / 20 * 17;
                 let evicted = iter::from_fn(|| {
                     cache.withdraw(|index| {
                         (index.total_bytes > target)
@@ -393,14 +381,10 @@ impl DiskCache {
                             .flatten()
                     })
                 })
-                .map(|reservation| reservation.evict(EvictionReason::Capacity))
+                .map(Reservation::evict)
                 .take_while(|evicted| *evicted)
                 .count();
-                let DiskStats {
-                    total_bytes,
-                    entries,
-                } = cache.stats();
-                tracing::info!(evicted, total_bytes, entries, "completed eviction pass");
+                tracing::info!(evicted, usage = cache.usage(), target, "completed eviction pass");
             })
             .await;
         }
@@ -414,7 +398,7 @@ impl DiskCache {
         });
         if let Some(reservation) = withdrawn {
             tracing::warn!(%hash, %error, "evicting a damaged cache entry");
-            task::spawn_blocking(move || reservation.evict(EvictionReason::Corrupt));
+            task::spawn_blocking(move || reservation.evict());
         }
     }
 
@@ -435,7 +419,7 @@ impl DiskCache {
     }
 
     fn relieve(&self, index: &Index) {
-        if index.total_bytes > MAX_BYTES / 20 * 19 {
+        if index.total_bytes > self.capacity(index.total_bytes) / 20 * 19 {
             self.pressure.notify_one();
         }
     }

@@ -27,7 +27,6 @@ use crate::upload::UploadQueue;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const CACHE_ROUTE: &str = "/v1/cache/{hash}";
-const MAX_OBJECT_BYTES: u64 = 8 << 30;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -74,10 +73,7 @@ impl AppState {
 
     fn join_fill(&self, hash: &CacheHash) -> Fill {
         match self.fills().entry(hash.clone()) {
-            Entry::Occupied(running) => {
-                self.telemetry.coalesced();
-                running.get().clone()
-            }
+            Entry::Occupied(running) => running.get().clone(),
             Entry::Vacant(slot) => {
                 let state = self.clone();
                 let hash = hash.clone();
@@ -119,13 +115,17 @@ impl AppState {
     // --- [WRITES]
 
     async fn receive(&self, body: Body, received: &mut u64) -> Result<File, CacheError> {
+        let limit = self.disk.object_limit();
+        (body.size_hint().lower() <= limit)
+            .then_some(())
+            .ok_or(CacheError::PayloadTooLarge)?;
         let staged = tokio::fs::File::from_std(self.disk.stage().await?);
         let mut writer = body
             .into_data_stream()
             .map(|chunk| {
                 let chunk = chunk.map_err(CacheError::Body)?;
                 *received += chunk.len() as u64;
-                (*received <= MAX_OBJECT_BYTES)
+                (*received <= limit)
                     .then_some(chunk)
                     .ok_or(CacheError::PayloadTooLarge)
             })
@@ -188,9 +188,6 @@ async fn put_artifact(
     let mut transfer = state.telemetry.begin(Operation::Put);
     let stored = async {
         let hash = state.requested(&headers, &hash)?;
-        if body.size_hint().lower() > MAX_OBJECT_BYTES {
-            return Err(CacheError::PayloadTooLarge);
-        }
         let reservation = state.disk.reserve(&hash).await?;
         let received = Arc::new(state.receive(body, &mut transfer.bytes).await?);
         let size = transfer.bytes;
