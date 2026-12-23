@@ -508,9 +508,9 @@ in
           ++ map (
             tool:
             tool.override (
-              lib.genAttrs (lib.filter (arg: builtins.match "j(dk|re)(_headless)?" arg != null) (
+              lib.genAttrs (lib.filter (arg: builtins.match "j(dk|re)[0-9]*(_headless)?" arg != null) (
                 lib.attrNames (lib.functionArgs tool.override)
-              )) (_: spec.jdk)
+              )) (_: spec.jdk // { jre = spec.jdk; })
             )
           ) spec.tools;
           variables.JAVA_HOME = "${spec.jdk.home}";
