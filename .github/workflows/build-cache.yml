@@ -102,12 +102,6 @@ jobs:
             matrix:
                 include: ${{ fromJSON(needs.plan.outputs.systems) }}
         steps:
-            - name: Release simulator storage
-              if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-              timeout-minutes: 5
-              continue-on-error: true
-              background: true
-              run: "! command -v xcrun >/dev/null || xcrun simctl runtime delete all"
             - name: Set up Nix environment
               id: nix
               uses: $/.github/actions/nix-env
@@ -120,7 +114,6 @@ jobs:
               with:
                   artifact-ids: ${{ needs.plan.outputs.derivations }}
                   path: ${{ runner.temp }}/derivations
-            - wait-all: true
             - name: Build missing targets
               id: build
               timeout-minutes: ${{ matrix.timeout }}

@@ -297,7 +297,10 @@ in
           shift
           "Host.$target" "$@"
         '';
-        meta.description = "Install a deployable NixOS host from this flake";
+        meta = {
+          description = "Install a deployable NixOS host from this flake";
+          hydraPlatforms = [ ];
+        };
       };
     in
     {

@@ -61,12 +61,6 @@ let
 
   # --- [JOBS] ---------------------------------------------------------------------------
 
-  toplevels =
-    system: selects:
-    self.nixosConfigurations // self.darwinConfigurations
-    |> lib.filterAttrs (name: _: hosts.${name}.system == system && selects hosts.${name})
-    |> lib.mapAttrs (_: os: os.config.system.build);
-
   strictOptions =
     config.flake.lib.ciNixConf.strictEval
     |> lib.mapAttrsToList (
@@ -83,36 +77,39 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config.flake.hydraJobs = lib.genAttrs config.systems (
-    system:
-    let
-      enrolled = toplevels system (host: host.install != null);
-    in
-    {
-      inherit (self.legacyPackages.${system}) ci-plan;
-      shells = self.devShells.${system};
-      tools = self.legacyPackages.${system}.ci-tools;
-      packages = lib.filterAttrs (
-        _: pkg: (pkg.meta.available or true) && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
-      ) self.packages.${system};
-      apps = withSystem system (
-        { config, ... }:
-        lib.filterAttrs (_: app: lib.elem system (app.meta.hydraPlatforms or [ system ])) config.local.apps
+  config.flake.hydraJobs =
+    lib.genAttrs (lib.filter (system: (lib.systems.elaborate system).isLinux) config.systems)
+      (
+        system:
+        let
+          enrolled = lib.filterAttrs (
+            name: _: hosts.${name}.system == system && hosts.${name}.install != null
+          ) self.nixosConfigurations;
+        in
+        {
+          inherit (self.legacyPackages.${system}) ci-plan;
+          shells = self.devShells.${system};
+          tools = self.legacyPackages.${system}.ci-tools;
+          packages = lib.filterAttrs (
+            _: pkg: (pkg.meta.available or true) && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
+          ) self.packages.${system};
+          apps = withSystem system (
+            { config, ... }:
+            lib.filterAttrs (_: app: lib.elem system (app.meta.hydraPlatforms or [ system ])) config.local.apps
+          );
+        }
+        // lib.optionalAttrs (enrolled != { }) {
+          recovery = withSystem system (
+            { pkgs, ... }:
+            pkgs.linkFarm "install-${system}" (
+              lib.concatMapAttrs (name: os: {
+                "${name}/disko" = os.config.system.build.diskoScript;
+                "${name}/toplevel" = os.config.system.build.toplevel;
+              }) enrolled
+            )
+          );
+        }
       );
-      hosts = lib.mapAttrs (_: build: build.toplevel) (toplevels system (host: host.install == null));
-    }
-    // lib.optionalAttrs (enrolled != { }) {
-      recovery = withSystem system (
-        { pkgs, ... }:
-        pkgs.linkFarm "install-${system}" (
-          lib.concatMapAttrs (name: build: {
-            "${name}/disko" = build.diskoScript;
-            "${name}/toplevel" = build.toplevel;
-          }) enrolled
-        )
-      );
-    }
-  );
 
   config.flake.lib.ciPlan = { inherit runners; };
 
@@ -139,7 +136,9 @@ in
           mktemp -d -v dir >/dev/null
           trap 'rm -rf -- "$dir"' EXIT
 
-          nix-eval-jobs --flake .#hydraJobs --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
+          select=(--select 'builtins.mapAttrs (_: jobs: removeAttrs jobs [ "recovery" ])')
+          [[ ''${GITHUB_EVENT_NAME-} != workflow_dispatch ]] || select=()
+          nix-eval-jobs --flake .#hydraJobs "''${select[@]}" --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
             --workers 4 --max-memory-size 3072 >"$dir/jobs"
           jq -r '.neededBuilds[]?' "$dir/jobs" | nix derivation show --stdin >"$dir/derivations"
           jq -n --slurpfile derivations "$dir/derivations" --argjson runners ${lib.escapeShellArg (builtins.toJSON runners)} '
@@ -148,7 +147,7 @@ in
               ($derivations[0].derivations | map_values(select(publishable) | [.env[.outputs | keys[]]])) as $outputs
               | [inputs] as $jobs
               | [$jobs[] | select(has("error") | not)] as $evaluated
-              | [$evaluated[] | select(.attrPath[1] == "recovery" and $ENV.GITHUB_EVENT_NAME == "workflow_dispatch")
+              | [$evaluated[] | select(.attrPath[1] == "recovery")
                   | {system: .attrPath[0], drvPath, name: (.outputs.out | name)}] as $recoveries
               | {
                   errors: [$jobs[] | select(has("error")) | "\(.attr): \(.error)"],

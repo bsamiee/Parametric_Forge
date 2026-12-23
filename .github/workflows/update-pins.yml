@@ -63,8 +63,8 @@ jobs:
     update:
         name: Update pins
         needs: runners
-        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-darwin'].runner }}
-        timeout-minutes: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-darwin'].timeout }}
+        runs-on: ${{ fromJSON(needs.runners.outputs.runners)['x86_64-linux'].runner }}
+        timeout-minutes: ${{ fromJSON(needs.runners.outputs.runners)['x86_64-linux'].timeout }}
         environment:
             name: pins
             deployment: false
@@ -87,7 +87,7 @@ jobs:
                   CADENCE: ${{ inputs.cadence || 'stable' }}
                   FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
                   DRY_RUN: ${{ case(inputs.dry-run, 'true', '') }}
-              run: nix run .#update-pins -- --cadence="$CADENCE" --pins --tools --packages --actions --casks ${FLAKE:+--flake} ${DRY_RUN:+--dry-run}
+              run: PATH="$PATH:/home/linuxbrew/.linuxbrew/bin" nix run .#update-pins -- --cadence="$CADENCE" --pins --tools --packages --actions --casks ${FLAKE:+--flake} ${DRY_RUN:+--dry-run}
             - name: Create pins App token
               id: app-token
               if: ${{ !cancelled() && steps.update.outcome != 'skipped' && !inputs.dry-run }}
