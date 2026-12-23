@@ -38,7 +38,6 @@ let
     "blender-ext"
     "cargo-dylint"
     "cargo-nextest"
-    "cargo-zigbuild"
     "codelldb"
     "dncdbg"
     "docker-client"

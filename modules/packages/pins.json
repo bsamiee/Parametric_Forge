@@ -154,23 +154,6 @@
         },
         "version": "0.9.154"
     },
-    "cargo-zigbuild": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-tNmaBjFSb78r56Pyk2Ia+OqCoAQ9dFd9gq3rhSM1KSo=",
-                "url": "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-aarch64-apple-darwin.tar.xz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-YCRjF0hFRYdpsuMLTLiWlUOYoT5TI0WJge6BE0ACfxY=",
-                "url": "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-aarch64-unknown-linux-gnu.tar.xz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-AMlKVrnGTTJV8sH5ns+AG0in5j7VcNWDrxaXPnGwMS4=",
-                "url": "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz"
-            }
-        },
-        "version": "0.25.1"
-    },
     "checker-qual": {
         "hash": "sha256-HnWEHCC/s4n80h64noSy94SVd+JHASTpp7j2WHRkPSA=",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/checkerframework/checker-qual/4.5.0/checker-qual-4.5.0.jar",

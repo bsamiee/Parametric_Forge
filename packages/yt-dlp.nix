@@ -20,9 +20,6 @@ mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
     preBuild = "";
     postBuild = "";
     postInstall = "";
-    makeWrapperArgs = map (
-      arg: arg |> lib.removePrefix "\"" |> lib.removeSuffix "\""
-    ) old.makeWrapperArgs;
     passthru = {
       dependencies = lib.remove pkgs.python3Packages.yt-dlp-ejs old.passthru.dependencies;
       updateScript = nix-update-script {

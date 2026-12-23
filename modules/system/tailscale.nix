@@ -32,12 +32,7 @@ in
     # --- [NIXOS]
 
     nixos.role-server =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
+      { config, lib, ... }:
       let
         inherit (config.services) tailscale;
         inherit (config.local.machineSecrets) tailscaleAuthKey;
@@ -62,7 +57,6 @@ in
       {
         services.tailscale = {
           enable = true;
-          package = pkgs.local.tailscale;
           disableTaildrop = true;
           disableUpstreamLogging = true;
           useRoutingFeatures = "server";

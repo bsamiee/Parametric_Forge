@@ -938,6 +938,15 @@ in
         powershell = withModules lib.attrValues;
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
         mpv = final.mpv.override { yt-dlp = self.yt-dlp or final.yt-dlp; };
+        ocrmypdf = mkPackageOverride (final.ocrmypdf.override { inherit (self) tesseract; }) { };
+        tesseract = final.tesseract.override {
+          enableLanguages = [
+            "ara"
+            "eng"
+            "fas"
+            "osd"
+          ];
+        };
         inherit python;
       }
       // lib.genAttrs [ "victorialogs" "victoriametrics" "victoriatraces" ] (

@@ -280,15 +280,6 @@ let
           };
         };
       };
-      cargo-zigbuild = {
-        description = "Compile Cargo project with zig as linker";
-        source = {
-          repo = "rust-cross/cargo-zigbuild";
-          unpack = true;
-          asset = "cargo-zigbuild-{plat}.tar.xz";
-          platforms = targets.rustGnu;
-        };
-      };
       chrome-devtools-mcp = {
         mainProgram = "chrome-devtools";
         description = "MCP server and CLI for Chrome DevTools";
@@ -1136,9 +1127,7 @@ let
     "hops"
     "mermaid-cli"
     "npm-tools-workstation"
-    "ocrmypdf"
     "swiftlint"
-    "tesseract"
     "yt-dlp"
   ];
 in
