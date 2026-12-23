@@ -694,6 +694,14 @@ let
           ]}
           HOME="$TMPDIR" nuget init feed "$out" -Expand
         '';
+        passthru.macAssemblies =
+          let
+            inherit (manifest.pins) rhino-mac;
+          in
+          final.runCommand "rhino-mac-assemblies-${rhino-mac.version}" { nativeBuildInputs = [ bp._7zz ]; } ''
+            7zz e -bso0 -o"$out" ${bp.fetchurl { inherit (rhino-mac) url hash; }} \
+              '*/Rhino ${lib.versions.major rhino-mac.version}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources/System.Drawing.Common.dll'
+          '';
       };
   };
 
