@@ -1,4 +1,6 @@
 # /// script
+# requires-python = ">=3.15"
+#
 # [tool.ty.environment]
 # python-platform = "darwin"
 # ///
@@ -15,6 +17,7 @@ from itertools import count, groupby
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Self
 lazy import base64
@@ -22,7 +25,6 @@ lazy import fcntl
 lazy import hashlib
 lazy import shutil
 lazy import signal
-lazy import subprocess
 lazy import tempfile
 lazy import tomllib
 lazy import traceback
