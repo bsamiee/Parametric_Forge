@@ -748,7 +748,8 @@ impl Checkout {
         )
         .and_then(|script| self.capture(attr, &script, &caller.input))
         .and_then(|(shell, declared)| {
-            let route = (declared == before.declared).then_some(before.route);
+            let moved = before.route != before.declared.route(&self.root);
+            let route = (moved || declared == before.declared).then_some(before.route);
             let sources = self.sources(declared, route, caller);
             let untracked = if evaluates {
                 self.untracked(&sources.declared, caller)
