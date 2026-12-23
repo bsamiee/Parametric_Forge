@@ -46,11 +46,7 @@ let
         components = lib.subtractLists ideComponents (spec.components or [ ]);
       }
     );
-  craneBase = (flakeInputs.crane.mkLib final).overrideScope (
-    this: _: {
-      writeTOML = this.writeTOMLViaRemarshal;
-    }
-  );
+  craneBase = flakeInputs.crane.mkLib final;
   mkCrate =
     {
       root,
