@@ -54,7 +54,7 @@ Toolchains and the files deciding them:
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
 - `overlays.default` holds packages and wrappers
 
-Projects pin what decides a result: compilers, SDKs, libraries, checkers. Tools with state on the machine come from the machine and stay out of project shells: `flakenv`, and `sccache` with its variables. Without them builds run uncached and `nix develop` enters the shells. `nix flake update platform` moves the pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+Projects pin what decides a result: compilers, SDKs, libraries, checkers. Tools with state on the machine come from the machine and stay out of project shells: `flakenv`, and `sccache` with its variables. Without them builds run uncached and `nix develop` enters the shells. `nix flake update platform` moves the pin, and `redeploy switch` names each project checkout with tools behind the platform it deployed. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
 Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 

@@ -111,6 +111,18 @@ in
         // {
           environments = "${lib.getExe pkgs.local.flakenv} prune --days 14";
           generations = "${nh} ${retire}";
+          pins = ''
+            nix=${lib.getExe osConfig.nix.package}
+            for project in ${lib.escapeShellArg host.devRoot}/{${lib.concatStringsSep "," (lib.attrNames config.local.user.repositories)}}; do
+              jq -e .nodes.platform "$project/flake.lock" >/dev/null 2>&1 || continue
+              versions="git+file://$project#devShells.${pkgs.stdenv.hostPlatform.system}.default.versions"
+              { "$nix" eval --json "$versions" && "$nix" eval --json --override-input platform flake:platform --no-write-lock-file "$versions"; } 2>/dev/null |
+                jq -rs --arg project "''${project##*/}" '
+                  if length < 2 then "\($project): its shell fails to evaluate on the deployed platform"
+                  else .[0] as $held | .[1] | [to_entries[] | select($held[.key] != .value) | "\(.key) \($held[.key]) -> \(.value)"]
+                    | select(. != []) | "\($project): `nix flake update platform` moves \(join(", "))" end'
+            done
+          '';
           store = ''${nh} clean all --keep 0 --optimise "$@"'';
         }
         // lib.optionalAttrs isDarwin {
@@ -157,12 +169,12 @@ in
         runtimeInputs = [
           pkgs.coreutils
           pkgs.flock
+          pkgs.jq
           pkgs.openssh
           config.programs.parallel.package
         ]
         ++ lib.optionals isDarwin [
           pkgs.findutils
-          pkgs.jq
         ];
         text = ''
           shopt -s array_expand_once extglob inherit_errexit
@@ -227,7 +239,7 @@ in
 
           Cmd.retire() {
             readlink /run/current-system
-            Jobs.run environments generations "$@"
+            Jobs.run environments generations pins "$@"
           }
           Cmd.help() { printf '%s\n' "$usage"; }
           switch_host() {
