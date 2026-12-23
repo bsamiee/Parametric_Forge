@@ -231,6 +231,22 @@ let
           assetUrl = "https://raw.githubusercontent.com/blender/blender/v{ver}/scripts/addons_core/bl_pkg/cli/blender_ext.py";
         };
       };
+      boat = {
+        raw = true;
+        completion = "completions {shell}";
+        description = "Boat sandbox CLI";
+        homepage = "https://boat.dev/";
+        source = {
+          kind = "git";
+          url = "https://github.com/ariana-dot-dev/agent-server.git";
+          ref = "refs/tags/boat-cli-v*";
+          regex = "refs/tags/boat-cli-v([0-9]+\\.[0-9]+\\.[0-9]+)$";
+          semverSort = true;
+          verifyAssets = true;
+          assetUrl = "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v{ver}/boat-{plat}";
+          platforms = targets.node;
+        };
+      };
       bottom = {
         version = "0-nightly-${pins.bottom.version}";
         mainProgram = "btm";

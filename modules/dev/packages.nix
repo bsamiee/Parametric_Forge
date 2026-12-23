@@ -61,6 +61,10 @@
           pkgs.ninja
           (pkgFor "pkl")
 
+          # --- [CLOUD_SANDBOXES]
+
+          pkgs.local.boat
+
           # --- [PROFILING_AND_DEBUGGING]
 
           pkgs.hyperfine

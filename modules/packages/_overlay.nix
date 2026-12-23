@@ -333,6 +333,17 @@ let
         ln -s -t "$out/bin" "$out"/lib/aws-cli/{aws,aws_completer}
       '';
     };
+    boat =
+      row:
+      let
+        base = cli row;
+      in
+      base
+      // {
+        nativeBuildInputs = base.nativeBuildInputs ++ [ bp.makeBinaryWrapper ];
+        dontStrip = true;
+        postInstall = ''wrapProgram "$out/bin/boat" --set BOAT_NO_UPDATE 1'';
+      };
     bottom = {
       nativeBuildInputs = [ bp.installShellFiles ];
       sourceRoot = ".";

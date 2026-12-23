@@ -81,6 +81,23 @@
         "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.6ec9a916cdbc-macos.arm64-release.dmg",
         "version": "5.4.0-alpha+main.6ec9a916cdbc"
     },
+    "boat": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-LnU9KTnVyqxukw7xZ2OSrSlZxr+qnpr4dGBAXhjtaJs=",
+                "url": "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.180/boat-darwin-arm64"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-+D46uOjxdr/aTPf3CD+qLqIO+3LQ++9Y9JnvjhvEWbM=",
+                "url": "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.180/boat-linux-arm64"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-iAxriEb3ZDb0I6pSJIilJzpU7ZghPThwwHmlvdxfS+A=",
+                "url": "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.180/boat-linux-x64"
+            }
+        },
+        "version": "1.0.180"
+    },
     "bottom": {
         "assets": {
             "aarch64-darwin": {
