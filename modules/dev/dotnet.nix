@@ -98,10 +98,6 @@ in
           NUGET_HTTP_CACHE_PATH = "${nugetCache}/http-cache";
           NUGET_PLUGINS_CACHE_PATH = "${nugetCache}/plugins-cache";
           NUGET_SCRATCH = "${nugetCache}/scratch";
-        }
-        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          MSBUILDDISABLENODEREUSE = "1";
-          MSBUILDENABLEMULTITHREADED = "1";
         };
       };
   };

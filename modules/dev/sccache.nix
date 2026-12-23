@@ -22,6 +22,7 @@
 
       # --- [SCCACHE] --------------------------------------------------------------------
 
+      home.sessionVariables.SCCACHE_CONF = "${configHome}/config";
       home.file."${configHome}/config".source = (pkgs.formats.toml { }).generate "sccache.toml" {
         client_side_mode = true;
         cache.disk = {

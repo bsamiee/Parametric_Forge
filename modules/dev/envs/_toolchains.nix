@@ -500,10 +500,7 @@ in
             DOTNET_NOLOGO = "1";
             DOTNET_CLI_HOME.command = ''printf %s "''${DOTNET_CLI_HOME:-''${XDG_DATA_HOME:-$HOME/.local/share}/dotnet}"'';
           }
-          // lib.optionalAttrs isDarwin {
-            MSBUILDDISABLENODEREUSE = "1";
-            MSBUILDENABLEMULTITHREADED = "1";
-          };
+          // lib.optionalAttrs isDarwin { MSBUILDDISABLENODEREUSE = "1"; };
         };
       };
 
@@ -596,10 +593,8 @@ in
             remoteBackends = [
               "SCCACHE_AZURE_BLOB_CONTAINER"
               "SCCACHE_BUCKET"
-              "SCCACHE_CONF"
               "SCCACHE_COS_BUCKET"
               "SCCACHE_GCS_BUCKET"
-              "SCCACHE_GHA_VERSION"
               "SCCACHE_MEMCACHED"
               "SCCACHE_MEMCACHED_ENDPOINT"
               "SCCACHE_OSS_BUCKET"
@@ -608,7 +603,7 @@ in
               "SCCACHE_REDIS_ENDPOINT"
               "SCCACHE_WEBDAV_ENDPOINT"
             ];
-            active.command = "[[ -z \${CI-} || \${SCCACHE_GHA_ENABLED-} =~ ^([Tt][Rr][Uu][Ee]|[Oo][Nn]|1)$ || -n ${
+            active.command = "[[ \${CI-} =~ ^(0|[Ff][Aa][Ll][Ss][Ee])?$ || \${SCCACHE_GHA_ENABLED-} =~ ^([Tt][Rr][Uu][Ee]|[Oo][Nn]|1)$ || -n ${
               lib.concatMapStrings (name: "\${${name}-}") remoteBackends
             } ]] && printf %s ${program}";
           in
