@@ -99,10 +99,11 @@ let
             "memory"
             "network"
             "paging"
-            "processes"
             "system"
           ] (_: { })
-          // lib.optionalAttrs (local.host.modality == "bare-metal") { hardware = { }; };
+          // {
+            network.metrics."system.network.connections".enabled = false;
+          };
         processors = {
           resource.attributes =
             lib.mapAttrsToList (key: value: {
@@ -527,6 +528,8 @@ in
             enable = true;
             listenAddress = socket name;
             extraOptions = [
+              "-http.idleConnTimeout=5m"
+              "-pushmetrics.interval=1m"
               "-pushmetrics.url=${urls.victoriametrics}/api/v1/import/prometheus"
               ''-pushmetrics.extraLabel=job="${name}",instance="${host.name}"''
             ];
@@ -670,6 +673,7 @@ in
       {
         home.sessionVariables = telemetry osConfig.local // {
           OTEL_METRICS_EXPORTER = "otlp";
+          T3CODE_OTLP_EXPORT_INTERVAL_MS = "60000";
         };
       };
   };
