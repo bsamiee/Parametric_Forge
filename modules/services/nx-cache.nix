@@ -79,6 +79,7 @@ in
           PORT = toString socket.port;
           S3_BUCKET_NAME = cloudflare.buckets.nxCache;
           S3_ENDPOINT_URL = cloudflare.r2Endpoint;
+          S3_THROUGHPUT_GBPS = "1";
           AWS_REGION = "auto";
         };
         serviceConfig = {
