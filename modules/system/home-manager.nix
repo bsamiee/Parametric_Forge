@@ -3,6 +3,26 @@ let
   inherit (config.local.manifest) pins;
 in
 {
+  # --- [DARWIN] -------------------------------------------------------------------------
+
+  flake.modules.darwin.base =
+    { lib, ... }:
+    {
+      system.activationScripts.postActivation.text = lib.mkMerge [
+        (lib.mkBefore ''
+          trap 'postActivationFailed=1' ERR
+          set +e
+        '')
+        (lib.mkAfter ''
+          set -e
+          trap - ERR
+          [[ ! -v postActivationFailed ]] || trap 'exit 1' EXIT
+        '')
+      ];
+    };
+
+  # --- [HOME_MANAGER] -------------------------------------------------------------------
+
   flake.modules.homeManager.base =
     {
       config,
@@ -135,7 +155,10 @@ in
           ) entries
           // {
             reportActivationFailures = lib.hm.dag.entryAfter (lib.attrNames entries) ''
-              [[ ! -v failedActivations ]] || printf 'error: failed activation entries: %s\n' "''${failedActivations[*]}" >&2
+              [[ ! -v failedActivations ]] || {
+                printf 'error: failed activation entries: %s\n' "''${failedActivations[*]}" >&2
+                exit 1
+              }
             '';
           };
       };
