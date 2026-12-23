@@ -15,7 +15,6 @@ let
 
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
-  ranks = lib.partition (name: accounts.${name}.priority != null) (lib.attrNames accounts);
   services = lib.mapAttrs (
     _: account:
     [ "drive" ] ++ lib.optional account.colab "colab" ++ lib.optional account.notebook "notebook"
@@ -30,10 +29,6 @@ in
       type = types.attrsOf (
         types.submodule {
           options = {
-            priority = mkOption {
-              type = types.nullOr types.ints.positive;
-              default = null;
-            };
             colab = mkOption {
               type = types.bool;
               default = false;
@@ -149,19 +144,16 @@ in
 
   config.local.google.accounts = {
     personal = {
-      priority = 1;
       colab = true;
       notebook = true;
       geminiKey = "GEMINI_API_KEY";
     };
     behyadehto = {
-      priority = 2;
       colab = true;
       notebook = true;
       geminiKey = "GEMINI_API_KEY_BEHYADEHTO";
     };
     asghar = {
-      priority = 3;
       colab = true;
       notebook = true;
       geminiKey = "GEMINI_API_KEY_ASGHAR";
@@ -193,14 +185,11 @@ in
       ...
     }:
     let
-      order = lib.sortOn (name: accounts.${name}.priority) ranks.right ++ ranks.wrong;
-      firstColab = lib.findFirst (name: accounts.${name}.colab) null order;
       settings = (pkgs.formats.json { }).generate "google.json" {
         accounts = services;
         inherit
           idleMinutes
           model
-          order
           port
           ;
         inherit (config.xdg) stateHome;
@@ -248,7 +237,7 @@ in
       # --- [DEFINITIONS]
 
       config.local.listeners.google = [ { inherit port; } ];
-      config.local.directories."700" = [ "${config.xdg.stateHome}/colab" ];
+      config.local.directories."700" = [ "${config.xdg.stateHome}/google" ];
 
       # --- [PACKAGES]
 
@@ -256,15 +245,6 @@ in
         google
         pkgs.local.gemini-api
       ];
-
-      # --- [ACTIVATION]
-
-      config.home.activation.seedColabActive = lib.mkIf (firstColab != null) (
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          [[ -e ${lib.escapeShellArg "${config.xdg.stateHome}/colab/adc.json"} || ! -r ${lib.escapeShellArg "${config.xdg.stateHome}/colab/${firstColab}/adc.json"} ]] ||
-            run --quiet cp -p ${lib.escapeShellArg "${config.xdg.stateHome}/colab/${firstColab}/adc.json"} ${lib.escapeShellArg "${config.xdg.stateHome}/colab/adc.json"}
-        ''
-      );
 
       # --- [COMPLETION]
 
@@ -278,7 +258,7 @@ in
 
       # --- [SERVICE]
 
-      config.home.services.colab.process.argv = [
+      config.home.services.google.process.argv = [
         (lib.getExe google)
         "serve"
       ];

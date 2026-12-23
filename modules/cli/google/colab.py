@@ -84,17 +84,10 @@ def list_matching(account: Account, spec: dict[str, str], /) -> Runtime | None:
     return next((rt for rt in matching if rt.name.startswith(f"runtimes/{PREFIX}")), matching[0] if matching else None)
 
 
-def adc_email(path: Path, /) -> str | None:
-    with suppress(OSError, ValueError):
-        account = json.loads(path.read_bytes()).get("account")
-        return account.strip().lower() if isinstance(account, str) and account.strip() else None
-    return None
-
-
-def rank_accounts(accounts: list[Account], spec: dict[str, str], preferred: str | None = None, /) -> list[tuple[Account, ConsumptionUserInfo, Runtime | None]]:
+def rank_accounts(accounts: list[Account], spec: dict[str, str], /) -> list[tuple[Account, ConsumptionUserInfo, Runtime | None]]:
     funded = [(account, info) for account in accounts if (info := usage(account)) and info.paid_compute_units_balance > 0]
     discovered = [(account, info, list_matching(account, spec)) for account, info in funded]
-    return sorted(discovered, key=lambda item: (item[2] is not None, item[0].name == preferred, item[1].assignments_count == 0, item[1].paid_compute_units_balance), reverse=True)
+    return sorted(discovered, key=lambda item: (item[2] is not None, item[1].assignments_count == 0, item[1].paid_compute_units_balance), reverse=True)
 
 
 # --- [RUNTIMES] -------------------------------------------------------------------------
@@ -279,15 +272,9 @@ class Broker:
             await asyncio.gather(*self.tasks, return_exceptions=True)
             await self.http.aclose()
 
-    def active_account(self) -> str | None:
-        active = next((path.parent / "adc.json" for path in self.directories.values()), None)
-        email = adc_email(active) if active else None
-        return next((name for name, directory in self.directories.items() if email and adc_email(directory / "adc.json") == email), None)
-
     def status(self) -> dict[str, Any]:
         return {
             "accounts": list(self.directories),
-            "active": self.active_account(),
             "model": self.model["id"],
             "leases": [
                 {
@@ -309,7 +296,7 @@ class Broker:
     async def acquire_runtime(self, lease: Lease, report: Callable[[str], None], /) -> tuple[Account, str, Runtime]:
         spec = self.model["spec"]
         candidates = [Account(directory) for name, directory in self.directories.items() if lease.pinned in {None, name} and (directory / "adc.json").is_file()]
-        ranked = await to_thread(rank_accounts, candidates, spec, self.active_account())
+        ranked = await to_thread(rank_accounts, candidates, spec)
         if not ranked:
             raise RuntimeError("No Colab account is free with compute units left.")
 

@@ -160,7 +160,7 @@ def serve(config: dict[str, Any], profiles: dict[str, Path], /) -> None:
     cloud = Path(os.environ.get("CLOUDSDK_CONFIG", Path.home() / ".config/gcloud"))
     grants = {service: {name: profiles[name] for name in accounts if service in accounts[name]} for service in SERVERS} | {"docs": {"": cloud / "application_default_credentials.json"}}
     servers = {service: gateway(service, grants[service]).http_app(path=f"/mcp/{service}") for service in SERVERS}
-    broker = colab.Broker({name: profiles[name].parent for name in config["order"] if "colab" in accounts[name]}, Path(config["program"]), config["model"], config["idleMinutes"])
+    broker = colab.Broker({name: profiles[name].parent for name in accounts if "colab" in accounts[name]}, Path(config["program"]), config["model"], config["idleMinutes"])
 
     async def status(_: Request) -> JSONResponse:
         return JSONResponse({"mcp": {service: sorted(names) for service, names in grants.items()}, "colab": broker.status()})
@@ -175,9 +175,8 @@ def serve(config: dict[str, Any], profiles: dict[str, Path], /) -> None:
 
 def main(settings: str, /, *args: str) -> None:
     config = json.loads(Path(settings).read_bytes())
-    state = Path(config["stateHome"])
     accounts: dict[str, list[str]] = config["accounts"]
-    profiles = {name: state / ("colab" if "colab" in services else "google") / name / "adc.json" for name, services in accounts.items()}
+    profiles = {name: Path(config["stateHome"], "google", name, "adc.json") for name in accounts}
     match args:
         case () | ("--help",):
             print("google serve\ngoogle ACCOUNT COMMAND [ARG ...]\ngoogle ACCOUNT login [CLIENT.json]\ngoogle ACCOUNT open", "|".join(SITES))
