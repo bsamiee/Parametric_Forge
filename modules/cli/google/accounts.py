@@ -1,4 +1,4 @@
-"""Act as one Google account, or serve every account's Google tools and Colab models from one process."""
+"""Act as one Google account, or serve every account's Google tools from one process."""
 
 from asyncio import to_thread
 from collections.abc import AsyncGenerator
@@ -13,8 +13,6 @@ from typing import Any
 from urllib.parse import urlencode
 import webbrowser
 
-from colab_cli.client import ColabRequestError
-from colab_cli.utils import get_status_code
 from fastmcp import FastMCP
 from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
@@ -23,23 +21,17 @@ from google.auth.exceptions import GoogleAuthError
 import google.auth.transport.requests
 from google.oauth2.credentials import Credentials
 import httpx2
-from pydantic import PydanticUserError, ValidationError
-from requests.exceptions import RequestException
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from typer import Exit
 import uvicorn
-
-import colab
 
 # --- [ACCOUNTS] -------------------------------------------------------------------------
 
 SITES = {
     "billing": "https://aistudio.google.com/billing",
     "cloud": "https://console.cloud.google.com/apis/dashboard",
-    "colab": "https://colab.research.google.com/",
     "drive": "https://drive.google.com/",
     "gemini": "https://gemini.google.com/app",
     "notebook": "https://notebook.google.com/",
@@ -47,12 +39,7 @@ SITES = {
     "spend": "https://aistudio.google.com/spend",
     "studio": "https://aistudio.google.com/prompts/new_chat",
 }
-SERVERS = {
-    "colab": "https://colaboratory.googleapis.com/mcp",
-    "drive": "https://drivemcp.googleapis.com/mcp/v1",
-    "notebook": "https://notebook.googleapis.com/mcp",
-    "docs": "https://developerknowledge.googleapis.com/mcp",
-}
+SERVERS = {"drive": "https://drivemcp.googleapis.com/mcp/v1", "notebook": "https://notebook.googleapis.com/mcp", "docs": "https://developerknowledge.googleapis.com/mcp"}
 LOOPBACK = "127.0.0.1"
 
 
@@ -92,7 +79,7 @@ def environment(name: str, gemini: Path | None = None, /) -> dict[str, str]:
 def login(name: str, services: list[str], adc: Path, client: str | None, /) -> None:
     """Gcloud validates the chosen email. Replace only this account's ADC after quota setup."""
     email, project = identity(name)
-    scopes = {"colab": "colaboratory", "notebook": "notebook"} | ({"drive": "drive"} if client else {})
+    scopes = {"notebook": "notebook"} | ({"drive": "drive"} if client else {})
     requested = [scopes[service] for service in services if service in scopes]
     if not requested:
         raise ValueError(f"Drive needs a desktop OAuth client. Run google {name} login CLIENT.json")
@@ -160,13 +147,12 @@ def serve(config: dict[str, Any], profiles: dict[str, Path], /) -> None:
     cloud = Path(os.environ.get("CLOUDSDK_CONFIG", Path.home() / ".config/gcloud"))
     grants = {service: {name: profiles[name] for name in accounts if service in accounts[name]} for service in SERVERS} | {"docs": {"": cloud / "application_default_credentials.json"}}
     servers = {service: gateway(service, grants[service]).http_app(path=f"/mcp/{service}") for service in SERVERS}
-    broker = colab.Broker({name: profiles[name].parent for name in config["order"] if "colab" in accounts[name]}, Path(config["program"]), config["model"], config["idleMinutes"])
 
     async def status(_: Request) -> JSONResponse:
-        return JSONResponse({"mcp": {service: sorted(names) for service, names in grants.items()}, "colab": broker.status()})
+        return JSONResponse({"mcp": {service: sorted(names) for service, names in grants.items()}})
 
-    routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items()), *broker.routes()]
-    application = Starlette(routes=routes, lifespan=combine_lifespans(*(app.lifespan for app in servers.values()), broker.lifespan))
+    routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items())]
+    application = Starlette(routes=routes, lifespan=combine_lifespans(*(app.lifespan for app in servers.values())))
     uvicorn.run(application, host=LOOPBACK, port=config["port"], log_level="warning", timeout_graceful_shutdown=15)
 
 
@@ -175,9 +161,8 @@ def serve(config: dict[str, Any], profiles: dict[str, Path], /) -> None:
 
 def main(settings: str, /, *args: str) -> None:
     config = json.loads(Path(settings).read_bytes())
-    state = Path(config["stateHome"])
     accounts: dict[str, list[str]] = config["accounts"]
-    profiles = {name: state / ("colab" if "colab" in services else "google") / name / "adc.json" for name, services in accounts.items()}
+    profiles = {name: Path(config["stateHome"], "google", name, "adc.json") for name in accounts}
     match args:
         case () | ("--help",):
             print("google serve\ngoogle ACCOUNT COMMAND [ARG ...]\ngoogle ACCOUNT login [CLIENT.json]\ngoogle ACCOUNT open", "|".join(SITES))
@@ -190,15 +175,13 @@ def main(settings: str, /, *args: str) -> None:
             login(name, accounts[name], profiles[name], client)
         case name, "open", site if name in accounts and site in SITES:
             browse(name, site)
-        case name, "colab", *rest if name in accounts and "colab" in accounts[name]:
-            colab.command(profiles[name].parent, config["identity"], rest)
         case name, "gwscli", "drive", *rest if name in accounts:
             bearer = authorization(profiles[name], SERVERS["drive"])["authorization"]
             os.execvp("gwscli", ["gwscli", "--oauth_token", bearer.removeprefix("Bearer "), "drive", *rest])
         case name, ("agy" | "gam" | "gwscli") as tool, *_ if name in accounts:
             raise ValueError(f"Run {tool} directly with its own sign-in")
-        case name, ("notebooklm" | "colab") as tool, *_ if name in accounts and tool.removesuffix("lm") not in accounts[name]:
-            raise ValueError(f"No {tool} profile for {name}")
+        case name, "notebooklm", *_ if name in accounts and "notebook" not in accounts[name]:
+            raise ValueError(f"No notebooklm profile for {name}")
         case name, command, *rest if name in accounts and command not in {"open", "login"}:
             adc = {"GOOGLE_APPLICATION_CREDENTIALS": str(profiles[name])} if profiles[name].is_file() else {}
             gemini = config["geminiKeys"].get(name)
@@ -210,17 +193,9 @@ def main(settings: str, /, *args: str) -> None:
 if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
-    except Exit as error:
-        sys.exit(error.exit_code)
     except KeyboardInterrupt:
         sys.exit(130)
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)
-    except ColabRequestError as error:
-        sys.exit(f"Colab refused the operation (HTTP {status})" if (status := get_status_code(error)) else "Colab refused the operation")
-    except RequestException:
-        sys.exit("The Colab service did not return a complete response")
-    except (ValidationError, PydanticUserError):
-        sys.exit("Colab returned invalid state or an invalid response")
     except (GoogleAuthError, OSError, ValueError) as error:
         sys.exit(str(error))

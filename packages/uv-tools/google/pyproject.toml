@@ -1,10 +1,10 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name = "uv-tools-colab"
+name = "uv-tools-google"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["fastmcp", "google-colab-cli"]
+dependencies = ["fastmcp", "google-auth[requests]", "httpx2", "starlette", "uvicorn"]
 
 # --- [UV] -------------------------------------------------------------------------------
 
@@ -14,11 +14,3 @@ environments = [
   "sys_platform == 'linux' and platform_machine == 'x86_64'",
   "sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
-
-[tool.uv.sources]
-google-colab-cli = { git = "https://github.com/googlecolab/google-colab-cli.git" }
-jupyter-kernel-client = { git = "https://github.com/googlecolab/jupyter-kernel-client.git" }
-
-[tool.uv.extra-build-dependencies]
-google-colab-cli = ["hatchling", "hatch-vcs"]
-jupyter-kernel-client = ["hatchling"]
