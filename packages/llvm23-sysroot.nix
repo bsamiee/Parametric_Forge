@@ -34,9 +34,17 @@ let
 
   hostRuntime = ''
     runtime=(--dynamic-linker=${stdenv.cc.bintools.dynamicLinker} --rpath=${libc_lib}/lib --rpath=${placeholder "out"}/lib)
-    link=" $* "
-    for argument; do [[ $argument != @* ]] || link+=" $(<"''${argument#@}") "; done
-    [[ ! $link =~ [[:space:]\"]--?(shared|(no-)?dynamic-linker)[[:space:]\"=] ]] || runtime=()
+    set -f
+    link=("$@")
+    for ((at = 0; at < ''${#link[@]}; at++)); do
+      case ''${link[at]} in
+        @*)
+          responses=$(<"''${link[at]#@}")
+          link+=(''${responses//[\"\'\\]/})
+          ;;
+        -r | --relocatable | -static | --static | -shared | --shared | -no-dynamic-linker | --no-dynamic-linker | -dynamic-linker* | --dynamic-linker*) runtime=() ;;
+      esac
+    done
   '';
 in
 
