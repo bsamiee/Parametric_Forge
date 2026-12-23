@@ -206,7 +206,7 @@ in
           tools
           // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
             let
-              sysroot = pkgs.local.llvm23-sysroot;
+              sysroot = pkgs.local.llvm-sysroot;
             in
             {
               "llvm${sysroot.major}-compiler-rt" = sysroot.compiler-rt;

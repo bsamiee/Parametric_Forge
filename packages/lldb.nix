@@ -1,7 +1,7 @@
 {
   darwin,
   lib,
-  llvm23-sysroot,
+  llvm-sysroot,
   mkPackageOverride,
   stdenv,
 }:
@@ -9,7 +9,7 @@ let
 
   # --- [LLDB] ---------------------------------------------------------------------------
 
-  inherit (llvm23-sysroot.llvmPackages) lldb;
+  inherit (llvm-sysroot.llvmPackages) lldb;
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
