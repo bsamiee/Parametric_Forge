@@ -74,10 +74,7 @@
         autoPrune = {
           enable = lib.mkDefault true;
           dates = lib.mkDefault "daily";
-          flags = lib.mkDefault [
-            "--all"
-            "--filter=until=720h"
-          ];
+          flags = lib.mkDefault [ "--filter=until=720h" ];
           allVolumes = {
             enable = lib.mkDefault true;
             flags = [ "--filter=label=com.docker.volume.anonymous" ];
