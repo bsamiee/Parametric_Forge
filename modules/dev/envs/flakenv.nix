@@ -132,7 +132,10 @@ in
 
       # --- [SESSION_VARIABLES]
 
-      config.home.sessionVariables.BASH_ENV = "${config.home.profileDirectory}/${agentEnvRel}";
+      config.home.sessionVariables = {
+        BASH_ENV = "${config.home.profileDirectory}/${agentEnvRel}";
+        SSH_IDENTITY_FILE = host.keys.identityFile;
+      };
 
       # --- [FILES]
 

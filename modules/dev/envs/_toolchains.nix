@@ -557,7 +557,6 @@ in
               ++ lib.optional spec.vcpkg pkgs.local.vcpkg;
             environmentId = builtins.hashString "sha256" (toString (cppPackages ++ spec.environmentIdentity));
             developerDir = "/var/db/xcode_select_link";
-            # Archives, downloads, and registry clones are keyed by ABI hash and commit, so checkouts share one store
             vcpkgCaches = lib.mapAttrs (_: dir: "${userCache}/vcpkg/${dir}") {
               VCPKG_DEFAULT_BINARY_CACHE = "archives";
               VCPKG_DOWNLOADS = "downloads";

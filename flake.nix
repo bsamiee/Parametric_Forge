@@ -103,12 +103,14 @@
             zellij-statusbar = [ "packages/zellij-statusbar" ];
           };
           watch = [
+            ./modules/dev/envs
             ./modules/packages/_manifest.nix
             ./modules/packages/_overlay.nix
             ./modules/packages/nixpkgs.nix
             ./modules/packages/pins.json
-            ./modules/dev/envs
-            ./packages/flakenv
+            ./packages/flakenv/Cargo.lock
+            ./packages/flakenv/package.nix
+            ./packages/sccache.nix
           ];
         };
         perSystem =
@@ -123,13 +125,19 @@
                   pkgs.shellcheck
                   pkgs.local.ty
                 ];
-                rust.rust.components = [
-                  "clippy"
-                  "rustfmt"
-                  "rust-src"
-                  "rust-analyzer"
-                ];
-                zellij-statusbar.rust.project = "packages/zellij-statusbar";
+                rust = {
+                  compilerCache = { };
+                  rust.components = [
+                    "clippy"
+                    "rustfmt"
+                    "rust-src"
+                    "rust-analyzer"
+                  ];
+                };
+                zellij-statusbar = {
+                  compilerCache = { };
+                  rust.project = "packages/zellij-statusbar";
+                };
               };
               shells = {
                 default = [ "default" ];

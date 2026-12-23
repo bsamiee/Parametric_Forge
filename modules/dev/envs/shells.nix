@@ -210,7 +210,12 @@ let
                 ++ [ "${profile}/bin" ];
               caches = lib.mergeAttrsList (map (part: part.caches or { }) fragments);
               steps = lib.mergeAttrsList (map (part: part.setup or { }) (slices ++ fragments));
-              referenced = lib.concatLists (lib.filter lib.isList (lib.attrValues steps));
+              direct = step: lib.filter (member: steps ? ${member}) steps.${step};
+              members =
+                step:
+                lib.optionals (lib.isList steps.${step}) (
+                  lib.concatMap (member: [ member ] ++ members member) (direct step)
+                );
               links = lib.mergeAttrsList (
                 map (part: part.links or { }) (slices ++ fragments)
                 ++ lib.optional (name == "default") { ".cache/editor-tools" = "${editorTools}"; }
@@ -302,9 +307,7 @@ let
                 ${lib.concatMapAttrsStringSep "\n" (
                   step: row:
                   {
-                    list = "step.${step}() { :; ${
-                      lib.concatMapStrings (member: "step.${member}; ") (lib.filter (lib.flip lib.hasAttr steps) row)
-                    }}";
+                    list = "step.${step}() { :; ${lib.concatMapStrings (member: "step.${member}; ") (direct step)}}";
                     string = "step.${step}() (\ncd -- \"$dev_root\"\n${
                       lib.replaceStrings [ root ] [ "\${dev_root}" ] row
                     }\n)";
@@ -314,14 +317,22 @@ let
                   }
                   .${builtins.typeOf row}
                 ) steps}
-                (( $# )) || set -- ${lib.escapeShellArgs (lib.subtractLists referenced (lib.attrNames steps))}
+                declare -Ar members=(${
+                  lib.concatMapAttrsStringSep " " (
+                    step: _: "[${step}]=${lib.escapeShellArg (toString (members step))}"
+                  ) steps
+                })
+                declare -A run=()
+                (( $# )) || set -- "''${!members[@]}"
                 for step; do
-                  declare -F "step.$step" >/dev/null || { printf 'dev-setup: unknown step: %s\n' "$step" >&2; exit 64; }
+                  [[ -v members[$step] ]] || { printf 'dev-setup: unknown step: %s\n' "$step" >&2; exit 64; }
+                  run[$step]=
                 done
-                if (( $# <= 1 )); then
-                  (( ! $# )) || "step.$1"
-                  exit 0
-                fi
+                for step; do
+                  for member in ''${members[$step]}; do unset -v "run[$member]"; done
+                done
+                set -- "''${!run[@]}"
+                (( $# > 1 )) || { "step.$1"; exit; }
                 printf 'dev-setup: running %s\n' "$*" >&2
                 step() {
                   trap 'status=$? && (( ! status )) || printf "failed with status %s\n" "$status" >&2' EXIT
@@ -330,11 +341,11 @@ let
                 }
                 export dev_root
                 export -f step ${lib.concatMapStringsSep " " (step: "step.${step}") (lib.attrNames steps)}
-                PARALLEL_SHELL=${bash} exec ${lib.getExe pkgs.parallel} --will-cite --tagstring '==> {}' step ::: "$@"
+                PARALLEL_SHELL=${bash} exec ${lib.getExe pkgs.parallel} --will-cite --halt soon,fail=1 --tagstring '==> {}' step ::: "$@"
               '';
               entry = pkgs.writeText "${name}-env" ''
                 source ${activate}
-                ${lib.optionalString (steps != { }) ''export PATH="${setup}/bin:$PATH"''}
+                ${lib.optionalString (passthru.setup != null) ''export PATH="${setup}/bin:$PATH"''}
               '';
               passthru = {
                 inherit languages editorTools;
@@ -343,7 +354,7 @@ let
                     lib.filter (p: p ? version) packages
                   )
                 );
-                inherit setup;
+                setup = when (steps != { }) setup;
               };
             in
             builtins.derivation {
@@ -387,7 +398,7 @@ let
                   program = shell.setup;
                   meta.description = "Idempotent workspace setup for ${name}";
                 };
-              }) shells;
+              }) (lib.filterAttrs (_: shell: shell.setup != null) shells);
             in
             {
               devShells = shells;
