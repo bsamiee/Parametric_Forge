@@ -39,6 +39,17 @@ let
 
   darwinSettings.sandbox = "relaxed";
 
+  # --- [PUBLICATION] --------------------------------------------------------------------
+
+  publishable = ''
+    def publishable:
+      (.env + .structuredAttrs) as $attrs
+      | first(
+          ($attrs.allowSubstitutes | values | IN("1", true)),
+          (any(.outputs[]; .hash) or ($attrs.preferLocalBuild | IN("1", true) | not))
+        );
+  '';
+
   # --- [NIX_INDEX] ----------------------------------------------------------------------
 
   nixIndexFor = pkgs: import inputs.nix-index-database { inherit pkgs; };
@@ -48,6 +59,7 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   config._module.args = {
+    inherit publishable;
     nixFor = pkgs: pkgs.nixVersions.git;
     nhCleanArgs = lib.cli.toCommandLineGNU { } {
       keep = 0;
@@ -102,6 +114,23 @@ in
     let
       inherit (config.local) host user;
       inherit (config.local.site) network hosts;
+      upload = config.services.niks3-auto-upload;
+      publishOutputs = pkgs.writeShellApplication {
+        name = "publish-outputs";
+        runtimeInputs = [
+          config.nix.package
+          pkgs.jq
+          upload.package
+        ];
+        text = ''
+          [[ -e $DRV_PATH ]] || {
+            printf 'publish-outputs: left to the host holding %s: %s\n' "$DRV_PATH" "$OUT_PATHS" >&2
+            exit 0
+          }
+          publishable=$(nix derivation show "$DRV_PATH" | jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) || publishable=true
+          [[ $publishable == false ]] || exec niks3-hook send --socket ${lib.escapeShellArg upload.socketPath}
+        '';
+      };
       hostCaches =
         lib.attrValues network.caches |> lib.filter (cache: host.homeManager || !cache.workstationOnly);
     in
@@ -172,6 +201,7 @@ in
         distributedBuilds = config.nix.buildMachines != [ ];
         settings = sharedNixSettings // {
           keep-build-log = host.homeManager;
+          post-build-hook = lib.mkForce (lib.getExe publishOutputs);
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
           min-free = "10G";
