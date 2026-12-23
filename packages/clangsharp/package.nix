@@ -82,8 +82,6 @@ let
 
   feed =
     let
-      windows = "win-arm64;win-x64";
-      runtimes = rids: ''-p:RuntimeIdentifiers="${rids}"'';
       flags = lib.escapeShellArgs (
         generator.dotnetFlags
         ++ [
@@ -103,14 +101,14 @@ let
         env.SKIP_USE_CURRENT_RUNTIME = "1";
         configurePhase = ''
           runHook preConfigure
-          dotnet restore "$dotnetProjectFiles" ${flags} \
-            -p:NuGetAudit=false '${runtimes "linux-arm64;linux-x64;osx-arm64;${windows}"}'
+          dotnet restore "$dotnetProjectFiles" ${flags} -p:NuGetAudit=false \
+            "-p:RuntimeIdentifiers=\"$(dotnet msbuild "$dotnetProjectFiles" -getProperty:RuntimeIdentifiers)\""
           runHook postConfigure
         '';
         buildPhase = ''
           runHook preBuild
-          dotnet pack "$dotnetProjectFiles" -c Release --no-restore --output packed ${flags} \
-            -p:Version=${release} -p:DeterministicTimestamp="$SOURCE_DATE_EPOCH" '${runtimes windows}'
+          dotnet pack "$dotnetProjectFiles" --no-restore --output packed ${flags} \
+            -p:Version=${release} -p:DeterministicTimestamp="$SOURCE_DATE_EPOCH" '-p:RuntimeIdentifiers="win-arm64;win-x64"'
           runHook postBuild
         '';
         installPhase = ''
