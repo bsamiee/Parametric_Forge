@@ -124,11 +124,10 @@ let
   uvCache =
     uv: variables: key:
     lib.optionalAttrs (builtins.isString (variables.UV_CACHE_DIR or null)) {
-      uv-cache = {
-        variable = "UV_CACHE_DIR";
+      UV_CACHE_DIR = {
         dir = variables.UV_CACHE_DIR;
         inherit key;
-        remove = ''${lib.getExe' uv "uv"} cache clean --quiet --cache-dir "$1" && rm -f -- "$1/.lock" && rmdir -- "$1"'';
+        retire = ''${lib.getExe' uv "uv"} cache clean --quiet --cache-dir "$1"'';
       };
     };
 
@@ -249,6 +248,7 @@ let
       // lib.optionalAttrs (sync && spec.project != ".") { UV_PROJECT = "${root}/${spec.project}"; };
       path = lib.optional sync "${venv}/bin";
       caches = uvCache uv variables abi;
+      entry_probes = lib.optional sync (at spec.project ".venv");
       setup = lib.optionalAttrs sync {
         ${{ "." = "uv"; }.${spec.project} or (baseNameOf spec.project)} = {
           dir = spec.project;
@@ -300,7 +300,7 @@ in
       pkgs,
       exists,
       file,
-      uvRoots,
+      routed,
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
@@ -342,6 +342,7 @@ in
           lib.replaceStrings [ "_" ] [ "." ] (lib.findFirst (v: v != null) "" (lib.tail m))
         )
       ) (builtins.match ".*\\.macOS\\((\\.v([0-9_]+)|\"([0-9.]+)\")\\).*" packageSwiftCode);
+      uvRoots = lib.filter (prefix: exists (at prefix "uv.lock")) routed;
       interpreterFor =
         project:
         let
@@ -385,7 +386,10 @@ in
           };
         render =
           spec: _:
-          mkRustToolchains pkgs (
+          {
+            route_watches = [ (at spec.project "rust-toolchain.toml") ];
+          }
+          // mkRustToolchains pkgs (
             {
               default = removeAttrs spec [
                 "project"
@@ -413,7 +417,24 @@ in
         render =
           spec:
           { variables, ... }:
-          mkPython pkgs {
+          {
+            route_watches =
+              lib.concatMap
+                (project: [
+                  (at project ".python-version")
+                  (at project "pyproject.toml")
+                ])
+                (
+                  [
+                    "."
+                    spec.project
+                  ]
+                  ++ uvRoots
+                )
+              ++ lib.optional isDarwin "Package.swift";
+            route_probes = map (prefix: at prefix "uv.lock") routed;
+          }
+          // mkPython pkgs {
             inherit
               spec
               variables
@@ -454,6 +475,8 @@ in
           }
           // spec;
         render = spec: _: {
+          route_watches = [ "package.json" ];
+          route_probes = [ "pnpm-lock.yaml" ];
           packages = [ spec.package ] ++ lib.optional (spec.packageManager != null) spec.packageManager;
           path = lib.optional (exists "package.json") "${root}/node_modules/.bin";
           setup = lib.optionalAttrs (spec.packageManager != null && pnpmLock) {
@@ -499,6 +522,7 @@ in
           }
           // spec;
         render = spec: _: {
+          route_watches = [ "global.json" ];
           packages = [ spec.sdk ];
           variables = {
             DOTNET_ROOT = "${spec.sdk}/share/dotnet";
@@ -542,7 +566,12 @@ in
           in
           {
             packages = cppPackages;
-            watch = [
+            route_watches = lib.optional isDarwin "Package.swift";
+            route_probes = [
+              "CMakePresets.json"
+              "vcpkg.json"
+            ];
+            entry_watches = lib.optionals isDarwin [
               "/Applications/Xcode.app/Contents/version.plist"
               developerDir
               "${developerDir}/../version.plist"

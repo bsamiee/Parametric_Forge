@@ -15,7 +15,7 @@ use std::process::{Command, ExitCode};
 use clap::{Parser, ValueEnum};
 use thiserror::Error;
 
-use crate::checkout::{Checkout, Policy};
+use crate::checkout::{Caller, Checkout};
 use crate::env::{EnvMap, EnvPatch, Layer, REPORTED, STATE};
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -61,7 +61,7 @@ pub(crate) enum Error {
     NoFlake(PathBuf),
     #[error("HOME and XDG_CACHE_HOME are unset")]
     NoCache,
-    #[error("{} cache folders stayed:\n  {}", .0.len(), .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n  "))]
+    #[error("{} folders stayed:\n  {}", .0.len(), .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n  "))]
     Prune(Vec<Self>),
 }
 
@@ -79,7 +79,7 @@ enum Action {
         #[arg(long)]
         within: PathBuf,
     },
-    /// Run a command in the environment, building a missing one first
+    /// Run a command in the environment, refreshing a stale or missing one first
     Exec {
         /// Folder whose project environment applies, the working folder by default
         #[arg(long)]
@@ -89,7 +89,7 @@ enum Action {
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
-    /// Print the environment's changes for a program, building a missing one first
+    /// Print the environment's changes for a program, refreshing a stale or missing one first
     Export { format: Format },
     /// Evaluate and capture the environment again
     Reload,
@@ -98,7 +98,7 @@ enum Action {
     Refresh { attr: String },
     /// Show this folder's environment
     Status,
-    /// Drop idle environments and deleted checkouts
+    /// Drop idle environments, deleted checkouts, old profiles and caches no environment uses
     Prune,
 }
 
@@ -139,7 +139,7 @@ fn sync(cwd: &Path, within: &Path, cache: &Path) {
         Some(checkout) => {
             let attr = checkout.attr(cwd);
             let base = env::leave_with(&env, layer.as_ref());
-            match checkout.serve(&attr, &base, &Policy::from_env(&base)) {
+            match checkout.serve(&attr, &Caller::from(&base)) {
                 Ok(shell) => {
                     env::enter_patch(&env, &base, layer.as_ref(), &checkout.root, &attr, &shell)
                 }
@@ -173,7 +173,7 @@ fn project_patch(
         Some(checkout) => {
             let base = env::leave_with(env, layer);
             checkout
-                .wait(cwd, choice, &base, &Policy::from_env(&base))
+                .wait(cwd, choice, &Caller::from(&base))
                 .map(|(attr, shell)| {
                     env::enter_patch(env, &base, layer, &checkout.root, &attr, &shell)
                 })
@@ -233,34 +233,32 @@ fn run() -> Result<(), Error> {
             let checkout = checkout()?;
             let base = env::leave_with(&env, layer.as_ref());
             checkout
-                .build(&checkout.attr(&cwd), true, &base, &Policy::from_env(&base))
+                .build(&checkout.attr(&cwd), true, &Caller::from(&base))
                 .map(|_| ())
         }
         Action::Refresh { attr } => {
             released();
             let base = EnvMap::from_process();
+            let caller = Caller::from(&base);
             checkout()?
-                .refresh(&attr, false, &base, &Policy::from_env(&base))
+                .refresh(&attr, false, caller.retry, &caller)
                 .map(|_| ())
         }
         Action::Status => {
             let env = EnvMap::from_process();
-            let policy = Policy::from_env(&env::leave_with(&env, Layer::of(&env).as_ref()));
+            let base = env::leave_with(&env, Layer::of(&env).as_ref());
             let checkout = checkout()?;
             let attr = checkout.attr(&cwd);
+            let (state, failure) = checkout.status(&attr, &Caller::from(&base));
             println!(
-                "root: {}\nshell: {attr}\nstate: {}\ncache: {}",
+                "root: {}\nshell: {attr}\nstate: {state}\ncache: {}{}",
                 checkout.root.display(),
-                checkout.status(&attr, &policy),
-                checkout.folder(&attr).display()
+                checkout.folder(&attr).display(),
+                failure.map_or_default(|error| format!("\nrefresh: {error}"))
             );
-            checkout
-                .failure(&attr, &policy)
-                .into_iter()
-                .for_each(|error| println!("refresh: {error}"));
             Ok(())
         }
-        Action::Prune => checkout::prune(&cache, &Policy::from_env(&EnvMap::from_process())),
+        Action::Prune => checkout::prune(&cache, &Caller::from(&EnvMap::from_process())),
     }
 }
 

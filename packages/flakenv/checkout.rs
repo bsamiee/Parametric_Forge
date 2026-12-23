@@ -1,20 +1,20 @@
 // --- [IMPORTS] -------------------------------------------------------------------------
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
+use std::hash::Hash;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use siphasher::sip128::{Hash128, SipHasher24};
+use siphasher::sip128::{Hasher128, SipHasher24};
 
 use crate::env::{EnvMap, PATH, Shell, identifier};
 use crate::{Error, MissingReason};
@@ -35,11 +35,14 @@ const GIT: &str = match option_env!("FLAKENV_GIT_BIN") {
 };
 
 const DEFAULT: &str = "default";
+const FLAKE: [&str; 2] = ["flake.nix", "flake.lock"];
+const PROFILE: &str = "profile";
+const RECORD: &str = "shell.json";
 const ROUTES: &str = "routes.json";
 const ROOT_FILE: &str = "root";
 const USED_FILE: &str = "used";
 const CAPTURE_MARKER: &str = "_FLAKENV_CAPTURE";
-const ROUTES_ENV: &str = "_FLAKENV_ROUTES";
+const DECLARATION: &str = "_FLAKENV_ROUTES";
 
 const DEFAULT_RETRY: Duration = Duration::from_mins(5);
 const DEFAULT_IDLE: Duration = Duration::from_hours(24 * 14);
@@ -72,7 +75,7 @@ const BOOKKEEPING: &[&str] = &[
     "TMPDIR",
     "_",
     CAPTURE_MARKER,
-    ROUTES_ENV,
+    DECLARATION,
     "__darwinAllowLocalNetworking",
     "__impureHostDeps",
     "__propagatedImpureHostDeps",
@@ -168,14 +171,15 @@ impl fmt::Display for ShellState {
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(crate) struct Policy {
-    retry: Duration,
-    idle: Duration,
+pub(crate) struct Caller<'a> {
+    env: &'a EnvMap,
     input: EnvMap,
+    pub(crate) retry: Duration,
+    idle: Duration,
 }
 
-impl Policy {
-    pub(crate) fn from_env(env: &EnvMap) -> Self {
+impl<'a> From<&'a EnvMap> for Caller<'a> {
+    fn from(env: &'a EnvMap) -> Self {
         let secs = |key: &str, default: Duration| {
             env.get(key)
                 .and_then(|raw| raw.parse::<u64>().ok())
@@ -186,8 +190,7 @@ impl Policy {
             .filter(|path| !path.is_empty())
             .map_or(DEFAULT_HOST_PATH, String::as_str);
         Self {
-            retry: secs("FLAKENV_RETRY_SECS", DEFAULT_RETRY),
-            idle: secs("FLAKENV_IDLE_SECS", DEFAULT_IDLE),
+            env,
             input: env
                 .iter()
                 .filter(|(key, _)| {
@@ -197,7 +200,20 @@ impl Policy {
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .chain([(PATH.to_owned(), host_path.to_owned())])
                 .collect(),
+            retry: secs("FLAKENV_RETRY_SECS", DEFAULT_RETRY),
+            idle: secs("FLAKENV_IDLE_SECS", DEFAULT_IDLE),
         }
+    }
+}
+
+impl Caller<'_> {
+    fn command(&self, program: impl AsRef<OsStr>, root: &Path) -> Command {
+        let mut command = Command::new(program);
+        command
+            .current_dir(root)
+            .env_clear()
+            .envs(self.env.iter().filter(|(key, _)| !key.starts_with("GIT_")));
+        command
     }
 }
 
@@ -208,42 +224,64 @@ pub(crate) struct Checkout {
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(transparent)]
+struct Routes(BTreeMap<String, Vec<PathBuf>>);
+
+impl Routes {
+    fn attr(&self, folder: &Path) -> String {
+        self.0
+            .iter()
+            .flat_map(|(attr, prefixes)| prefixes.iter().map(move |prefix| (attr, prefix)))
+            .filter(|(_, prefix)| folder.starts_with(prefix))
+            .max_by_key(|(_, prefix)| prefix.components().count())
+            .map_or_else(|| DEFAULT.to_owned(), |(attr, _)| attr.clone())
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
-struct RouteTable {
-    routes: BTreeMap<String, Vec<PathBuf>>,
+struct Declaration {
+    routes: Routes,
     route_watches: Vec<PathBuf>,
+    route_probes: Vec<PathBuf>,
+    entry_watches: Vec<PathBuf>,
+    entry_probes: Vec<PathBuf>,
+    inputs: Vec<String>,
+    caches: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-struct FileStamp {
-    mtime_sec: i64,
-    mtime_nsec: i64,
-    size: u64,
-    ino: u64,
-}
+impl Declaration {
+    fn route(&self, root: &Path) -> u128 {
+        let flake = FLAKE.map(|file| content(root, Path::new(file)));
+        digest(&(flake, stamp(root, &self.route_watches, &self.route_probes)))
+    }
 
-impl FileStamp {
-    fn read(path: &Path) -> Option<Self> {
-        fs::metadata(path).ok().map(|meta| Self {
-            mtime_sec: meta.mtime(),
-            mtime_nsec: meta.mtime_nsec(),
-            size: meta.size(),
-            ino: meta.ino(),
-        })
+    fn entry(&self, root: &Path) -> u128 {
+        stamp(root, &self.entry_watches, &self.entry_probes)
     }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Sources {
+    nix: String,
     input: EnvMap,
-    files: BTreeMap<PathBuf, Option<FileStamp>>,
-    watches: BTreeMap<PathBuf, Option<FileStamp>>,
+    declared: Declaration,
+    route: u128,
+    entry: u128,
+    untracked: BTreeSet<PathBuf>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Built {
+pub(crate) struct Built {
+    profile: PathBuf,
     sources: Sources,
     shell: Shell,
+}
+
+impl Built {
+    fn read(folder: &Path) -> Option<Self> {
+        read::<Self>(&folder.join(RECORD)).filter(|built| built.profile.exists())
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -307,32 +345,16 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), Error> {
     write_bytes(path, &serde_json::to_vec(value)?)
 }
 
-fn metadata_age(meta: &fs::Metadata) -> Duration {
-    meta.modified()
-        .ok()
-        .and_then(|time| time.elapsed().ok())
-        .unwrap_or_default()
-}
-
-fn age(path: &Path) -> Duration {
+fn age(path: &Path) -> Option<Duration> {
     fs::symlink_metadata(path)
+        .and_then(|meta| meta.modified())
         .ok()
-        .as_ref()
-        .map_or(Duration::ZERO, metadata_age)
-}
-
-fn touch_used(folder: &Path) {
-    let marker = folder.join(USED_FILE);
-    let needs_touch = fs::symlink_metadata(&marker)
-        .ok()
-        .is_none_or(|meta| metadata_age(&meta) >= USED_TOUCH_INTERVAL);
-    if needs_touch {
-        _ = File::create(&marker);
-    }
+        .map(|time| time.elapsed().unwrap_or_default())
 }
 
 fn cache_key(root: &Path) -> String {
-    let Hash128 { h1, h2 } = SipHasher24::new().hash(root.as_os_str().as_bytes());
+    let program = std::env::current_exe().and_then(fs::canonicalize).ok();
+    let key = digest(&(program, root));
     let slug = root
         .file_name()
         .and_then(OsStr::to_str)
@@ -349,7 +371,7 @@ fn cache_key(root: &Path) -> String {
         })
         .filter(|name| !name.is_empty() && !name.starts_with('.'))
         .unwrap_or_else(|| "root".to_owned());
-    format!("{slug}-{h1:016x}{h2:016x}")
+    format!("{slug}-{key:032x}")
 }
 
 fn folders(dir: &Path) -> Vec<PathBuf> {
@@ -380,47 +402,59 @@ fn output(command: &mut Command) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn clean_env(env: &EnvMap) -> impl Iterator<Item = (&String, &String)> {
-    env.iter().filter(|(key, _)| !key.starts_with("GIT_"))
+fn lock_path(shell: &Path) -> PathBuf {
+    shell.with_added_extension("lock")
 }
 
-// --- [FRESHNESS] -----------------------------------------------------------------------
-
-impl Sources {
-    fn routed(self, root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Self {
-        let watches = paths
-            .into_iter()
-            .map(|path| root.join(path))
-            .filter(|path| !self.files.contains_key(path))
-            .map(|path| {
-                let stamp = self
-                    .watches
-                    .get(&path)
-                    .copied()
-                    .unwrap_or_else(|| FileStamp::read(&path));
-                (path, stamp)
-            })
-            .collect();
-        Self { watches, ..self }
-    }
-
-    fn current(&self, policy: &Policy) -> bool {
-        self.input == policy.input
-            && self
-                .files
-                .iter()
-                .chain(&self.watches)
-                .all(|(path, stamp)| *stamp == FileStamp::read(path))
-    }
+fn open_lock(path: &Path) -> Result<File, Error> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(at(path))
 }
 
-impl Failure {
-    fn held(folder: &Path, policy: &Policy) -> Option<Self> {
-        let lock = folder.join("lock");
-        (age(&lock) < policy.retry)
-            .then(|| read::<Self>(&lock))?
-            .filter(|failure| failure.sources.current(policy))
-    }
+// --- [STAMPS] --------------------------------------------------------------------------
+
+fn digest(value: &impl Hash) -> u128 {
+    let mut hasher = SipHasher24::new();
+    value.hash(&mut hasher);
+    hasher.finish128().as_u128()
+}
+
+fn destination(root: &Path, path: &Path) -> Option<PathBuf> {
+    let target = fs::canonicalize(path).ok()?;
+    Some(
+        target
+            .strip_prefix(root)
+            .map_or_else(|_| target.clone(), Path::to_path_buf),
+    )
+}
+
+fn content(root: &Path, path: &Path) -> Option<u128> {
+    let path = root.join(path);
+    let kind = fs::symlink_metadata(&path).ok()?.file_type();
+    Some(if kind.is_dir() {
+        digest(
+            &fs::read_dir(&path)
+                .ok()?
+                .flatten()
+                .map(|entry| (entry.file_name(), content(root, &entry.path())))
+                .collect::<BTreeMap<_, _>>(),
+        )
+    } else {
+        let target = kind.is_symlink().then(|| destination(root, &path));
+        digest(&(target, fs::read(&path).ok()))
+    })
+}
+
+fn stamp(root: &Path, watches: &[PathBuf], probes: &[PathBuf]) -> u128 {
+    let contents = watches.iter().map(|path| content(root, path));
+    let targets = probes
+        .iter()
+        .map(|path| destination(root, &root.join(path)));
+    digest(&(contents.collect::<Vec<_>>(), targets.collect::<Vec<_>>()))
 }
 
 // --- [CHECKOUT] ------------------------------------------------------------------------
@@ -430,52 +464,22 @@ impl Checkout {
         let root = cwd
             .ancestors()
             .take_while(|dir| within.is_none_or(|top| dir.starts_with(top)))
-            .find(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())?;
+            .find(|dir| FLAKE.iter().all(|file| dir.join(file).is_file()))?;
         Some(Self {
             root: root.to_path_buf(),
             cache: cache.join(cache_key(root)),
         })
     }
 
-    fn routes(&self) -> RouteTable {
-        read(&self.cache.join(ROUTES)).unwrap_or_default()
-    }
-
-    fn record_root(&self) {
-        let marker = self.cache.join(ROOT_FILE);
-        _ = (!marker.exists()).then(|| write_bytes(&marker, self.root.as_os_str().as_bytes()));
-    }
-
-    fn fetch_routes(&self, env: &EnvMap) -> RouteTable {
-        self.record_root();
-        let routes = output(self.command(NIX, env).args([
-            "eval",
-            "--json",
-            "--no-update-lock-file",
-            ".#lib.devEnvRoutes",
-        ]))
-        .ok()
-        .and_then(|json| serde_json::from_slice::<RouteTable>(&json).ok())
-        .unwrap_or_default();
-        _ = write(&self.cache.join(ROUTES), &routes);
-        routes
-    }
-
-    fn attr_in(&self, table: &RouteTable, cwd: &Path) -> String {
-        let relative = cwd
-            .strip_prefix(&self.root)
-            .unwrap_or_else(|_| Path::new(""));
-        table
-            .routes
-            .iter()
-            .flat_map(|(attr, prefixes)| prefixes.iter().map(move |prefix| (attr, prefix)))
-            .filter(|(_, prefix)| relative.starts_with(prefix))
-            .max_by_key(|(_, prefix)| prefix.components().count())
-            .map_or_else(|| DEFAULT.to_owned(), |(attr, _)| attr.clone())
+    fn relative<'a>(&self, cwd: &'a Path) -> &'a Path {
+        cwd.strip_prefix(&self.root)
+            .unwrap_or_else(|_| Path::new(""))
     }
 
     pub(crate) fn attr(&self, cwd: &Path) -> String {
-        self.attr_in(&self.routes(), cwd)
+        read::<Routes>(&self.cache.join(ROUTES))
+            .unwrap_or_default()
+            .attr(self.relative(cwd))
     }
 
     pub(crate) fn folder(&self, attr: &str) -> PathBuf {
@@ -483,82 +487,56 @@ impl Checkout {
     }
 
     fn lock(&self, attr: &str) -> Result<File, Error> {
-        let folder = self.folder(attr);
-        fs::create_dir_all(&folder).map_err(at(&folder))?;
-        let lock = folder.join("lock");
-        OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock)
-            .map_err(at(&lock))
+        fs::create_dir_all(&self.cache).map_err(at(&self.cache))?;
+        open_lock(&lock_path(&self.folder(attr)))
     }
 
-    fn built(&self, attr: &str) -> Option<Built> {
-        let folder = self.folder(attr);
-        folder
-            .join("profile")
-            .exists()
-            .then(|| read(&folder.join("shell.json")))?
+    fn matches(&self, sources: &Sources, caller: &Caller<'_>) -> bool {
+        sources.input == caller.input
+            && sources.route == sources.declared.route(&self.root)
+            && sources.entry == sources.declared.entry(&self.root)
+            && (sources.untracked.is_empty()
+                || sources.untracked == self.untracked(&sources.declared, caller))
     }
 
-    fn cached(&self, attr: &str, env: &EnvMap, policy: &Policy) -> Option<Shell> {
-        self.built(attr).map(|built| {
-            if !built.sources.current(policy) && self.failure(attr, policy).is_none() {
-                self.detach(attr, env);
-            }
-            touch_used(&self.folder(attr));
-            built.shell
-        })
+    fn untracked(&self, declared: &Declaration, caller: &Caller<'_>) -> BTreeSet<PathBuf> {
+        output(
+            caller
+                .command(GIT, &self.root)
+                .args(["ls-files", "--others", "--exclude-standard", "-z", "--"])
+                .args(FLAKE)
+                .args(declared.route_watches.iter().chain(&declared.route_probes)),
+        )
+        .unwrap_or_default()
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+        .collect()
     }
 
-    pub(crate) fn serve(&self, attr: &str, env: &EnvMap, policy: &Policy) -> Result<Shell, Error> {
-        self.cached(attr, env, policy).ok_or_else(|| {
-            let reason = self.failure(attr, policy).map_or_else(
-                || {
-                    self.detach(attr, env);
-                    MissingReason::Building
-                },
-                MissingReason::Failed,
-            );
-            self.missing(attr, reason)
-        })
+    fn record_use(&self, attr: &str, built: &Built) {
+        let marker = self.folder(attr).join(USED_FILE);
+        _ = age(&marker)
+            .is_none_or(|age| age >= USED_TOUCH_INTERVAL)
+            .then(|| File::create(&marker));
+        let table = self.cache.join(ROUTES);
+        let routes = &built.sources.declared.routes;
+        _ = (read::<Routes>(&table).as_ref() != Some(routes)).then(|| write(&table, routes));
     }
 
-    pub(crate) fn wait(
-        &self,
-        cwd: &Path,
-        choice: Option<&str>,
-        env: &EnvMap,
-        policy: &Policy,
-    ) -> Result<(String, Shell), Error> {
-        let attr = choice.map_or_else(
-            || {
-                let table = match read::<RouteTable>(&self.cache.join(ROUTES)) {
-                    Some(table) => table,
-                    None if cwd != self.root => self.fetch_routes(env),
-                    None => RouteTable::default(),
-                };
-                self.attr_in(&table, cwd)
-            },
-            str::to_owned,
-        );
-        match self.cached(&attr, env, policy) {
-            Some(shell) => Ok((attr, shell)),
-            None => {
-                let shell = self.build(&attr, false, env, policy)?;
-                match choice.is_none().then(|| self.attr(cwd)) {
-                    Some(next) if next != attr => self
-                        .build(&next, false, env, policy)
-                        .map(|routed| (next, routed)),
-                    _ => Ok((attr, shell)),
-                }
-            }
-        }
+    fn current(&self, attr: &str, caller: &Caller<'_>) -> Option<Built> {
+        Built::read(&self.folder(attr))
+            .filter(|built| self.matches(&built.sources, caller))
+            .inspect(|built| self.record_use(attr, built))
     }
 
-    pub(crate) fn failure(&self, attr: &str, policy: &Policy) -> Option<String> {
-        Failure::held(&self.folder(attr), policy).map(|failure| failure.error)
+    fn failure(&self, attr: &str, within: Duration, caller: &Caller<'_>) -> Option<String> {
+        let lock = lock_path(&self.folder(attr));
+        age(&lock)
+            .filter(|age| *age < within)
+            .and_then(|_| read::<Failure>(&lock))
+            .filter(|failure| self.matches(&failure.sources, caller))
+            .map(|failure| failure.error)
     }
 
     fn missing(&self, attr: &str, reason: MissingReason) -> Error {
@@ -569,27 +547,106 @@ impl Checkout {
         }
     }
 
-    pub(crate) fn status(&self, attr: &str, policy: &Policy) -> ShellState {
-        match self.built(attr) {
-            Some(built) if built.sources.current(policy) => ShellState::Current,
+    pub(crate) fn status(&self, attr: &str, caller: &Caller<'_>) -> (ShellState, Option<String>) {
+        let state = match Built::read(&self.folder(attr)) {
+            Some(built) if self.matches(&built.sources, caller) => ShellState::Current,
             Some(_) => ShellState::Stale,
             None => ShellState::Missing,
+        };
+        (state, self.failure(attr, caller.retry, caller))
+    }
+
+    // --- [SELECTION]
+
+    pub(crate) fn serve(&self, attr: &str, caller: &Caller<'_>) -> Result<Shell, Error> {
+        let built = self.current(attr, caller).map_or_else(
+            || {
+                let failure = self.failure(attr, caller.retry, caller);
+                _ = failure.is_none().then(|| self.detach(attr, caller));
+                Built::read(&self.folder(attr)).ok_or_else(|| {
+                    let reason = failure.map_or(MissingReason::Building, MissingReason::Failed);
+                    self.missing(attr, reason)
+                })
+            },
+            Ok,
+        )?;
+        self.dispatch(attr, built, caller)
+    }
+
+    pub(crate) fn wait(
+        &self,
+        cwd: &Path,
+        choice: Option<&str>,
+        caller: &Caller<'_>,
+    ) -> Result<(String, Shell), Error> {
+        let first = choice.map_or_else(|| self.route(cwd, caller), |attr| Ok(attr.to_owned()))?;
+        let built = self.fresh(&first, caller)?;
+        let routed = choice.map_or_else(
+            || built.sources.declared.routes.attr(self.relative(cwd)),
+            str::to_owned,
+        );
+        let built = if routed == first {
+            built
+        } else {
+            self.fresh(&routed, caller)?
+        };
+        self.dispatch(&routed, built, caller)
+            .map(|shell| (routed, shell))
+    }
+
+    fn route(&self, cwd: &Path, caller: &Caller<'_>) -> Result<String, Error> {
+        if cwd == self.root || self.cache.join(ROUTES).exists() {
+            Ok(self.attr(cwd))
+        } else {
+            let json = output(caller.command(NIX, &self.root).args([
+                "eval",
+                "--json",
+                "--no-update-lock-file",
+                ".#lib.devEnvRoutes",
+            ]))?;
+            let declared = serde_json::from_slice::<Declaration>(&json)?;
+            Ok(declared.routes.attr(self.relative(cwd)))
+        }
+    }
+
+    fn fresh(&self, attr: &str, caller: &Caller<'_>) -> Result<Built, Error> {
+        self.current(attr, caller)
+            .map_or_else(|| self.build(attr, false, caller), Ok)
+    }
+
+    fn dispatch(&self, attr: &str, built: Built, caller: &Caller<'_>) -> Result<Shell, Error> {
+        let inputs = &built.sources.declared.inputs;
+        let stated = inputs
+            .iter()
+            .filter_map(|key| Some((key.clone(), caller.env.get(key)?.clone())))
+            .filter(|(_, value)| !value.is_empty())
+            .collect::<Vec<_>>();
+        if stated.is_empty() {
+            Ok(built.shell)
+        } else {
+            let input = caller.input.clone().into_iter_owned().chain(stated);
+            output(
+                caller
+                    .command(NIX, &self.root)
+                    .arg("print-dev-env")
+                    .arg(&built.profile),
+            )
+            .and_then(|script| self.capture(attr, &script, &input.collect()))
+            .map(|(shell, _)| shell)
         }
     }
 
     // --- [REFRESH]
 
-    fn detach(&self, attr: &str, env: &EnvMap) {
+    fn detach(&self, attr: &str, caller: &Caller<'_>) {
         _ = self
             .lock(attr)
             .ok()
             .filter(|lock| lock.try_lock().is_ok())
             .map(|lock| {
-                Command::new(std::env::current_exe()?)
+                caller
+                    .command(std::env::current_exe()?, &self.root)
                     .args(["refresh", attr])
-                    .current_dir(&self.root)
-                    .env_clear()
-                    .envs(clean_env(env))
                     .stdin(lock)
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -602,9 +659,9 @@ impl Checkout {
         &self,
         attr: &str,
         force: bool,
-        env: &EnvMap,
-        policy: &Policy,
-    ) -> Result<Shell, Error> {
+        caller: &Caller<'_>,
+    ) -> Result<Built, Error> {
+        let started = Instant::now();
         let lock = self.lock(attr)?;
         match lock.try_lock() {
             Ok(()) => Ok(()),
@@ -618,98 +675,137 @@ impl Checkout {
             Err(TryLockError::Error(error)) => Err(error),
         }
         .map_err(at(&self.folder(attr)))?;
-        self.refresh(attr, force, env, policy)
+        self.refresh(attr, force, started.elapsed(), caller)
     }
 
     pub(crate) fn refresh(
         &self,
         attr: &str,
         force: bool,
-        env: &EnvMap,
-        policy: &Policy,
-    ) -> Result<Shell, Error> {
-        match self.built(attr) {
-            Some(built) if !force && built.sources.current(policy) => {
-                touch_used(&self.folder(attr));
-                Ok(built.shell)
+        joined: Duration,
+        caller: &Caller<'_>,
+    ) -> Result<Built, Error> {
+        let settled = || {
+            self.current(attr, caller).map(Ok).or_else(|| {
+                self.failure(attr, joined, caller)
+                    .map(|error| Err(self.missing(attr, MissingReason::Failed(error))))
+            })
+        };
+        (!force)
+            .then(settled)
+            .flatten()
+            .unwrap_or_else(|| self.rebuild(attr, force, caller))
+    }
+
+    fn evaluated(&self, attr: &str) -> Option<Built> {
+        self.cache
+            .parent()
+            .map(folders)
+            .into_iter()
+            .flatten()
+            .filter_map(|checkout| Built::read(&checkout.join(attr)))
+            .find(|Built { sources, .. }| {
+                sources.nix == NIX
+                    && sources.untracked.is_empty()
+                    && sources.route == sources.declared.route(&self.root)
+            })
+    }
+
+    fn rebuild(&self, attr: &str, force: bool, caller: &Caller<'_>) -> Result<Built, Error> {
+        let folder = self.folder(attr);
+        let lock = lock_path(&folder);
+        let link = folder.join(PROFILE);
+        fs::create_dir_all(&folder).map_err(at(&folder))?;
+        write_bytes(
+            &self.cache.join(ROOT_FILE),
+            self.root.as_os_str().as_bytes(),
+        )?;
+        fs::write(&lock, "").map_err(at(&lock))?;
+        let held = (!force).then(|| self.evaluated(attr)).flatten();
+        let (installable, before) = held.map_or_else(
+            || {
+                eprintln!(
+                    "flakenv: building environment of {} ({attr})",
+                    self.root.display()
+                );
+                let declared = Built::read(&folder).map_or_default(|built| built.sources.declared);
+                let before = self.sources(declared, None, caller);
+                (PathBuf::from(format!(".#{attr}")), before)
+            },
+            |built| (built.profile, built.sources),
+        );
+        let evaluates = !installable.is_absolute();
+        let captured = output(
+            caller
+                .command(NIX, &self.root)
+                .args(["print-dev-env", "--no-update-lock-file", "--profile"])
+                .arg(&link)
+                .arg(installable),
+        )
+        .and_then(|script| self.capture(attr, &script, &caller.input))
+        .and_then(|(shell, declared)| {
+            let route = (declared == before.declared).then_some(before.route);
+            let sources = self.sources(declared, route, caller);
+            let untracked = if evaluates {
+                self.untracked(&sources.declared, caller)
+            } else {
+                BTreeSet::new()
+            };
+            let built = Built {
+                profile: fs::canonicalize(&link).map_err(at(&link))?,
+                sources: Sources {
+                    untracked,
+                    ..sources
+                },
+                shell,
+            };
+            write(&folder.join(RECORD), &built).map(|()| built)
+        });
+        match captured {
+            Err(error) => {
+                let failure = Failure {
+                    error: error.to_string(),
+                    sources: before,
+                };
+                _ = serde_json::to_vec(&failure).map(|bytes| fs::write(&lock, bytes));
+                Err(error)
             }
-            previous => (!force)
-                .then(|| self.failure(attr, policy))
-                .flatten()
-                .map_or_else(
-                    || self.rebuild(attr, previous.map(|built| built.sources), env, policy),
-                    |error| Err(self.missing(attr, MissingReason::Failed(error))),
-                ),
+            Ok(built) => {
+                for path in &built.sources.untracked {
+                    eprintln!(
+                        "flakenv: Nix cannot read {} until Git tracks it",
+                        path.display()
+                    );
+                }
+                self.record_use(attr, &built);
+                Ok(built)
+            }
         }
     }
 
-    fn rebuild(
-        &self,
-        attr: &str,
-        previous: Option<Sources>,
-        env: &EnvMap,
-        policy: &Policy,
-    ) -> Result<Shell, Error> {
-        self.record_root();
-        let folder = self.folder(attr);
-        let lock = folder.join("lock");
-        fs::write(&lock, "").map_err(at(&lock))?;
-        let watches = previous.map_or_else(
-            || self.routes().route_watches,
-            |sources| sources.watches.into_keys().collect(),
-        );
-        let sources = self.sources(watches, env, policy);
-        eprintln!(
-            "flakenv: building environment of {} ({attr})",
-            self.root.display()
-        );
-        let result = output(
-            self.command(NIX, env)
-                .args(["print-dev-env", "--no-update-lock-file", "--profile"])
-                .arg(folder.join("profile"))
-                .arg(format!(".#{attr}")),
-        )
-        .and_then(|script| self.capture(&folder, &script, policy));
-        match result {
-            Err(error) => {
-                if let Ok(bytes) = serde_json::to_vec(&Failure {
-                    error: error.to_string(),
-                    sources,
-                }) {
-                    _ = fs::write(&lock, bytes);
-                }
-                Err(error)
-            }
-            Ok((shell, captured_routes)) => {
-                let next_routes = captured_routes
-                    .inspect(|next| {
-                        _ = write(&self.cache.join(ROUTES), next);
-                    })
-                    .or_else(|| {
-                        (!self.cache.join(ROUTES).exists()).then(|| self.fetch_routes(env))
-                    });
-                let sources = match next_routes {
-                    Some(next) => sources.routed(&self.root, next.route_watches),
-                    None => sources,
-                };
-                let built = Built { sources, shell };
-                write(&folder.join("shell.json"), &built)?;
-                touch_used(&folder);
-                retire(&folder).map(|()| built.shell)
-            }
+    fn sources(&self, declared: Declaration, route: Option<u128>, caller: &Caller<'_>) -> Sources {
+        Sources {
+            nix: NIX.to_owned(),
+            input: caller.input.clone(),
+            route: route.unwrap_or_else(|| declared.route(&self.root)),
+            entry: declared.entry(&self.root),
+            untracked: BTreeSet::new(),
+            declared,
         }
     }
 
     fn capture(
         &self,
-        folder: &Path,
+        attr: &str,
         script: &[u8],
-        policy: &Policy,
-    ) -> Result<(Shell, Option<RouteTable>), Error> {
-        let scratch = ScratchDir::create(folder.join("scratch"))?;
+        input: &EnvMap,
+    ) -> Result<(Shell, Declaration), Error> {
+        let scratch = ScratchDir::create(
+            self.folder(attr)
+                .join(format!("scratch-{}", std::process::id())),
+        )?;
         let hook = scratch.path().join("hook");
         fs::write(&hook, script).map_err(at(&hook))?;
-        let input = &policy.input;
         let exported = output(
             Command::new(BASH)
                 .current_dir(&self.root)
@@ -726,9 +822,10 @@ impl Checkout {
             .filter_map(|entry| entry.split_once('='))
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect::<EnvMap>();
-        let routes = exported
-            .get(ROUTES_ENV)
-            .and_then(|path| read::<RouteTable>(Path::new(path)));
+        let declaration = exported
+            .get(DECLARATION)
+            .and_then(|path| read::<Declaration>(Path::new(path)))
+            .unwrap_or_default();
         let path = exported
             .get(PATH)
             .ok_or_else(|| Error::Hook(self.root.clone()))?;
@@ -756,45 +853,7 @@ impl Checkout {
                 })
                 .collect(),
         };
-        Ok((shell, routes))
-    }
-
-    fn command(&self, program: &str, env: &EnvMap) -> Command {
-        let mut command = Command::new(program);
-        command
-            .current_dir(&self.root)
-            .env_clear()
-            .envs(clean_env(env));
-        command
-    }
-
-    fn sources(&self, watches: Vec<PathBuf>, env: &EnvMap, policy: &Policy) -> Sources {
-        let tracked =
-            output(
-                self.command(GIT, env)
-                    .args(["ls-files", "-z", "--", "*toolchain.toml"]),
-            )
-            .unwrap_or_default();
-        let files = tracked
-            .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty())
-            .map(|path| self.root.join(Path::new(OsStr::from_bytes(path))))
-            .chain(
-                ["flake.nix", "flake.lock"]
-                    .into_iter()
-                    .map(|path| self.root.join(path)),
-            )
-            .map(|path| {
-                let stamp = FileStamp::read(&path);
-                (path, stamp)
-            })
-            .collect();
-        Sources {
-            input: policy.input.clone(),
-            files,
-            watches: BTreeMap::new(),
-        }
-        .routed(&self.root, watches)
+        Ok((shell, declaration))
     }
 }
 
@@ -807,48 +866,91 @@ fn checkout_root(checkout: &Path) -> Option<PathBuf> {
         .map(|bytes| PathBuf::from(OsStr::from_bytes(&bytes)))
 }
 
-fn latest_activity(folder: &Path) -> Option<Duration> {
-    [folder.join(USED_FILE), folder.join("lock")]
-        .into_iter()
-        .filter_map(|path| fs::symlink_metadata(path).ok())
-        .map(|meta| metadata_age(&meta))
+fn retire_shell(shell: &Path, gone: bool, caller: &Caller<'_>) -> Result<(), Error> {
+    let marker = lock_path(shell);
+    let idle = [shell.join(USED_FILE), marker.clone()]
+        .iter()
+        .filter_map(|path| age(path))
         .min()
-}
-
-fn retire(folder: &Path) -> Result<(), Error> {
-    output(
-        Command::new(NIX)
-            .args(["profile", "wipe-history", "--profile"])
-            .arg(folder.join("profile")),
-    )
-    .map(drop)
-}
-
-pub(crate) fn prune(cache: &Path, policy: &Policy) -> Result<(), Error> {
-    let remove = |path: &Path| fs::remove_dir_all(path).map_err(at(path)).err();
-    let failures = folders(cache)
-        .into_iter()
-        .flat_map(|checkout| {
-            if checkout_root(&checkout).is_some_and(|root| !root.join("flake.nix").is_file()) {
-                remove(&checkout).into_iter().collect::<Vec<_>>()
-            } else {
-                let failed = folders(&checkout)
-                    .into_iter()
-                    .filter(|folder| latest_activity(folder).is_none_or(|last| last >= policy.idle))
-                    .filter_map(|folder| remove(&folder))
-                    .collect::<Vec<_>>();
-                failed
-                    .into_iter()
-                    .chain(
-                        folders(&checkout)
-                            .is_empty()
-                            .then(|| remove(&checkout))
-                            .flatten(),
+        .is_none_or(|last| last >= caller.idle);
+    let lock = open_lock(&marker)?;
+    match lock.try_lock() {
+        Err(TryLockError::WouldBlock) => Ok(()),
+        Err(TryLockError::Error(source)) => Err(at(&marker)(source)),
+        Ok(()) if gone || idle => fs::remove_dir_all(shell).map_err(at(shell)),
+        Ok(()) => {
+            let link = shell.join(PROFILE);
+            Built::read(shell)
+                .filter(|built| fs::canonicalize(&link).is_ok_and(|path| path == built.profile))
+                .map_or(Ok(()), |_| {
+                    output(
+                        Command::new(NIX)
+                            .args(["profile", "wipe-history", "--profile"])
+                            .arg(&link),
                     )
-                    .collect()
-            }
-        })
+                    .map(drop)
+                })
+        }
+    }
+}
+
+fn retire_checkout(checkout: &Path, caller: &Caller<'_>) -> Vec<Error> {
+    let gone = checkout_root(checkout).is_some_and(|root| !root.join("flake.nix").is_file());
+    let mut failures = folders(checkout)
+        .iter()
+        .filter_map(|shell| retire_shell(shell, gone, caller).err())
         .collect::<Vec<_>>();
+    failures.extend(
+        folders(checkout)
+            .is_empty()
+            .then(|| fs::remove_dir_all(checkout).map_err(at(checkout)).err())
+            .flatten(),
+    );
+    failures
+}
+
+fn retire_caches(cache: &Path) -> Vec<Error> {
+    let live = folders(cache)
+        .iter()
+        .flat_map(|checkout| folders(checkout))
+        .filter_map(|shell| Built::read(&shell))
+        .flat_map(|Built { sources, shell, .. }| {
+            sources
+                .declared
+                .caches
+                .into_iter()
+                .filter_map(move |(variable, retire)| {
+                    Some((PathBuf::from(shell.variables.get(&variable)?), retire))
+                })
+        })
+        .collect::<BTreeMap<_, _>>();
+    live.iter()
+        .filter_map(|(held, retire)| Some((held.parent()?, retire)))
+        .collect::<BTreeMap<_, _>>()
+        .into_iter()
+        .flat_map(|(family, retire)| {
+            folders(family)
+                .into_iter()
+                .map(move |partition| (partition, retire))
+        })
+        .filter(|(partition, _)| !live.contains_key(partition))
+        .filter_map(|(partition, retire)| {
+            output(
+                Command::new(BASH)
+                    .args(["--noprofile", "--norc", "-c", retire, "retire"])
+                    .arg(partition),
+            )
+            .err()
+        })
+        .collect()
+}
+
+pub(crate) fn prune(cache: &Path, caller: &Caller<'_>) -> Result<(), Error> {
+    let mut failures = folders(cache)
+        .iter()
+        .flat_map(|checkout| retire_checkout(checkout, caller))
+        .collect::<Vec<_>>();
+    failures.extend(retire_caches(cache));
     if failures.is_empty() {
         Ok(())
     } else {

@@ -1,4 +1,4 @@
-flakeInputs@{ packageManifest, ... }:
+flakeInputs@{ nixFor, packageManifest, ... }:
 final: prev:
 let
   inherit (prev) lib;
@@ -909,6 +909,7 @@ in
             ;
           inherit (manifest) pins;
           inherit (flakeInputs) pyproject-nix uv2nix;
+          nix = nixFor final;
         };
       in
       binaryReleases

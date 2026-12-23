@@ -3,6 +3,7 @@
   pkgs,
   exists,
   file,
+  relative,
   pins,
   grammars,
   lintHome,
@@ -45,7 +46,7 @@ let
             pkgs.tree-sitter
             pkgs.local.nodejs
           ];
-          preBuild = "tree-sitter generate -o src ${lib.escapeShellArg "${grammars}/${name}"}";
+          preBuild = "tree-sitter generate -o src ${lib.escapeShellArg "${grammars + "/${name}"}"}";
         })
     )
   ) (lib.optionalAttrs (grammars != null) (builtins.readDir grammars));
@@ -89,21 +90,25 @@ lib.optional hk { packages = [ pkgs.local.hk ]; }
     {
       links.".cache/lint" = "${lintHome}/.config";
     }
-++ lib.optional (has "ast-grep" && libraries != [ ]) {
-  variables.AST_GREP_TRUST_DIR = "${root}/${libraryDir}";
-  setup.ast-grep = ''
-    mkdir -p -- "$AST_GREP_TRUST_DIR" && cd -- "$AST_GREP_TRUST_DIR"
-    ln -sfn ${languageLibraries} grammars
-    ln -sf grammars/*.so .
-    ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
-  '';
-}
+++ lib.optional (has "ast-grep") (
+  {
+    route_watches = [ "sgconfig.yml" ] ++ lib.optional (grammars != null) (relative grammars);
+  }
+  // lib.optionalAttrs (libraries != [ ]) {
+    variables.AST_GREP_TRUST_DIR = "${root}/${libraryDir}";
+    setup.ast-grep = ''
+      mkdir -p -- "$AST_GREP_TRUST_DIR" && cd -- "$AST_GREP_TRUST_DIR"
+      ln -sfn ${languageLibraries} grammars
+      ln -sf grammars/*.so .
+      ${lib.getExe pkgs.jq} -cn --arg config "${root}/sgconfig.yml" '[$config]' >trusted-configs.json
+    '';
+  }
+)
 ++ lib.optional (emscripten != null) {
-  caches.emscripten = {
-    variable = "EM_CACHE";
+  caches.EM_CACHE = {
     dir = "${cacheRoot}/emscripten";
     key = baseNameOf emscripten.outPath;
-    remove = ''rm -rf -- "$1"'';
+    retire = ''rm -rf -- "$1"'';
   };
 }
 ++ lib.optional (languages.python == null && has "uv") {

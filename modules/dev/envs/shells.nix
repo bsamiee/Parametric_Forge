@@ -21,26 +21,13 @@ let
     ;
   repositories = lib.mergeAttrsList (lib.catAttrs "repositories" (lib.attrValues config.local.users));
 
-  manifests = [
+  hkConfigs = [
     ".config/hk.pkl"
-    ".python-version"
-    ".venv/pyvenv.cfg"
-    "CMakePresets.json"
-    "Package.swift"
-    "global.json"
     "hk.pkl"
-    "package.json"
-    "pnpm-lock.yaml"
-    "pyproject.toml"
-    "rust-toolchain.toml"
-    "sgconfig.yml"
-    "uv.lock"
-    "vcpkg.json"
   ];
 
   # --- [SHELL_SCRIPT] -------------------------------------------------------------------
 
-  sharedCacheRetention = "30d";
   quote =
     s:
     lib.replaceStrings [ root userCache ] [ "\${dev_root}" "\${XDG_CACHE_HOME:-$HOME/.cache}" ] (
@@ -72,12 +59,6 @@ let
       file = rel: "${self}/${rel}";
       exists = rel: builtins.pathExists (file rel);
       relative = path: lib.removePrefix "${toString self.outPath}/" (toString path);
-      watched =
-        path:
-        [ (relative path) ]
-        ++ lib.optionals (builtins.readFileType path == "directory") (
-          lib.concatMap (name: watched (path + "/${name}")) (lib.attrNames (builtins.readDir path))
-        );
       normalize = rel: lib.removePrefix "/" (toString (/. + "/${rel}"));
       members =
         prefix:
@@ -88,16 +69,8 @@ let
       routes = lib.mapAttrs (
         _: prefixes: lib.unique (lib.concatMap (prefix: [ prefix ] ++ members prefix) prefixes)
       ) top.routes;
-      hk = lib.any exists (lib.filter (lib.hasSuffix "hk.pkl") manifests);
-      devEnvRoutes = {
-        inherit routes;
-        route_watches = lib.unique (
-          lib.concatMap (prefix: map (name: normalize "${prefix}/${name}") manifests) (
-            [ "." ] ++ lib.concatLists (lib.attrValues top.routes)
-          )
-          ++ lib.concatMap watched (top.watch ++ lib.optional (top.grammars != null) top.grammars)
-        );
-      };
+      routed = lib.concatLists (lib.attrValues top.routes);
+      hk = lib.any exists hkConfigs;
     in
     {
       key = "platform:flakeModules.envs";
@@ -127,30 +100,37 @@ let
           cfg = config.devEnvs;
           doppler = lib.mapNullable (repository: repositories.${repository}.doppler) top.repository;
           step = types.either types.str (types.either (types.listOf types.str) (types.attrsOf types.str));
+          command = types.submodule {
+            options = {
+              command = mkOption { type = types.str; };
+              inputs = option (types.listOf types.str) [ ];
+            };
+          };
           slice = types.submodule {
             options = {
               requires = option (types.listOf types.str) [ ];
               packages = option (types.listOf types.package) [ ];
               path = option (types.listOf types.str) [ ];
               links = option (types.attrsOf types.str) { };
-              variables = option (types.attrsOf (
-                types.nullOr (types.either types.str (types.attrTag { command = mkOption { type = types.str; }; }))
-              )) { };
+              variables = option (types.attrsOf (types.nullOr (types.either types.str command))) { };
               setup = option (types.attrsOf step) { };
             }
             // lib.genAttrs (lib.attrNames rows) (_: option (types.nullOr (types.attrsOf types.raw)) null);
           };
           rows = toolchains.rows {
-            inherit pkgs exists file;
-            uvRoots = lib.filter (prefix: exists "${prefix}/uv.lock") (
-              lib.concatLists (lib.attrValues top.routes)
-            );
+            inherit
+              pkgs
+              exists
+              file
+              routed
+              ;
           };
           toolRows = tools {
             inherit
               pkgs
               exists
               file
+              relative
               pins
               hk
               root
@@ -177,7 +157,7 @@ let
           # --- [ENVIRONMENT]
 
           mkShell =
-            live: name: requested:
+            name: requested:
             let
               closure = slice: lib.concatMap closure cfg.slices.${slice}.requires ++ [ slice ];
               slices = map (slice: cfg.slices.${slice}) (lib.unique (lib.concatMap closure requested));
@@ -221,7 +201,7 @@ let
                 lib.mergeAttrsList (
                   [ sliceVariables ]
                   ++ map (f: f.variables or { }) fragments
-                  ++ lib.mapAttrsToList (_: cache: { ${cache.variable} = "${cache.dir}/${cache.key}"; }) caches
+                  ++ [ (lib.mapAttrs (_: cache: "${cache.dir}/${cache.key}") caches) ]
                 )
               );
               path =
@@ -230,20 +210,6 @@ let
                 ++ [ "${profile}/bin" ];
               caches = lib.mergeAttrsList (map (part: part.caches or { }) fragments);
               steps = lib.mergeAttrsList (map (part: part.setup or { }) (slices ++ fragments));
-              # Keys under the user cache serve every flake, so entry stamps its own and retires others unused past the retention
-              retire = lib.concatMapAttrsStringSep "\n" (
-                _: cache:
-                let
-                  shared = lib.hasPrefix userCache cache.dir;
-                  held = quote "${cache.dir}/${cache.key}";
-                in
-                lib.optionalString shared ''
-                  mkdir -p -- "${held}" && touch -- "${held}"
-                ''
-                + ''[[ ! -d "${quote cache.dir}" ]] || ${lib.getExe pkgs.fd} --max-depth 1 --type directory --hidden --no-ignore ${lib.optionalString shared "--changed-before ${sharedCacheRetention} "}${
-                  lib.concatMapStringsSep " " (key: "--exclude ${lib.escapeShellArg key}") live.${cache.dir}
-                } . "${quote cache.dir}" -x ${bash} -c ${lib.escapeShellArg cache.remove} remove''
-              ) caches;
               referenced = lib.concatLists (lib.filter lib.isList (lib.attrValues steps));
               links = lib.mergeAttrsList (
                 map (part: part.links or { }) (slices ++ fragments)
@@ -270,13 +236,22 @@ let
                 ];
                 derivationArgs.allowSubstitutes = true;
               };
-              routesFile = (pkgs.formats.json { }).generate "${name}-routes.json" {
+              declaration = (pkgs.formats.json { }).generate "${name}-declaration.json" {
                 inherit routes;
-                route_watches =
-                  devEnvRoutes.route_watches
-                  ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (
-                    field "watch" fragments ++ lib.optional (variables ? BLENDER_BUILD_HASH) applications.blender
-                  );
+                route_watches = lib.unique (
+                  map relative top.watch
+                  ++ map (prefix: normalize "${prefix}/pyproject.toml") routed
+                  ++ map normalize (field "route_watches" fragments)
+                );
+                route_probes = lib.unique (hkConfigs ++ map normalize (field "route_probes" fragments));
+                entry_watches =
+                  field "entry_watches" fragments
+                  ++ lib.optional (
+                    pkgs.stdenv.hostPlatform.isDarwin && variables ? BLENDER_BUILD_HASH
+                  ) "${dirOf (dirOf applications.blender)}/Info.plist";
+                entry_probes = map normalize (field "entry_probes" fragments) ++ lib.attrNames links;
+                inputs = lib.unique (lib.concatMap (var: var.value.inputs or [ ]) commandOrder);
+                caches = lib.mapAttrs (_: cache: cache.retire) caches;
               };
               activate = pkgs.writeText "${name}-activate" ''
                 [[ -v dev_root ]] || {
@@ -289,6 +264,13 @@ let
                 }''${PATH:+:$PATH}"
                 ${lib.concatLines (lib.mapAttrsToList renderVar (lib.filterAttrs (_: builtins.isString) variables))}
                 ${lib.concatMapStrings (var: renderVar var.name var.value + "\n") commandOrder}
+                ${lib.concatMapAttrsStringSep "\n" (
+                  link: target:
+                  let
+                    path = quote "${root}/${link}";
+                  in
+                  ''[[ "${path}" -ef ${target} ]] || { mkdir -p -- "${dirOf path}" && ln -sfn -- ${target} "${path}"; }''
+                ) links}
               '';
               commandOrder =
                 (lib.toposort (
@@ -304,7 +286,9 @@ let
                       */.cache/*) root=(--root "''${0%/.cache/*}") ;;
                       *) root=() ;;
                     esac
-                    exec ${lib.getExe pkgs.local.flakenv} exec "''${root[@]}" --dev-shell ${name} -- ${lib.getExe' pkgs.coreutils "env"} -u VIRTUAL_ENV ${profile}/bin/"''${0##*/}" "$@"
+                    PATH=:$PATH:
+                    PATH=''${PATH//":''${0%/*}:"/:}
+                    exec ${lib.getExe pkgs.local.flakenv} exec "''${root[@]}" --dev-shell ${name} -- ${lib.getExe' pkgs.coreutils "env"} -u VIRTUAL_ENV "''${0##*/}" "$@"
                   '';
                 in
                 pkgs.runCommandLocal "${name}-editor-tools" { } ''
@@ -350,17 +334,10 @@ let
               '';
               entry = pkgs.writeText "${name}-env" ''
                 source ${activate}
-                ${lib.concatLines (
-                  lib.mapAttrsToList (
-                    link: target:
-                    ''mkdir -p -- "${quote "${root}/${dirOf link}"}" && ln -sfn -- ${lib.escapeShellArg target} "${quote "${root}/${link}"}"''
-                  ) links
-                )}
-                ${retire}
                 ${lib.optionalString (steps != { }) ''export PATH="${setup}/bin:$PATH"''}
               '';
               passthru = {
-                inherit languages editorTools caches;
+                inherit languages editorTools;
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
                     lib.filter (p: p ? version) packages
@@ -383,7 +360,7 @@ let
                 [[ ''${NIX_BUILD_TOP-} != */nix-shell.* ]] || { rmdir -- "$NIX_BUILD_TOP"; export TMPDIR=''${NIX_BUILD_TOP%/*}; }
                 unset NIX_BUILD_CORES NIX_BUILD_TOP NIX_STORE TEMP TEMPDIR TMP builder dontAddDisableDepTrack name out outputs system
                 export SHELL=${lib.escapeShellArg bash}
-                [[ ! -v _FLAKENV_CAPTURE ]] || export _FLAKENV_ROUTES=${routesFile}
+                [[ ! -v _FLAKENV_CAPTURE ]] || export _FLAKENV_ROUTES=${declaration}
                 source ${entry}
                 unset dev_root
               '';
@@ -401,13 +378,8 @@ let
           };
           config =
             let
-              shells = lib.mapAttrs (mkShell live) (
+              shells = lib.mapAttrs mkShell (
                 lib.mapAttrs' (slice: _: lib.nameValuePair "ci-${slice}" [ slice ]) cfg.slices // cfg.shells
-              );
-              live = lib.zipAttrsWith (_: lib.unique) (
-                lib.concatMap (shell: lib.mapAttrsToList (_: cache: { ${cache.dir} = cache.key; }) shell.caches) (
-                  lib.attrValues shells
-                )
               );
               setupApps = lib.mapAttrs' (name: shell: {
                 name = "${name}-setup";
@@ -432,7 +404,7 @@ let
 
       # --- [OUTPUTS]
 
-      config.flake.lib.devEnvRoutes = devEnvRoutes;
+      config.flake.lib.devEnvRoutes = { inherit routes; };
     };
 in
 {
