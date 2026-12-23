@@ -6,12 +6,7 @@
   ...
 }:
 let
-  clean = nh: args: "${nh} clean all ${lib.cli.toCommandLineShellGNU { } ({ keep = 0; } // args)}";
-  retired = {
-    no-gc = true;
-    no-gcroots = true;
-  };
-  collected.optimise = true;
+  retire = "clean all --keep 0 --no-gc --no-gcroots";
   claim = ''exec 9</nix/var/nix/profiles && { flock -n 9 || { echo "redeploy: waiting for another run" >&2; flock 9; }; }'';
 in
 {
@@ -42,30 +37,6 @@ in
 
       # --- [TARGETS]
 
-      peerNh =
-        name:
-        builtins.unsafeDiscardStringContext (
-          lib.getExe self.nixosConfigurations.${name}.config.programs.nh.package
-        );
-      onPeer =
-        name: peer: verb: command:
-        let
-          home = self.nixosConfigurations.${name}.config.home-manager.users.${peer.user};
-        in
-        "ssh -n ${
-          lib.escapeShellArgs (
-            if peer.homeManager then
-              [
-                "${peer.user}@${peer.fqdn}"
-                "${home.home.profileDirectory}/bin/${home.local.redeploy.package.meta.mainProgram} ${verb}"
-              ]
-            else
-              [
-                "${deployUser peer}@${peer.fqdn}"
-                command
-              ]
-          )
-        }";
       targets = lib.filterAttrs (name: peer: name == host.name || peer.activate) hosts;
       builders = lib.filter (peer: peer.builder != null) (lib.attrValues hosts);
       switchTarget =
@@ -91,20 +62,31 @@ in
           ]
           ++ lib.optionals remote [
             "--target-host"
-            "${deployUser peer}@${peer.fqdn}"
+            login
           ]
           ++ lib.optional (remote && (!buildRemote || builder.name != name)) "--use-substitutes";
-          login = lib.escapeShellArg "${deployUser peer}@${peer.fqdn}";
+          login = "${deployUser peer}@${peer.fqdn}";
+          peerOs = self.nixosConfigurations.${name}.config;
+          peerHome = peerOs.home-manager.users.${peer.user};
+          retired =
+            if peer.homeManager then
+              [
+                "${peer.user}@${peer.fqdn}"
+                "${peerHome.home.profileDirectory}/bin/${peerHome.local.redeploy.package.meta.mainProgram} retire"
+              ]
+            else
+              [
+                login
+                "readlink /run/current-system && ${builtins.unsafeDiscardStringContext (lib.getExe peerOs.programs.nh.package)} ${retire}"
+              ];
         in
         if remote then
           ''
             ${lib.escapeShellArg name})
-              (( inspect )) || Lock.remote ${login} || return
+              (( inspect )) || Lock.remote ${lib.escapeShellArg login} || return
               ${nh} ${lib.escapeShellArgs args} "$@" || return
               (( inspect )) && return 0
-              ${
-                onPeer name peer "retire" "readlink /run/current-system && ${clean (peerNh name) retired}"
-              } || { printf 'redeploy: %s activated, a later job failed\n' "$name" >&2; return 2; }
+              ssh -n ${lib.escapeShellArgs retired} || { printf 'redeploy: %s activated, a later job failed\n' "$name" >&2; return 2; }
               ;;
           ''
         else
@@ -117,31 +99,19 @@ in
               Cmd.retire "''${upgrade[@]}" || { printf 'redeploy: %s activated, a later job failed\n' "$name" >&2; return 2; }
               ;;
           '';
-      cleanTarget =
-        name: peer:
-        {
-          true = ''
-            [[ $dry ]] || Lock.local || return
-            PARALLEL=''${dry:+--dry-run} Jobs.run ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
-            Job.store ''${dry:+"$dry"} || status=$?
-          '';
-          false = ''${
-            onPeer name peer "clean" "${claim} && ${clean (peerNh name) collected}"
-          } "$dry" || status=$?'';
-        }
-        .${lib.boolToString (name == host.name)};
 
       # --- [JOBS]
 
       background = lib.concatMapAttrs (
         _: app: lib.optionalAttrs (app.backgroundArguments != [ ]) { ${app.id} = app.backgroundArguments; }
       ) config.local.site.applications;
-      cleaners = lib.mapAttrs (_: cleaner: cleaner.command) config.local.redeploy.cleaners;
+      inherit (config.local.redeploy) cleaners;
       jobs =
         cleaners
         // {
-          generations = clean nh retired;
-          store = ''${clean nh collected} "$@"'';
+          environments = "${lib.getExe pkgs.local.flakenv} prune";
+          generations = "${nh} ${retire}";
+          store = ''${nh} clean all --keep 0 --optimise "$@"'';
         }
         // lib.optionalAttrs isDarwin {
           signalled = "Casks.upgrade 'all(uninstall; has(\"quit\") | not)'";
@@ -169,10 +139,9 @@ in
           completion.positionalany = lib.attrNames targets;
         };
         clean = {
-          description = "Clean tool caches, then collect and deduplicate the store of this host or the named hosts";
-          args = "[-n|--dry] [HOST...]";
+          description = "Clean tool caches, then collect and deduplicate the store";
+          args = "[-n|--dry]";
           flags."-n, --dry" = "Print the plan without changing anything";
-          completion.positionalany = lib.attrNames targets;
         };
       }
       // lib.optionalAttrs isDarwin {
@@ -258,11 +227,7 @@ in
 
           Cmd.retire() {
             readlink /run/current-system
-            Jobs.run generations ${
-              lib.escapeShellArgs (
-                lib.attrNames (lib.filterAttrs (_: cleaner: cleaner.afterSwitch) config.local.redeploy.cleaners)
-              )
-            } "$@"
+            Jobs.run environments generations "$@"
           }
           Cmd.help() { printf '%s\n' "$usage"; }
           switch_host() {
@@ -305,33 +270,16 @@ in
             }
             parallel -q "''${run[@]}" --halt never "$0" activate "''${flags[@]}" {} -- "''${forward[@]}" "$@" ::: "''${hosts[@]}"
           }
-          clean_host() {
-            local -i status=0
-            local dry=$2
-            case $1 in
-              ${lib.concatMapAttrsStringSep "\n" (name: peer: ''
-                ${lib.escapeShellArg name})
-                  ${cleanTarget name peer}
-                  ;;
-              '') targets}
-            esac
-            return "$status"
-          }
           Cmd.clean() {
-            local arg dry=
-            local -a hosts=()
-            for arg; do
-              case $arg in
-                -n|--dry) dry=--dry ;;
-                *) [[ -v targets[$arg] ]] || { Cmd.help >&2; return 2; }; hosts+=("$arg") ;;
-              esac
-            done
-            (( ''${#hosts[@]} )) || hosts=(${lib.escapeShellArg host.name})
-            (( ''${#hosts[@]} > 1 )) || {
-              clean_host "''${hosts[0]}" "$dry"
-              return
-            }
-            parallel --tag --line-buffer --halt never "$0" clean ''${dry:+"$dry"} {} ::: "''${hosts[@]}"
+            local -i status=0
+            case $* in
+              "") Lock.local || return ;;
+              -n|--dry) ;;
+              *) Cmd.help >&2; return 2 ;;
+            esac
+            PARALLEL=''${1:+--dry-run} Jobs.run environments ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
+            Job.store "$@" || status=$?
+            return "$status"
           }
           declare -Ar alias=([-h]=help [--help]=help)
           cmd=''${1:-help} cmd=''${alias[$cmd]-$cmd}
@@ -347,17 +295,7 @@ in
       options.local.redeploy = {
         package = mkDerived types.package redeploy;
         cleaners = lib.mkOption {
-          type = types.attrsOf (
-            types.submodule {
-              options = {
-                command = lib.mkOption { type = types.lines; };
-                afterSwitch = lib.mkOption {
-                  type = types.bool;
-                  default = false;
-                };
-              };
-            }
-          );
+          type = types.attrsOf types.lines;
           default = { };
         };
       };

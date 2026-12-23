@@ -67,7 +67,7 @@ in
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners.workloads.command = ''
+        local.redeploy.cleaners.workloads = ''
           [[ -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || exit 0
           TMPDIR=$(mktemp -d)
           export TMPDIR

@@ -26,7 +26,7 @@
 
       local.directories."700" = [ (dirOf history) ];
 
-      local.redeploy.cleaners.uv.command = ''
+      local.redeploy.cleaners.uv = ''
         for cache in ${lib.escapeShellArg xdg.cacheHome}/{uv,uv-abi/*}/; do
           [[ ! -d $cache ]] || ${lib.getExe config.programs.uv.package} --directory ${lib.escapeShellArg config.home.homeDirectory} \
             --cache-dir "$cache" cache prune
