@@ -173,7 +173,13 @@ let
             + lib.concatMapStrings (sdk: ''
               cp --remove-destination ${sdk}${sdkDir sdk}/{dotnet.dll,MSBuild.dll,MSBuild} "$out${sdkDir sdk}/"
               install -D -m 444 /dev/null "$out/share/dotnet/metadata/workloads/${featureBand sdk}/userlocal"
-            '') args.paths;
+            '') args.paths
+            + lib.optionalString isLinux ''
+              chmod u+w "$out/share/dotnet/dotnet"
+              ${lib.getExe bp.patchelf} --force-rpath --add-rpath ${
+                lib.makeLibraryPath [ final.fontconfig ]
+              } "$out/share/dotnet/dotnet"
+            '';
         }
       );
   };
