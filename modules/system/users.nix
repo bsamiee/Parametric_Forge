@@ -181,7 +181,7 @@ in
           };
           root = {
             openssh.authorizedKeys.keys = sshAuthorizedKeys config.local;
-            hashedPasswordFile = lib.mkIf (host.install != null) config.local.machineSecrets.rootPassword;
+            hashedPasswordFile = config.local.machineSecrets.rootPassword;
           };
         };
       };

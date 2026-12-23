@@ -3,14 +3,11 @@
 
   # --- [NIXOS] --------------------------------------------------------------------------
 
-  flake.modules.nixos.disko =
+  flake.modules.nixos.base =
     { config, lib, ... }:
     let
-      install = config.local.host.install or null;
-      homeDisk = install.homeDisk or null;
-      home = {
-        "@home" = "/home";
-      };
+      inherit (config.local.host.install) disk homeDisk;
+      home."@home" = "/home";
       btrfs = mountpoints: {
         size = "100%";
         content = {
@@ -30,14 +27,25 @@
     {
       imports = [ inputs.disko.nixosModules.disko ];
 
-      services.lvm.enable = lib.mkDefault false;
+      services.lvm.enable = false;
       boot.bcache.enable = false;
+
+      # --- [BTRFS]
+
+      services.btrfs.autoScrub = {
+        enable = true;
+        limit = "100M";
+      };
+      systemd.tmpfiles.settings."10-btrfs-reclaim" = {
+        "/sys/fs/btrfs/*/allocation/data/dynamic_reclaim"."w-".argument = "1";
+        "/sys/fs/btrfs/*/allocation/data/periodic_reclaim"."w-".argument = "1";
+      };
 
       # --- [LAYOUT]
 
       disko.devices.disk.main = {
         type = "disk";
-        device = lib.mkIf (install != null) install.disk;
+        device = disk;
         content = {
           type = "gpt";
           partitions = {

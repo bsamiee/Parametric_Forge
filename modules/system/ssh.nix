@@ -220,13 +220,11 @@ in
           # --- [PORTS]
 
           services.openssh.openFirewall = false;
-          local.listeners.openssh = lib.mkIf config.services.openssh.enable (
-            map (port: {
-              inherit port;
-              address = "*";
-              public = config.local.host.install != null;
-            }) config.services.openssh.ports
-          );
+          local.listeners.openssh = map (port: {
+            inherit port;
+            address = "*";
+            public = true;
+          }) config.services.openssh.ports;
         };
 
       # --- [ROLE_SERVER]

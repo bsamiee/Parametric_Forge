@@ -362,21 +362,6 @@ in
 
     nixos.base.console.colors = map (c: c.bare) (ansi.normal ++ ansi.bright);
 
-    nixos.role-workstation =
-      { pkgs, ... }:
-      {
-        fonts = {
-          packages = [ (fonts.package pkgs) ];
-          enableDefaultPackages = true;
-          fontconfig.defaultFonts = removeAttrs fonts.defaultFonts [ "emoji" ] // {
-            monospace = fonts.chains.portable ++ [
-              "DejaVu Sans Mono"
-              "Noto Color Emoji"
-            ];
-          };
-        };
-      };
-
     # --- [HOME_MANAGER]
 
     homeManager.base =

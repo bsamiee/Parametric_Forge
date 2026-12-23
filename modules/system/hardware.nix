@@ -1,145 +1,80 @@
-{
-  aspects,
-  config,
-  inputs,
-  lib,
-  self,
-  ...
-}:
+{ config, lib, ... }:
 let
   inherit (config.local) theme;
   inherit (theme) roles;
-  bare = map (color: color.bare);
+  palette = colors: lib.concatMapStringsSep ";" (color: color.bare) colors;
 in
 {
-
-  # --- [NIXOS] --------------------------------------------------------------------------
-
   flake.modules.nixos = {
 
-    # --- [LIMINE]
+    # --- [BOOT_LOADER] ------------------------------------------------------------------
 
-    limine.boot.loader = {
-      timeout = 1;
-      limine = {
-        enable = true;
-        enableNg = true;
-        enableEditor = true;
-        validateChecksums = false;
-        style = {
-          wallpapers = [ ];
-          interface = {
-            brandingColor = roles.accent.primary.bare;
-            helpColor = roles.state.success.bare;
-          };
-          graphicalTerminal = {
-            palette = lib.concatStringsSep ";" (bare theme.ansi.normal);
-            brightPalette = lib.concatStringsSep ";" (bare theme.ansi.bright);
-            foreground = roles.text.primary.bare;
-            background = "00${roles.surface.base.bare}";
-          };
-        };
-      };
-    };
-
-    # --- [BARE_METAL]
-
-    modality-bare-metal =
-      { config, lib, ... }:
+    base =
+      { config, ... }:
       let
-        inherit (config.hardware.facter) report;
         uefi = config.hardware.facter.detected.uefi.supported;
-        nvidia = lib.any (card: card.vendor.value or null == 4318) (report.hardware.graphics_card or [ ]);
       in
       {
-        imports = [
-          aspects.nixos.disko
-          aspects.nixos.limine
-          aspects.nixos.tailscale
-        ];
-        hardware.facter.reportPath = ../hosts + "/${config.local.host.name}.json";
         boot.loader = {
+          timeout = 1;
           efi.canTouchEfiVariables = uefi;
           limine = {
-            efiSupport = uefi;
+            enable = true;
+            enableNg = true;
+            enableEditor = true;
+            maxGenerations = 1;
+            validateChecksums = false;
             biosSupport = !uefi;
             biosDevice = config.disko.devices.disk.main.device;
+            style = {
+              wallpapers = [ ];
+              interface = {
+                brandingColor = roles.accent.primary.bare;
+                helpColor = roles.state.success.bare;
+              };
+              graphicalTerminal = {
+                palette = palette theme.ansi.normal;
+                brightPalette = palette theme.ansi.bright;
+                foreground = roles.text.primary.bare;
+                background = "00${roles.surface.base.bare}";
+              };
+            };
           };
         };
-        networking.wireless.iwd.enable = lib.any (iface: iface.sub_class.name or null == "WLAN") (
-          report.hardware.network_interface or [ ]
-        );
-        services.fwupd.enable = true;
-        services.power-profiles-daemon.enable = lib.elem "workstation" config.local.host.roles;
-        hardware.nvidia.open = lib.mkIf nvidia true;
-        services.xserver.videoDrivers = lib.mkIf nvidia [ "nvidia" ];
       };
 
-    # --- [APPLE_SILICON]
+    # --- [BARE_METAL] -------------------------------------------------------------------
 
-    modality-apple-silicon =
-      { lib, pkgs, ... }:
-      {
-        imports = [
-          inputs.nixos-apple-silicon.nixosModules.apple-silicon-support
-          aspects.nixos.limine
-          aspects.nixos.tailscale
-        ];
-        hardware.asahi = {
-          enable = true;
-          overlay = null;
-          pkgs = lib.mkForce (pkgs.extend inputs.nixos-apple-silicon.overlays.default);
-          avd = {
-            vaapi-support = true;
-            codecs = [ "all" ];
-          };
-        };
-        networking.wireless.iwd.enable = true;
-        hardware.bluetooth.enable = true;
-        services.udev.extraRules = ''
-          ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="macsmc-battery", ATTR{charge_control_end_threshold}="80"
-        '';
-        environment.systemPackages = [ pkgs.asahi-bless ];
-      };
-
-    # --- [WSL]
-
-    modality-wsl =
+    modality-bare-metal =
       { config, ... }:
       {
-        imports = [ inputs.nixos-wsl.nixosModules.default ];
-        wsl = {
-          enable = true;
-          defaultUser = config.local.user.username;
-          useWindowsDriver = true;
-          startMenuLaunchers = true;
-          ssh-agent.enable = true;
+        hardware.facter.reportPath = ../hosts + "/${config.local.host.name}.json";
+        services.fwupd.enable = true;
+      };
+
+    # --- [HOSTINGER] --------------------------------------------------------------------
+
+    modality-vps-hostinger =
+      { modulesPath, pkgs, ... }:
+      {
+        imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
+        powerManagement.enable = false;
+        services = {
+          qemuGuest.enable = true;
+          udev.extraRules = ''
+            ACTION=="add|change", SUBSYSTEM=="block", KERNEL!="zram*", ENV{DEVTYPE}=="disk", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+          '';
         };
-        system.nixos-init.enable = false;
-        system.etc.overlay.enable = false;
-        services.userborn.enable = false;
-        networking = {
-          useNetworkd = false;
-          nftables.enable = false;
-          firewall.enable = false;
-        };
-        services.openssh.enable = false;
-        services.pipewire.enable = false;
-        zramSwap.enable = false;
+        systemd.services.qemu-guest-agent.path = [
+          pkgs.shadow
+          pkgs.util-linux
+          pkgs.procps
+        ];
+        boot.loader.limine.extraConfig = "serial: yes";
+        boot.kernelParams = [
+          "console=tty0"
+          "console=ttyS0,115200n8"
+        ];
       };
   };
-
-  # --- [OUTPUTS] ------------------------------------------------------------------------
-
-  perSystem =
-    { system, ... }:
-    {
-      local.apps =
-        config.local.hosts
-        |> lib.filterAttrs (_: host: host.modality == "wsl" && host.system == system)
-        |> lib.mapAttrs' (
-          name: _:
-          lib.nameValuePair "wsl-${name}" self.nixosConfigurations.${name}.config.system.build.tarballBuilder
-        );
-    };
 }

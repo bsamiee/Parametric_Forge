@@ -221,9 +221,12 @@ in
 
             # --- [TAILSCALE]
 
-            tailscale.serve.services = lib.genAttrs ([ "grafana" ] ++ stores) (name: {
-              endpoints."tcp:${toString webPorts.websecure}" = "tls-terminated-tcp://${socket name}";
-            });
+            tailscale.serve = {
+              enable = true;
+              services = lib.genAttrs ([ "grafana" ] ++ stores) (name: {
+                endpoints."tcp:${toString webPorts.websecure}" = "tls-terminated-tcp://${socket name}";
+              });
+            };
 
             # --- [GRAFANA]
 

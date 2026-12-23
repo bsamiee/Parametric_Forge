@@ -1,154 +1,91 @@
-{ aspects, ... }:
 {
   flake.modules.nixos = {
-
-    # --- [KERNEL] -----------------------------------------------------------------------
-
-    kernel =
-      { lib, pkgs, ... }:
+    base =
+      { pkgs, ... }:
       let
-        inherit (lib) mkDefault;
+        inherit (pkgs.bashInteractive) shellPath;
         socketBufferMax = 16 * 1024 * 1024;
+        openFiles.DefaultLimitNOFILE = "65536:524288";
       in
       {
-        boot.kernelPackages = mkDefault pkgs.linuxPackages_latest;
+
+        # --- [KERNEL] -------------------------------------------------------------------
+
+        boot.kernelPackages = pkgs.linuxPackages_latest;
         boot.kernelParams = [ "sysctl.vm.mem_profiling=never" ];
         boot.kernel.sysctl = {
-          "fs.inotify.max_queued_events" = mkDefault 32768;
-          "net.ipv4.tcp_congestion_control" = mkDefault "bbr";
+          "fs.inotify.max_queued_events" = 32768;
+          "net.ipv4.tcp_congestion_control" = "bbr";
           "net.core.rmem_max" = socketBufferMax;
           "net.core.wmem_max" = socketBufferMax;
-          "net.ipv4.tcp_rmem" = mkDefault "4096 131072 ${toString socketBufferMax}";
-          "net.ipv4.tcp_wmem" = mkDefault "4096 16384 ${toString socketBufferMax}";
-          "net.ipv4.tcp_slow_start_after_idle" = mkDefault 0;
-          "net.ipv4.tcp_fastopen" = mkDefault 3;
-          "net.ipv4.tcp_mtu_probing" = mkDefault 1;
+          "net.ipv4.tcp_rmem" = "4096 131072 ${toString socketBufferMax}";
+          "net.ipv4.tcp_wmem" = "4096 16384 ${toString socketBufferMax}";
+          "net.ipv4.tcp_slow_start_after_idle" = 0;
+          "net.ipv4.tcp_fastopen" = 3;
+          "net.ipv4.tcp_mtu_probing" = 1;
+          "vm.page-cluster" = 0;
+          "vm.swappiness" = 180;
+          "vm.watermark_boost_factor" = 0;
+          "vm.watermark_scale_factor" = 125;
         };
-        systemd.settings.Manager.DefaultLimitNOFILE = mkDefault "65536:524288";
-        systemd.user.settings.Manager.DefaultLimitNOFILE = mkDefault "65536:524288";
-      };
+        systemd.settings.Manager = openFiles;
+        systemd.user.settings.Manager = openFiles;
 
-    # --- [MEMORY] -----------------------------------------------------------------------
+        # --- [MEMORY] -------------------------------------------------------------------
 
-    memory =
-      { config, lib, ... }:
-      let
-        inherit (lib) mkDefault;
-      in
-      {
         systemd.oomd = {
-          enableRootSlice = mkDefault true;
-          enableSystemSlice = mkDefault true;
-          enableUserSlices = mkDefault true;
-          settings.OOM.DefaultMemoryPressureDurationSec = mkDefault "20s";
+          enableRootSlice = true;
+          enableSystemSlice = true;
+          enableUserSlices = true;
+          settings.OOM.DefaultMemoryPressureDurationSec = "20s";
         };
         zramSwap = {
-          enable = mkDefault (!config.boot.zswap.enable);
-          memoryPercent = mkDefault 100;
+          enable = true;
+          memoryPercent = 100;
         };
-        boot.kernel.sysctl = lib.mkIf config.zramSwap.enable {
-          "vm.page-cluster" = mkDefault 0;
-          "vm.swappiness" = mkDefault 180;
-          "vm.watermark_boost_factor" = mkDefault 0;
-          "vm.watermark_scale_factor" = mkDefault 125;
-        };
-      };
 
-    # --- [BASE] -------------------------------------------------------------------------
+        # --- [INIT_AND_USERS] -----------------------------------------------------------
 
-    base =
-      {
-        config,
-        lib,
-        pkgs,
-        ...
-      }:
-      let
-        inherit (lib) mkDefault mkIf;
-        inherit (pkgs.bashInteractive) shellPath;
-        hasBtrfs = lib.any (fs: fs.fsType == "btrfs") (lib.attrValues config.fileSystems);
-      in
-      {
-        imports = [
-          aspects.nixos.kernel
-          aspects.nixos.memory
-        ];
-
-        # --- [INIT_AND_USERS]
-
-        system.nixos-init.enable = mkDefault true;
-        system.etc.overlay.enable = mkDefault true;
+        system.nixos-init.enable = true;
+        system.etc.overlay.enable = true;
         services.userborn = {
-          enable = mkDefault true;
-          importLegacyState = mkDefault false;
+          enable = true;
+          importLegacyState = false;
         };
 
-        # --- [BOOTLOADER]
+        # --- [COMPAT_AND_XDG] -----------------------------------------------------------
 
-        boot.loader =
-          let
-            limit = mkDefault 1;
-          in
-          {
-            timeout = mkDefault 0;
-            grub.configurationLimit = limit;
-            systemd-boot.configurationLimit = limit;
-            limine.maxGenerations = limit;
-          };
-
-        # --- [BTRFS]
-
-        services.btrfs.autoScrub = mkIf hasBtrfs {
-          enable = mkDefault true;
-          limit = mkDefault "100M";
-        };
-        systemd.tmpfiles.settings."10-btrfs-reclaim" = mkIf hasBtrfs {
-          "/sys/fs/btrfs/*/allocation/data/dynamic_reclaim"."w-".argument = "1";
-          "/sys/fs/btrfs/*/allocation/data/periodic_reclaim"."w-".argument = "1";
-        };
-
-        # --- [COMPAT_AND_XDG]
-
-        environment.etc.NIXOS = mkIf config.system.etc.overlay.enable {
+        environment.etc.NIXOS = {
           text = "";
           mode = "0444";
         };
-
-        systemd.tmpfiles.settings.bash = mkIf (!config.services.envfs.enable) {
-          ${shellPath}.L.argument = "/run/current-system/sw${shellPath}";
-        };
-
-        environment.etc."tmpfiles.d/credstore.conf" =
-          mkIf (config.system.etc.overlay.enable && !config.system.etc.overlay.mutable)
-            {
-              text = "";
-            };
-
-        xdg.directories.enable = mkDefault true;
-        programs.nix-ld.enable = mkDefault true;
-        environment.variables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
-        fonts = {
-          fontconfig.enable = true;
-          enableDefaultPackages = true;
-        };
-        documentation.nixos.enable = mkDefault false;
+        environment.etc."tmpfiles.d/credstore.conf".text = "";
+        systemd.tmpfiles.settings.bash.${shellPath}.L.argument = "/run/current-system/sw${shellPath}";
+        xdg.directories.enable = true;
+        programs.nix-ld.enable = true;
       };
 
-    # --- [AGENT_HOST_MEMORY] ------------------------------------------------------------
+    # --- [AGENT_HOST] -------------------------------------------------------------------
 
     role-agent-host =
       { config, lib, ... }:
       let
         inherit (config.users.users.${config.local.user.username}) uid;
         session.MemoryLow = "2G";
-        dropin =
-          settings:
-          {
-            overrideStrategy = "asDropin";
-          }
-          // settings;
+        dropin = settings: settings // { overrideStrategy = "asDropin"; };
       in
       {
+
+        # --- [BROWSERS]
+
+        environment.variables.PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
+        fonts = {
+          fontconfig.enable = true;
+          enableDefaultPackages = true;
+        };
+
+        # --- [MEMORY]
+
         systemd = {
           slices = {
             user.sliceConfig = session;
@@ -166,6 +103,5 @@
           };
         };
       };
-
   };
 }

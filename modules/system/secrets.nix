@@ -175,12 +175,6 @@ in
           opnix = config.services.onepassword-secrets;
           inherit (config.local) host user;
           inherit (config.users.users.${user.username}) group;
-          secretDirGroup =
-            {
-              true = "onepassword-secrets";
-              false = "wheel";
-            }
-            .${lib.boolToString (host.install != null)};
         in
         {
           imports = [ inputs.opnix.nixosModules.default ];
@@ -192,23 +186,24 @@ in
             rootPassword = mkDerived types.str "${cfg.dir}/root-password";
           };
 
-          config = lib.mkMerge [
-            { services.onepassword-secrets = nixDaemonSecrets config; }
-            {
-              systemd.tmpfiles.settings = {
-                secrets.${cfg.dir}.d = {
-                  mode = "0750";
-                  user = "root";
-                  group = secretDirGroup;
-                };
-                ssh.${dirOf host.keys.identityFile}.d = {
-                  inherit group;
-                  user = user.username;
-                  mode = "0700";
-                };
+          config = {
+            systemd.paths.opnix-secrets-watcher.enable = false;
+            systemd.tmpfiles.settings = {
+              secrets.${cfg.dir}.d = {
+                mode = "0750";
+                user = "root";
+                group = "onepassword-secrets";
               };
-              services.onepassword-secrets = {
-                enable = opnix.secrets != { };
+              ssh.${dirOf host.keys.identityFile}.d = {
+                inherit group;
+                user = user.username;
+                mode = "0700";
+              };
+            };
+            services.onepassword-secrets = lib.mkMerge [
+              (nixDaemonSecrets config)
+              {
+                enable = true;
                 users = lib.mkIf host.homeManager [ user.username ];
                 secrets.userSshKey.reference = refs.${host.keys.items.user}.ref;
                 templates.userSshKey = {
@@ -227,12 +222,9 @@ in
                   changeDetection.hashFile = "/run/opnix/secret-hashes.json";
                   polling.enable = true;
                 };
-              };
-            }
-            (lib.mkIf opnix.enable {
-              systemd.paths.opnix-secrets-watcher.enable = false;
-            })
-          ];
+              }
+            ];
+          };
         };
 
     };
