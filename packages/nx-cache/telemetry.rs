@@ -45,7 +45,6 @@ pub(crate) enum Outcome {
     Stored,
     Present,
     Failed,
-    Rejected,
     Interrupted,
 }
 

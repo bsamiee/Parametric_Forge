@@ -190,7 +190,7 @@ async fn put_artifact(
         tokio::spawn(
             async move {
                 let object = reservation.commit(received, false).await?;
-                uploads.enqueue(object, size).await;
+                uploads.enqueue(object, size);
                 Ok(size)
             }
             .in_current_span(),

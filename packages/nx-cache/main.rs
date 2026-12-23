@@ -55,7 +55,7 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
     let (uploads, worker) = UploadQueue::spawn(
         Arc::clone(&remote),
         Arc::clone(&telemetry),
-        &config.upload,
+        config.upload_concurrency,
         unfinished,
     );
     let listener = TcpListener::bind((config.bind_address, config.port)).await?;

@@ -52,24 +52,6 @@ impl S3Settings {
     }
 }
 
-#[derive(Debug, Clone, Args)]
-pub(crate) struct UploadSettings {
-    #[arg(
-        long = "upload-concurrency",
-        env = "UPLOAD_CONCURRENCY",
-        default_value = "16"
-    )]
-    pub(crate) concurrency: NonZero<usize>,
-    #[arg(
-        long = "upload-queue-capacity",
-        env = "UPLOAD_QUEUE_CAPACITY",
-        default_value = "512"
-    )]
-    pub(crate) queue_capacity: NonZero<usize>,
-    #[arg(long = "upload-enqueue-timeout-secs", env = "UPLOAD_ENQUEUE_TIMEOUT_SECS", default_value = "5", value_parser = parse_secs)]
-    pub(crate) enqueue_timeout: Duration,
-}
-
 #[derive(Debug, Clone, Parser)]
 #[command(
     version,
@@ -92,10 +74,10 @@ pub(crate) struct Config {
     pub(crate) stream_buffer_bytes: NonZero<usize>,
     #[arg(long = "shutdown-drain-secs", env = "SHUTDOWN_DRAIN_SECS", default_value = "120", value_parser = parse_secs)]
     pub(crate) shutdown_drain_timeout: Duration,
+    #[arg(long, env = "UPLOAD_CONCURRENCY", default_value = "16")]
+    pub(crate) upload_concurrency: NonZero<usize>,
     #[command(flatten)]
     pub(crate) s3: S3Settings,
-    #[command(flatten)]
-    pub(crate) upload: UploadSettings,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
