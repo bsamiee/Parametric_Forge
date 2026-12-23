@@ -52,7 +52,6 @@ jobs:
         runs-on: ${{ fromJSON(needs.runners.outputs.runners)['aarch64-linux'].runner }}
         timeout-minutes: 15
         permissions:
-            actions: read
             contents: read
         outputs:
             derivations: ${{ steps.upload.outputs.artifact-id }}
@@ -71,8 +70,6 @@ jobs:
             - name: Evaluate jobs and plan cache matrix
               id: plan
               timeout-minutes: 10
-              env:
-                  GH_TOKEN: ${{ github.token }}
               run: nix run --no-update-lock-file .#ci-plan -- "$RUNNER_TEMP/derivations" >>"$GITHUB_OUTPUT"
             - name: Upload missing derivations
               id: upload

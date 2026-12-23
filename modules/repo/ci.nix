@@ -127,8 +127,6 @@ in
         name = "ci-plan";
         runtimeInputs = [
           pkgs.coreutils
-          pkgs.findutils
-          pkgs.gh
           pkgs.git
           pkgs.jq
           pkgs.nix-eval-jobs
@@ -145,16 +143,14 @@ in
           nix-eval-jobs --flake .#hydraJobs --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
             --workers 4 --max-memory-size 3072 >"$dir/jobs"
           jq -r '.neededBuilds[]?' "$dir/jobs" | nix derivation show --stdin >"$dir/derivations"
-          jq -r 'select(.attrPath[1] == "recovery").outputs.out | values / "/" | last' "$dir/jobs" |
-            xargs -r -I @ gh api 'repos/{owner}/{repo}/actions/artifacts?name=@' --jq '.artifacts[] | select(.expired | not).name' >"$dir/archives"
-          jq -n --slurpfile derivations "$dir/derivations" --rawfile archives "$dir/archives" \
-            --argjson runners ${lib.escapeShellArg (builtins.toJSON runners)} '
+          jq -n --slurpfile derivations "$dir/derivations" --argjson runners ${lib.escapeShellArg (builtins.toJSON runners)} '
               ${publishable}
               def name: . / "/" | last;
               ($derivations[0].derivations | map_values(select(publishable) | [.env[.outputs | keys[]]])) as $outputs
               | [inputs] as $jobs
               | [$jobs[] | select(has("error") | not)] as $evaluated
-              | [$evaluated[] | select(.attrPath[1] == "recovery") | {system: .attrPath[0], drvPath, name: (.outputs.out | name)}] as $recoveries
+              | [$evaluated[] | select(.attrPath[1] == "recovery" and $ENV.GITHUB_EVENT_NAME == "workflow_dispatch")
+                  | {system: .attrPath[0], drvPath, name: (.outputs.out | name)}] as $recoveries
               | {
                   errors: [$jobs[] | select(has("error")) | "\(.attr): \(.error)"],
                   recovery: [$recoveries[].name],
@@ -162,12 +158,12 @@ in
                     $evaluated | group_by(.attrPath[0]) | map(
                       .[0].attrPath[0] as $system
                       | (map(.neededBuilds[] | select($outputs[name])) | unique) as $needed
-                      | [$recoveries[] | select(.system == $system and (.name | IN($archives / "\n" | .[]) | not))] as $missing
+                      | [$recoveries[] | select(.system == $system)] as $exports
                       | {
                           key: $system,
                           value: ($runners[$system] + {
-                            recovery: $missing[0].name,
-                            builds: [$needed[], $missing[].drvPath | "\(.)^*"],
+                            recovery: $exports[0].name,
+                            builds: [$needed[], $exports[].drvPath | "\(.)^*"],
                             publish: [$outputs[$needed[] | name][]]
                           })
                         }
