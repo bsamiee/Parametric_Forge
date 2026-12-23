@@ -134,7 +134,7 @@ let
         aspects = listOption (types.enum (selectableAspectsFor config.class config.homeManager));
         dockerHost =
           nullable (types.enum dockerPeers)
-          // lib.optionalAttrs (!lib.elem "agent-host" config.roles) {
+          // lib.optionalAttrs (config.class != "nixos") {
             default = lib.findFirst (_: true) null dockerPeers;
           };
         dockerUrl = mkDerived (types.nullOr types.str) (

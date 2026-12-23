@@ -75,6 +75,7 @@ in
           activate
           homeManager
           user
+          devRoot
           fqdn
           addresses
           stateVersion
@@ -83,6 +84,20 @@ in
           dockerHost
           ;
       }) hosts;
+      workers =
+        lib.attrValues hosts
+        |> lib.groupBy (host: host.system)
+        |> lib.mapAttrs (
+          _: peers:
+          let
+            dedicated = lib.filter (host: lib.elem "agent-host" host.roles) peers;
+            workstations = lib.filter (host: host.class == "darwin" && lib.elem "workstation" host.roles) peers;
+          in
+          lib.catAttrs "name" (
+            if dedicated == [ ] && lib.length workstations == 1 then workstations else dedicated
+          )
+        )
+        |> lib.filterAttrs (_: names: names != [ ]);
       network = {
         inherit (network)
           caches
