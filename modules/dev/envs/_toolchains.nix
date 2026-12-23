@@ -33,6 +33,14 @@ let
                 paths = lib.subtractLists (map (target: toString (dist._components.${target}.rustc-dev or "")) (
                   lib.remove host selection.targets
                 )) old.paths;
+                postBuild =
+                  old.postBuild
+                  + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                    for driver in "$out"/lib/librustc_driver-*.so; do
+                      rpath=$(patchelf --print-rpath "$driver")
+                      patchelf --set-rpath "\$ORIGIN''${rpath#"$out/lib"}" "$driver"
+                    done
+                  '';
               });
           packages = lib.mapAttrs (
             _: pkg: pkg // { target = lib.mapAttrs (_: target: target // { available = true; }) pkg.target; }

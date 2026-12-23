@@ -22,7 +22,10 @@
 
       # --- [SCCACHE] --------------------------------------------------------------------
 
-      home.sessionVariables.SCCACHE_CONF = "${configHome}/config";
+      home.sessionVariables = {
+        SCCACHE_CONF = "${configHome}/config";
+        SCCACHE_MAX_FRAME_LENGTH = "4294967295";
+      };
       home.file."${configHome}/config".source = (pkgs.formats.toml { }).generate "sccache.toml" {
         client_side_mode = true;
         cache.disk = {
