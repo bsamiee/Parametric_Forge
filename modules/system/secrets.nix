@@ -131,6 +131,7 @@ in
           "AWS_SECRET_ACCESS_KEY"
           "DIGITALOCEAN_ACCESS_TOKEN"
           "DOPPLER_TOKEN"
+          "DOCKER_AUTH_CONFIG"
         ] (_: { })
         // {
           TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
