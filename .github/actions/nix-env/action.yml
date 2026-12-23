@@ -40,7 +40,7 @@ runs:
               sudo install -m 0440 "$RUNNER_TEMP/nix-installer.sudoers" /etc/sudoers.d/nix-installer
               jq -r --arg users "$(getconf _NPROCESSORS_ONLN)" '
                 "users=\($users)",
-                "package=github:NixOS/nixpkgs/\(.nixpkgs)#nixVersions.git",
+                "package=\(.packages["\({X64: "x86_64", ARM64: "aarch64"}[$ENV.RUNNER_ARCH])-\({Linux: "linux", macOS: "darwin"}[$ENV.RUNNER_OS])"])",
                 "upload=\(.nixConf.private.serverUrl)",
                 "cache=\(.nixConf.private.readUrl)",
                 "config<<END",

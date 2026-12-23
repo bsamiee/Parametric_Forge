@@ -91,7 +91,9 @@ in
       local.generatedFiles = lib.mapAttrs' (name: lib.nameValuePair ".github/actions/nix-env/${name}") {
         "versions.json" = (pkgs.formats.json { }).generate "versions.json" {
           nixConf = config.flake.lib.ciNixConf;
-          nixpkgs = inputs.nixpkgs.rev;
+          packages = lib.genAttrs config.systems (
+            system: builtins.unsafeDiscardStringContext (nixFor inputs.nixpkgs.legacyPackages.${system}).outPath
+          );
         };
       };
     };

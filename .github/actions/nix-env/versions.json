@@ -38,5 +38,9 @@
             "lint-url-literals": "fatal"
         }
     },
-    "nixpkgs": "1e69be93f90631933f1b6cb823bc985c152d2575"
+    "packages": {
+        "aarch64-darwin": "/nix/store/zf89yxjm7yr59qivxvbmk3as4qvb3k1s-nix-2.37pre20261202_edcb7373",
+        "aarch64-linux": "/nix/store/x9dkic5r8fgjwjp58qnd2y9cpwj2mfi7-nix-2.37pre20261202_edcb7373",
+        "x86_64-linux": "/nix/store/idkqj3k7b0h3ap9c636p7zvzig5kvahw-nix-2.37pre20261202_edcb7373"
+    }
 }
