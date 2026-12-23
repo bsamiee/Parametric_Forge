@@ -108,32 +108,7 @@ $null = [WindowsSetup.Native]::SystemParametersInfoW([SystemParameter]::SetCurso
 $explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Explorer*' }) | ConvertTo-Json -Depth 8 -Compress }
 @($Configured).Where({ $_ -eq 0 -and (& $explorer $document) -ne (& $explorer $applied.resources) }).ForEach({ Stop-Process -Name explorer -Force })
 
-$dev = $setup.devDrive
-$devVolume = (Get-Volume -FileSystemLabel $dev.label -ErrorAction Ignore) ?? (
-    (Get-Volume -DriveLetter $dev.letter -ErrorAction Ignore) ? $null : $(
-        $raw = @(Get-Disk | Where-Object PartitionStyle -EQ RAW)
-        if ($raw.Count -ne 1 -or $raw[0].Size -ne $dev.sizeMiB * 1MB) {
-            throw "Expected one uninitialized disk of $($dev.sizeMiB) MiB for the Dev Drive."
-        }
-        $raw |
-            Initialize-Disk -PartitionStyle GPT -PassThru |
-            New-Partition -UseMaximumSize -DriveLetter $dev.letter |
-            Format-Volume -DevDrive -NewFileSystemLabel $dev.label -Confirm:$false
-    )
-)
-@($devVolume) | Where-Object { $_ } | ForEach-Object {
-    fsutil.exe devdrv trust "$($dev.letter):" | Out-Null
-    Set-MpPreference -PerformanceModeStatus Enabled
-}
-
-$folders = [IO.Directory]::CreateDirectory($setup.folders).FullName
-$staged = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'folders') -Directory)
-$staged.Where({ -not (Test-Path -LiteralPath (Join-Path $folders $_.Name)) }).ForEach({
-    $pending = Join-Path $folders ([IO.Path]::GetRandomFileName())
-    Copy-Item -LiteralPath $_.FullName -Destination $pending -Recurse
-    Move-Item -LiteralPath $pending -Destination (Join-Path $folders $_.Name)
-})
-Get-ChildItem -LiteralPath $folders | Where-Object Name -NotIn $staged.ForEach('Name') | Remove-Item -Recurse -Force
+Get-ChildItem -LiteralPath $setup.folders.path | Where-Object Name -NotIn $setup.folders.names | Remove-Item -Recurse -Force
 
 $setup.inits.ForEach({ ((& $_.program $_.args) -join "`n") -replace ($_.omit -join '|') }) -join "`n" |
     Set-Content -LiteralPath (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1')
@@ -147,7 +122,7 @@ $setup.knownFolders.GetEnumerator() | ForEach-Object {
 $pinned = @($shell.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}').Items() | ForEach-Object Path)
 $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEach({ $shell.Namespace($_).Self.InvokeVerb('pintohome') })
 
-@($setup.configure; $setup.clean).Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
+$setup.clean.Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
 
 @{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $ledger
 exit ($Configured -ne [ExitCode]::Success ? $Configured : [int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success))

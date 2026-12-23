@@ -48,10 +48,10 @@
       // lib.optionalAttrs (row.dockerUrl != null) { DOCKER_HOST = row.dockerUrl; }
       // lib.mapAttrs (_: dir: "${packageRoot}\\${dir}") {
         NUGET_PACKAGES = "nuget";
+        PNPM_CONFIG_STORE_DIR = "pnpm-store";
         npm_config_cache = "npm";
-        UV_CACHE_DIR = "uv";
-        PIP_CACHE_DIR = "pip";
         SCOOP_CACHE = "scoop";
+        UV_CACHE_DIR = "uv";
       }
     );
   "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" = {
