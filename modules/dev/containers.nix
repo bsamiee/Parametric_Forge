@@ -66,9 +66,6 @@
       ...
     }:
     {
-
-      # --- [DOCKER]
-
       virtualisation.docker = {
         enableOnBoot = lib.mkDefault (lib.elem "agent-host" config.local.host.roles);
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);

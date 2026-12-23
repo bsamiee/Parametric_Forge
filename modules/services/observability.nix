@@ -659,9 +659,6 @@ in
         settings = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (hostCollector config.local);
       in
       {
-
-        # --- [LAUNCHD]
-
         launchd.daemons.otelcol = {
           command = "${lib.getExe pkgs.local.opentelemetry-collector-contrib} --config=file:${settings}";
           serviceConfig = {
