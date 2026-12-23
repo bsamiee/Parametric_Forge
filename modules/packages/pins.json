@@ -902,23 +902,6 @@
         },
         "version": "0.17.8"
     },
-    "ryl": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-SWcWL6IhccoSGPNvMOgFJFdCKQAmeLbmFlTLmpg1VC4=",
-                "url": "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-aarch64-apple-darwin.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-AEEaGxHwTiam4uTIv70kGlbx7UFNCNVI9y8Z16s1rMw=",
-                "url": "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-aarch64-unknown-linux-gnu.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-PcRnh+GxN010KVQcGYthRFrkDV4ecw+GoHZy7eKNa84=",
-                "url": "https://github.com/owenlamont/ryl/releases/download/v0.30.1/ryl-x86_64-unknown-linux-gnu.tar.gz"
-            }
-        },
-        "version": "0.30.1"
-    },
     "scoop-installer": {
         "hash": "sha256-TS4J3cbeulJo3IEl9SNMFjJ8w/ObEEFy6R/jg4rJxjk=",
         "url": "https://raw.githubusercontent.com/ScoopInstaller/Install/e983215f03f87e63e341337fe106fb5fc9c35bd1/install.ps1",

@@ -705,14 +705,6 @@ let
           };
         };
       };
-      ryl = {
-        description = "Fast YAML linter";
-        source = {
-          repo = "owenlamont/ryl";
-          asset = "ryl-{plat}.tar.gz";
-          platforms = targets.rustGnu;
-        };
-      };
       single-file-cli = {
         raw = true;
         mainProgram = "single-file";
