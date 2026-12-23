@@ -603,9 +603,16 @@ in
               "SCCACHE_REDIS_ENDPOINT"
               "SCCACHE_WEBDAV_ENDPOINT"
             ];
-            active.command = "[[ \${CI-} =~ ^(0|[Ff][Aa][Ll][Ss][Ee])?$ || \${SCCACHE_GHA_ENABLED-} =~ ^([Tt][Rr][Uu][Ee]|[Oo][Nn]|1)$ || -n ${
-              lib.concatMapStrings (name: "\${${name}-}") remoteBackends
-            } ]] && printf %s ${program}";
+            active = {
+              inputs = [
+                "CI"
+                "SCCACHE_GHA_ENABLED"
+              ]
+              ++ remoteBackends;
+              command = "[[ \${CI-} =~ ^(0|[Ff][Aa][Ll][Ss][Ee])?$ || \${SCCACHE_GHA_ENABLED-} =~ ^([Tt][Rr][Uu][Ee]|[Oo][Nn]|1)$ || -n ${
+                lib.concatMapStrings (name: "\${${name}-}") remoteBackends
+              } ]] && printf %s ${program}";
+            };
           in
           {
             packages = [ pkgs.local.sccache ];
