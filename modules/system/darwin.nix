@@ -44,6 +44,7 @@ in
       };
       config.system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
+        /usr/bin/pmset -b sleep 0
         install -m 0644 ${sysctlConf} /etc/sysctl.conf
         [[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||
           /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain ${previewCA}

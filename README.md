@@ -55,19 +55,20 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 ### [02.2]-[T3]
 
-Forge declares the T3 Nightly app on the Mac, and T3 installs its own service on each agent host it runs on. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3` on each machine, and Forge writes none of them. Claude and Codex each run as one default instance on the terminal homes `~/.claude` and `~/.codex`, and the model hub chooses the account. Antigravity runs one instance per Google account, since Google bans accounts that sign in through a proxy.
+Forge declares the T3 Nightly app on the Mac, and T3 installs its own service on each agent host it runs on. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3` on each machine, and Forge writes none of them. Claude and Codex each run as one default instance on the terminal homes `~/.claude` and `~/.codex`, and CLIProxyAPI chooses the account. Antigravity runs one instance per Google account, since Google's terms bar proxied sign-ins and an account that uses one risks a ban.
 
 Each machine joins the owner's T3 Connect account and links to every other machine, so threads start, continue and hand off in both directions. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
 
 Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a T3 thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
-### [02.3]-[MODEL_HUB]
+### [02.3]-[CLIPROXYAPI]
 
-The host with the `model-hub` aspect runs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) and holds every Claude and Codex sign-in. Tailscale Serve publishes it to the tailnet on port 8317, and Forge points Claude Code and Codex on each workstation and agent host at it. Each session keeps one account, and a new session goes to the account whose weekly quota resets soonest. Run it on a residential connection. [Hub](modules/dev/model-hub.nix)
+The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) and holds every Claude and Codex sign-in. Tailscale Serve publishes it to the tailnet on port 8317, and Forge points Claude Code and Codex on each workstation and agent host at it. Each session keeps one account, and a new session goes to the account whose weekly quota resets soonest. Run it on a residential connection. Claude and Codex stop on every machine while that host is asleep or offline. [Proxy](modules/dev/cliproxyapi.nix)
 
-- Open `https://<hub>:8317/management.html` with the key in `op://Tokens/MODEL_HUB_MANAGEMENT_KEY/token` to add, pause or remove an account
-- Sign in on the hub with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login`, or `-codex-login`
-- Add the hub in T3 under Settings, Providers, Usage providers with the same address and key, once per environment
+- Open `https://<host>:8317/management.html` with the key in `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token` to add, pause or remove an account
+- Sign in on that host with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login`, or `-codex-login`, and turn on WebSockets for each new Codex account
+- Add the hub in T3 under Settings, Providers, Usage providers with the same address, once per environment. Give the key as its `op://` reference, which needs `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`
+- Move it to another host by moving the aspect, copying `~/.cli-proxy-api/{claude,codex}-*.json` while the proxy is stopped, and running `tailscale serve --https=8317 off` on the old host
 
 ### [02.4]-[GOOGLE]
 

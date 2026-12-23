@@ -12,7 +12,7 @@
   ...
 }:
 let
-  inherit (config.local) manifest modelHub;
+  inherit (config.local) manifest cliproxyapi;
 in
 {
 
@@ -248,7 +248,7 @@ in
               sshKnownHosts
               sshLoginKeys
               tailscaledEnv
-              modelHub
+              cliproxyapi
               row
               share
               paths

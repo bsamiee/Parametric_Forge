@@ -102,6 +102,8 @@ in
         };
         cloud = true;
       };
+      mazan-group = { };
+      Rasm-Assets = { };
     };
     flakeRepository = "Parametric_Forge";
   };

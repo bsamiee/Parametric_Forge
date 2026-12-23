@@ -281,12 +281,25 @@ in
           sessionFile = mkDerived lib.types.str sessionFile;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
         };
-        options.programs.onepassword-secrets = lib.genAttrs [ "secrets" "templates" ] (
-          _:
-          lib.mkOption {
-            type = lib.types.attrsOf (lib.types.submodule { config.group = lib.mkDefault host.userGroup; });
-          }
-        );
+        options.programs.onepassword-secrets =
+          lib.mapAttrs
+            (
+              _: defaults:
+              lib.mkOption {
+                type = lib.types.attrsOf (
+                  lib.types.submodule (
+                    { name, ... }:
+                    {
+                      config = lib.mapAttrs (_: lib.mkDefault) ({ group = host.userGroup; } // defaults name);
+                    }
+                  )
+                );
+              }
+            )
+            {
+              secrets = name: { path = "${secretDir}/${name}"; };
+              templates = _: { };
+            };
 
         # --- [SECRETS]
 
@@ -294,18 +307,11 @@ in
           enable = true;
           inherit (osConfig.services.onepassword-secrets) tokenFile;
           secrets =
-            lib.concatMapAttrs (name: row: {
-              ${name} = row // {
-                path = "${secretDir}/${name}";
-              };
-            }) (secretRows sessionNames)
+            secretRows sessionNames
             // stored "${gamDir}/client_secrets.json" [ "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS" ]
             // stored gamServiceAccount [ "GOOGLE_WORKSPACE_SERVICE_ACCOUNT" ]
             // lib.optionalAttrs isDarwin {
-              userSshKey = {
-                reference = refs.${host.keys.items.user}.ref;
-                path = "${secretDir}/userSshKey";
-              };
+              userSshKey.reference = refs.${host.keys.items.user}.ref;
             };
           templates = {
             session = {

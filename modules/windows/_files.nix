@@ -9,7 +9,7 @@
   sshKnownHosts,
   sshLoginKeys,
   tailscaledEnv,
-  modelHub,
+  cliproxyapi,
   row,
   share,
   paths,
@@ -116,7 +116,7 @@ in
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" = pkgs.writeText "tailscaled-env.txt" (
       crlf "${tailscaledEnv}\n"
     );
-    "%ProgramData%\\OpenAI\\Codex\\config.toml" = toml.generate "codex-config.toml" modelHub.codex;
+    "%ProgramData%\\OpenAI\\Codex\\config.toml" = toml.generate "codex-config.toml" cliproxyapi.codex;
     ${paths.taskbar} = pkgs.writeText "taskbar-layout.xml" ''
       <?xml version="1.0" encoding="utf-8"?>
       <LayoutModificationTemplate xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification" xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" Version="1">

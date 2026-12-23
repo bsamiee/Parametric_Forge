@@ -7,7 +7,7 @@
     roles = [ "workstation" ];
     aspects = [
       "media"
-      "model-hub"
+      "cliproxyapi"
     ];
     cores = 8;
     jobs = 2;
