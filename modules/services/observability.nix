@@ -15,21 +15,28 @@ let
   signals = {
     metrics = {
       service = "victoriametrics";
+      plugin = "victoriametrics-metrics-datasource";
       port = 8428;
       path = "/opentelemetry/v1/metrics";
     };
     logs = {
       service = "victorialogs";
+      plugin = "victoriametrics-logs-datasource";
       port = 9428;
       path = "/insert/opentelemetry/v1/logs";
     };
     traces = {
       service = "victoriatraces";
+      plugin = "jaeger";
       port = 10428;
       path = "/insert/opentelemetry/v1/traces";
     };
   };
   stores = lib.catAttrs "service" (lib.attrValues signals);
+  datasource = signal: {
+    uid = signals.${signal}.service;
+    type = signals.${signal}.plugin;
+  };
   origins =
     local:
     lib.mapAttrs (
@@ -52,7 +59,6 @@ let
     in
     {
       "host.name" = host.name;
-      "host.configuration.revision" = self.lib.revision;
       "os.type" = platform.parsed.kernel.name;
       "host.arch" = platform.go.GOARCH;
     };
@@ -67,7 +73,6 @@ let
     ) signals
     // {
       OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
-      OTEL_METRICS_EXPORTER = "otlp";
       OTEL_RESOURCE_ATTRIBUTES =
         hostAttributes local.host
         |> lib.mapAttrsToList (key: value: "${key}=${value}")
@@ -83,6 +88,8 @@ let
       endpoints = telemetry local;
       metrics = endpoints.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
       onLinux = lib.optionalAttrs (local.host.class == "nixos");
+      revision =
+        context: ''set(${context}.attributes["host.configuration.revision"], "${self.lib.revision}")'';
     in
     {
       receivers = {
@@ -102,10 +109,18 @@ let
           // lib.optionalAttrs (local.host.modality == "bare-metal") { hardware = { }; };
       }
       // onLinux { journald.convert_to_semantic_conventions = true; };
-      processors.resource.attributes = lib.mapAttrsToList (key: value: {
-        inherit key value;
-        action = "upsert";
-      }) attributes;
+      processors = {
+        resource.attributes = lib.mapAttrsToList (key: value: {
+          inherit key value;
+          action = "upsert";
+        }) attributes;
+        transform = {
+          metric_statements = [
+            ''${revision "datapoint"} where metric.name == "system.uptime"''
+          ];
+          log_statements = [ (revision "resource") ];
+        };
+      };
       exporters = {
         "otlp_http/metrics".metrics_endpoint = metrics;
       }
@@ -129,11 +144,372 @@ let
         };
         pipelines = lib.mapAttrs (signal: receiver: {
           receivers = [ receiver ];
-          processors = [ "resource" ];
+          processors = [
+            "resource"
+            "transform"
+          ];
           exporters = [ "otlp_http/${signal}" ];
         }) ({ metrics = "host_metrics"; } // onLinux { logs = "journald"; });
       };
     };
+
+  # --- [STORE_DASHBOARDS] ---------------------------------------------------------------
+
+  storeDashboard = ''
+    (.. | strings) |= (
+        gsub("version=~\"victoria-[a-z]+-[.][*]\""; "job=\"\($job)\"")
+        | gsub("short_version"; "version")
+        | gsub("min_over_time[(]up[{]"; "present_over_time(vm_app_version{")
+    )
+    | (.templating.list[] | select(.name == "version")) |= {
+        name, label, type: "custom", $version, query: $version, current: {text: $version, value: $version}
+    }
+    | del(.. | objects | .targets[]? | select(.expr | test("vt_(max_disk_space_usage_bytes|too_long_lines_skipped_total)")))
+  '';
+
+  # --- [FLEET_DASHBOARDS] ---------------------------------------------------------------
+
+  kinds =
+    let
+      legend = {
+        displayMode = "list";
+        placement = "bottom";
+        showLegend = true;
+      };
+      tooltip = {
+        mode = "multi";
+        sort = "desc";
+      };
+    in
+    {
+      lines = {
+        type = "timeseries";
+        options = { inherit legend tooltip; };
+        fieldConfig.defaults.custom.lineWidth = 2;
+        target.range = true;
+      };
+      bars = lib.recursiveUpdate kinds.lines {
+        fieldConfig.defaults.custom = {
+          drawStyle = "bars";
+          fillOpacity = 80;
+          lineWidth = 0;
+          stacking.mode = "normal";
+        };
+      };
+      ranks = {
+        type = "bargauge";
+        options = {
+          displayMode = "basic";
+          orientation = "horizontal";
+          reduceOptions.calcs = [ "lastNotNull" ];
+        };
+        target.instant = true;
+      };
+      table = {
+        type = "table";
+        target = {
+          instant = true;
+          format = "table";
+        };
+        transformations = [
+          {
+            id = "labelsToFields";
+            options.mode = "columns";
+          }
+          { id = "merge"; }
+          {
+            id = "organize";
+            options.excludeByName.Time = true;
+          }
+        ];
+      };
+      records = {
+        type = "logs";
+        options = {
+          enableLogDetails = true;
+          showTime = true;
+          sortOrder = "Descending";
+          wrapLogMessage = true;
+        };
+        target.queryType = "instant";
+      };
+      counts = lib.recursiveUpdate kinds.bars { target.queryType = "statsRange"; };
+    };
+  dashboard =
+    folder:
+    { title, panels }:
+    {
+      inherit title;
+      uid = "fleet-${lib.toLower folder}";
+      tags = [ "fleet" ];
+      schemaVersion = 42;
+      graphTooltip = 1;
+      refresh = "1m";
+      time = {
+        from = "now-24h";
+        to = "now";
+      };
+      panels = lib.imap0 (
+        index:
+        {
+          title,
+          expr,
+          kind ? "lines",
+          unit ? "short",
+          legend ? "",
+          description ? "",
+        }:
+        let
+          shape = kinds.${kind};
+        in
+        removeAttrs shape [ "target" ]
+        // {
+          inherit title description;
+          id = index + 1;
+          datasource = datasource (if shape.target ? queryType then "logs" else "metrics");
+          gridPos = {
+            h = 8;
+            w = 12;
+            x = 12 * lib.mod index 2;
+            y = 8 * (index / 2);
+          };
+          fieldConfig = lib.recursiveUpdate {
+            defaults = {
+              inherit unit;
+              color.mode = "palette-classic-by-name";
+              min = 0;
+            };
+            overrides = [ ];
+          } shape.fieldConfig or { };
+          targets = [
+            (
+              shape.target
+              // {
+                inherit expr;
+                refId = "A";
+                legendFormat = legend;
+              }
+            )
+          ];
+        }
+      ) panels;
+    };
+  views = {
+    Build = {
+      title = "Nx and caches";
+      panels = [
+        {
+          title = "Tasks by outcome";
+          kind = "bars";
+          legend = "{{nx.task.outcome}}";
+          expr = ''sum by ("nx.task.outcome") (sum_over_time({"nx.tasks"}[$__interval]))'';
+        }
+        {
+          title = "Cache hits among successful cacheable tasks";
+          description = "Share over the preceding hour.";
+          unit = "percentunit";
+          legend = "{{host.name}}";
+          expr = ''
+            sum by ("host.name") (sum_over_time({"nx.tasks","nx.task.outcome"=~"local.*|remote.*"}[1h]) or 0 * sum_over_time({"nx.tasks","nx.task.outcome"="miss"}[1h]))
+              / sum by ("host.name") (sum_over_time({"nx.tasks","nx.task.outcome"=~"local.*|remote.*|miss"}[1h]))
+          '';
+        }
+        {
+          title = "Run time by outcome";
+          kind = "bars";
+          unit = "s";
+          legend = "{{host.name}} {{nx.run.outcome}}";
+          expr = ''sum by ("host.name","nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))'';
+        }
+        {
+          title = "Task time by target";
+          description = "Tasks that overlap or share a batch each count their full duration.";
+          kind = "ranks";
+          unit = "s";
+          legend = "{{nx.task.target}}";
+          expr = ''topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum","nx.task.outcome"!~"local.*|remote.*"}[$__range])))'';
+        }
+        {
+          title = "Failed tasks";
+          kind = "ranks";
+          legend = "{{nx.task.project}}:{{nx.task.target}}";
+          expr = ''topk(10, sum by ("nx.task.project","nx.task.target") (sum_over_time({"nx.tasks","nx.task.outcome"="failure"}[$__range])))'';
+        }
+        {
+          title = "Nx cache requests";
+          kind = "bars";
+          legend = "{{cache.operation}} {{cache.outcome}}";
+          expr = ''sum by ("cache.operation","cache.outcome") (increase({"cache.requests"}[$__interval]))'';
+        }
+        {
+          title = "Nx cache bytes restored and stored";
+          description = "The server transmits restored bytes and receives stored ones.";
+          kind = "bars";
+          unit = "bytes";
+          legend = "{{network.io.direction}}";
+          expr = ''sum by ("network.io.direction") (increase({"cache.io"}[$__interval]))'';
+        }
+        {
+          title = "Nx cache response time, 95th percentile";
+          unit = "s";
+          legend = "{{http.request.method}} {{cache.outcome}}";
+          expr = ''histogram_quantile(0.95, sum by (le,"http.request.method","cache.outcome") (increase({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h])))'';
+        }
+        {
+          title = "Nx cache disk in use";
+          unit = "percentunit";
+          legend = "{{host.name}}";
+          expr = ''max by ("host.name") ({"cache.disk.usage"}) / max by ("host.name") ({"cache.disk.limit"})'';
+        }
+        {
+          title = "Nx uploads waiting for object storage";
+          legend = "{{host.name}}";
+          expr = ''max by ("host.name") ({"cache.upload.queue.depth"})'';
+        }
+      ];
+    };
+    Infrastructure = {
+      title = "Hosts";
+      panels = [
+        {
+          title = "Uptime and running revision";
+          kind = "table";
+          unit = "s";
+          expr = ''max by ("host.name","host.arch","os.type","host.configuration.revision") ({"system.uptime"})'';
+        }
+        {
+          title = "Out-of-memory kills";
+          kind = "counts";
+          legend = "{{host.name}}";
+          expr = ''syslog.identifier:=kernel "Out of memory: Killed process" | stats by (host.name) count() kills'';
+        }
+        {
+          title = "CPU in use";
+          unit = "percentunit";
+          legend = "{{host.name}}";
+          expr = ''sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"})) / sum by ("host.name") (rate({"system.cpu.time"}))'';
+        }
+        {
+          title = "Load per logical CPU";
+          legend = "{{host.name}}";
+          expr = ''max by ("host.name") ({"system.cpu.load_average.1m"}) / max by ("host.name") ({"system.cpu.logical.count"})'';
+        }
+        {
+          title = "Memory in use";
+          unit = "percentunit";
+          legend = "{{host.name}}";
+          expr = ''max by ("host.name") ({"system.memory.usage",state="used"}) / sum by ("host.name") (max by ("host.name",state) ({"system.memory.usage"}))'';
+        }
+        {
+          title = "Swap in use";
+          unit = "bytes";
+          legend = "{{host.name}}";
+          expr = ''sum by ("host.name") ({"system.paging.usage",state="used"})'';
+        }
+        {
+          title = "Free disk space";
+          unit = "bytes";
+          legend = "{{host.name}} {{mountpoint}}";
+          expr = ''max by ("host.name",mountpoint) ({"system.filesystem.usage",state="free",mountpoint=~"/|/home"})'';
+        }
+        {
+          title = "Time the busiest disk spends on I/O";
+          unit = "percentunit";
+          legend = "{{host.name}}";
+          expr = ''max by ("host.name") (rate({"system.disk.io_time"}))'';
+        }
+        {
+          title = "Busiest disk throughput";
+          unit = "Bps";
+          legend = "{{host.name}} {{direction}}";
+          expr = ''max by ("host.name",direction) (rate({"system.disk.io"}))'';
+        }
+        {
+          title = "Busiest network interface";
+          unit = "Bps";
+          legend = "{{host.name}} {{direction}}";
+          expr = ''max by ("host.name",direction) (rate({"system.network.io",device!~"lo.*"}))'';
+        }
+        {
+          title = "Nix cache uploads";
+          description = "An unretained path names a derivation the hook could not root. Its outputs still upload.";
+          kind = "counts";
+          legend = "{{host.name}} {{__name__}}";
+          expr = ''journald._SYSTEMD_UNIT:="niks3-auto-upload.service" | stats by (host.name) count() if ("Upload complete") batches, count() if ("cannot retain it") unretained'';
+        }
+        {
+          title = "Failed units";
+          kind = "records";
+          expr = ''syslog.identifier:=systemd "Failed with result"'';
+        }
+      ];
+    };
+    Services = {
+      title = "Agents and telemetry";
+      panels = [
+        {
+          title = "Time since each sender's last sample";
+          kind = "ranks";
+          unit = "s";
+          legend = "{{service.name}} on {{host.name}}";
+          expr = ''time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.entries|t3_server_resident_bytes|process.uptime"}[$__range]))'';
+        }
+        {
+          title = "Metric points collectors failed to send";
+          kind = "bars";
+          legend = "{{host.name}}";
+          expr = ''sum by ("host.name") (increase(otelcol_exporter_send_failed_metric_points[$__interval]))'';
+        }
+        {
+          title = "T3 export failures";
+          kind = "bars";
+          legend = "{{host.name}} {{signal}} {{reason}}";
+          expr = ''sum by ("host.name",signal,reason) (increase(t3_otlp_export_attempt_failures_total[$__interval]))'';
+        }
+        {
+          title = "Agent runs by outcome";
+          kind = "bars";
+          legend = "{{provider}} {{outcome}}";
+          expr = "sum by (provider,outcome) (increase(t3_runs_total[$__interval]))";
+        }
+        {
+          title = "Provider sessions opened and released";
+          kind = "bars";
+          legend = "{{operation}} {{outcome}}";
+          expr = "sum by (operation,outcome) (increase(t3_provider_sessions_total[$__interval]))";
+        }
+        {
+          title = "Wait before a run starts, 95th percentile";
+          unit = "ms";
+          legend = "{{provider}}";
+          expr = "histogram_quantile(0.95, sum by (provider,le) (increase(t3_run_queue_wait_bucket[1h])))";
+        }
+        {
+          title = "Agent process memory";
+          unit = "bytes";
+          legend = "{{host.name}} {{group}}";
+          expr = ''max by ("host.name",group) (t3_process_group_resident_bytes)'';
+        }
+        {
+          title = "Agent process CPU";
+          unit = "percent";
+          legend = "{{host.name}} {{group}}";
+          expr = ''max by ("host.name",group) (t3_process_group_cpu_percent)'';
+        }
+        {
+          title = "Failed MCP calls";
+          kind = "bars";
+          legend = "{{service.name}} {{error.type}}";
+          expr = ''sum by ("service.name","error.type") (increase({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))'';
+        }
+        {
+          title = "Warnings and errors with a trace";
+          kind = "records";
+          expr = ''severity_text:~"(?i)^(warn|error|fatal)" trace_id:*'';
+        }
+      ];
+    };
+  };
 in
 {
 
@@ -173,14 +549,19 @@ in
           in
           "${listener.address}:${toString listener.port}";
         grafanaKeyPath = "${config.services.grafana.dataDir}/secret-key";
-        dashboards = pkgs.runCommandLocal "grafana-dashboards" { } (
-          lib.concatMapStringsSep "\n" (
-            name:
-            ''install -Dm644 ${
-              config.services.${name}.package.src
-            }/dashboards/vm/${name}.json "$out/${name}.json"''
-          ) stores
-        );
+        dashboards = pkgs.runCommandLocal "grafana-dashboards" { nativeBuildInputs = [ pkgs.jq ]; } ''
+          mkdir -p "$out"/{${lib.concatStringsSep "," (lib.attrNames views)}}
+          ${lib.concatMapStringsSep "\n" (name: ''
+            jq --arg job ${name} --arg version ${config.services.${name}.package.version} \
+              -f ${pkgs.writeText "store-dashboard.jq" storeDashboard} \
+              ${config.services.${name}.package.src}/dashboards/vm/${name}.json >"$out/Services/${name}.json"
+          '') stores}
+          ${lib.concatMapAttrsStringSep "\n" (folder: view: ''
+            cp ${
+              (pkgs.formats.json { }).generate "${folder}.json" (dashboard folder view)
+            } "$out/${folder}/fleet.json"
+          '') views}
+        '';
         ensureGrafanaKey = pkgs.writeShellApplication {
           name = "grafana-secret-key";
           runtimeInputs = [ pkgs.coreutils ];
@@ -266,26 +647,24 @@ in
                   prune = true;
                   datasources = [
                     {
+                      inherit (datasource "metrics") uid type;
                       name = "VictoriaMetrics";
-                      uid = "victoriametrics";
-                      type = "victoriametrics-metrics-datasource";
                       url = urls.victoriametrics;
                       isDefault = true;
                       jsonData.exemplarTraceIdDestinations = [
                         {
                           name = "trace_id";
-                          datasourceUid = "victoriatraces";
+                          datasourceUid = (datasource "traces").uid;
                         }
                       ];
                     }
                     {
+                      inherit (datasource "logs") uid type;
                       name = "VictoriaLogs";
-                      uid = "victorialogs";
-                      type = "victoriametrics-logs-datasource";
                       url = urls.victorialogs;
                       jsonData.otelPreset = {
                         enabled = true;
-                        tracesDatasourceUid = "victoriatraces";
+                        tracesDatasourceUid = (datasource "traces").uid;
                         detection = {
                           traceIdField = "trace_id";
                           severity = {
@@ -297,12 +676,11 @@ in
                       };
                     }
                     {
+                      inherit (datasource "traces") uid type;
                       name = "VictoriaTraces";
-                      uid = "victoriatraces";
-                      type = "jaeger";
                       url = "${urls.victoriatraces}/select/jaeger";
                       jsonData.tracesToLogsV2 = {
-                        datasourceUid = "victorialogs";
+                        datasourceUid = (datasource "logs").uid;
                         customQuery = true;
                         query = ''trace_id:="''$''${__trace.traceId}" AND span_id:="''$''${__span.spanId}"'';
                       };
@@ -312,7 +690,10 @@ in
                 dashboards.settings.providers = [
                   {
                     disableDeletion = true;
-                    options.path = dashboards;
+                    options = {
+                      path = dashboards;
+                      foldersFromFilesStructure = true;
+                    };
                   }
                 ];
               };
@@ -357,7 +738,9 @@ in
     homeManager.base =
       { osConfig, ... }:
       {
-        home.sessionVariables = telemetry osConfig.local;
+        home.sessionVariables = telemetry osConfig.local // {
+          OTEL_METRICS_EXPORTER = "otlp";
+        };
       };
   };
 }

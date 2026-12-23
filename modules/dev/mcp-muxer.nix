@@ -9,7 +9,13 @@
       # --- [SERVICE] --------------------------------------------------------------------
 
       home.services.mcp-muxer = {
-        process.argv = [ muxer ];
+        process = {
+          argv = [ muxer ];
+          flags = {
+            "--logs-exporter" = "otlp";
+            "--traces-exporter" = "otlp";
+          };
+        };
         systemd.service.wantedBy = [ ];
       };
 
