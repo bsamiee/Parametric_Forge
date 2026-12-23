@@ -62,8 +62,6 @@ in
           secretKeyFile = secretPaths.secretKey;
         };
         abortIncompleteUploadsDays = 0;
-        database.createLocally = true;
-        gc.enable = true;
       };
     };
 }
