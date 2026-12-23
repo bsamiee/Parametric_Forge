@@ -1,17 +1,32 @@
 { lib, ... }:
 {
-
-  # --- [CLAUDE_CODE] --------------------------------------------------------------------
-
   flake.modules.homeManager = {
+    dev =
+      { config, ... }:
+      {
 
-    dev.programs.claude-code.settings = {
-      permissions.defaultMode = "bypassPermissions";
-      skipDangerousModePermissionPrompt = true;
-      cleanupPeriodDays = 1;
-    };
+        # --- [CLAUDE_CODE] --------------------------------------------------------------
 
-    # --- [AGENTS_MD]
+        programs.claude-code.settings = {
+          permissions.defaultMode = "bypassPermissions";
+          skipDangerousModePermissionPrompt = true;
+          cleanupPeriodDays = 1;
+        };
+
+        # --- [ANTIGRAVITY] --------------------------------------------------------------
+
+        home.file.".gemini/config/plugins.json" = {
+          text = builtins.toJSON {
+            entries = map (name: { path = "${config.local.host.devRoot}/Rasm/plugins/${name}"; }) [
+              "shared"
+              "antigravity"
+            ];
+          };
+          force = true;
+        };
+      };
+
+    # --- [AGENTS_MD] --------------------------------------------------------------------
 
     role-agent-host =
       { config, ... }:
