@@ -263,7 +263,6 @@ impl Declaration {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Sources {
-    nix: String,
     input: EnvMap,
     declared: Declaration,
     route: u128,
@@ -561,12 +560,19 @@ impl Checkout {
     pub(crate) fn serve(&self, attr: &str, caller: &Caller<'_>) -> Result<Shell, Error> {
         let built = self.current(attr, caller).map_or_else(
             || {
-                let failure = self.failure(attr, caller.retry, caller);
-                _ = failure.is_none().then(|| self.detach(attr, caller));
-                Built::read(&self.folder(attr)).ok_or_else(|| {
-                    let reason = failure.map_or(MissingReason::Building, MissingReason::Failed);
-                    self.missing(attr, reason)
-                })
+                let held = Built::read(&self.folder(attr));
+                match (held, self.failure(attr, caller.retry, caller)) {
+                    (None, None) if self.evaluated(attr).is_some() => {
+                        self.build(attr, false, caller)
+                    }
+                    (held, None) => {
+                        self.detach(attr, caller);
+                        held.ok_or_else(|| self.missing(attr, MissingReason::Building))
+                    }
+                    (held, Some(error)) => {
+                        held.ok_or_else(|| self.missing(attr, MissingReason::Failed(error)))
+                    }
+                }
             },
             Ok,
         )?;
@@ -705,9 +711,7 @@ impl Checkout {
             .flatten()
             .filter_map(|checkout| Built::read(&checkout.join(attr)))
             .find(|Built { sources, .. }| {
-                sources.nix == NIX
-                    && sources.untracked.is_empty()
-                    && sources.route == sources.declared.route(&self.root)
+                sources.untracked.is_empty() && sources.route == sources.declared.route(&self.root)
             })
     }
 
@@ -785,7 +789,6 @@ impl Checkout {
 
     fn sources(&self, declared: Declaration, route: Option<u128>, caller: &Caller<'_>) -> Sources {
         Sources {
-            nix: NIX.to_owned(),
             input: caller.input.clone(),
             route: route.unwrap_or_else(|| declared.route(&self.root)),
             entry: declared.entry(&self.root),
