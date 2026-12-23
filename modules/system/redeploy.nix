@@ -47,6 +47,25 @@ in
         builtins.unsafeDiscardStringContext (
           lib.getExe self.nixosConfigurations.${name}.config.programs.nh.package
         );
+      onPeer =
+        name: peer: verb: command:
+        let
+          home = self.nixosConfigurations.${name}.config.home-manager.users.${peer.user};
+        in
+        "ssh -n ${
+          lib.escapeShellArgs (
+            if peer.homeManager then
+              [
+                "${peer.user}@${peer.fqdn}"
+                "${home.home.profileDirectory}/bin/${home.local.redeploy.package.meta.mainProgram} ${verb}"
+              ]
+            else
+              [
+                "${deployUser peer}@${peer.fqdn}"
+                command
+              ]
+          )
+        }";
       targets = lib.filterAttrs (name: peer: name == host.name || peer.activate) hosts;
       builders = lib.filter (peer: peer.builder != null) (lib.attrValues hosts);
       switchTarget =
@@ -83,8 +102,9 @@ in
               (( inspect )) || Lock.remote ${login} || return
               ${nh} ${lib.escapeShellArgs args} "$@" || return
               (( inspect )) && return 0
-              ssh -n ${login} ${lib.escapeShellArg "readlink /run/current-system && ${clean (peerNh name) retired}"} ||
-                { printf 'redeploy: %s activated, retiring its old generations failed\n' "$name" >&2; return 2; }
+              ${
+                onPeer name peer "retire" "readlink /run/current-system && ${clean (peerNh name) retired}"
+              } || { printf 'redeploy: %s activated, a later job failed\n' "$name" >&2; return 2; }
               ;;
           ''
         else
@@ -94,33 +114,20 @@ in
               (( inspect || ! force )) || rm -rf -- ${lib.escapeShellArg config.local.activationStampDir} || return
               ${nh} ${lib.escapeShellArgs args} "$@" || return
               (( inspect )) && return 0
-              readlink /run/current-system
-              Jobs.run generations "''${upgrade[@]}" || { printf 'redeploy: %s activated, a later job failed\n' "$name" >&2; return 2; }
+              Cmd.retire "''${upgrade[@]}" || { printf 'redeploy: %s activated, a later job failed\n' "$name" >&2; return 2; }
               ;;
           '';
       cleanTarget =
         name: peer:
-        let
-          peerHome = self.nixosConfigurations.${name}.config.home-manager.users.${peer.user};
-          remote =
-            if peer.homeManager then
-              [
-                "${peer.user}@${peer.fqdn}"
-                "${peerHome.home.profileDirectory}/bin/${peerHome.local.redeploy.package.meta.mainProgram} clean"
-              ]
-            else
-              [
-                "${deployUser peer}@${peer.fqdn}"
-                (clean (peerNh name) collected)
-              ];
-        in
         {
           true = ''
             [[ $dry ]] || Lock.local || return
             PARALLEL=''${dry:+--dry-run} Jobs.run ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
             Job.store ''${dry:+"$dry"} || status=$?
           '';
-          false = ''ssh -n ${lib.escapeShellArgs remote} "$dry" || status=$?'';
+          false = ''${
+            onPeer name peer "clean" "${claim} && ${clean (peerNh name) collected}"
+          } "$dry" || status=$?'';
         }
         .${lib.boolToString (name == host.name)};
 
@@ -200,7 +207,7 @@ in
 
           Lock.local() { ${claim}; }
           Lock.remote() {
-            coproc Held { ssh "$1" ${lib.escapeShellArg "${claim} && echo && exec cat"}; }
+            coproc Held { ssh "$1" ${lib.escapeShellArg "${claim} && echo && while read -r -t 15 || (( $? > 128 )); do echo; done"}; }
             read -r -u "''${Held[0]}"
           }
 
@@ -249,6 +256,14 @@ in
 
           # --- [COMMANDS]
 
+          Cmd.retire() {
+            readlink /run/current-system
+            Jobs.run generations ${
+              lib.escapeShellArgs (
+                lib.attrNames (lib.filterAttrs (_: cleaner: cleaner.afterSwitch) config.local.redeploy.cleaners)
+              )
+            } "$@"
+          }
           Cmd.help() { printf '%s\n' "$usage"; }
           switch_host() {
             local name=$1
@@ -334,7 +349,13 @@ in
         cleaners = lib.mkOption {
           type = types.attrsOf (
             types.submodule {
-              options.command = lib.mkOption { type = types.lines; };
+              options = {
+                command = lib.mkOption { type = types.lines; };
+                afterSwitch = lib.mkOption {
+                  type = types.bool;
+                  default = false;
+                };
+              };
             }
           );
           default = { };

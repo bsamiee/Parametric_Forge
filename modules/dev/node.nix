@@ -18,10 +18,13 @@
 
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
-      local.redeploy.cleaners.node.command =
-        "[[ ! -d ${lib.escapeShellArg compileCache} ]] || ${lib.getExe pkgs.fd} --type file --hidden --no-ignore --changed-before 30d . ${lib.escapeShellArg compileCache} --exec-batch rm -f --";
-      local.redeploy.cleaners.pnpm.command =
-        "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
+      local.redeploy.cleaners = {
+        node = {
+          command = "[[ ! -d ${lib.escapeShellArg compileCache} ]] || ${lib.getExe pkgs.fd} --type file --hidden --no-ignore --changed-before 30d . ${lib.escapeShellArg compileCache} --exec-batch rm -f --";
+          afterSwitch = true;
+        };
+        pnpm.command = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
+      };
 
       # --- [PACKAGES] -------------------------------------------------------------------
 

@@ -107,7 +107,10 @@ in
 
       # --- [DEFINITIONS]
 
-      config.local.redeploy.cleaners.flakenv.command = "${lib.getExe pkgs.local.flakenv} prune";
+      config.local.redeploy.cleaners.flakenv = {
+        command = "${lib.getExe pkgs.local.flakenv} prune";
+        afterSwitch = true;
+      };
 
       config.programs.claude-code = {
         enable = true;
