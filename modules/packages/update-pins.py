@@ -18,6 +18,7 @@ import re
 import sys
 from typing import Self
 lazy import base64
+lazy import fcntl
 lazy import hashlib
 lazy import shutil
 lazy import signal
@@ -1041,6 +1042,7 @@ async def updated(args: argparse.Namespace, /) -> int:
     """Run selected stages in Mode order and report every expected failure."""
     root = Path((await run("git", "rev-parse", "--show-toplevel")).strip())
     cfg = DECODE_CONFIG(args.config.read_bytes())
+    fcntl.flock(os.open((root / cfg.pins).parent, os.O_RDONLY), fcntl.LOCK_EX)
     explicit = set(args.modes) | ({Mode.PACKAGES} if args.packages else set())
     selected = explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set())
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or (await run("gh", "auth", "token", check=False)).strip()
