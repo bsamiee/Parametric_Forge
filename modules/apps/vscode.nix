@@ -161,6 +161,7 @@ in
           "llvm-vs-code-extensions.vscode-clangd"
           "mads-hartmann.bash-ide-vscode"
           "ms-vscode.hexeditor"
+          "owenlamont.ryl"
           "oxc.oxc-vscode"
           "pkief.material-icon-theme"
           "stylelint.vscode-stylelint"
