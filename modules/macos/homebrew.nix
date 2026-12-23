@@ -130,7 +130,15 @@ in
             ${asUser} /bin/mkdir -p ${lib.escapeShellArg (dirOf tapDir)} &&
               ${asUser} /bin/ln -sfh /etc/${tapEtc} ${lib.escapeShellArg tapDir}
           }
-          [[ -f ${stamp} && $(<${stamp}) == ${key} && ! ${lib.escapeShellArg "${cfg.prefix}/Caskroom"} -nt ${stamp} ]] || {
+          [[ -f ${stamp} && $(<${stamp}) == ${key}${
+            lib.concatMapStrings (dir: " && ! ${cfg.prefix}/${dir} -nt ${stamp}") [
+              "Caskroom"
+              "Cellar"
+            ]
+            + lib.concatMapStrings (name: " && -d /Applications/${lib.escapeShellArg name}.app") (
+              lib.attrNames masApps
+            )
+          } ]] || {
             echo >&2 "Homebrew bundle..."
             if ${bundle}; then
               ${asUser} /bin/mkdir -p ${lib.escapeShellArg (dirOf stampFile)} &&
