@@ -104,7 +104,7 @@ in
             configs.${scheduler.pname} = {
               enabled = true;
               mode = "active";
-              state_file = "${stateDir}/${scheduler.pname}/state.json";
+              state_file = "${config.xdg.stateHome}/${scheduler.pname}/state.json";
             };
           };
         };
