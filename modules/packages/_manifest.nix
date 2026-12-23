@@ -879,35 +879,26 @@ let
 
   # --- [DOTNET_TOOLS] -------------------------------------------------------------------
 
-  dotnetTools =
-    lib.mapAttrs
-      (_: nugetName: {
+  dotnetTools = {
+    ilspycmd = {
+      nugetName = "ilspycmd.any";
+      envOnly = true;
+      runtimeOnly = true;
+    };
+  }
+  //
+    lib.genAttrs
+      [
+        "dotnet-counters"
+        "dotnet-dump"
+        "dotnet-stack"
+        "dotnet-trace"
+      ]
+      (nugetName: {
         inherit nugetName;
-        runtimeDefaults.DOTNET_EnableDiagnostics = "0";
-      })
-      {
-        binlog-mcp = "Microsoft.AITools.BinlogMcp";
-      }
-    // {
-      ilspycmd = {
-        nugetName = "ilspycmd.any";
         envOnly = true;
         runtimeOnly = true;
-      };
-    }
-    //
-      lib.genAttrs
-        [
-          "dotnet-counters"
-          "dotnet-dump"
-          "dotnet-stack"
-          "dotnet-trace"
-        ]
-        (nugetName: {
-          inherit nugetName;
-          envOnly = true;
-          runtimeOnly = true;
-        });
+      });
 
   # --- [DOTNET_SDK] ---------------------------------------------------------------------
 
