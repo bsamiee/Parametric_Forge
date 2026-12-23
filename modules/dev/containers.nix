@@ -65,9 +65,6 @@
       pkgs,
       ...
     }:
-    let
-      docker = lib.getExe config.virtualisation.docker.package;
-    in
     {
 
       # --- [DOCKER]
@@ -80,6 +77,14 @@
         autoPrune = {
           enable = lib.mkDefault true;
           dates = lib.mkDefault "daily";
+          flags = lib.mkDefault [
+            "--all"
+            "--filter=until=168h"
+          ];
+          allVolumes = {
+            enable = lib.mkDefault true;
+            flags = [ "--filter=label=com.docker.volume.anonymous" ];
+          };
         };
         daemon.settings = {
           live-restore = true;
@@ -93,17 +98,6 @@
           ];
         };
       };
-
-      # --- [PRUNE]
-
-      systemd.services.docker-prune.serviceConfig.ExecStart = lib.mkForce (
-        map (kind: "${docker} ${kind} prune --force --filter=until=24h") [
-          "container"
-          "network"
-          "image"
-        ]
-        ++ [ "${docker} volume prune --force" ]
-      );
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
