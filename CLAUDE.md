@@ -109,6 +109,9 @@ Run each build, install, cleanup, and prune in its own background terminal.
 |  [03]   | CI jobs and cache    | `nix run .#ci-plan`                                                                                   |
 |  [04]   | Preview pin updates  | `nix run .#update-pins -- --dry-run`                                                                  |
 |  [05]   | Write generated JSON | `nix run .#update-pins -- --generated`                                                                |
+|  [06]   | Input's store path   | `nix flake metadata --inputs-from . nixpkgs --json \| jq -r .path`                                    |
+
+Name a checkout `git+file://$PWD` in `builtins.getFlake`. A bare path (`toString ./.`) copies ignored files into the store too.
 
 `nix run .#blender-sdk-reference -- <directory>` replaces the Blender reference on macOS and x86-64 Linux. It runs `make python_stubs` with the pinned daily and its Git LFS checkout. `nix run .#rhino-sdk-reference -- <directory>` replaces the Rhino reference on macOS with the managed assemblies from the pinned disk image and the pinned C++ SDK.
 

@@ -154,7 +154,7 @@ Each host sends builds of its own system to builders with a higher `speedFactor`
 
 Mac switches upgrade casks that Homebrew stops by signal alone and reopen changed apps in the background. Homebrew handles cleanup during package operations.
 
-`redeploy clean` also prunes the pnpm and uv caches and .NET workloads, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+`redeploy clean` also prunes the pnpm and uv caches and .NET workloads, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk, and agent hosts collect unreferenced paths once a day, as agents build there all day and nobody runs `redeploy clean`. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 
