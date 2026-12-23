@@ -204,7 +204,9 @@ pub(crate) struct DiskCache {
 }
 
 impl DiskCache {
-    pub(crate) async fn load(root: PathBuf) -> Result<(Arc<Self>, Vec<(Reservation, u64)>), CacheError> {
+    pub(crate) async fn load(
+        root: PathBuf,
+    ) -> Result<(Arc<Self>, Vec<(Reservation, u64)>), CacheError> {
         let (root, objects) = task::spawn_blocking(move || {
             fs::create_dir_all(&root)?;
             let mut objects = scan(&root)?;
@@ -260,7 +262,7 @@ impl DiskCache {
 
     pub(crate) fn capacity(&self, usage: u64) -> u64 {
         rustix::fs::statvfs(&self.root).map_or(u64::MAX, |disk| {
-            (usage + disk.f_bavail * disk.f_frsize) / 2
+            usage.midpoint(disk.f_bavail * disk.f_frsize)
         })
     }
 
@@ -384,7 +386,12 @@ impl DiskCache {
                 .map(Reservation::evict)
                 .take_while(|evicted| *evicted)
                 .count();
-                tracing::info!(evicted, usage = cache.usage(), target, "completed eviction pass");
+                tracing::info!(
+                    evicted,
+                    usage = cache.usage(),
+                    target,
+                    "completed eviction pass"
+                );
             })
             .await;
         }

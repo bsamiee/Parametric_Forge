@@ -6,8 +6,9 @@ use axum::http::StatusCode;
 use bytes::Bytes;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter, MeterProvider, UpDownCounter};
-use opentelemetry_otlp::{ExporterBuildError, MetricExporter};
+use opentelemetry_otlp::{ExporterBuildError, LogExporter, MetricExporter};
 use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_semantic_conventions::attribute::{
     HTTP_REQUEST_METHOD, HTTP_RESPONSE_STATUS_CODE, HTTP_ROUTE, NETWORK_IO_DIRECTION,
@@ -159,15 +160,19 @@ pub(crate) struct Telemetry {
 }
 
 impl Telemetry {
-    pub(crate) fn start() -> Result<(SdkMeterProvider, Arc<Self>), ExporterBuildError> {
+    pub(crate) fn start()
+    -> Result<(SdkLoggerProvider, SdkMeterProvider, Arc<Self>), ExporterBuildError> {
+        let resource = Resource::builder()
+            .with_service_name(env!("CARGO_PKG_NAME"))
+            .with_attribute(KeyValue::new(SERVICE_VERSION, env!("CARGO_PKG_VERSION")))
+            .build();
+        let logs = SdkLoggerProvider::builder()
+            .with_batch_exporter(LogExporter::builder().with_http().build()?)
+            .with_resource(resource.clone())
+            .build();
         let provider = SdkMeterProvider::builder()
             .with_periodic_exporter(MetricExporter::builder().with_http().build()?)
-            .with_resource(
-                Resource::builder()
-                    .with_service_name(env!("CARGO_PKG_NAME"))
-                    .with_attribute(KeyValue::new(SERVICE_VERSION, env!("CARGO_PKG_VERSION")))
-                    .build(),
-            )
+            .with_resource(resource)
             .build();
         let meter = provider.meter(env!("CARGO_PKG_NAME"));
         let bytes = |name: &'static str, description: &'static str| {
@@ -220,7 +225,7 @@ impl Telemetry {
             meter,
         };
         telemetry.upload_depth.add(0, &[]);
-        Ok((provider, Arc::new(telemetry)))
+        Ok((logs, provider, Arc::new(telemetry)))
     }
 
     pub(crate) fn begin(self: &Arc<Self>, operation: Operation) -> Transfer {

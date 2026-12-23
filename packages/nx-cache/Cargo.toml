@@ -25,8 +25,9 @@ clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["channel", "std"] }
 lru = "0.19"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
-opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
-opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry-appender-tracing = { version = "0.33", default-features = false }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "logs", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "metrics"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
 rustix = { version = "1.1", default-features = false, features = ["fs", "net", "std"] }
 sha2 = "0.11"
