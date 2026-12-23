@@ -32,7 +32,6 @@ let
 
   # --- [LINKER] -------------------------------------------------------------------------
 
-  # Shared libraries and links naming a loader run outside Nix, and clang moves long links into a response file
   hostRuntime = ''
     runtime=(--dynamic-linker=${stdenv.cc.bintools.dynamicLinker} --rpath=${libc_lib}/lib --rpath=${placeholder "out"}/lib)
     link=" $* "

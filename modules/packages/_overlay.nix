@@ -221,7 +221,6 @@ let
         passthru = removeAttrs (old.passthru or { }) [ "updateScript" ];
       });
   dotnetTools = lib.mapAttrs mkDotnetTool manifest.tools.dotnet;
-  # NuGet ignores build metadata when it compares versions, so patches enter as a prerelease label
   patchedRelease =
     version: patches:
     "${version}${if lib.hasInfix "-" version then "." else "-"}p${
@@ -815,7 +814,6 @@ in
                 pnpm = bp.local.pnpm_12;
               in
               final.fetchPnpmDeps {
-                # A changed lock or pnpm release names another store path, so a stale hash fails to build in place of reusing the old one
                 pname = "${finalAttrs.pname}-${
                   builtins.substring 0 8 (builtins.hashString "sha256" "${finalAttrs.src} ${pnpm.version}")
                 }";

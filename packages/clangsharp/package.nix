@@ -148,7 +148,6 @@ in
   }
 )).overrideAttrs
   (old: {
-    # The feed restores every platform either build needs, so its snapshot serves both
     passthru = old.passthru // {
       inherit (feed) fetch-deps;
     };

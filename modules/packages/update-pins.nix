@@ -68,7 +68,6 @@ in
           inherit pins;
           generated = lib.attrNames generatedFiles;
           casks = repoPath ../macos/Casks;
-          # Fetching a pnpm lock's dependencies is what yields its hash, so a host that cannot build the recipe leaves both alone
           locks = lib.filter (row: row.kind != "pnpm-lock.yaml" || localPackages ? ${row.recipe}) recipeLocks;
           actions_lock = repoPath ../../.github/workflows/actions.lock;
         }
