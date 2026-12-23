@@ -263,12 +263,13 @@
         // {
           deferScreenCaptureAlerts = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             approvals=${lib.escapeShellArg "${config.home.homeDirectory}/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"}
-            [[ -f $approvals ]] || exit 0
-            granted=''${ /usr/bin/plutil -convert xml1 -o - -- "$approvals"; }
-            deferred=''${ sed -E -e '/<key>kScreenCapture(PrivacyHintDate|ApprovalLastAlerted)</{' -e n -e 's/>[^<]+</>4000-01-01T00:00:00Z</' -e '}' <<<"$granted"; }
-            [[ $deferred == "$granted" ]] || {
-              run /usr/bin/plutil -convert binary1 -o "$approvals" - <<<"$deferred"
-              run /usr/bin/killall -q -9 replayd || :
+            [[ ! -f $approvals ]] || {
+              granted=''${ /usr/bin/plutil -convert xml1 -o - -- "$approvals"; }
+              deferred=''${ sed -E -e '/<key>kScreenCapture(PrivacyHintDate|ApprovalLastAlerted)</{' -e n -e 's/>[^<]+</>4000-01-01T00:00:00Z</' -e '}' <<<"$granted"; }
+              [[ $deferred == "$granted" ]] || {
+                run /usr/bin/plutil -convert binary1 -o "$approvals" - <<<"$deferred"
+                run /usr/bin/killall -q -9 replayd || :
+              }
             }
           '';
         };
