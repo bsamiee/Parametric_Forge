@@ -1,7 +1,6 @@
 {
   lib,
   llvmPackages_23,
-  makeBinaryWrapper,
   makeShellWrapper,
   overrideCC,
   stdenv,
@@ -9,7 +8,9 @@
 }:
 let
   llvm = llvmPackages_23;
+  out = placeholder "out";
   inherit (stdenv) hostPlatform;
+  inherit (stdenv.cc) libc_dev libc_lib;
 
   # --- [VERSION] ------------------------------------------------------------------------
 
@@ -20,20 +21,33 @@ let
     }
   );
 
-  # --- [LIBC] ---------------------------------------------------------------------------
+  # --- [COMPILER_DEFAULTS] --------------------------------------------------------------
 
-  inherit (stdenv.cc) libc_dev libc_lib;
-  wrapperFlags = lib.concatMapStrings (flag: " --add-flag ${lib.escapeShellArg flag}");
-  libcCompileFlags = lib.optionals hostPlatform.isLinux [
-    "-idirafter"
-    "${libc_dev}/include"
+  configurations =
+    if hostPlatform.isLinux then
+      [ hostPlatform.config ]
+    else
+      [
+        "clang"
+        "clang++"
+      ];
+  defaults = [
+    "-resource-dir=${out}/lib/clang/${major}"
+  ]
+  ++ lib.optionals hostPlatform.isLinux [
+    "-stdlib=libc++"
+    "--rtlib=compiler-rt"
+    "--unwindlib=libunwind"
+    "-fuse-ld=lld"
+    "-idirafter ${libc_dev}/include"
     "-B${libc_lib}/lib"
+    "$-Wl,-L${out}/lib,-L${libc_lib}/lib"
   ];
 
   # --- [LINKER] -------------------------------------------------------------------------
 
   hostRuntime = ''
-    runtime=(--dynamic-linker=${stdenv.cc.bintools.dynamicLinker} --rpath=${libc_lib}/lib --rpath=${placeholder "out"}/lib)
+    runtime=(--dynamic-linker=${stdenv.cc.bintools.dynamicLinker} --rpath=${libc_lib}/lib --rpath=${out}/lib)
     set -f
     link=("$@")
     for ((at = 0; at < ''${#link[@]}; at++)); do
@@ -70,34 +84,19 @@ symlinkJoin {
     llvm.libunwind
     llvm.libunwind.dev
   ];
-  nativeBuildInputs = [
-    makeBinaryWrapper
-    makeShellWrapper
-  ];
+  nativeBuildInputs = [ makeShellWrapper ];
   postBuild = ''
-    resource_dir="$out/lib/clang/${major}"
-    rm -rf "$resource_dir"
-    mkdir -p "$resource_dir" "$out/libexec/bin"
-    ln -s "${llvm.clang-unwrapped.lib}/lib/clang/${major}/include" "$resource_dir/include"
-    ln -s "${runtime}/lib" "$resource_dir/lib"
-    ln -s ../include ../lib "$out/libexec/"
-    for tool in clang clang++; do
-      rm -f "$out/bin/$tool"
-      ln -s "${llvm.clang-unwrapped}/bin/$tool" "$out/libexec/bin/$tool"
-      makeBinaryWrapper "${llvm.clang-unwrapped}/bin/$tool" "$out/bin/$tool" \
-        --argv0 "$out/libexec/bin/$tool" \
-        --add-flag -no-canonical-prefixes \
-        --add-flag "-resource-dir=$resource_dir" \
-        --add-flag "-B$out/lib" \
-        --add-flag "-B$out/bin"${wrapperFlags libcCompileFlags}
-    done
+    ln -s "${runtime}/lib" "$out/lib/clang/${major}/lib"
+    cp -a --remove-destination "${llvm.clang-unwrapped}"/bin/* "$out/bin/"
+    printf '%s\n' ${lib.escapeShellArgs defaults} | tee ${
+      lib.concatMapStringsSep " " (name: ''"$out/bin/${name}.cfg"'') configurations
+    }
   ''
   + lib.optionalString hostPlatform.isLinux ''
-    rm -f "$out/bin/ld.lld"
+    rm "$out/bin/ld.lld"
     makeShellWrapper "${lib.getExe' llvm.lld "ld.lld"}" "$out/bin/ld.lld" \
       --run ${lib.escapeShellArg hostRuntime} \
-      --add-flags '"''${runtime[@]}"' \
-      --add-flag "-L$out/lib"${wrapperFlags [ "-L${libc_lib}/lib" ]}
+      --add-flags '"''${runtime[@]}"'
   '';
   passthru = {
     inherit major;
