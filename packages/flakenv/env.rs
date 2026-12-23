@@ -112,7 +112,7 @@ impl FromIterator<(String, Option<String>)> for EnvPatch {
     }
 }
 
-#[derive(Debug, Hash, Deserialize, Serialize)]
+#[derive(Debug, Default, Hash, Deserialize, Serialize)]
 pub(crate) struct Shell {
     pub(crate) variables: EnvMap,
     pub(crate) path: Vec<String>,

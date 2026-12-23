@@ -575,7 +575,7 @@ in
               "CMakePresets.json"
               "vcpkg.json"
             ];
-            entry_watches = lib.optionals isDarwin [
+            entry_probes = lib.optionals isDarwin [
               "/Applications/Xcode.app/Contents/version.plist"
               developerDir
               "${developerDir}/../version.plist"

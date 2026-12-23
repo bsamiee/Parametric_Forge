@@ -6,7 +6,6 @@ mod env;
 // --- [IMPORTS] -------------------------------------------------------------------------
 
 use std::ffi::{OsStr, OsString};
-use std::fmt;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -20,25 +19,6 @@ use crate::env::{EnvMap, EnvPatch, Layer, REPORTED, STATE};
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-#[derive(Debug)]
-pub(crate) enum MissingReason {
-    Building,
-    Failed(String),
-}
-
-impl fmt::Display for MissingReason {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Building => {
-                out.write_str("is building, and `flakenv exec -- <command>` waits for it")
-            }
-            Self::Failed(error) => {
-                write!(out, "failed, and `flakenv reload` retries it: {error}")
-            }
-        }
-    }
-}
-
 #[derive(Debug, Error)]
 pub(crate) enum Error {
     #[error("{path}: {source}")]
@@ -51,11 +31,13 @@ pub(crate) enum Error {
     Json(#[from] serde_json::Error),
     #[error("shell hook of {0} exited before exporting its environment")]
     Hook(PathBuf),
-    #[error("environment of {} ({attr}) {reason}", root.display())]
-    Missing {
+    #[error("environment of {} ({attr}) is building, and `flakenv exec -- <command>` waits for it", root.display())]
+    Building { root: PathBuf, attr: String },
+    #[error("environment of {} ({attr}) failed, and `flakenv reload` retries it: {error}", root.display())]
+    Failed {
         root: PathBuf,
         attr: String,
-        reason: MissingReason,
+        error: String,
     },
     #[error("no flake.nix with flake.lock at or above {0}")]
     NoFlake(PathBuf),
@@ -96,6 +78,8 @@ enum Action {
     /// Refresh a shell whose lock the starting process hands over
     #[command(hide = true)]
     Refresh { attr: String },
+    /// Print the flake reference of this folder's project with its files as they are, new ones included
+    Source,
     /// Show this folder's environment
     Status,
     /// Drop idle environments, deleted checkouts, old profiles and caches no environment uses
@@ -244,6 +228,12 @@ fn run() -> Result<(), Error> {
                 .refresh(&attr, false, caller.retry, &caller)
                 .map(|_| ())
         }
+        Action::Source => {
+            let checkout = checkout()?;
+            let source = checkout.source(&Caller::from(&EnvMap::from_process()))?;
+            println!("{}{source}", checkout.root.display());
+            Ok(())
+        }
         Action::Status => {
             let env = EnvMap::from_process();
             let base = env::leave_with(&env, Layer::of(&env).as_ref());
@@ -274,6 +264,7 @@ fn released() {
         .filter(|fd| *fd > 2)
         .collect::<Vec<_>>()
         .into_iter()
+        .filter(|fd| std::fs::exists(format!("/dev/fd/{fd}")).is_ok_and(|open| open))
         .for_each(|fd| unsafe { rustix::io::close(fd) });
 }
 

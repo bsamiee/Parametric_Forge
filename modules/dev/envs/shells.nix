@@ -249,12 +249,12 @@ let
                   ++ map normalize (field "route_watches" fragments)
                 );
                 route_probes = lib.unique (hkConfigs ++ map normalize (field "route_probes" fragments));
-                entry_watches =
-                  field "entry_watches" fragments
+                entry_probes =
+                  field "entry_probes" fragments
                   ++ lib.optional (
                     pkgs.stdenv.hostPlatform.isDarwin && variables ? BLENDER_BUILD_HASH
-                  ) "${dirOf (dirOf applications.blender)}/Info.plist";
-                entry_probes = map normalize (field "entry_probes" fragments) ++ lib.attrNames links;
+                  ) applications.blender
+                  ++ lib.attrNames links;
                 inputs = lib.unique (lib.concatMap (var: var.value.inputs or [ ]) commandOrder);
                 caches = lib.mapAttrs (_: cache: cache.retire) caches;
               };
