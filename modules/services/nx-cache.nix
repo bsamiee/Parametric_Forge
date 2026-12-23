@@ -74,6 +74,7 @@ in
         wantedBy = [ "multi-user.target" ];
         wants = [ "network-online.target" ];
         after = [ "network-online.target" ];
+        stopIfChanged = false;
         environment = telemetry config.local // {
           BIND_ADDRESS = socket.address;
           PORT = toString socket.port;

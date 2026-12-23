@@ -16,6 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
+use rustix::net::sockopt;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
@@ -59,6 +60,7 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
         unfinished,
     );
     let listener = TcpListener::bind((config.bind_address, config.port)).await?;
+    sockopt::set_socket_send_buffer_size(&listener, config.stream_buffer_bytes.get())?;
     tracing::info!(address = %listener.local_addr()?, "listening");
     let router = server::router(AppState {
         auth: Authorizer::new(&config.service_access_token),

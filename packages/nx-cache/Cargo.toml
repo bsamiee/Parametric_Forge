@@ -28,7 +28,7 @@ opentelemetry = { version = "0.33", default-features = false, features = ["metri
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
-rustix = { version = "1.1", default-features = false, features = ["fs", "std"] }
+rustix = { version = "1.1", default-features = false, features = ["fs", "net", "std"] }
 sha2 = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 subtle = "2"
