@@ -60,7 +60,6 @@
       # --- [UV] -------------------------------------------------------------------------
 
       home.sessionVariables = {
-        RUFF_CACHE_DIR = "${xdg.cacheHome}/ruff";
         PYTHON_HISTORY = history;
       };
 
@@ -76,7 +75,9 @@
       programs.ruff = {
         enable = true;
         package = pkgs.local.ruff;
-        settings = self.lib.lint.ruff;
+        settings = self.lib.lint.ruff // {
+          cache-dir = "${xdg.cacheHome}/ruff";
+        };
       };
       programs.ty = {
         enable = true;

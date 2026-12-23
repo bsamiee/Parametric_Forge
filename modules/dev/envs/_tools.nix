@@ -78,18 +78,9 @@ let
   );
 in
 lib.optional hk { packages = [ pkgs.local.hk ]; }
-++
-  lib.optional
-    (
-      languages.python != null
-      || lib.any has [
-        "ruff"
-        "powershell"
-      ]
-    )
-    {
-      links.".cache/lint" = "${lintHome}/.config";
-    }
+++ lib.optional (languages.python != null || has "ruff") {
+  links.".cache/lint" = "${lintHome}/.config";
+}
 ++ lib.optional (has "ast-grep") (
   {
     route_watches = [ "sgconfig.yml" ] ++ lib.optional (grammars != null) (relative grammars);

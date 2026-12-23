@@ -248,7 +248,6 @@ let
       ) (lib.filter (other: other.pythonVersion != interpreter.pythonVersion) interpreters);
       variables = {
         UV_PYTHON_PREFERENCE = "only-system";
-        UV_PYTHON_DOWNLOADS = "never";
       }
       // lib.optionalAttrs sync {
         VIRTUAL_ENV.command = "[[ ! -d ${venv} ]] || printf %s ${venv}";
@@ -594,7 +593,6 @@ in
                 }
               )
               // lib.optionalAttrs (exists "CMakePresets.json") {
-                TOOLCHAIN_LTO_CACHE_DIR = "${userCache}/llvm/lto";
                 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
                 CMAKE_SYSTEM_ENVIRONMENT_ID.command = ''
                   printf '%s' ${environmentId}${lib.optionalString isDarwin ''":$(/usr/bin/plutil -extract ProductBuildVersion raw "''${SDKROOT:?}/System/Library/CoreServices/SystemVersion.plist"):''${MACOSX_DEPLOYMENT_TARGET-}"''}":''${CMAKE_C_COMPILER_LAUNCHER-},''${CMAKE_CXX_COMPILER_LAUNCHER-},''${CMAKE_OBJC_COMPILER_LAUNCHER-},''${CMAKE_OBJCXX_COMPILER_LAUNCHER-}"
@@ -617,19 +615,10 @@ in
       };
 
       compilerCache = {
-        resolve =
-          spec:
-          {
-            languages = [
-              "C"
-              "CXX"
-              "OBJC"
-              "OBJCXX"
-            ];
-          }
-          // spec;
+        resolve = lib.id;
         render =
-          spec: _:
+          _:
+          { languages, ... }:
           let
             program = pkgs.local.sccache.meta.mainProgram;
             remoteBackends = [
@@ -659,15 +648,22 @@ in
           {
             packages = [ pkgs.local.sccache ];
             variables = {
-              RUSTC_WRAPPER = active;
-              SCCACHE_ALLOW_INCREMENTAL = "1";
-              SCCACHE_CACHE_MULTIARCH = "1";
               SCCACHE_IGNORE_SERVER_IO_ERROR = "1";
               SCCACHE_BASEDIRS = root;
+              CMAKE_C_COMPILER_LAUNCHER = active;
+              CMAKE_CXX_COMPILER_LAUNCHER = active;
+            }
+            // lib.optionalAttrs isDarwin {
+              SCCACHE_CACHE_MULTIARCH = "1";
+              CMAKE_OBJC_COMPILER_LAUNCHER = active;
+              CMAKE_OBJCXX_COMPILER_LAUNCHER = active;
+            }
+            // lib.optionalAttrs (languages.rust != null) {
+              RUSTC_WRAPPER = active;
+              SCCACHE_ALLOW_INCREMENTAL = "1";
               SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
               SCCACHE_CACHE_PROC_MACROS = "1";
-            }
-            // lib.genAttrs (map (language: "CMAKE_${language}_COMPILER_LAUNCHER") spec.languages) (_: active);
+            };
           };
       };
 

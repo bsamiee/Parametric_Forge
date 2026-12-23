@@ -104,6 +104,7 @@ let
             options = {
               command = mkOption { type = types.str; };
               inputs = option (types.listOf types.str) [ ];
+              files = option (types.listOf types.str) [ ];
             };
           };
           slice = types.submodule {
@@ -183,6 +184,7 @@ let
                   language: spec:
                   lib.optional (spec != null) (
                     rows.${language}.render spec {
+                      inherit languages;
                       variables = sliceVariables;
                     }
                   )
@@ -251,9 +253,7 @@ let
                 route_probes = lib.unique (hkConfigs ++ map normalize (field "route_probes" fragments));
                 entry_probes =
                   field "entry_probes" fragments
-                  ++ lib.optional (
-                    pkgs.stdenv.hostPlatform.isDarwin && variables ? BLENDER_BUILD_HASH
-                  ) applications.blender
+                  ++ lib.concatMap (var: var.value.files or [ ]) commandOrder
                   ++ lib.attrNames links;
                 inputs = lib.unique (lib.concatMap (var: var.value.inputs or [ ]) commandOrder);
                 caches = lib.mapAttrs (_: cache: cache.retire) caches;
@@ -280,7 +280,8 @@ let
               commandOrder =
                 (lib.toposort (
                   a: b:
-                  a.name != b.name && lib.length (builtins.split "\\$\\{${a.name}[^A-Za-z0-9_]" b.value.command) > 1
+                  a.name != b.name
+                  && lib.length (builtins.split "\\$\\{?${a.name}([^A-Za-z0-9_]|$)" b.value.command) > 1
                 ) (lib.mapAttrsToList lib.nameValuePair (lib.filterAttrs (_: builtins.isAttrs) variables))).result
                   or (throw "devEnvs: command variables read each other in a cycle");
               editorTools =
