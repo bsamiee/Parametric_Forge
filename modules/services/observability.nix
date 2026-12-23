@@ -189,6 +189,7 @@ let
         target.range = true;
       };
       bars = lib.recursiveUpdate kinds.lines {
+        interval = "15m";
         fieldConfig.defaults.custom = {
           drawStyle = "bars";
           fillOpacity = 80;
@@ -202,6 +203,10 @@ let
           displayMode = "basic";
           orientation = "horizontal";
           reduceOptions.calcs = [ "lastNotNull" ];
+        };
+        fieldConfig.defaults.color = {
+          mode = "fixed";
+          fixedColor = "blue";
         };
         target.instant = true;
       };
@@ -219,7 +224,19 @@ let
           { id = "merge"; }
           {
             id = "organize";
-            options.excludeByName.Time = true;
+            options = {
+              excludeByName.Time = true;
+              indexByName = {
+                "host.name" = 0;
+                "host.configuration.revision" = 1;
+                Value = 2;
+              };
+              renameByName = {
+                "host.name" = "Host";
+                "host.configuration.revision" = "Revision";
+                Value = "Uptime";
+              };
+            };
           }
         ];
       };
@@ -268,18 +285,39 @@ let
           id = index + 1;
           datasource = datasource (if shape.target ? queryType then "logs" else "metrics");
           gridPos = {
-            h = 8;
+            h = 9;
             w = 12;
             x = 12 * lib.mod index 2;
-            y = 8 * (index / 2);
+            y = 9 * (index / 2);
           };
           fieldConfig = lib.recursiveUpdate {
             defaults = {
               inherit unit;
-              color.mode = "palette-classic-by-name";
+              color.mode = "palette-classic";
               min = 0;
             };
-            overrides = [ ];
+            overrides =
+              lib.mapAttrsToList
+                (fixedColor: outcomes: {
+                  matcher = {
+                    id = "byRegexp";
+                    options = "/^(${outcomes})$/";
+                  };
+                  properties = [
+                    {
+                      id = "color";
+                      value = {
+                        inherit fixedColor;
+                        mode = "fixed";
+                      };
+                    }
+                  ];
+                })
+                {
+                  green = "success|completed";
+                  red = "failure|failed";
+                  gray = "stopped|interrupted";
+                };
           } shape.fieldConfig or { };
           targets = [
             (
@@ -318,8 +356,8 @@ let
           title = "Run time by outcome";
           kind = "bars";
           unit = "s";
-          legend = "{{host.name}} {{nx.run.outcome}}";
-          expr = ''sum by ("host.name","nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))'';
+          legend = "{{nx.run.outcome}}";
+          expr = ''sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))'';
         }
         {
           title = "Task time by target";
@@ -375,7 +413,7 @@ let
           title = "Uptime and running revision";
           kind = "table";
           unit = "s";
-          expr = ''max by ("host.name","host.arch","os.type","host.configuration.revision") ({"system.uptime"})'';
+          expr = ''max by ("host.name","host.configuration.revision") ({"system.uptime"})'';
         }
         {
           title = "Out-of-memory kills";
@@ -414,6 +452,7 @@ let
         }
         {
           title = "Time the busiest disk spends on I/O";
+          description = "macOS adds up concurrent requests, so a Mac can pass 100%.";
           unit = "percentunit";
           legend = "{{host.name}}";
           expr = ''max by ("host.name") (rate({"system.disk.io_time"}))'';
@@ -440,7 +479,7 @@ let
         {
           title = "Failed units";
           kind = "records";
-          expr = ''syslog.identifier:=systemd "Failed with result"'';
+          expr = ''syslog.identifier:=systemd "Failed with result" | fields _time, _msg, severity_text, host.name'';
         }
       ];
     };
@@ -452,7 +491,7 @@ let
           kind = "ranks";
           unit = "s";
           legend = "{{service.name}} on {{host.name}}";
-          expr = ''time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.entries|t3_server_resident_bytes|process.uptime"}[$__range]))'';
+          expr = ''sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.entries|t3_server_resident_bytes|process.uptime"}[$__range])))'';
         }
         {
           title = "Metric points collectors failed to send";
@@ -469,8 +508,14 @@ let
         {
           title = "Agent runs by outcome";
           kind = "bars";
+          legend = "{{outcome}}";
+          expr = "sum by (outcome) (increase(t3_runs_total[$__interval]))";
+        }
+        {
+          title = "Agent runs that failed or were interrupted";
+          kind = "bars";
           legend = "{{provider}} {{outcome}}";
-          expr = "sum by (provider,outcome) (increase(t3_runs_total[$__interval]))";
+          expr = ''sum by (provider,outcome) (increase(t3_runs_total{outcome!="completed"}[$__interval]))'';
         }
         {
           title = "Provider sessions opened and released";
@@ -505,7 +550,7 @@ let
         {
           title = "Warnings and errors with a trace";
           kind = "records";
-          expr = ''severity_text:~"(?i)^(warn|error|fatal)" trace_id:*'';
+          expr = ''severity_text:~"(?i)^(warn|error|fatal)" trace_id:* | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id'';
         }
       ];
     };
