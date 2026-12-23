@@ -37,18 +37,19 @@ let
     uid = signals.${signal}.service;
     type = signals.${signal}.plugin;
   };
+  socket =
+    local: name:
+    let
+      listener = lib.head local.listeners.${name};
+    in
+    "${listener.address}:${toString listener.port}";
   origins =
     local:
     lib.mapAttrs (
-      name: service:
-      let
-        socket = lib.head local.listeners.${name};
-      in
-      if local.listeners ? ${name} then
-        "http://${socket.address}:${toString socket.port}"
-      else
-        service.url
+      name: service: if local.listeners ? ${name} then "http://${socket local name}" else service.url
     ) local.site.network.tailnet.services;
+  endpoints =
+    local: lib.mapAttrs (_: store: "${(origins local).${store.service}}${store.path}") signals;
 
   # --- [CLIENT_ENVIRONMENT] -------------------------------------------------------------
 
@@ -64,13 +65,12 @@ let
     };
   telemetry =
     local:
-    let
-      urls = origins local;
-    in
-    lib.mapAttrs' (
-      signal: store:
-      lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT" "${urls.${store.service}}${store.path}"
-    ) signals
+    lib.mapAttrs' (signal: lib.nameValuePair "OTEL_EXPORTER_OTLP_${lib.toUpper signal}_ENDPOINT") (
+      endpoints local
+      // lib.optionalAttrs (local.listeners ? opentelemetry-collector) {
+        traces = "http://${socket local "opentelemetry-collector"}/v1/traces";
+      }
+    )
     // {
       OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
       OTEL_RESOURCE_ATTRIBUTES =
@@ -81,15 +81,16 @@ let
 
   # --- [HOST_COLLECTOR] -----------------------------------------------------------------
 
+  collectorListener.opentelemetry-collector = [ { port = 4318; } ];
   hostCollector =
     local:
     let
       attributes = hostAttributes local.host;
-      endpoints = telemetry local;
-      metrics = endpoints.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
+      inherit (endpoints local) logs metrics traces;
     in
     lib.recursiveUpdate
       {
+        receivers.otlp.protocols.http.endpoint = socket local "opentelemetry-collector";
         receivers.host_metrics.scrapers =
           lib.genAttrs [
             "cpu"
@@ -105,6 +106,9 @@ let
             network.metrics."system.network.connections".enabled = false;
           };
         processors = {
+          filter.trace_conditions = [
+            ''resource.attributes["service.name"] == "t3code-server" and span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000 and not IsMatch(span.span_id.string, "00$")''
+          ];
           resource.attributes =
             lib.mapAttrsToList (key: value: {
               inherit key value;
@@ -121,6 +125,7 @@ let
           ];
         };
         exporters."otlp_http/metrics".metrics_endpoint = metrics;
+        exporters."otlp_http/traces".traces_endpoint = traces;
         service = {
           telemetry = {
             resource.attributes = lib.attrsToList attributes;
@@ -141,6 +146,11 @@ let
               "transform"
             ];
             exporters = [ "otlp_http/metrics" ];
+          };
+          pipelines.traces = {
+            receivers = [ "otlp" ];
+            processors = [ "filter" ];
+            exporters = [ "otlp_http/traces" ];
           };
         };
       }
@@ -174,7 +184,7 @@ let
                 "system.memory.linux.pressure.some_time"
               ];
           exporters."otlp_http/logs" = {
-            logs_endpoint = endpoints.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+            logs_endpoint = logs;
             headers."VL-Stream-Fields" = "service.name,host.name,journald._SYSTEMD_UNIT";
           };
           service.pipelines = {
@@ -460,6 +470,7 @@ in
     nixos.telemetry-agent =
       { config, pkgs, ... }:
       {
+        local.listeners = collectorListener;
         services.opentelemetry-collector = {
           enable = true;
           package = pkgs.local.opentelemetry-collector-contrib;
@@ -475,15 +486,9 @@ in
         ...
       }:
       let
-        inherit (config.local) host listeners;
+        inherit (config.local) host;
         inherit (config.local.site.network.tailnet) services;
         urls = origins config.local;
-        socket =
-          name:
-          let
-            listener = lib.head listeners.${name};
-          in
-          "${listener.address}:${toString listener.port}";
         grafanaKeyPath = "${config.services.grafana.dataDir}/secret-key";
         dashboards = pkgs.runCommandLocal "grafana-dashboards" { } ''
           ${lib.concatMapAttrsStringSep "\n" (folder: view: ''
@@ -526,7 +531,7 @@ in
         services =
           lib.genAttrs stores (name: {
             enable = true;
-            listenAddress = socket name;
+            listenAddress = socket config.local name;
             extraOptions = [
               "-http.idleConnTimeout=5m"
               "-pushmetrics.interval=1m"
@@ -541,7 +546,7 @@ in
             tailscale.serve = {
               enable = true;
               services = lib.genAttrs ([ "grafana" ] ++ stores) (name: {
-                endpoints."tcp:${toString webPorts.websecure}" = "tls-terminated-tcp://${socket name}";
+                endpoints."tcp:${toString webPorts.websecure}" = "tls-terminated-tcp://${socket config.local name}";
               });
             };
 
@@ -656,6 +661,7 @@ in
         settings = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (hostCollector config.local);
       in
       {
+        local.listeners = collectorListener;
         launchd.daemons.otelcol = {
           command = "${lib.getExe pkgs.local.opentelemetry-collector-contrib} --config=file:${settings}";
           serviceConfig = {
