@@ -76,7 +76,7 @@
           dates = lib.mkDefault "daily";
           flags = lib.mkDefault [
             "--all"
-            "--filter=until=168h"
+            "--filter=until=720h"
           ];
           allVolumes = {
             enable = lib.mkDefault true;
@@ -94,6 +94,10 @@
             }
           ];
         };
+      };
+      systemd.services.docker-prune = lib.mkIf config.virtualisation.docker.enable {
+        requires = lib.mkForce [ ];
+        serviceConfig.ExecCondition = "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet docker.service";
       };
     };
 
