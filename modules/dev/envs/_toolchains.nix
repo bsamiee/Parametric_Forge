@@ -143,7 +143,7 @@ in
           };
         setup = lib.optionalAttrs spec.vcpkg {
           vcpkg.run = "mkdir -p -- ${
-            lib.concatMapStringsSep " " (folder: ''"${folder}"'') (lib.attrValues caches)
+            lib.concatMapStringsSep " " (name: ''"$${name}"'') (lib.attrNames caches)
           }";
         };
       };

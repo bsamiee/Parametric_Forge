@@ -141,7 +141,7 @@ let
                   PRJ_ROOT=$PWD
                   until [[ -f $PRJ_ROOT/flake.lock || -z $PRJ_ROOT ]]; do PRJ_ROOT=''${PRJ_ROOT%/*}; done
                   PRJ_ROOT=''${PRJ_ROOT:-$PWD} XDG_CACHE_HOME=''${XDG_CACHE_HOME:-$HOME/.cache}
-                  export PRJ_ROOT PATH="${
+                  export PRJ_ROOT XDG_CACHE_HOME PATH="${
                     lib.concatMapStrings (path: "${path}:") (all "path")
                   }${profile}/bin''${PATH:+:$PATH}"
                   ${lib.concatMapStrings (variable: ''
