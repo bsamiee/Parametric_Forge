@@ -40,7 +40,7 @@ class Mode(StrEnum):
     """Update stages in execution order, each holding its help text."""
 
     FLAKE = auto(), "update flake.lock"
-    GENERATED = auto(), "write the files the flake generates, as every other stage does"
+    GENERATED = auto(), "write the files the flake generates, as a lock update does"
     PINS = auto(), "update release pins in pins.json"
     TOOLS = auto(), "update the Cargo, pnpm, and uv locks of local recipes"
     PACKAGES = auto(), "run the updateScript of each local recipe"
@@ -488,18 +488,25 @@ async def collect_failures(tasks: Sequence[tuple[str, Callable[[], Awaitable[Seq
 
 
 async def whole(root: Path, env: Mapping[str, str], paths: Sequence[str], step: Callable[[], Awaitable[Sequence[StageFailure]]], /) -> Sequence[StageFailure]:
-    """Run one update unit, putting back the tracked files under its paths unless every part succeeds."""
-    names = (await run("git", "ls-files", "-z", "--", *paths, cwd=root, env=env)).split("\0")
-    held = {file: file.read_bytes() for name in names if (file := root / name).is_file()}
+    """Run one update unit, returning the files under its paths to their state before it unless every part succeeds."""
+
+    async def present() -> dict[Path, bytes]:
+        names = (await run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths, cwd=root, env=env)).split("\0")
+        return {file: file.read_bytes() for name in names if (file := root / name).is_file()}
+
+    held = await present()
     complete = False
     try:
         failures = await step()
         complete = not failures
         return failures
     finally:
-        for file, content in held.items():
-            if not complete and not (file.is_file() and file.read_bytes() == content):
-                file.write_bytes(content)
+        with anyio.CancelScope(shield=True):
+            current = held if complete else await present()
+        for file in current.keys() - held.keys():
+            file.unlink()
+        for file, content in held.items() - current.items():
+            file.write_bytes(content)
 
 
 class Resolver:
@@ -810,8 +817,8 @@ def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
 # --- [STAGES] ---------------------------------------------------------------------------
 
 
-async def update_flake(root: Path, r: Resolver, pattern: re.Pattern[str], /) -> tuple[StageFailure, ...]:
-    """Update the flake inputs matching pattern."""
+async def update_flake(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], /) -> tuple[StageFailure, ...]:
+    """Update the flake inputs matching pattern and the files generated from them."""
     lock = DECODE_FLAKE_LOCK((root / "flake.lock").read_bytes())
     root_inputs = lock.nodes[lock.root].inputs
     inputs = tuple(filter(pattern.search, root_inputs)) if pattern.pattern else ()
@@ -819,7 +826,7 @@ async def update_flake(root: Path, r: Resolver, pattern: re.Pattern[str], /) -> 
         sys.stdout.write(f"nix flake update: no flake input matches {pattern.pattern}\n")
         return ()
     await effect("nix", "flake", "update", *inputs, cwd=root, env=r.env, dry_run=r.dry_run)
-    return ()
+    return await write_generated(root, cfg, r)
 
 
 async def write_generated(root: Path, cfg: Config, r: Resolver, /) -> tuple[StageFailure, ...]:
@@ -1035,7 +1042,7 @@ async def updated(args: argparse.Namespace, /) -> int:
     root = Path((await run("git", "rev-parse", "--show-toplevel")).strip())
     cfg = DECODE_CONFIG(args.config.read_bytes())
     explicit = set(args.modes) | ({Mode.PACKAGES} if args.packages else set())
-    selected = {Mode.GENERATED} | (explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set()))
+    selected = explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set())
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or (await run("gh", "auth", "token", check=False)).strip()
     env = frozendict(os.environ | ({"GITHUB_TOKEN": token} if token else {}))
     limiter = anyio.CapacityLimiter(REQUEST_CONCURRENCY)
@@ -1058,7 +1065,7 @@ async def updated(args: argparse.Namespace, /) -> int:
     ) as client:
         r = Resolver(client=client, limiter=limiter, dry_run=args.dry_run, nixpkgs=cfg.nixpkgs, env=env)
         stages: Mapping[Mode, Callable[[], Awaitable[tuple[StageFailure, ...]]]] = {
-            Mode.FLAKE: partial(update_flake, root, r, args.filter),
+            Mode.FLAKE: partial(update_flake, root, cfg, r, args.filter),
             Mode.GENERATED: partial(write_generated, root, cfg, r),
             Mode.PINS: partial(update_pins, root, cfg, r, args.filter, args.cadence),
             Mode.TOOLS: partial(update_tools, root, cfg, env, limiter, args.filter, deferred_manifests, dry_run=args.dry_run),
