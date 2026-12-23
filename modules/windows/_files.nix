@@ -204,5 +204,11 @@ in
             )
           ];
         };
-  };
+  }
+  // lib.mapAttrs' (
+    name: context:
+    lib.nameValuePair
+      "%USERPROFILE%\\.docker\\contexts\\meta\\${builtins.hashString "sha256" name}\\meta.json"
+      (json.generate "docker-context.json" (context // { Name = name; }))
+  ) row.dockerContexts;
 }

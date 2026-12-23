@@ -65,6 +65,9 @@
       pkgs,
       ...
     }:
+    let
+      docker = lib.getExe config.virtualisation.docker.package;
+    in
     {
 
       # --- [DOCKER]
@@ -77,26 +80,30 @@
         autoPrune = {
           enable = lib.mkDefault true;
           dates = lib.mkDefault "daily";
-          flags = lib.mkDefault [ "--filter=until=24h" ];
-          allVolumes = {
-            enable = lib.mkDefault true;
-            flags = [ "--filter=label=com.docker.volume.anonymous" ];
-          };
         };
         daemon.settings = {
           live-restore = true;
           userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
-          builder.gc.policy = lib.mkDefault [
+          default-address-pools = lib.mkDefault [
             {
-              all = true;
-              reservedSpace = "2GB";
-              maxUsedSpace = "20GB";
-              minFreeSpace = "10GB";
+              base = "172.16.0.0/12";
+              size = 24;
             }
           ];
         };
       };
+
+      # --- [PRUNE]
+
+      systemd.services.docker-prune.serviceConfig.ExecStart = lib.mkForce (
+        map (kind: "${docker} ${kind} prune --force --filter=until=24h") [
+          "container"
+          "network"
+          "image"
+        ]
+        ++ [ "${docker} volume prune --force" ]
+      );
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -110,7 +117,7 @@
       ...
     }:
     let
-      inherit (config.local.host) dockerUrl;
+      inherit (config.local.host) dockerContexts dockerUrl;
     in
     {
 
@@ -123,7 +130,10 @@
 
       # --- [DOCKER_CLI]
 
-      programs.docker-cli.enable = true;
+      programs.docker-cli = {
+        enable = true;
+        contexts = dockerContexts;
+      };
 
       # --- [ENGINE]
 

@@ -142,6 +142,11 @@ let
             peer: "tcp://${hosts.${peer}.fqdn}:${toString network.tailnet.dockerPort}"
           ) config.dockerHost
         );
+        dockerContexts = mkDerived (types.attrsOf types.raw) (
+          lib.genAttrs (lib.remove null [ config.dockerHost ]) (peer: {
+            Endpoints.docker.Host = "ssh://${hosts.${peer}.user}@${hosts.${peer}.fqdn}";
+          })
+        );
         stateVersion =
           mkOption {
             type =

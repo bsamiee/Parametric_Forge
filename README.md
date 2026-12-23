@@ -53,6 +53,8 @@ Reopen the same Zellij session after an SSH disconnect to resume remote shells a
 
 Docker on each agent host listens on its local socket and on `network.tailnet.dockerPort`, which the firewall opens to the tailnet alone. `DOCKER_HOST` on the Mac and its Windows guest names the engine of `dockerHost`, by default the agent host with the highest builder `speedFactor`, and Testcontainers reads the host of published ports from it. [Containers](modules/dev/containers.nix)
 
+Administer that engine from the Mac or the guest with `docker --context <host>`, which connects over SSH. Each network takes a `/24` of `172.16.0.0/12`, and networks created earlier keep their subnets. BuildKit sizes its cache from the disk. A daily prune removes stopped containers, unused networks and untagged images older than a day, and unused anonymous volumes.
+
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. `BOAT_API_KEY_FILE` names the file holding the Boat API key on Linux agent hosts, and no shell holds its value. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
