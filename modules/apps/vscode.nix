@@ -80,7 +80,6 @@ in
       "resolved"
     ];
     schemes = [ "vscode-insiders" ];
-    defaults.NSAppSleepDisabled = true;
     spotlightExclude = [ userDataDirectory ];
   };
 
@@ -396,7 +395,6 @@ in
         target = settingsFile;
         source = (pkgs.formats.json { }).generate "vscode-user-defaults.json" (machineSettings // settings);
       };
-      local.activationStamps.syncVSCodeMachineSettings = { };
       home.activation.syncVSCodeMachineSettings = lib.hm.dag.entryAfter [ "seedVSCodePreferences" ] (
         lib.hm.generators.mkImpureConfigMerger {
           inherit pkgs;

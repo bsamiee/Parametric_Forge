@@ -87,7 +87,6 @@
               config.waitForNixStore = lib.mkDefault (config.domain == "user");
               config.config = {
                 Label = lib.mkOverride 900 "${reverseDns}.${name}";
-                ProcessType = lib.mkDefault "Background";
                 StandardOutPath = lib.mkDefault "${logDir}/${name}.log";
                 StandardErrorPath = lib.mkDefault "${logDir}/${name}.log";
                 EnvironmentVariables = lib.mapAttrs (_: lib.mkDefault) sessionEnv;
@@ -107,7 +106,6 @@
         enable = true;
         config = {
           ProgramArguments = service.process.argv;
-          ProcessType = "Standard";
           KeepAlive = lib.mkDefault true;
         };
       }) config.home.services;

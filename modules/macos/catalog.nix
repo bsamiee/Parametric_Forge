@@ -23,6 +23,7 @@ in
       id = "com.github.wez.wezterm";
       path = "/Applications/WezTerm.app";
       cask = "wezterm@nightly";
+      defaults.NSAppSleepDisabled = true;
       extensions = [
         "command"
         "tool"
