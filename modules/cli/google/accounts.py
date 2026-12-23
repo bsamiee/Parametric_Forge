@@ -155,7 +155,7 @@ def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict
     cloud = Path(os.environ.get("CLOUDSDK_CONFIG", Path.home() / ".config/gcloud"))
     grants = {service: {name: profiles[name] for name in profiles if service in services[name]} for service in SERVERS} | {"docs": {"": cloud / "application_default_credentials.json"}}
     servers = {service: gateway(service, grants[service]).http_app(path=f"/mcp/{service}") for service in SERVERS}
-    broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["program"]), config["model"], config["idleMinutes"])
+    broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["active"]), Path(config["program"]), config["model"], config["idleMinutes"])
 
     async def status(_: Request) -> JSONResponse:
         return JSONResponse({"mcp": {service: sorted(names) for service, names in grants.items()}, "colab": broker.status()})

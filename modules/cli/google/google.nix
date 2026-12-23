@@ -59,6 +59,7 @@ in
       settings = (pkgs.formats.json { }).generate "google.json" {
         inherit (colab) model;
         client = secretPaths.${secretName oauthClient};
+        active = "${config.xdg.stateHome}/colab/adc.json";
         idleMinutes = 60;
         listener = lib.head config.local.listeners.google;
         accounts = lib.mapAttrs (name: account: {
@@ -86,6 +87,8 @@ in
             makeBinaryWrapper ${lib.getExe' pkgs.local.uv-tools.colabEnv "python"} "$out/bin/google" \
               --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]} \
               --add-flag -E --add-flag -s --add-flag ${source}/accounts.py --add-flag ${settings}
+            makeBinaryWrapper ${lib.getExe' pkgs.local.uv-tools.colabEnv "colab"} "$out/bin/colab" \
+              --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]}
           '';
     in
     {
@@ -93,7 +96,10 @@ in
       # --- [DEFINITIONS]
 
       local.listeners.google = [ { port = 7493; } ];
-      local.directories."700" = [ "${config.xdg.stateHome}/google" ];
+      local.directories."700" = [
+        "${config.xdg.stateHome}/google"
+        "${config.xdg.stateHome}/colab"
+      ];
 
       # --- [SECRETS]
 
