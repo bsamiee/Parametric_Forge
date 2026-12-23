@@ -20,7 +20,6 @@ in
     model_providers.cliproxyapi = {
       name = "OpenAI";
       base_url = "${url}/v1";
-      supports_websockets = true;
     };
   };
 
@@ -42,16 +41,7 @@ in
         ...
       }:
       let
-        cli-proxy-api =
-          inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.cli-proxy-api.overrideAttrs
-            (prev: {
-              __darwinAllowLocalNetworking = true;
-              postPatch = (prev.postPatch or "") + ''
-                substituteInPlace sdk/cliproxy/auth/conductor_cooldown.go \
-                  --replace-fail 'websocket.CloseAbnormalClosure:' 'websocket.CloseAbnormalClosure, websocket.CloseServiceRestart:' \
-                  --replace-fail 'strings.Contains(lower, "websocket: close 1006")' 'strings.Contains(lower, "websocket: close 1006") || strings.Contains(lower, "websocket: close 1012")'
-              '';
-            });
+        inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) cli-proxy-api;
         inherit (pkgs.local) expiring-quota-first;
         socket = lib.head config.local.listeners.cliproxyapi;
         opnix = config.programs.onepassword-secrets;
@@ -98,7 +88,7 @@ in
                 cooldown.save-cooldown-status = true;
                 retry = {
                   request-retry = 1;
-                  max-retry-interval = 30;
+                  max-retry-interval = 60;
                 };
               };
               upstream.claude.header-defaults.native-entrypoints = [ "t3-code" ];

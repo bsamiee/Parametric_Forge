@@ -129,8 +129,8 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 The host with the `cliproxyapi` aspect runs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) on a residential connection. Keep it awake. Tailscale Serve publishes the [proxy](modules/dev/cliproxyapi.nix) on port 8317. The scheduler favors the earliest weekly reset and keeps each session on an eligible account.
 
 - Open `https://<host>:8317/management.html` with the key in `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token` to add, pause or remove an account
-- Sign in on that host with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login`, or `-codex-login`, and turn on WebSockets for each new Codex account
-- In each environment’s Settings → Providers, select Use existing CLI for [Codex](https://t3.codes/docs/providers-codex) and set Launch arguments to `-c model_provider=cliproxyapi`
+- Sign in on that host with `cli-proxy-api -config ~/.cli-proxy-api/config.yaml -claude-login` or `-codex-login`. In the management UI, keep WebSockets and HTTP-to-WebSockets off on each pooled Codex account. Streaming HTTP avoids the upstream WebSocket session limit
+- In each environment’s Settings → Providers, select Use existing CLI for the pooled [Codex](https://t3.codes/docs/providers-codex) instance and set Launch arguments to `-c model_provider=cliproxyapi -c features.reasoning_effort_override=false`. Each request then uses the selected model’s effort. A fork can choose a different model without replaying its parent’s effort changes
 - In [Claude](https://t3.codes/docs/providers-claude) Environment variables, set `ANTHROPIC_BASE_URL=https://<host>:8317` and `ANTHROPIC_AUTH_TOKEN=cliproxyapi`
 - Add the same URL under [Usage providers](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with the `op://` reference and `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env`. The hub reports balances. CLIProxyAPI selects the account
 - Move it to another host by moving the aspect, copying `~/.cli-proxy-api/{claude,codex}-*.json` while the proxy is stopped, and running `tailscale serve --https=8317 off` on the old host
