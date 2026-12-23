@@ -100,6 +100,26 @@ in
           );
         };
       };
+      packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        nix-bootstrap =
+          let
+            nix = nixFor pkgs;
+          in
+          pkgs.runCommand "nix-bootstrap.tar.xz"
+            {
+              closure = pkgs.closureInfo { rootPaths = [ nix ]; };
+              nativeBuildInputs = [ pkgs.xz ];
+              meta.description = "Fleet Nix with its registration, unpacked into an empty /nix";
+            }
+            ''
+              mkdir -p var/nix/gcroots
+              ln -s ${nix} var/nix/gcroots/nix
+              mapfile -t paths <"$closure/store-paths"
+              tar --create --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner --hard-dereference \
+                --directory="$closure" registration --directory="$PWD" var --directory=/nix "''${paths[@]#/nix/}" |
+                xz --threads=0 >"$out"
+            '';
+      };
     };
 
   # --- [GENERIC] ------------------------------------------------------------------------

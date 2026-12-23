@@ -55,7 +55,7 @@ Docker on each agent host listens on its local socket and on `network.tailnet.do
 
 Administer that engine from the Mac or the guest with `docker --context <host>`, which connects over SSH. Each network takes a `/24` of `172.16.0.0/12`, and networks created earlier keep their subnets. BuildKit sizes its cache from the disk. A daily prune removes stopped containers, unused networks and untagged images older than a day, and unused anonymous volumes.
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. `BOAT_API_KEY_FILE` names the file holding the Boat API key on Linux agent hosts, and no shell holds its value. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. `BOAT_API_KEY_FILE` names the file holding the Boat API key on Linux agent hosts, and no shell holds its value. `nix build .#nix-bootstrap` packs the fleet's Nix for a Linux guest without one: unpack it into an empty `/nix` the guest user owns, then run `/nix/var/nix/gcroots/nix/bin/nix-store --load-db </nix/registration`. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
 
@@ -138,7 +138,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 |  [07]   | `redeploy build`            | Build this host without activating it       |
 |  [08]   | `redeploy repl`             | Inspect local host configuration            |
 
-`redeploy switch` runs the command the checkout holds, then builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server, and from an agent host it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
+`redeploy switch` runs the command the checkout holds, then builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server, and from an agent host it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`. Take an agent host's one-time move of `/tmp` from memory to disk at a reboot or with the host idle, as a live switch unmounts `/tmp` under every running process.
 
 Each switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision Grafana's Hosts dashboard lists for each machine.
 
