@@ -1,14 +1,11 @@
 {
   dotnetCorePackages,
   fetchFromGitHub,
-  fetchurl,
   lib,
   nix-update-script,
   nuget,
   patchedRelease,
   stdenvNoCC,
-  unzip,
-  zip,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -22,10 +19,6 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     tag = "v${finalAttrs.version}";
     hash = "sha256-WDsWIoa7IUNB1Wr5rG7EoAp4WMYQghg8fc2AsGfQ70Y=";
   };
-  published = fetchurl {
-    url = "https://api.nuget.org/v3-flatcontainer/languageext.core/${finalAttrs.version}/languageext.core.${finalAttrs.version}.nupkg";
-    hash = "sha256-YRnPne744bNhK94nPpdqdL5Vf0IUeHBXggTwzoLU04Y=";
-  };
   patches = [
     ./concat-span.patch
     ./partial-load.patch
@@ -33,39 +26,28 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   nativeBuildInputs = [
     dotnetCorePackages.sdk_10_0-bin
     nuget
-    unzip
-    zip
   ];
 
   buildPhase = ''
     runHook preBuild
     export DOTNET_CLI_HOME=$TMPDIR
-    dotnet build LanguageExt.Core -c Release --output built --source "$TMPDIR" \
+    dotnet pack LanguageExt.Core --output packed --source "$TMPDIR" \
+      -p:PackageVersion=${patchedRelease finalAttrs.version finalAttrs.patches} \
+      -p:DeterministicTimestamp="$SOURCE_DATE_EPOCH" \
       -p:ContinuousIntegrationBuild=true -p:PathMap="$PWD=/_" -p:DebugType=none
     runHook postBuild
   '';
 
-  installPhase =
-    let
-      release = patchedRelease finalAttrs.version finalAttrs.patches;
-    in
-    ''
-      runHook preInstall
-      unzip -q "$published" -d package -x .signature.p7s
-      substituteInPlace package/*.nuspec --replace-fail "<version>${finalAttrs.version}</version>" "<version>${release}</version>"
-      cp built/LanguageExt.Core.dll package/lib/net10.0/
-      find package -type f -exec chmod 644 {} + -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
-      mkdir feed
-      (cd package && find . -type f | sort | TZ=UTC zip -q -X -nw -@ "../feed/languageext.core.${release}.nupkg")
-      HOME="$TMPDIR" nuget init feed "$out" -Expand
-      runHook postInstall
-    '';
+  installPhase = ''
+    runHook preInstall
+    HOME="$TMPDIR" nuget init packed "$out" -Expand
+    runHook postInstall
+  '';
 
   passthru.updateScript = nix-update-script {
     extraArgs = [
       "--version=unstable"
       "--version-regex=^v(5\\.0\\.0-beta-[0-9]+)$"
-      "--custom-dep=published"
     ];
   };
 

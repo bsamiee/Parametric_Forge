@@ -78,12 +78,27 @@ let
     };
   };
 
+  module =
+    rids: args:
+    (mkDotnetModule (generator // args)).overrideAttrs (old: {
+      buildInputs = lib.filter (
+        dependency:
+        let
+          rid = builtins.match ".*\\.runtime\\.(.+)" (dependency.pname or "");
+        in
+        rid == null || lib.elem (lib.head rid) rids
+      ) old.buildInputs;
+    });
+
   # --- [WINDOWS_FEED] -------------------------------------------------------------------
 
   feed =
     let
-      windows = "win-arm64;win-x64";
-      runtimes = rids: ''-p:RuntimeIdentifiers="${rids}"'';
+      windows = [
+        "win-arm64"
+        "win-x64"
+      ];
+      runtimes = lib.concatStringsSep ";" windows;
       flags = lib.escapeShellArgs (
         generator.dotnetFlags
         ++ [
@@ -95,58 +110,52 @@ let
         ]
       );
     in
-    mkDotnetModule (
-      generator
-      // {
-        pname = "clangsharp-feed";
-        nativeBuildInputs = [ nuget ];
-        env.SKIP_USE_CURRENT_RUNTIME = "1";
-        configurePhase = ''
-          runHook preConfigure
-          dotnet restore "$dotnetProjectFiles" ${flags} \
-            -p:NuGetAudit=false '${runtimes "linux-arm64;linux-x64;osx-arm64;${windows}"}'
-          runHook postConfigure
-        '';
-        buildPhase = ''
-          runHook preBuild
-          dotnet pack "$dotnetProjectFiles" -c Release --no-restore --output packed ${flags} \
-            -p:Version=${release} '${runtimes windows}'
-          runHook postBuild
-        '';
-        installPhase = ''
-          runHook preInstall
-          HOME="$TMPDIR" nuget init packed "$out" -Expand
-          runHook postInstall
-        '';
-        dontFixup = true;
-      }
-    );
+    module windows {
+      pname = "clangsharp-feed";
+      nativeBuildInputs = [ nuget ];
+      env.SKIP_USE_CURRENT_RUNTIME = "1";
+      configurePhase = ''
+        runHook preConfigure
+        dotnet restore "$dotnetProjectFiles" ${flags} \
+          -p:NuGetAudit=false -p:RuntimeIdentifiers="\"''${keepNugetConfig:+linux-arm64;linux-x64;osx-arm64;}${runtimes}\""
+        runHook postConfigure
+      '';
+      buildPhase = ''
+        runHook preBuild
+        dotnet pack "$dotnetProjectFiles" -c Release --no-restore --output packed ${flags} \
+          -p:Version=${release} -p:DeterministicTimestamp="$SOURCE_DATE_EPOCH" '-p:RuntimeIdentifiers="${runtimes}"'
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        HOME="$TMPDIR" nuget init packed "$out"
+        runHook postInstall
+      '';
+      dontFixup = true;
+    };
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
-(mkDotnetModule (
-  generator
-  // {
-    pname = "clangsharp";
-    dotnet-runtime = dotnet-sdk.runtime;
-    executables = [ "ClangSharpPInvokeGenerator" ];
-    runtimeDeps = [
-      libClangSharp
-      llvm.libclang.lib
-      zstd
-    ];
-    postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
-      ln -sf "${libClangSharp}/lib/libClangSharp${shlib}" "$out/lib/clangsharp/libClangSharp${shlib}"
-      ln -sf "${llvm.libclang.lib}/lib/libclang${shlib}" "$out/lib/clangsharp/libclang${shlib}"
-    '';
-    passthru = {
-      inherit feed libClangSharp;
-      versions = release;
-      updateScript = nix-update-script { extraArgs = [ "--version-regex=^v(23\\.[0-9.]+)$" ]; };
-    };
-  }
-)).overrideAttrs
+(module [ (dotnetCorePackages.systemToDotnetRid stdenv.hostPlatform.system) ] {
+  pname = "clangsharp";
+  dotnet-runtime = dotnet-sdk.runtime;
+  executables = [ "ClangSharpPInvokeGenerator" ];
+  runtimeDeps = [
+    libClangSharp
+    llvm.libclang.lib
+    zstd
+  ];
+  postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
+    ln -sf "${libClangSharp}/lib/libClangSharp${shlib}" "$out/lib/clangsharp/libClangSharp${shlib}"
+    ln -sf "${llvm.libclang.lib}/lib/libclang${shlib}" "$out/lib/clangsharp/libclang${shlib}"
+  '';
+  passthru = {
+    inherit feed libClangSharp;
+    versions = release;
+    updateScript = nix-update-script { extraArgs = [ "--version-regex=^v(23\\.[0-9.]+)$" ]; };
+  };
+}).overrideAttrs
   (old: {
     passthru = old.passthru // {
       inherit (feed) fetch-deps;
