@@ -125,6 +125,7 @@ in
           "CARGO_REGISTRY_TOKEN"
         ] (_: { })
         // {
+          DOPPLER_TOKEN.item = "DOPPLER_PERSONAL_TOKEN";
           TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
           TSCLI_OAUTH_CLIENT_SECRET = {
             item = "TAILSCALE_OAUTH_CLIENT_SECRET";
