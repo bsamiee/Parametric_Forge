@@ -65,7 +65,7 @@ async fn run() -> Result<(), CacheError> {
         stream_buffer_bytes,
         config.upload.concurrency,
     ));
-    let auth = Authorizer::new(&config.read_write_token, config.read_only_token());
+    let auth = Authorizer::new(&config.service_access_token);
     let (uploads, upload_worker) =
         UploadQueue::spawn(Arc::clone(&remote), Arc::clone(&telemetry), &config.upload);
     let upload_depth = uploads.depth_handle();

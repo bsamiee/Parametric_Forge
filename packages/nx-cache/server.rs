@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
-use crate::auth::{Authorizer, Operation};
+use crate::auth::Authorizer;
 use crate::disk::{CommitKind, DiskCache, LocalRead, TempFileGuard};
 use crate::error::CacheError;
 use crate::hash::CacheHash;
@@ -138,7 +138,7 @@ async fn get_artifact(
     Path(raw_hash): Path<String>,
 ) -> Result<Response, CacheError> {
     let started = Instant::now();
-    state.auth.authorize(&headers, Operation::Read)?;
+    state.auth.authorize(&headers)?;
     let hash = CacheHash::parse(&raw_hash)?;
 
     if let Some(response) = try_serve_local(&state, &hash, started).await {
@@ -495,7 +495,7 @@ async fn put_artifact(
     body: Body,
 ) -> Result<StatusCode, CacheError> {
     let started = Instant::now();
-    state.auth.authorize(&headers, Operation::Write)?;
+    state.auth.authorize(&headers)?;
     validate_expect(&headers)?;
     validate_content_length(&headers, state.max_object_bytes)?;
     let hash = CacheHash::parse(&raw_hash)?;

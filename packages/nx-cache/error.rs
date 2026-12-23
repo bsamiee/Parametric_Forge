@@ -17,8 +17,6 @@ pub(crate) enum CacheError {
     },
     #[error("unauthorized request")]
     Unauthorized,
-    #[error("forbidden request")]
-    Forbidden,
     #[error("invalid cache hash")]
     InvalidHash,
     #[error("unsupported expectation")]
@@ -48,7 +46,6 @@ impl IntoResponse for CacheError {
     fn into_response(self) -> Response {
         match self {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden").into_response(),
             Self::InvalidHash => (StatusCode::BAD_REQUEST, "invalid hash").into_response(),
             Self::ExpectationFailed => {
                 (StatusCode::EXPECTATION_FAILED, "expectation failed").into_response()

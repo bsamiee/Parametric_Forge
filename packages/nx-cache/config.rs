@@ -86,10 +86,8 @@ pub(crate) struct Config {
     bind_address: IpAddr,
     #[arg(long, env = "PORT", default_value_t = DEFAULT_PORT)]
     port: u16,
-    #[arg(long = "service-access-token", env = "SERVICE_ACCESS_TOKEN", value_parser = parse_non_empty)]
-    pub(crate) read_write_token: String,
-    #[arg(long = "read-only-access-token", env = "READ_ONLY_ACCESS_TOKEN")]
-    read_only_token: Option<String>,
+    #[arg(long, env = "SERVICE_ACCESS_TOKEN", value_parser = parse_non_empty)]
+    pub(crate) service_access_token: String,
     #[arg(long, env = "CACHE_DIR")]
     cache_dir: Option<PathBuf>,
     #[arg(long, env = "CACHE_DIRECTORY")]
@@ -117,12 +115,6 @@ impl Config {
 
     pub(crate) const fn listen(&self) -> SocketAddr {
         SocketAddr::new(self.bind_address, self.port)
-    }
-
-    pub(crate) fn read_only_token(&self) -> Option<&str> {
-        self.read_only_token
-            .as_deref()
-            .filter(|token| !token.is_empty())
     }
 
     pub(crate) fn cache_dir(&self) -> Result<PathBuf, CacheError> {
