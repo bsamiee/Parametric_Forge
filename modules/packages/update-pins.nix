@@ -50,11 +50,16 @@ in
             lib.filterAttrs (_: pkg: lib.isList (pkg.updateScript or null)) localPackages
             |> lib.mapAttrs (
               name: pkg:
-              pkg.updateScript
-              ++ [
-                "--flake"
-                name
-              ]
+              let
+                path = manifest.recipes.${name};
+              in
+              {
+                command = pkg.updateScript ++ [
+                  "--flake"
+                  name
+                ];
+                path = repoPath (if baseNameOf path == "package.nix" then dirOf path else path);
+              }
             );
           crate_links.zellij-unwrapped = {
             manifest = repoPath ../../packages/zellij-statusbar/Cargo.toml;

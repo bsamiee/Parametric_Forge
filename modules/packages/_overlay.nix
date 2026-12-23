@@ -808,7 +808,9 @@ in
               in
               final.fetchPnpmDeps {
                 pname = "${finalAttrs.pname}-${
-                  builtins.substring 0 8 (builtins.hashString "sha256" "${finalAttrs.src} ${pnpm.version}")
+                  builtins.substring 0 8 (
+                    builtins.hashString "sha256" "${pnpm.version} ${builtins.readFile (root + "/pnpm-lock.yaml")}"
+                  )
                 }";
                 inherit (finalAttrs) version src;
                 inherit pnpm hash;

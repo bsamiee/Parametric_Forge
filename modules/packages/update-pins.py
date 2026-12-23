@@ -245,6 +245,18 @@ class LockRow(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     root: str
 
 
+class Recipe(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Update command of a local recipe and the file or folder it writes."""
+
+    command: tuple[str, ...]
+    path: str
+
+    @property
+    def is_nightly(self) -> bool:
+        """Report whether the update tracks a branch or unstable channel."""
+        return not NIGHTLY_UPDATE_FLAGS.isdisjoint(self.command)
+
+
 class CrateLink(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """Cargo manifest linked to an upstream recipe version."""
 
@@ -256,7 +268,7 @@ class Config(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """Repository-relative paths and update metadata written by update-pins.nix."""
 
     spec: Mapping[str, GitHubSource | IndexSource | GitSource | PyPISource | BlenderDailySource | RhinoSdkSource | DuckDBSource]
-    recipes: Mapping[str, tuple[str, ...]]
+    recipes: Mapping[str, Recipe]
     crate_links: Mapping[str, CrateLink]
     system: str
     nixpkgs: str
@@ -473,6 +485,21 @@ async def collect_failures(tasks: Sequence[tuple[str, Callable[[], Awaitable[Seq
     """Run failure-returning tasks concurrently and flatten both returned and caught expected failures."""
     nested, raised = partition_results(await run_all(tasks))
     return (*(failure for group in nested.values() for failure in group), *raised)
+
+
+async def whole(root: Path, env: Mapping[str, str], paths: Sequence[str], step: Callable[[], Awaitable[Sequence[StageFailure]]], /) -> Sequence[StageFailure]:
+    """Run one update unit, putting back the tracked files under its paths unless every part succeeds."""
+    names = (await run("git", "ls-files", "-z", "--", *paths, cwd=root, env=env)).split("\0")
+    held = {file: file.read_bytes() for name in names if (file := root / name).is_file()}
+    complete = False
+    try:
+        failures = await step()
+        complete = not failures
+        return failures
+    finally:
+        for file, content in held.items():
+            if not complete and not (file.is_file() and file.read_bytes() == content):
+                file.write_bytes(content)
 
 
 class Resolver:
@@ -770,11 +797,6 @@ def regressed(old: Pin | None, new: Pin, source: SourceBase, /) -> bool:
     return bool(live[0] and found[0]) and found < live
 
 
-def recipe_is_nightly(argv: Sequence[str], /) -> bool:
-    """Report whether a recipe updateScript tracks a branch or unstable channel."""
-    return any(arg in NIGHTLY_UPDATE_FLAGS for arg in argv)
-
-
 def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
     """Write new or changed text, or print the change on a dry run."""
     if path.exists() and path.read_text(encoding="utf-8") == text:
@@ -891,8 +913,8 @@ async def update_tools(
     cargo_rows = tuple(row for row in rows[LockKind.CARGO] if f"{row.dir}/Cargo.toml" not in deferred_manifests)
     tasks: list[tuple[str, Callable[[], Awaitable[Sequence[StageFailure]]]]] = [
         *((f"tools:{row.dir}", partial(_run_effect, ("cargo", "update", "--manifest-path", f"{row.dir}/Cargo.toml"), root, env, dry_run=dry_run)) for row in cargo_rows),
-        *((f"tools:{row.dir}", partial(pnpm_update, row)) for row in rows[LockKind.PNPM]),
-        *((f"tools:{uv_root}", partial(uv_update, uv_root)) for uv_root in dict.fromkeys(row.root for row in rows[LockKind.UV])),
+        *((f"tools:{row.dir}", partial(whole, root, env, (row.root,), partial(pnpm_update, row))) for row in rows[LockKind.PNPM]),
+        *((f"tools:{uv_root}", partial(whole, root, env, (uv_root,), partial(uv_update, uv_root))) for uv_root in dict.fromkeys(row.root for row in rows[LockKind.UV])),
     ]
     return await collect_failures(tasks)
 
@@ -907,12 +929,12 @@ async def update_packages(
     root: Path, cfg: Config, env: Mapping[str, str], pattern: re.Pattern[str], cadence: Cadence, named: Sequence[str], /, *, jobs: int, dry_run: bool
 ) -> tuple[StageFailure, ...]:
     """Run each selected recipe's updateScript, then sync crates linked to its release."""
-    unknown = tuple(StageFailure(label=name, detail="no updateScript for recipe") for name in named if name not in cfg.recipes)
+    unknown = tuple(StageFailure(label=name, detail=f"no recipe with an updateScript on {cfg.system}") for name in named if name not in cfg.recipes)
     limit = anyio.CapacityLimiter(jobs)
 
     async def update_one(name: str) -> tuple[StageFailure, ...]:
         async with limit:
-            await effect(*cfg.recipes[name], cwd=root, env=env, dry_run=dry_run)
+            await effect(*cfg.recipes[name].command, cwd=root, env=env, dry_run=dry_run)
         match cfg.crate_links.get(name):
             case CrateLink(manifest=manifest, crates=(crate, *dependents)) if not dry_run:
                 version = (await run("nix", "eval", "--raw", f".#packages.{cfg.system}.{name}.version", cwd=root, env=env)).strip()
@@ -924,11 +946,10 @@ async def update_packages(
         return ()
 
     selected = (
-        tuple(name for name in named if name in cfg.recipes)
-        if named
-        else tuple(name for name, argv in cfg.recipes.items() if pattern.search(name) and cadence.matches(nightly=recipe_is_nightly(argv)))
+        tuple(name for name in named if name in cfg.recipes) if named else tuple(name for name, recipe in cfg.recipes.items() if pattern.search(name) and cadence.matches(nightly=recipe.is_nightly))
     )
-    failures = await collect_failures(tuple((name, partial(update_one, name)) for name in selected))
+    links = {name: (str(Path(link.manifest).parent),) for name, link in cfg.crate_links.items()}
+    failures = await collect_failures(tuple((name, partial(whole, root, env, (cfg.recipes[name].path, *links.get(name, ())), partial(update_one, name))) for name in selected))
     return (*unknown, *failures)
 
 
@@ -1022,7 +1043,7 @@ async def updated(args: argparse.Namespace, /) -> int:
     selected_recipes = (
         frozenset(name for name in args.packages if name in cfg.recipes)
         if args.packages
-        else frozenset(name for name, argv in cfg.recipes.items() if args.filter.search(name) and args.cadence.matches(nightly=recipe_is_nightly(argv)))
+        else frozenset(name for name, recipe in cfg.recipes.items() if args.filter.search(name) and args.cadence.matches(nightly=recipe.is_nightly))
     )
     deferred_manifests = frozenset(link.manifest for name, link in cfg.crate_links.items() if name in selected_recipes) if Mode.PACKAGES in selected else frozenset()
 
