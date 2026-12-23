@@ -8,17 +8,10 @@ in
   flake.modules.darwin.base =
     { lib, ... }:
     {
-      system.activationScripts.postActivation.text = lib.mkMerge [
-        (lib.mkBefore ''
-          trap 'postActivationFailed=1' ERR
-          set +e
-        '')
-        (lib.mkAfter ''
-          set -e
-          trap - ERR
-          [[ ! -v postActivationFailed ]] || trap 'exit 1' EXIT
-        '')
-      ];
+      system.activationScripts.postActivation.text = lib.mkBefore ''
+        set +e
+        trap '[[ ''${ trap -P EXIT; } ]] || trap "exit 1" EXIT' ERR
+      '';
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
