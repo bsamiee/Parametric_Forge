@@ -1,56 +1,45 @@
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use futures_util::stream::{self, StreamExt};
+use futures_util::stream::{self, PollNext, StreamExt};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time;
 
 use crate::config::UploadSettings;
-use crate::disk::PinGuard;
-use crate::hash::CacheHash;
+use crate::disk::Reservation;
 use crate::remote::RemoteStore;
-use crate::telemetry::Telemetry;
+use crate::telemetry::{Operation, Outcome, Telemetry, Transfer};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(crate) struct UploadJob {
-    hash: CacheHash,
-    path: PathBuf,
+struct UploadJob {
+    object: Reservation,
     size: u64,
-    pin: PinGuard,
+    unfinished: bool,
+    transfer: Transfer,
 }
 
 impl UploadJob {
-    pub(crate) const fn new(hash: CacheHash, path: PathBuf, size: u64, pin: PinGuard) -> Self {
-        Self {
-            hash,
-            path,
-            size,
-            pin,
+    #[tracing::instrument(skip_all, fields(hash = %self.object.hash()))]
+    async fn run(mut self, remote: Arc<RemoteStore>) {
+        let hash = self.object.hash();
+        let persisted = async {
+            let outcome = if self.unfinished && remote.holds(hash, self.size).await? {
+                Outcome::Present
+            } else {
+                remote.upload(hash, &self.object.path(), self.size).await?;
+                Outcome::Stored
+            };
+            self.object.mark_persisted().await.map(|()| outcome)
         }
-    }
-}
-
-#[derive(Debug)]
-struct DepthGuard {
-    counter: Arc<AtomicUsize>,
-}
-
-impl DepthGuard {
-    fn acquire(counter: &Arc<AtomicUsize>) -> Self {
-        counter.fetch_add(1, Ordering::Relaxed);
-        Self {
-            counter: Arc::clone(counter),
+        .await;
+        match persisted {
+            Ok(outcome @ Outcome::Stored) => self.transfer.complete(outcome, self.size),
+            Ok(outcome) => self.transfer.complete(outcome, 0),
+            Err(error) => self.transfer.fail(&error),
         }
-    }
-}
-
-impl Drop for DepthGuard {
-    fn drop(&mut self) {
-        self.counter.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -58,8 +47,7 @@ impl Drop for DepthGuard {
 
 #[derive(Debug, Clone)]
 pub(crate) struct UploadQueue {
-    sender: mpsc::Sender<(UploadJob, DepthGuard)>,
-    depth: Arc<AtomicUsize>,
+    sender: mpsc::Sender<UploadJob>,
     telemetry: Arc<Telemetry>,
     enqueue_timeout: Duration,
 }
@@ -69,80 +57,49 @@ impl UploadQueue {
         remote: Arc<RemoteStore>,
         telemetry: Arc<Telemetry>,
         settings: &UploadSettings,
+        unfinished: Vec<(Reservation, u64)>,
     ) -> (Self, JoinHandle<()>) {
         let (sender, mut receiver) = mpsc::channel(settings.queue_capacity.get());
-        let depth = Arc::new(AtomicUsize::new(0));
-        let enqueue_timeout = settings.enqueue_timeout;
-        let concurrency = settings.concurrency.get();
-        let worker_telemetry = Arc::clone(&telemetry);
-        let worker = tokio::spawn(async move {
-            stream::poll_fn(move |cx| receiver.poll_recv(cx))
-                .for_each_concurrent(concurrency, |(job, depth_guard)| {
-                    let remote = Arc::clone(&remote);
-                    let telemetry = Arc::clone(&worker_telemetry);
-                    async move {
-                        let UploadJob {
-                            hash,
-                            path,
-                            size,
-                            pin,
-                        } = job;
-                        match remote.upload(&hash, &path, size).await {
-                            Ok(()) => {
-                                tracing::debug!(
-                                    hash = %hash,
-                                    size,
-                                    "uploaded artifact to remote store"
-                                );
-                            }
-                            Err(err) => {
-                                telemetry.record_upload_failure();
-                                tracing::error!(
-                                    hash = %hash,
-                                    size,
-                                    error = %err,
-                                    "remote upload failed; artifact remains cached locally"
-                                );
-                            }
-                        }
-                        drop(pin);
-                        drop(depth_guard);
-                    }
-                })
-                .await;
-        });
-
-        (
-            Self {
-                sender,
-                depth,
-                telemetry,
-                enqueue_timeout,
-            },
-            worker,
-        )
+        let accepted = stream::poll_fn(move |context| receiver.poll_recv(context));
+        let unfinished = unfinished
+            .into_iter()
+            .map(|(object, size)| UploadJob {
+                object,
+                size,
+                unfinished: true,
+                transfer: telemetry.begin(Operation::Upload),
+            })
+            .collect::<Vec<_>>();
+        let worker =
+            stream::select_with_strategy(accepted, stream::iter(unfinished), |(): &mut ()| {
+                PollNext::Left
+            })
+            .for_each_concurrent(settings.concurrency.get(), move |job| {
+                job.run(Arc::clone(&remote))
+            });
+        let queue = Self {
+            sender,
+            telemetry,
+            enqueue_timeout: settings.enqueue_timeout,
+        };
+        (queue, tokio::spawn(worker))
     }
 
-    pub(crate) fn depth_handle(&self) -> Arc<AtomicUsize> {
-        Arc::clone(&self.depth)
-    }
-
-    pub(crate) async fn enqueue(&self, job: UploadJob) {
-        let hash = job.hash.clone();
-        let guard = DepthGuard::acquire(&self.depth);
-        match tokio::time::timeout(self.enqueue_timeout, self.sender.send((job, guard))).await {
-            Ok(Ok(())) => {}
-            Ok(Err(_)) => {
-                self.telemetry.record_upload_failure();
-                tracing::warn!(hash = %hash, "upload queue closed; skipping remote persistence");
-            }
-            Err(_) => {
-                self.telemetry.record_upload_failure();
-                tracing::warn!(
-                    hash = %hash,
-                    "upload queue saturated; artifact cached locally without remote upload"
-                );
-            }
+    pub(crate) async fn enqueue(&self, object: Reservation, size: u64) {
+        let mut job = UploadJob {
+            object,
+            size,
+            unfinished: false,
+            transfer: self.telemetry.begin(Operation::Upload),
+        };
+        if let Ok(Ok(permit)) = time::timeout(self.enqueue_timeout, self.sender.reserve()).await {
+            permit.send(job);
+        } else {
+            job.transfer.complete(Outcome::Rejected, 0);
+            tracing::warn!(
+                hash = %job.object.hash(),
+                "upload queue saturated; artifact stays on disk until the next start"
+            );
         }
     }
 }

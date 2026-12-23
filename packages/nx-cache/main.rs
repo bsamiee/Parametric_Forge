@@ -10,128 +10,104 @@ mod server;
 mod telemetry;
 mod upload;
 
+use std::error::Error;
+use std::io;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
+use clap::Parser;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::runtime::Runtime;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
 use crate::auth::Authorizer;
 use crate::config::Config;
 use crate::disk::DiskCache;
-use crate::error::CacheError;
 use crate::remote::RemoteStore;
-use crate::server::{AppState, FetchFlights};
-use crate::telemetry::TelemetrySession;
+use crate::server::AppState;
+use crate::telemetry::Telemetry;
 use crate::upload::UploadQueue;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        if let Ok(mut sigterm) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            _ = sigterm.recv().await;
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
+async fn terminated() -> io::Result<()> {
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
-        () = ctrl_c => {}
-        () = terminate => {}
+        _ = interrupt.recv() => {}
+        _ = terminate.recv() => {}
     }
+    Ok(())
 }
 
-async fn run() -> Result<(), CacheError> {
-    let config = Config::from_env()?;
-    let cache_dir = config.cache_dir()?;
-    let listen_addr = config.listen();
-    let stream_buffer_bytes = config.stream_buffer_bytes.get();
-    let max_object_bytes = config.max_object_bytes();
-
-    let mut telemetry_session = TelemetrySession::init()?;
-    let telemetry = telemetry_session.telemetry();
-    let disk = DiskCache::open_and_hydrate(cache_dir, config.max_disk_bytes).await?;
-    let remote = Arc::new(RemoteStore::new(
-        &config.s3,
-        stream_buffer_bytes,
-        config.upload.concurrency,
-    ));
-    let auth = Authorizer::new(&config.service_access_token);
-    let (uploads, upload_worker) =
-        UploadQueue::spawn(Arc::clone(&remote), Arc::clone(&telemetry), &config.upload);
-    let upload_depth = uploads.depth_handle();
-    telemetry_session.observe_runtime(&disk, &upload_depth);
-
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let evictor = tokio::spawn(Arc::clone(&disk).run_evictor(Arc::clone(&telemetry), shutdown_rx));
-
-    let state = AppState {
-        auth,
+async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn Error>> {
+    let (disk, unfinished) = DiskCache::load(
+        config.cache_directory,
+        config.max_disk_bytes,
+        config.stream_buffer_bytes.get(),
+        Arc::clone(&telemetry),
+    )
+    .await?;
+    telemetry.observe(&disk);
+    let remote = Arc::new(RemoteStore::new(&config.s3)?);
+    let (uploads, worker) = UploadQueue::spawn(
+        Arc::clone(&remote),
+        Arc::clone(&telemetry),
+        &config.upload,
+        unfinished,
+    );
+    let listener = TcpListener::bind((config.bind_address, config.port)).await?;
+    tracing::info!(address = %listener.local_addr()?, "listening");
+    let router = server::router(AppState {
+        auth: Authorizer::new(&config.service_access_token),
         disk,
         remote,
         uploads,
         telemetry,
-        remote_fetches: FetchFlights::default(),
-        stream_buffer_bytes,
-        max_object_bytes,
+        fills: Arc::default(),
+        max_object_bytes: config.max_object_bytes.min(config.max_disk_bytes),
+    });
+
+    let stopping = CancellationToken::new();
+    let drained = async {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(stopping.clone().cancelled_owned())
+            .await?;
+        worker.await?;
+        tracing::info!("every request and upload finished");
+        Ok(())
     };
-    let listener = TcpListener::bind(listen_addr)
-        .await
-        .map_err(|source| CacheError::Bind {
-            addr: listen_addr,
-            source,
-        })?;
-    tracing::info!(addr = %listen_addr, "listening");
-
-    let serve_result = axum::serve(listener, server::router(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|source| CacheError::Bind {
-            addr: listen_addr,
-            source,
-        });
-
-    let pending = upload_depth.load(Ordering::Relaxed);
-    tracing::info!(
-        pending_uploads = pending,
-        drain_timeout_secs = config.shutdown_drain_timeout.as_secs(),
-        "http server drained; flushing queued remote uploads"
-    );
-    match tokio::time::timeout(config.shutdown_drain_timeout, upload_worker).await {
-        Ok(Ok(())) => tracing::info!("all queued remote uploads drained cleanly"),
-        Ok(Err(err)) => tracing::error!(error = %err, "upload worker exited abnormally"),
-        Err(_) => tracing::warn!(
-            remaining_uploads = upload_depth.load(Ordering::Relaxed),
-            "timed out waiting for queued remote uploads to drain"
-        ),
+    let expired = async {
+        terminated().await?;
+        stopping.cancel();
+        tokio::time::sleep(config.shutdown_drain_timeout).await;
+        tracing::warn!("drain deadline passed; the next start resumes unfinished uploads");
+        Ok(())
+    };
+    tokio::select! {
+        finished = drained => finished,
+        abandoned = expired => abandoned,
     }
-
-    _ = shutdown_tx.send(true);
-    _ = evictor.await;
-    telemetry_session.shutdown();
-    serve_result
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn run(config: Config) -> Result<(), Box<dyn Error>> {
+    let (provider, telemetry) = Telemetry::start()?;
+    let served = Runtime::new()?.block_on(serve(config, telemetry));
+    provider.shutdown()?;
+    served
+}
+
+fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-
-    run().await.map_or_else(
-        |err| {
-            tracing::error!(error = %err, "nx-cache exited with error");
+    run(Config::parse()).map_or_else(
+        |error| {
+            tracing::error!(%error, "nx-cache exited with error");
             ExitCode::FAILURE
         },
         |()| ExitCode::SUCCESS,

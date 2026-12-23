@@ -1,13 +1,22 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::fs::{self, File, Metadata, Permissions};
 use std::io;
+use std::iter;
+use std::mem;
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::task::Poll;
+use std::time::{Duration, SystemTime};
 
-use futures_util::stream::{self, StreamExt};
-use tokio::fs::{self, File};
-use tokio::sync::{Notify, watch};
+use bytes::Bytes;
+use futures_util::future::{self, OptionFuture};
+use futures_util::stream::{self, Stream, StreamExt, TryStreamExt};
+use lru::LruCache;
+use rustix::fs::{AtFlags, CWD, Mode, OFlags};
+use tokio::sync::Notify;
+use tokio::task;
 
 use crate::error::CacheError;
 use crate::hash::CacheHash;
@@ -15,581 +24,462 @@ use crate::telemetry::{EvictionReason, Telemetry};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TMP_DIR_NAME: &str = ".tmp";
-const EVICT_DELETE_CONCURRENCY: usize = 8;
-const HIGH_WATERMARK_PCT: u64 = 95;
-const LOW_WATERMARK_PCT: u64 = 85;
-const MTIME_TOUCH_INTERVAL: Duration = Duration::from_secs(3600);
-const COMPACT_MIN_QUEUE: usize = 1024;
+const MTIME_TOUCH_INTERVAL: Duration = Duration::from_hours(1);
+const PERSISTED_MODE: u32 = 0o400;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommitKind {
-    Put,
-    ReadThrough,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DiskStats {
     pub(crate) total_bytes: u64,
+    pub(crate) max_bytes: u64,
     pub(crate) entries: usize,
 }
 
-#[derive(Debug)]
-pub(crate) enum LocalRead {
-    Hit { file: File, size: u64 },
-    Miss,
-    Corrupt,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Identity {
+    inode: u64,
+    size: u64,
+}
+
+impl From<&Metadata> for Identity {
+    fn from(metadata: &Metadata) -> Self {
+        Self {
+            inode: metadata.ino(),
+            size: metadata.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Owner {
+    Writer(Option<Identity>),
+    Evictor(Option<Identity>),
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
-struct Entry {
-    size: u64,
-    seq: u64,
-    pins: usize,
+#[derive(Debug, Clone)]
+pub(crate) struct Object {
+    file: Arc<File>,
+    identity: Identity,
+    head: Bytes,
 }
 
-#[derive(Debug, Default)]
-struct LruIndex {
-    entries: HashMap<CacheHash, Entry>,
-    evict_queue: VecDeque<(u64, CacheHash)>,
-    in_flight: HashSet<CacheHash>,
-    total_bytes: u64,
-    next_seq: u64,
-}
-
-impl LruIndex {
-    const fn bump_seq(&mut self) -> u64 {
-        let seq = self.next_seq;
-        self.next_seq = self.next_seq.saturating_add(1);
-        seq
-    }
-
-    fn push_evictable(&mut self, seq: u64, hash: CacheHash) {
-        self.evict_queue.push_back((seq, hash));
-        let limit = self.entries.len().saturating_mul(2).max(COMPACT_MIN_QUEUE);
-        if self.evict_queue.len() > limit {
-            self.evict_queue.retain(|(queued_seq, queued_hash)| {
-                self.entries
-                    .get(queued_hash)
-                    .is_some_and(|entry| entry.seq == *queued_seq && entry.pins == 0)
-            });
-        }
-    }
-
-    fn insert(&mut self, hash: CacheHash, size: u64, pinned: bool) {
-        let seq = self.bump_seq();
-        let added_pins = usize::from(pinned);
-        let prev_pins = self.entries.remove(&hash).map_or(0, |old| {
-            self.total_bytes = self.total_bytes.saturating_sub(old.size);
-            old.pins
-        });
-        let pins = prev_pins.saturating_add(added_pins);
-        self.total_bytes = self.total_bytes.saturating_add(size);
-        if pins == 0 {
-            self.push_evictable(seq, hash.clone());
-        }
-        self.entries.insert(hash, Entry { size, seq, pins });
-    }
-
-    fn touch(&mut self, hash: &CacheHash, size: u64) {
-        match self.entries.get(hash).copied() {
-            Some(old) => {
-                let seq = self.bump_seq();
-                self.total_bytes = self
-                    .total_bytes
-                    .saturating_sub(old.size)
-                    .saturating_add(size);
-                if old.pins == 0 {
-                    self.push_evictable(seq, hash.clone());
-                }
-                self.entries.insert(
-                    hash.clone(),
-                    Entry {
-                        size,
-                        seq,
-                        pins: old.pins,
-                    },
-                );
-            }
-            None => self.insert(hash.clone(), size, false),
-        }
-    }
-
-    fn remove(&mut self, hash: &CacheHash) {
-        if let Some(old) = self.entries.remove(hash) {
-            self.total_bytes = self.total_bytes.saturating_sub(old.size);
-        }
-    }
-
-    fn unpin(&mut self, hash: &CacheHash) {
-        let Some(entry) = self.entries.get_mut(hash) else {
-            return;
-        };
-        entry.pins = entry.pins.saturating_sub(1);
-        if entry.pins == 0 {
-            let seq = self.next_seq;
-            self.next_seq = seq.saturating_add(1);
-            entry.seq = seq;
-            self.push_evictable(seq, hash.clone());
-        }
-    }
-
-    fn pop_evictions(&mut self, target_bytes: u64) -> Vec<CacheHash> {
-        std::iter::from_fn(|| {
-            if self.total_bytes <= target_bytes {
-                return None;
-            }
-            let victim =
-                std::iter::from_fn(|| self.evict_queue.pop_front()).find(|(seq, hash)| {
-                    self.entries
-                        .get(hash)
-                        .is_some_and(|entry| entry.seq == *seq && entry.pins == 0)
-                })?;
-            self.remove(&victim.1);
-            Some(victim.1)
+impl Object {
+    fn read(file: Arc<File>, buffer_bytes: usize) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        let identity = Identity::from(&metadata);
+        let head = read_chunk(&file, 0, identity.size, buffer_bytes)?;
+        _ = metadata
+            .modified()?
+            .elapsed()
+            .is_ok_and(|age| age >= MTIME_TOUCH_INTERVAL)
+            .then(|| file.set_modified(SystemTime::now()));
+        Ok(Self {
+            file,
+            identity,
+            head,
         })
-        .collect()
+    }
+
+    pub(crate) const fn size(&self) -> u64 {
+        self.identity.size
+    }
+}
+
+#[derive(Debug)]
+struct Index {
+    idle: LruCache<CacheHash, Identity>,
+    owned: HashMap<CacheHash, Owner>,
+    total_bytes: u64,
+}
+
+impl Index {
+    fn find(&mut self, hash: &CacheHash) -> Option<Identity> {
+        match self.owned.get(hash) {
+            Some(Owner::Writer(object)) => *object,
+            Some(Owner::Evictor(_)) => None,
+            None => self.idle.get(hash).copied(),
+        }
+    }
+
+    fn reserve(&mut self, hash: &CacheHash) -> Poll<Result<(), CacheError>> {
+        match self.owned.get(hash) {
+            Some(Owner::Evictor(_)) => Poll::Pending,
+            None if !self.idle.contains(hash) => {
+                self.owned.insert(hash.clone(), Owner::Writer(None));
+                Poll::Ready(Ok(()))
+            }
+            _ => Poll::Ready(Err(CacheError::Conflict)),
+        }
+    }
+
+    fn settle(&mut self, hash: &CacheHash, object: Option<Identity>) {
+        if let Some(Owner::Writer(held) | Owner::Evictor(held)) = self.owned.get_mut(hash) {
+            let replaced = mem::replace(held, object).map_or(0, |held| held.size);
+            self.total_bytes = self.total_bytes - replaced + object.map_or(0, |object| object.size);
+        }
+    }
+
+    fn release(&mut self, hash: &CacheHash) -> Option<Owner> {
+        let owner = self.owned.remove(hash)?;
+        if let Owner::Writer(Some(object)) | Owner::Evictor(Some(object)) = owner {
+            self.idle.put(hash.clone(), object);
+        }
+        Some(owner)
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(crate) struct TempFileGuard {
-    path: PathBuf,
-    armed: bool,
+pub(crate) struct Reservation {
+    cache: Arc<DiskCache>,
+    hash: CacheHash,
 }
 
-impl TempFileGuard {
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
+impl Reservation {
+    pub(crate) const fn hash(&self) -> &CacheHash {
+        &self.hash
     }
 
-    fn disarm(mut self) {
-        self.armed = false;
+    pub(crate) fn path(&self) -> PathBuf {
+        self.hash.object_path(&self.cache.root)
     }
-}
 
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            let path = std::mem::take(&mut self.path);
-            match tokio::runtime::Handle::try_current() {
-                Ok(handle) => {
-                    _ = handle.spawn_blocking(move || _ = std::fs::remove_file(path));
-                }
-                Err(_) => _ = std::fs::remove_file(path),
+    pub(crate) async fn commit(self, file: Arc<File>, persisted: bool) -> Result<Self, CacheError> {
+        task::spawn_blocking(move || {
+            let path = self.path();
+            persisted
+                .then(|| file.set_permissions(Permissions::from_mode(PERSISTED_MODE)))
+                .transpose()?;
+            file.sync_all()?;
+            path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            let object = Identity::from(&file.metadata()?);
+            rustix::fs::linkat(&*file, "", CWD, &path, AtFlags::EMPTY_PATH)
+                .map_err(io::Error::from)?;
+            let mut index = self.cache.index();
+            index.settle(&self.hash, Some(object));
+            self.cache.relieve(&index);
+            drop(index);
+            Ok(self)
+        })
+        .await?
+    }
+
+    pub(crate) async fn mark_persisted(&self) -> Result<(), CacheError> {
+        let path = self.path();
+        task::spawn_blocking(move || {
+            fs::set_permissions(path, Permissions::from_mode(PERSISTED_MODE))
+        })
+        .await?
+        .map_err(CacheError::Disk)
+    }
+
+    fn evict(self, reason: EvictionReason) -> bool {
+        match fs::remove_file(self.path()) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                tracing::warn!(hash = %self.hash, %error, "failed to unlink evicted cache entry");
+                false
+            }
+            _ => {
+                self.cache.index().settle(&self.hash, None);
+                self.cache.telemetry.evicted(reason);
+                true
             }
         }
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct PutReservation {
-    cache: Arc<DiskCache>,
-    hash: CacheHash,
-}
-
-impl Drop for PutReservation {
+impl Drop for Reservation {
     fn drop(&mut self) {
-        let mut index = self.cache.lock_index();
-        index.in_flight.remove(&self.hash);
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct PinGuard {
-    cache: Arc<DiskCache>,
-    hash: CacheHash,
-}
-
-impl Drop for PinGuard {
-    fn drop(&mut self) {
-        let over_watermark = {
-            let mut index = self.cache.lock_index();
-            index.unpin(&self.hash);
-            index.total_bytes > self.cache.high_watermark
-        };
-        if over_watermark {
-            self.cache.evict_notify.notify_one();
+        let mut index = self.cache.index();
+        if let Some(Owner::Writer(_)) = index.release(&self.hash) {
+            self.cache.relieve(&index);
         }
+        drop(index);
+        self.cache.released.notify_waiters();
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct DiskCache {
     root: PathBuf,
-    tmp_dir: PathBuf,
     max_bytes: u64,
-    high_watermark: u64,
-    low_watermark: u64,
-    index: Mutex<LruIndex>,
-    evict_notify: Notify,
-    temp_counter: AtomicU64,
+    buffer_bytes: usize,
+    index: Mutex<Index>,
+    pressure: Notify,
+    released: Notify,
+    telemetry: Arc<Telemetry>,
 }
 
 impl DiskCache {
-    pub(crate) async fn open_and_hydrate(
+    pub(crate) async fn load(
         root: PathBuf,
         max_bytes: u64,
-    ) -> Result<Arc<Self>, CacheError> {
-        let tmp_dir = root.join(TMP_DIR_NAME);
-        fs::create_dir_all(&tmp_dir)
-            .await
-            .map_err(|source| CacheError::Disk {
-                path: tmp_dir.clone(),
-                source,
-            })?;
+        buffer_bytes: usize,
+        telemetry: Arc<Telemetry>,
+    ) -> Result<(Arc<Self>, Vec<(Reservation, u64)>), CacheError> {
+        let (root, objects) = task::spawn_blocking(move || {
+            fs::create_dir_all(&root)?;
+            let mut objects = scan(&root)?;
+            objects.sort_unstable_by_key(|(modified, ..)| *modified);
+            Ok::<_, io::Error>((root, objects))
+        })
+        .await??;
 
-        let scan_root = root.clone();
-        let scan_tmp = tmp_dir.clone();
-        let hydrated = tokio::task::spawn_blocking(move || scan_disk(&scan_root, &scan_tmp))
-            .await
-            .map_err(|err| CacheError::Remote {
-                operation: "hydrate_disk_cache",
-                detail: err.to_string(),
-            })??;
+        let total_bytes = objects.iter().map(|(_, _, object, _)| object.size).sum();
+        let (persisted, unfinished): (Vec<_>, Vec<_>) =
+            objects.into_iter().partition(|(.., persisted)| *persisted);
+        tracing::info!(
+            root = %root.display(),
+            entries = persisted.len() + unfinished.len(),
+            unfinished = unfinished.len(),
+            total_bytes,
+            "loaded local cache index"
+        );
+        let mut idle = LruCache::unbounded();
+        for (_, hash, object, _) in persisted {
+            idle.put(hash, object);
+        }
+        let owned = unfinished
+            .iter()
+            .map(|(_, hash, object, _)| (hash.clone(), Owner::Writer(Some(*object))))
+            .collect();
 
-        let high_watermark = watermark(max_bytes, HIGH_WATERMARK_PCT);
-        let low_watermark = watermark(max_bytes, LOW_WATERMARK_PCT);
-        let over_watermark = hydrated.total_bytes > high_watermark;
         let cache = Arc::new(Self {
             root,
-            tmp_dir,
             max_bytes,
-            high_watermark,
-            low_watermark,
-            index: Mutex::new(hydrated),
-            evict_notify: Notify::new(),
-            temp_counter: AtomicU64::new(0),
+            buffer_bytes,
+            index: Mutex::new(Index {
+                idle,
+                owned,
+                total_bytes,
+            }),
+            pressure: Notify::new(),
+            released: Notify::new(),
+            telemetry,
         });
-        if over_watermark {
-            cache.evict_notify.notify_one();
-        }
-        Ok(cache)
-    }
-
-    pub(crate) const fn max_bytes(&self) -> u64 {
-        self.max_bytes
+        cache.relieve(&cache.index());
+        tokio::spawn(Arc::clone(&cache).reclaim());
+        let unfinished = unfinished
+            .into_iter()
+            .map(|(_, hash, object, _)| {
+                let cache = Arc::clone(&cache);
+                (Reservation { cache, hash }, object.size)
+            })
+            .collect();
+        Ok((cache, unfinished))
     }
 
     pub(crate) fn stats(&self) -> DiskStats {
-        let index = self.lock_index();
+        let index = self.index();
         DiskStats {
             total_bytes: index.total_bytes,
-            entries: index.entries.len(),
+            max_bytes: self.max_bytes,
+            entries: index.idle.len() + index.owned.len(),
         }
     }
 
-    pub(crate) fn object_path(&self, hash: &CacheHash) -> PathBuf {
-        hash.object_path(&self.root)
+    pub(crate) const fn buffer_bytes(&self) -> usize {
+        self.buffer_bytes
     }
 
-    pub(crate) fn begin_put(
+    // --- [READS]
+
+    pub(crate) async fn open(self: &Arc<Self>, hash: &CacheHash) -> Option<Object> {
+        let indexed = self.index().find(hash)?;
+        let path = hash.object_path(&self.root);
+        let buffer_bytes = self.buffer_bytes;
+        let opened = task::spawn_blocking(move || {
+            File::open(path).and_then(|file| Object::read(Arc::new(file), buffer_bytes))
+        })
+        .await
+        .map_err(io::Error::from)
+        .flatten()
+        .and_then(|object| {
+            (object.identity == indexed)
+                .then_some(object)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+        });
+        opened
+            .inspect_err(|error| self.discard(hash, indexed, error))
+            .ok()
+    }
+
+    pub(crate) fn chunks(
+        self: &Arc<Self>,
+        hash: CacheHash,
+        object: Object,
+    ) -> impl Stream<Item = io::Result<Bytes>> + use<> {
+        let cache = Arc::clone(self);
+        let buffer_bytes = self.buffer_bytes;
+        let Object {
+            file,
+            identity,
+            head,
+        } = object;
+        let rest = stream::try_unfold(head.len() as u64, move |offset| {
+            let file = Arc::clone(&file);
+            let read = (offset < identity.size).then(|| {
+                task::spawn_blocking(move || read_chunk(&file, offset, identity.size, buffer_bytes))
+            });
+            async move {
+                let chunk = OptionFuture::from(read).await.transpose()?.transpose()?;
+                Ok(chunk.map(|chunk| {
+                    let next = offset + chunk.len() as u64;
+                    (chunk, next)
+                }))
+            }
+        });
+        stream::once(future::ready(Ok(head)))
+            .chain(rest)
+            .inspect_err(move |error| cache.discard(&hash, identity, error))
+    }
+
+    // --- [WRITES]
+
+    pub(crate) async fn stage(&self) -> Result<File, CacheError> {
+        let root = self.root.clone();
+        task::spawn_blocking(move || {
+            rustix::fs::open(
+                &root,
+                OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+        })
+        .await?
+        .map(File::from)
+        .map_err(|error| CacheError::Disk(error.into()))
+    }
+
+    pub(crate) async fn reserve(
         self: &Arc<Self>,
         hash: &CacheHash,
-    ) -> Result<PutReservation, CacheError> {
-        let mut index = self.lock_index();
-        if index.entries.contains_key(hash) || index.in_flight.contains(hash) {
-            return Err(CacheError::Conflict);
+    ) -> Result<Reservation, CacheError> {
+        loop {
+            let released = self.released.notified();
+            let reserved = self.index().reserve(hash);
+            match reserved {
+                Poll::Pending => released.await,
+                Poll::Ready(reserved) => {
+                    return reserved.map(|()| Reservation {
+                        cache: Arc::clone(self),
+                        hash: hash.clone(),
+                    });
+                }
+            }
         }
-        index.in_flight.insert(hash.clone());
+    }
+
+    pub(crate) async fn keep(
+        self: &Arc<Self>,
+        hash: &CacheHash,
+        filled: File,
+    ) -> Result<Object, CacheError> {
+        let buffer_bytes = self.buffer_bytes;
+        let object =
+            task::spawn_blocking(move || Object::read(Arc::new(filled), buffer_bytes)).await??;
+        if let Ok(reservation) = self.reserve(hash).await
+            && let Err(error) = reservation.commit(Arc::clone(&object.file), true).await
+        {
+            tracing::warn!(%error, "serving a remote artifact without keeping it on disk");
+        }
+        Ok(object)
+    }
+
+    // --- [EVICTION]
+
+    async fn reclaim(self: Arc<Self>) {
+        loop {
+            self.pressure.notified().await;
+            let cache = Arc::clone(&self);
+            _ = task::spawn_blocking(move || {
+                let target = cache.max_bytes / 20 * 17;
+                let evicted = iter::from_fn(|| {
+                    cache.withdraw(|index| {
+                        (index.total_bytes > target)
+                            .then(|| index.idle.pop_lru())
+                            .flatten()
+                    })
+                })
+                .map(|reservation| reservation.evict(EvictionReason::Capacity))
+                .take_while(|evicted| *evicted)
+                .count();
+                let DiskStats {
+                    total_bytes,
+                    entries,
+                    ..
+                } = cache.stats();
+                tracing::info!(evicted, total_bytes, entries, "completed eviction pass");
+            })
+            .await;
+        }
+    }
+
+    fn discard(self: &Arc<Self>, hash: &CacheHash, damaged: Identity, error: &impl Display) {
+        let withdrawn = self.withdraw(|index| {
+            (index.idle.peek(hash) == Some(&damaged))
+                .then(|| index.idle.pop_entry(hash))
+                .flatten()
+        });
+        if let Some(reservation) = withdrawn {
+            tracing::warn!(%hash, %error, "evicting a damaged cache entry");
+            task::spawn_blocking(move || reservation.evict(EvictionReason::Corrupt));
+        }
+    }
+
+    fn withdraw(
+        self: &Arc<Self>,
+        pick: impl FnOnce(&mut Index) -> Option<(CacheHash, Identity)>,
+    ) -> Option<Reservation> {
+        let mut index = self.index();
+        let (hash, object) = pick(&mut index)?;
+        index
+            .owned
+            .insert(hash.clone(), Owner::Evictor(Some(object)));
         drop(index);
-        Ok(PutReservation {
+        Some(Reservation {
             cache: Arc::clone(self),
-            hash: hash.clone(),
+            hash,
         })
     }
 
-    pub(crate) async fn open_for_read(&self, hash: &CacheHash) -> LocalRead {
-        let path = self.object_path(hash);
-        let recorded_size = self.lock_index().entries.get(hash).map(|entry| entry.size);
-        match File::open(&path).await {
-            Ok(file) => match file.metadata().await {
-                Ok(meta)
-                    if meta.is_file()
-                        && recorded_size.is_none_or(|expected| expected == meta.len()) =>
-                {
-                    let size = meta.len();
-                    self.lock_index().touch(hash, size);
-                    if meta
-                        .modified()
-                        .ok()
-                        .and_then(|modified| modified.elapsed().ok())
-                        .is_some_and(|age| age >= MTIME_TOUCH_INTERVAL)
-                        && let Ok(dup) = file.try_clone().await
-                    {
-                        let std_file = dup.into_std().await;
-                        _ = tokio::task::spawn_blocking(move || {
-                            _ = std_file.set_modified(SystemTime::now());
-                        });
-                    }
-                    LocalRead::Hit { file, size }
-                }
-                Ok(meta) => {
-                    tracing::warn!(
-                        hash = %hash,
-                        path = %path.display(),
-                        recorded_size = ?recorded_size,
-                        disk_size = meta.len(),
-                        is_file = meta.is_file(),
-                        "local cache entry size mismatch or invalid file type"
-                    );
-                    self.evict_corrupt(hash).await;
-                    LocalRead::Corrupt
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        hash = %hash,
-                        path = %path.display(),
-                        error = %err,
-                        "failed to stat local cache entry"
-                    );
-                    self.evict_corrupt(hash).await;
-                    LocalRead::Corrupt
-                }
-            },
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                self.lock_index().remove(hash);
-                LocalRead::Miss
-            }
-            Err(err) => {
-                tracing::warn!(
-                    hash = %hash,
-                    path = %path.display(),
-                    error = %err,
-                    "failed to open local cache entry; evicting and falling back to remote"
-                );
-                self.evict_corrupt(hash).await;
-                LocalRead::Corrupt
-            }
+    fn relieve(&self, index: &Index) {
+        if index.total_bytes > self.max_bytes / 20 * 19 {
+            self.pressure.notify_one();
         }
     }
 
-    pub(crate) async fn evict_corrupt(&self, hash: &CacheHash) {
-        self.lock_index().remove(hash);
-        let path = self.object_path(hash);
-        if let Err(err) = fs::remove_file(&path).await
-            && err.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                hash = %hash,
-                path = %path.display(),
-                error = %err,
-                "failed to unlink corrupt local cache entry"
-            );
-        }
-    }
-
-    pub(crate) async fn create_temp(
-        &self,
-        prefix: &str,
-        hash: &CacheHash,
-    ) -> Result<(File, TempFileGuard), CacheError> {
-        let id = self.temp_counter.fetch_add(1, Ordering::Relaxed);
-        let path = self
-            .tmp_dir
-            .join(format!("{prefix}-{}-{id}.tmp", hash.as_str()));
-        let file = File::create(&path)
-            .await
-            .map_err(|source| CacheError::Disk {
-                path: path.clone(),
-                source,
-            })?;
-        Ok((file, TempFileGuard { path, armed: true }))
-    }
-
-    pub(crate) async fn commit_temp(
-        self: &Arc<Self>,
-        hash: CacheHash,
-        tmp: TempFileGuard,
-        size: u64,
-        kind: CommitKind,
-    ) -> Result<Option<(PathBuf, Option<PinGuard>)>, CacheError> {
-        let _read_through_guard = match kind {
-            CommitKind::Put => None,
-            CommitKind::ReadThrough => {
-                let mut index = self.lock_index();
-                if index.in_flight.contains(&hash) || index.entries.contains_key(&hash) {
-                    return Ok(None);
-                }
-                index.in_flight.insert(hash.clone());
-                drop(index);
-                Some(PutReservation {
-                    cache: Arc::clone(self),
-                    hash: hash.clone(),
-                })
-            }
-        };
-
-        let target = self.object_path(&hash);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|source| CacheError::Disk {
-                    path: parent.to_path_buf(),
-                    source,
-                })?;
-        }
-        fs::rename(tmp.path(), &target)
-            .await
-            .map_err(|source| CacheError::Disk {
-                path: target.clone(),
-                source,
-            })?;
-        tmp.disarm();
-
-        let pin = kind == CommitKind::Put;
-        let over_watermark = {
-            let mut index = self.lock_index();
-            index.insert(hash.clone(), size, pin);
-            index.total_bytes > self.high_watermark
-        };
-        if over_watermark {
-            self.evict_notify.notify_one();
-        }
-        let guard = pin.then(|| PinGuard {
-            cache: Arc::clone(self),
-            hash,
-        });
-        Ok(Some((target, guard)))
-    }
-
-    pub(crate) async fn run_evictor(
-        self: Arc<Self>,
-        telemetry: Arc<Telemetry>,
-        mut shutdown: watch::Receiver<bool>,
-    ) {
-        loop {
-            let stopped = *shutdown.borrow();
-            if stopped {
-                break;
-            }
-            self.evict_pass(&telemetry).await;
-            tokio::select! {
-                () = self.evict_notify.notified() => {}
-                changed = shutdown.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    async fn evict_pass(&self, telemetry: &Telemetry) {
-        let doomed = {
-            let mut index = self.lock_index();
-            if index.total_bytes <= self.high_watermark {
-                Vec::new()
-            } else {
-                index.pop_evictions(self.low_watermark)
-            }
-        };
-        if doomed.is_empty() {
-            return;
-        }
-        let evicted_count = doomed.len();
-        stream::iter(doomed)
-            .for_each_concurrent(EVICT_DELETE_CONCURRENCY, |hash| {
-                let path = self.object_path(&hash);
-                async move {
-                    if let Err(err) = fs::remove_file(&path).await
-                        && err.kind() != io::ErrorKind::NotFound
-                    {
-                        tracing::warn!(path = %path.display(), error = %err, "failed to unlink evicted cache entry");
-                    }
-                }
-            })
-            .await;
-        telemetry.record_eviction(
-            EvictionReason::Capacity,
-            u64::try_from(evicted_count).unwrap_or(u64::MAX),
-        );
-        let stats = self.stats();
-        tracing::info!(
-            evicted = evicted_count,
-            total_bytes = stats.total_bytes,
-            entries = stats.entries,
-            "completed local cache eviction pass"
-        );
-    }
-
-    fn lock_index(&self) -> MutexGuard<'_, LruIndex> {
+    fn index(&self) -> MutexGuard<'_, Index> {
         self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fn watermark(max_bytes: u64, pct: u64) -> u64 {
-    if max_bytes < 100 {
-        max_bytes
-    } else {
-        (max_bytes / 100).saturating_mul(pct)
-    }
+fn read_chunk(file: &File, offset: u64, size: u64, buffer_bytes: usize) -> io::Result<Bytes> {
+    let length = usize::try_from(size - offset).map_or(buffer_bytes, |left| left.min(buffer_bytes));
+    let mut chunk = vec![0; length];
+    file.read_exact_at(&mut chunk, offset)
+        .map(|()| Bytes::from(chunk))
 }
 
-fn scan_disk(root: &Path, tmp_dir: &Path) -> Result<LruIndex, CacheError> {
-    if let Ok(stale) = std::fs::read_dir(tmp_dir) {
-        stale
-            .flatten()
-            .map(|entry| entry.path())
-            .for_each(|path| _ = std::fs::remove_file(path));
-    }
-
-    let shards = std::fs::read_dir(root)
-        .map_err(|source| CacheError::Disk {
-            path: root.to_path_buf(),
-            source,
-        })?
+fn scan(root: &Path) -> io::Result<Vec<(SystemTime, CacheHash, Identity, bool)>> {
+    Ok(fs::read_dir(root)?
+        .flatten()
+        .flat_map(|shard| fs::read_dir(shard.path()).into_iter().flatten())
         .flatten()
         .filter_map(|entry| {
-            let file_type = entry.file_type().ok()?;
-            let name = entry.file_name();
-            let text = name.to_str()?;
-            (file_type.is_dir() && !text.starts_with('.')).then(|| entry.path())
+            let metadata = entry.metadata().ok().filter(Metadata::is_file)?;
+            let hash = CacheHash::parse(entry.file_name().to_str()?).ok()?;
+            Some((
+                metadata.modified().ok()?,
+                hash,
+                Identity::from(&metadata),
+                metadata.permissions().readonly(),
+            ))
         })
-        .collect::<Vec<_>>();
-
-    let mut discovered = shards
-        .into_iter()
-        .flat_map(|shard| std::fs::read_dir(shard).into_iter().flatten())
-        .flatten()
-        .filter_map(|entry| {
-            let meta = entry.metadata().ok()?;
-            if !meta.is_file() {
-                return None;
-            }
-            let name = entry.file_name();
-            let hash = CacheHash::parse(name.to_str()?).ok()?;
-            let stamp = meta
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |dur| dur.as_nanos());
-            Some((stamp, hash, meta.len()))
-        })
-        .collect::<Vec<_>>();
-
-    discovered.sort_by_key(|(stamp, _, _)| *stamp);
-
-    let index = discovered
-        .into_iter()
-        .fold(LruIndex::default(), |mut acc, (_, hash, size)| {
-            acc.insert(hash, size, false);
-            acc
-        });
-
-    tracing::info!(
-        root = %root.display(),
-        entries = index.entries.len(),
-        total_bytes = index.total_bytes,
-        "hydrated local cache index"
-    );
-    Ok(index)
+        .collect())
 }

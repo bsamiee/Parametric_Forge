@@ -1,69 +1,66 @@
+use std::fmt::{self, Display};
 use std::io;
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::iter;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use thiserror::Error;
+use tokio::task::JoinError;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Error)]
 pub(crate) enum CacheError {
-    #[error("invalid configuration for {field}: {detail}")]
-    Config {
-        field: &'static str,
-        detail: &'static str,
-    },
     #[error("unauthorized request")]
     Unauthorized,
     #[error("invalid cache hash")]
     InvalidHash,
-    #[error("unsupported expectation")]
-    ExpectationFailed,
     #[error("artifact already exists")]
     Conflict,
     #[error("artifact exceeds maximum object size")]
     PayloadTooLarge,
     #[error("artifact not found")]
     NotFound,
-    #[error("invalid request body: {0}")]
+    #[error("request body ended early: {0}")]
     Body(axum::Error),
-    #[error("failed to bind listener on {addr}: {source}")]
-    Bind { addr: SocketAddr, source: io::Error },
-    #[error("disk operation failed at {path}: {source}")]
-    Disk { path: PathBuf, source: io::Error },
-    #[error("remote object storage failed during {operation}: {detail}")]
-    Remote {
-        operation: &'static str,
-        detail: String,
-    },
-    #[error("telemetry initialization failed: {detail}")]
-    Telemetry { detail: String },
+    #[error("disk operation failed: {0}")]
+    Disk(#[from] io::Error),
+    #[error("object storage failed: {}", causes(.0))]
+    Remote(#[from] aws_s3_transfer::error::Error),
+    #[error("service stopped before the work finished: {0}")]
+    Stopped(#[from] JoinError),
+    #[error(transparent)]
+    Fill(Arc<Self>),
+}
+
+impl CacheError {
+    pub(crate) fn status(&self) -> StatusCode {
+        match self {
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::InvalidHash | Self::Body(_) => StatusCode::BAD_REQUEST,
+            Self::Conflict => StatusCode::CONFLICT,
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Disk(_) | Self::Remote(_) => StatusCode::BAD_GATEWAY,
+            Self::Stopped(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Fill(cause) => cause.status(),
+        }
+    }
 }
 
 impl IntoResponse for CacheError {
     fn into_response(self) -> Response {
-        match self {
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
-            Self::InvalidHash => (StatusCode::BAD_REQUEST, "invalid hash").into_response(),
-            Self::ExpectationFailed => {
-                (StatusCode::EXPECTATION_FAILED, "expectation failed").into_response()
-            }
-            Self::Conflict => (StatusCode::CONFLICT, "artifact already exists").into_response(),
-            Self::PayloadTooLarge => {
-                (StatusCode::PAYLOAD_TOO_LARGE, "artifact too large").into_response()
-            }
-            Self::NotFound => (StatusCode::NOT_FOUND, "artifact not found").into_response(),
-            Self::Body(_) => (StatusCode::BAD_REQUEST, "invalid request body").into_response(),
-            Self::Disk { .. } | Self::Remote { .. } => {
-                tracing::error!(error = %self, "request failed");
-                (StatusCode::BAD_GATEWAY, "storage error").into_response()
-            }
-            Self::Config { .. } | Self::Bind { .. } | Self::Telemetry { .. } => {
-                tracing::error!(error = %self, "server error");
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
-            }
-        }
+        (self.status(), self.to_string()).into_response()
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn causes(error: &impl std::error::Error) -> impl Display {
+    fmt::from_fn(move |formatter| {
+        write!(formatter, "{error}")?;
+        iter::successors(error.source(), |cause| cause.source())
+            .try_for_each(|cause| write!(formatter, ": {cause}"))
+    })
 }

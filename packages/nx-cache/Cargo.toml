@@ -16,22 +16,25 @@ path = "main.rs"
 
 [dependencies]
 aws-credential-types = "1"
+aws-s3-transfer = { version = "1", default-features = false, features = ["sdk-v1"] }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio"] }
 aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
-aws-smithy-types = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"] }
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["channel", "std"] }
+lru = "0.19"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
+rustix = { version = "1.1", default-features = false, features = ["fs", "std"] }
 sha2 = "0.11"
+strum = { version = "0.28", features = ["derive"] }
 subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "0.7", features = ["io"] }
+tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 
