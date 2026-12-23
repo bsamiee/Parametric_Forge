@@ -502,19 +502,6 @@
         },
         "version": "0.8.0"
     },
-    "github-runner-node24": {
-        "assets": {
-            "aarch64-linux": {
-                "hash": "sha256-TlkzmB7Or+u2HmVFP3mFEwtDGbHmQL/XI2D2d8+E9T8=",
-                "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.xz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-qAuVcZ7g4Ea5xsbY2o5/WV2UfoVX7K7nKVjygcrwh60=",
-                "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz"
-            }
-        },
-        "version": "24.24.0"
-    },
     "grafana-plugin-jaeger": {
         "assets": {
             "aarch64-linux": {

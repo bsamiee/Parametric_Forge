@@ -967,10 +967,6 @@ let
       pkg = "debugpy";
       wheel = "cp313-cp313-macosx_15_0_universal2.whl";
     };
-    github-runner-node24 = nodeRelease // {
-      regex = ''"version":"v(24\.[0-9]+\.[0-9]+)"'';
-      platforms = removeAttrs targets.node [ "aarch64-darwin" ];
-    };
   };
 
   # --- [GRAMMAR_SOURCES] ----------------------------------------------------------------

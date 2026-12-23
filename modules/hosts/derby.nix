@@ -12,7 +12,6 @@
       "atuin"
       "nx-cache"
       "observability"
-      "github-runner"
     ];
     stateVersion = "27.05";
     activate = true;
@@ -30,6 +29,5 @@
     };
     jobs = 4;
     builder.speedFactor = 2;
-    os = [ { services.github-runners.unreal.repository = "Rasm"; } ];
   };
 }

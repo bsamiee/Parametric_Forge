@@ -29,7 +29,6 @@ let
           ]
         ) config.local.routes
       );
-      runners = config.local.runnerGroups or { };
       ingress =
         if config.services.traefik.enable then
           {
@@ -152,12 +151,6 @@ in
           });
         inherit (machines.${name}) ingress;
       }) (lib.filterAttrs (name: _: machines.${name}.ingress or null != null) hosts);
-      selfHostedRunners = lib.zipAttrsWith (
-        name: placements:
-        lib.findSingle (
-          _: true
-        ) null (throw "Runner group ${name} needs distinct placement labels") placements
-      ) (lib.catAttrs "runners" (lib.attrValues machines));
       ciRunners = self.lib.ciPlan.runners;
       repositories = lib.concatMapAttrs (
         _: user:

@@ -6,9 +6,6 @@ description: Install the pinned Nix package, attach the public read cache, and e
 # --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
-    install:
-        description: auto installs the pinned release, skip uses the host's managed daemon
-        default: auto
     strict-eval:
         description: Enable the strict evaluator settings
         default: "false"
@@ -32,7 +29,6 @@ runs:
     steps:
         - name: Read Nix settings
           id: settings
-          if: ${{ inputs.install == 'auto' }}
           shell: bash
           env:
               STRICT: ${{ inputs.strict-eval }}
@@ -52,27 +48,18 @@ runs:
                 "END"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Install Nix
-          if: ${{ inputs.install == 'auto' }}
           uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
           env:
               NIX_INSTALLER_NIX_BUILD_USER_COUNT: ${{ steps.settings.outputs.users }}
           with:
               extra-conf: ${{ steps.settings.outputs.config }}
         - name: Select the fleet Nix package
-          if: ${{ inputs.install == 'auto' }}
           shell: bash
           env:
               PACKAGE: ${{ steps.settings.outputs.package }}
           run: |
               nix build "$PACKAGE" --out-link "$RUNNER_TEMP/nix-git"
               echo "$RUNNER_TEMP/nix-git/bin" >>"$GITHUB_PATH"
-        - name: Use host Nix
-          if: ${{ inputs.install == 'skip' }}
-          shell: bash
-          run: |
-              profile=/nix/var/nix/profiles/system
-              command -v nix >/dev/null || printf '%s/sw/bin\n' "$profile" >>"$GITHUB_PATH"
-              [[ -e /etc/nix/nix.conf || ! -e $profile/etc/nix/nix.conf ]] || printf 'NIX_CONF_DIR=%s/etc/nix\n' "$profile" >>"$GITHUB_ENV"
         - name: Enter development shell
           id: shell
           if: ${{ inputs.dev-shell != '' }}
@@ -83,8 +70,8 @@ runs:
               script: |
                   const { mkdtempSync, readFileSync } = require('node:fs');
                   const { join } = require('node:path');
-                  const { DEV_SHELL, RUNNER_TEMP, NIX_JOB_TEMP = RUNNER_TEMP, PATH } = process.env;
-                  const work = mkdtempSync(join(NIX_JOB_TEMP, 'nix-shell-'));
+                  const { DEV_SHELL, RUNNER_TEMP, PATH } = process.env;
+                  const work = mkdtempSync(join(RUNNER_TEMP, 'nix-shell-'));
                   const [snapshot, profile] = ['environment.json', 'profile'].map(name => join(work, name));
                   await exec.exec('nix', ['develop', `.#${DEV_SHELL}`, '--no-update-lock-file',
                     '--profile', profile, '--command', process.execPath, '-e',
