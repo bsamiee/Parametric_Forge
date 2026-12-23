@@ -121,7 +121,7 @@ From the repository root, activate the Mac using the locked [nix-darwin input](h
 sudo nix run --inputs-from . nix-darwin#darwin-rebuild -- switch --flake ".#$(scutil --get LocalHostName)"
 ```
 
-Join Tailscale under the same host name and [link the machine in T3](#022-t3). Each switch renders the [session secrets, Nix daemon credentials and SSH key](modules/system/secrets.nix) from 1Password. After a token rotation, repeat step 10 and switch.
+Join Tailscale under the same host name and [link the machine in T3](#022-t3). Each switch renders the [session secrets, GitHub CLI sign-in, Nix daemon credentials and SSH key](modules/system/secrets.nix) from 1Password. After a token rotation, repeat step 10 and switch.
 
 On an Apple build host, install and select the project's full Xcode, Metal Toolchain and required simulator runtimes. Complete Xcode first launch and sign in to the desktop for Keychain, signing and UI work. Activate each Mac from its own checkout. The NixOS install and remote switch targets apply to servers.
 

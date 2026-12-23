@@ -1,6 +1,10 @@
+{ secretName, ... }:
 {
   flake.modules.homeManager.base =
     { config, pkgs, ... }:
+    let
+      opnix = config.programs.onepassword-secrets;
+    in
     {
 
       # --- [PACKAGES] -------------------------------------------------------------------
@@ -25,6 +29,15 @@
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
       xdg.configFile."gh/config.yml".enable = false;
+      programs.onepassword-secrets.templates.ghHosts = {
+        path = "${config.xdg.configHome}/gh/hosts.yml";
+        content = builtins.toJSON {
+          "github.com" = {
+            user = config.local.site.network.github.owner;
+            oauth_token = opnix.placeholder.${secretName "GH_PROJECTS_TOKEN"};
+          };
+        };
+      };
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
