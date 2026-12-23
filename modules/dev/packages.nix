@@ -75,7 +75,6 @@
           # --- [LINTERS]
 
           pkgs.ast-grep
-          pkgs.editorconfig-checker
           (pkgFor "hk")
           pkgs.jactionlint
           pkgs.luajitPackages.luacheck
