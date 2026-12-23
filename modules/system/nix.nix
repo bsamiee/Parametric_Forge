@@ -194,6 +194,7 @@ in
       config.environment.variables = {
         NH_NO_CHECKS = "1";
         NH_NO_VALIDATE = "1";
+        NIX_SSHOPTS = "-oControlPath=none";
       }
       // lib.optionalAttrs host.homeManager { NH_ELEVATION_STRATEGY = "passwordless"; };
     };

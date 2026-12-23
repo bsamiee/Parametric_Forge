@@ -24,13 +24,5 @@
     cores = 16;
     jobs = 8;
     builder.speedFactor = 8;
-    os = [
-      {
-        nix.settings = {
-          min-free = "100G";
-          max-free = "200G";
-        };
-      }
-    ];
   };
 }

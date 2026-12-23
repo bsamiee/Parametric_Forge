@@ -49,13 +49,15 @@ Declare the `server` and `agent-host` roles and enroll the machine under its For
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
 
-On macOS, launchd maintains separate SSH connections for the Docker socket and preview HTTP and HTTPS ports to `dockerHost`, by default the agent host with the highest builder `speedFactor`. The web connection forwards IPv4 loopback to IPv4 loopback. Testcontainers reaches other published ports at `TESTCONTAINERS_HOST_OVERRIDE`. The host starts Docker at boot. [Containers](modules/dev/containers.nix)
+Docker on each agent host listens on its local socket and on `network.tailnet.dockerPort`, which the firewall opens to the tailnet alone. `DOCKER_HOST` on the Mac and its Windows guest names the engine of `dockerHost`, by default the agent host with the highest builder `speedFactor`, and Testcontainers reads the host of published ports from it. [Containers](modules/dev/containers.nix)
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
 
-Forge declares the T3 Nightly app on the Mac alone. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3`, and Forge writes none of them. Claude runs as T3's one default instance on the terminal home `~/.claude`, so changing its account is a new sign-in there.
+Forge declares the T3 Nightly app on the Mac, and T3 installs its own service on each agent host it runs on. T3 owns its runtime, settings, provider instances and sign-ins in `~/.t3` on each machine, and Forge writes none of them. Claude runs as T3's one default instance on the terminal home `~/.claude`, so changing its account is a new sign-in there.
+
+Each machine joins the owner's T3 Connect account and links to every other machine, so threads start, continue and hand off in both directions. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
 
 Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a T3 thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
@@ -66,7 +68,7 @@ Run `google` to list accounts and services. Use the same name for the gcloud con
 Sign in on each host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. [Secrets](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
-- Run `gemini-api` with credentials for the intended billing project. Keep the same project when resuming a job
+- Run `google <account> gemini-api` to pay with that account's API key, and keep the same account when resuming a job
 - Run `google <account> colab usage --json` for available compute units and assignments
 
 Each host runs `google serve` once, as a launchd agent on the Mac and a systemd user service on Linux, on `127.0.0.1:7493`. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. A new `google <account> login` takes effect on the next request. [Service](modules/cli/google/accounts.py)
@@ -102,30 +104,30 @@ Before that first switch, write the 1Password service account token where [opnix
 
 Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` for NH switch options. [Command definitions](modules/system/redeploy.nix)
 
-| [INDEX] | [COMMAND]                   | [PURPOSE]                                    |
-| :-----: | :-------------------------- | :------------------------------------------- |
-|  [01]   | `redeploy switch`           | Switch this host and managed peers    |
-|  [02]   | `redeploy switch HOST...`   | Switch only the named hosts                  |
-|  [03]   | `redeploy switch --upgrade` | Also upgrade every Mac app after activation  |
-|  [04]   | `redeploy upgrade`          | Upgrade macOS apps and clean                 |
-|  [05]   | `redeploy clean --dry`      | Preview generation and cache cleanup         |
-|  [06]   | `redeploy clean`            | Apply cleanup                                |
-|  [07]   | `redeploy build`            | Build this host without activating it        |
-|  [08]   | `redeploy repl`             | Inspect local host configuration             |
+| [INDEX] | [COMMAND]                   | [PURPOSE]                                   |
+| :-----: | :-------------------------- | :------------------------------------------ |
+|  [01]   | `redeploy switch`           | Switch this host and managed peers          |
+|  [02]   | `redeploy switch HOST...`   | Switch only the named hosts                 |
+|  [03]   | `redeploy switch --upgrade` | Also upgrade every Mac app after activation |
+|  [04]   | `redeploy upgrade`          | Upgrade macOS apps and clean                |
+|  [05]   | `redeploy clean --dry`      | Preview generation and cache cleanup        |
+|  [06]   | `redeploy clean`            | Apply cleanup                               |
+|  [07]   | `redeploy build`            | Build this host without activating it       |
+|  [08]   | `redeploy repl`             | Inspect local host configuration            |
 
 `redeploy switch` builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server. From a server it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`.
 
-The switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision in host telemetry.
+Each switch prints the activated system path before cleaning old generations. A cleanup failure leaves the activated system in place. Compare the path with `nix eval --json .#lib.deployment` and the revision in host telemetry.
 
 Run `nix run .#hostinger-refresh` to refresh the VM and firewall IDs and addresses in [host data](modules/hosts/hostinger.json). Prefixes, gateways, interface and disk belong to the [machine declaration](modules/hosts/derby.nix). A bare-metal host reads its hardware from `modules/hosts/<host>.json`, which `nixos-facter` prints as root on the machine. Apply the cloud policy and provision cache credentials before enrollment.
 
-Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. **The `--force-wipe` option erases the disk and all Atuin records.** The installer retires the previous tailnet device after installation and before reboot. The first successful login removes the bootstrap key.
+Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. The `--force-wipe` option erases the disk and all Atuin records. The installer retires the previous tailnet device after installation and before reboot. Its first activation joins the tailnet with a one-time key, and the installer empties that key once the host is online.
 
 To recover without a builder, publish the final identity-bearing revision, extract its `install-<system>-<sha>` artifact and run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store HOST` from that revision. The artifact carries the corresponding disko and system closures. Use `nix run .#identity -- HOST` before publishing to provision missing identities separately.
 
 Each host sends builds to builders with a higher `speedFactor` than its own, so Ogden builds every x86-64 Linux system. ARM64 Linux paths come from the cache the `aarch64-linux` CI runner fills. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 
-A Mac switch upgrades casks that Homebrew stops by signal alone and reopens changed apps in the background. Homebrew handles cleanup during package operations.
+Mac switches upgrade casks that Homebrew stops by signal alone and reopen changed apps in the background. Homebrew handles cleanup during package operations.
 
 Successful switches retire inactive profile generations, expire `result` links, clean tool caches, collect unreferenced store paths, and hard-link identical files, with `min-free` left as the backstop for builds that would fill the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 

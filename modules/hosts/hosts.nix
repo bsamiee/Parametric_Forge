@@ -150,6 +150,11 @@ let
           // lib.optionalAttrs (!lib.elem "agent-host" config.roles) {
             default = lib.findFirst (_: true) null dockerPeers;
           };
+        dockerUrl = mkDerived (types.nullOr types.str) (
+          lib.mapNullable (
+            peer: "tcp://${hosts.${peer}.fqdn}:${toString network.tailnet.dockerPort}"
+          ) config.dockerHost
+        );
         stateVersion =
           mkOption {
             type =

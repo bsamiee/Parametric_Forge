@@ -1,58 +1,5 @@
+{ aspects, ... }:
 {
-  aspects,
-  self,
-  ...
-}:
-{
-
-  # --- [DARWIN] -------------------------------------------------------------------------
-
-  flake.modules.darwin.base =
-    { config, lib, ... }:
-    let
-      inherit (config.local.host) dockerHost keys;
-      inherit (config.local.site.network) preview;
-      forward = name: mappings: {
-        serviceConfig = {
-          ProgramArguments = [
-            "/usr/bin/ssh"
-            "-NT"
-            "-oControlPath=none"
-            "-oExitOnForwardFailure=yes"
-            "-oStreamLocalBindUnlink=yes"
-            "-oStreamLocalBindMask=0111"
-            "-i"
-            keys.identityFile
-          ]
-          ++ lib.concatMap (mapping: [
-            "-L"
-            mapping
-          ]) mappings
-          ++ [ config.local.site.hosts.${dockerHost}.fqdn ];
-          KeepAlive = true;
-          RunAtLoad = true;
-          StandardErrorPath = "/var/log/${name}.log";
-        };
-      };
-    in
-    lib.mkIf (dockerHost != null) {
-      launchd.daemons = lib.mapAttrs forward {
-        docker-socket = [
-          "${preview.socket}:${
-            self.nixosConfigurations.${dockerHost}.config.virtualisation.docker.listenOptions
-            |> lib.filter (lib.hasPrefix "/")
-            |> lib.head
-          }"
-        ];
-        docker-web = map (
-          port:
-          let
-            socket = "${preview.address}:${toString port}";
-          in
-          "${socket}:${socket}"
-        ) (lib.attrValues preview.ports);
-      };
-    };
 
   # --- [NIXOS] --------------------------------------------------------------------------
 
@@ -91,8 +38,23 @@
 
   flake.modules.nixos.role-agent-host =
     { config, ... }:
+    let
+      port = config.local.site.network.tailnet.dockerPort;
+    in
     {
-      virtualisation.docker.enable = true;
+      virtualisation.docker = {
+        enable = true;
+        listenOptions = [
+          "/run/docker.sock"
+          (toString port)
+        ];
+      };
+      local.listeners.docker = [
+        {
+          inherit port;
+          address = "*";
+        }
+      ];
       users.users.${config.local.user.username}.extraGroups = [ config.users.groups.docker.name ];
     };
 
@@ -103,10 +65,6 @@
       pkgs,
       ...
     }:
-    let
-      inherit (config.virtualisation) docker;
-      pruneAbovePercent = 80;
-    in
     {
 
       # --- [DOCKER]
@@ -139,31 +97,6 @@
           ];
         };
       };
-
-      # --- [DOCKER_PRUNE]
-
-      systemd.services.docker-prune = lib.mkIf (docker.enable && docker.autoPrune.enable) {
-        requires = lib.mkForce [ ];
-        serviceConfig = {
-          ExecCondition = "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet ${config.systemd.services.docker.name}";
-          # until= filters on image creation, not last use, so pulls survive only while the disk has room
-          ExecStart = lib.mkAfter [
-            (lib.getExe (
-              pkgs.writeShellApplication {
-                name = "docker-image-prune";
-                runtimeInputs = [
-                  docker.package
-                  pkgs.coreutils
-                ];
-                text = ''
-                  used=$(df --output=pcent "$(docker info --format '{{.DockerRootDir}}')" | tail -n 1)
-                  (( ''${used//[!0-9]/} < ${toString pruneAbovePercent} )) || docker image prune --all --force ${lib.escapeShellArgs docker.autoPrune.flags}
-                '';
-              }
-            ))
-          ];
-        };
-      };
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -176,6 +109,9 @@
       pkgFor,
       ...
     }:
+    let
+      inherit (config.local.host) dockerUrl;
+    in
     {
 
       # --- [PACKAGES]
@@ -189,11 +125,9 @@
 
       programs.docker-cli.enable = true;
 
-      # --- [TESTCONTAINERS]
+      # --- [ENGINE]
 
-      home.sessionVariables = lib.mkIf (config.local.host.dockerHost != null) {
-        TESTCONTAINERS_HOST_OVERRIDE = config.local.site.hosts.${config.local.host.dockerHost}.fqdn;
-      };
+      home.sessionVariables = lib.mkIf (dockerUrl != null) { DOCKER_HOST = dockerUrl; };
 
       # --- [CONFIG_FILES]
 

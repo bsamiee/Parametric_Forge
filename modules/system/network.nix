@@ -145,6 +145,7 @@ let
           serverTags = option (types.listOf types.str) [ ];
           services = option (types.lazyAttrsOf (tailnetService config)) { };
           peerRelayPort = option (types.nullOr types.port) null;
+          dockerPort = option types.port 2375;
         };
         caches = option (types.lazyAttrsOf cacheType) { };
       };

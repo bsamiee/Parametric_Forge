@@ -38,7 +38,7 @@ let
         alpn = lib.optional entry.http3 "h3" ++ [ "h2" ];
       }) (if config.services.traefik.enable then config.local.traefik else null);
       docker = config.virtualisation.docker.enable;
-      tailscaleServices = config.local.tailscale.services or { };
+      tailscaleServices = config.services.tailscale.serve.services;
       userListeners =
         lib.optionalAttrs config.local.host.homeManager
           config.home-manager.users.${config.local.host.user}.local.listeners;

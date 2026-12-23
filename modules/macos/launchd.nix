@@ -75,16 +75,7 @@
     let
       inherit (config.local.site.network) reverseDns;
       logDir = "${config.local.host.logDir}/launchd";
-      muxer = "${config.xdg.binHome}/mcp-muxer";
-      agentBaseEnv = {
-        PATH = lib.concatStringsSep ":" config.local.shell.pathEntries;
-        inherit (config.local.shell.session) NIX_PROFILES;
-        XDG_CONFIG_HOME = config.xdg.configHome;
-        XDG_CACHE_HOME = config.xdg.cacheHome;
-        XDG_DATA_HOME = config.xdg.dataHome;
-        XDG_STATE_HOME = config.xdg.stateHome;
-        XDG_BIN_HOME = config.xdg.binHome;
-      };
+      sessionEnv = lib.filterAttrs (_: value: value != "") config.local.shell.session;
     in
     {
       imports = [ siteOptions ];
@@ -102,7 +93,7 @@
                 ProcessType = lib.mkDefault "Background";
                 StandardOutPath = lib.mkDefault "${logDir}/${name}.log";
                 StandardErrorPath = lib.mkDefault "${logDir}/${name}.log";
-                EnvironmentVariables = lib.mapAttrs (_: lib.mkDefault) agentBaseEnv;
+                EnvironmentVariables = lib.mapAttrs (_: lib.mkDefault) sessionEnv;
               };
             }
           )
@@ -112,16 +103,5 @@
       # --- [DEFINITIONS]
 
       config.local.directories."755" = [ logDir ];
-
-      # --- [LAUNCHD]
-
-      config.launchd.agents.mcp-muxer = {
-        enable = true;
-        config = {
-          ProgramArguments = [ muxer ];
-          ProcessType = "Standard";
-          KeepAlive.PathState.${muxer} = true;
-        };
-      };
     };
 }

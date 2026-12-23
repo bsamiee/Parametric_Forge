@@ -617,6 +617,8 @@ in
             variables = {
               RUSTC_WRAPPER = active;
               SCCACHE_ALLOW_INCREMENTAL = "1";
+              SCCACHE_CACHE_MULTIARCH = "1";
+              SCCACHE_IGNORE_SERVER_IO_ERROR = "1";
               SCCACHE_BASEDIRS = root;
               SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
               SCCACHE_CACHE_PROC_MACROS = "1";

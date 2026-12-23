@@ -1,49 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: owner <owner@localhost>
 Date: Sun, 13 Dec 2026 09:30:00 -0600
-Subject: [PATCH] Seek each record series in the client and server status
- queries instead of scanning the store index
+Subject: [PATCH] Seek each record series in the server status query instead of
+ scanning the store index
 
-GROUP BY over record_uniq reads every index entry, 190 MiB and seconds on a store of 3.2 million records, on each sync; a recursive walk of the distinct hosts and tags seeks once per series and returns the same rows, on the client store and on the server's per-user store alike.
+GROUP BY reads every index entry of a user on each sync; a recursive walk of the distinct hosts and tags seeks once per series and returns the same rows, as the client's query already does.
 ---
- .../atuin-client/src/record/sqlite_store.rs   | 23 +++++++++++++++----
  crates/atuin-server/src/db/mod.rs             | 17 ++++++++++++++--
- 2 files changed, 35 insertions(+), 5 deletions(-)
+ 1 file changed, 16 insertions(+), 1 deletion(-)
 
-diff --git a/crates/atuin-client/src/record/sqlite_store.rs b/crates/atuin-client/src/record/sqlite_store.rs
-index db8b07d..29d1fc6 100644
---- a/crates/atuin-client/src/record/sqlite_store.rs
-+++ b/crates/atuin-client/src/record/sqlite_store.rs
-@@ -511,10 +511,25 @@ impl SqliteStore {
-     pub async fn status(&self) -> Result<RecordStatus> {
-         let mut status = RecordStatus::new();
- 
--        let res: Result<Vec<(String, String, i64)>, sqlx::Error> =
--            db::query_as("select host, tag, max(idx) from store group by host, tag")
--                .fetch_all(self.sqlite.pool())
--                .await;
-+        // Each series is one seek down record_uniq(host, tag, idx): GROUP BY reads the whole index instead
-+        let res: Result<Vec<(String, String, i64)>, sqlx::Error> = db::query_as(
-+            "with recursive
-+               hosts(host) as (
-+                 select min(host) from store
-+                 union all
-+                 select (select min(host) from store where host > hosts.host) from hosts where host is not null
-+               ),
-+               series(host, tag) as (
-+                 select host, (select min(tag) from store where host = hosts.host) from hosts where host is not null
-+                 union all
-+                 select host, (select min(tag) from store where host = series.host and tag > series.tag)
-+                 from series where tag is not null
-+               )
-+             select host, tag, (select max(idx) from store where host = series.host and tag = series.tag)
-+             from series where tag is not null",
-+        )
-+        .fetch_all(self.sqlite.pool())
-+        .await;
- 
-         let res = match res {
-             Err(e) => return Err(eyre!("failed to fetch local store status: {}", e)),
 diff --git a/crates/atuin-server/src/db/mod.rs b/crates/atuin-server/src/db/mod.rs
 --- a/crates/atuin-server/src/db/mod.rs
 +++ b/crates/atuin-server/src/db/mod.rs

@@ -10,14 +10,14 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride pkgs.atuin (old: {
-  version = "18.28.0-unstable-2026-12-12";
+  version = "18.29.0-unstable-2026-12-22";
   src = fetchFromGitHub {
     owner = "atuinsh";
     repo = "atuin";
-    rev = "8af7607e42b622ffe7a07b0e7eeebd8ebe41c125";
-    hash = "sha256-YtZLA5QQXJMTYagI3oLZY5s705awUVJux0yoy79zrgM=";
+    rev = "26281e945c184d96b7b1f96a70518b7712f91943";
+    hash = "sha256-RUsSO2/Nf2qzW0MGizKoHUe0cpfQ4UDx22gPCHQT9LA=";
   };
-  cargoHash = "sha256-jStFR1P+qEoUj1ibrV0f6yn1j9zptkEq57o0EORx7dU=";
+  cargoHash = "sha256-NW/QAGP9NxVr0Zu9jMcnh0ON/KLwXrpziSV2TlESVg4=";
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   cargoBuildFeatures = lib.remove "clipboard" old.cargoBuildFeatures;
   cargoBuildFlags = map (crate: "--package=${crate}") (

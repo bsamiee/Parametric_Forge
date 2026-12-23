@@ -107,17 +107,6 @@
           "/sys/fs/btrfs/*/allocation/data/periodic_reclaim"."w-".argument = "1";
         };
 
-        # --- [JOURNAL_AND_COREDUMPS]
-
-        services.journald.settings.Journal = {
-          SystemMaxUse = mkDefault "500M";
-          MaxRetentionSec = mkDefault "1month";
-        };
-        systemd.coredump.settings.Coredump = {
-          MaxUse = mkDefault "512M";
-          ExternalSizeMax = mkDefault "256M";
-        };
-
         # --- [COMPAT_AND_XDG]
 
         environment.etc.NIXOS = mkIf config.system.etc.overlay.enable {
@@ -184,6 +173,7 @@
             };
           user = {
             settings.Manager.DefaultOOMScoreAdjust = 200;
+            slices.app.sliceConfig = session;
             units."init.scope" = dropin { text = lib.generators.toINI { } { Scope.MemoryLow = "256M"; }; };
           };
         };

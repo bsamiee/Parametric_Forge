@@ -8,18 +8,18 @@ in
     {
       config,
       lib,
+      pkgs,
       ...
     }:
     let
       inherit (config.local) host user;
-      sysctl = {
-        "kern.maxvnodes" = 1048576;
-        "kern.ipc.somaxconn" = 2048;
-      };
-      maxfiles = {
-        soft = 65536;
-        hard = "unlimited";
-      };
+      previewCA = config.services.onepassword-secrets.secretPaths.previewCA;
+      sysctlConf = pkgs.writeText "sysctl.conf" (
+        lib.generators.toKeyValue { } {
+          "kern.maxvnodes" = 1048576;
+          "kern.ipc.somaxconn" = 2048;
+        }
+      );
     in
     {
 
@@ -44,29 +44,12 @@ in
       };
       config.system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
+        install -m 0644 ${sysctlConf} /etc/sysctl.conf
+        [[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||
+          /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain ${previewCA}
       '';
 
       config.services.onepassword-secrets.secrets.previewCA.reference = refs.PREVIEW_CA.ref;
-      config.launchd.daemons.preview-trust.serviceConfig =
-        let
-          certificate = config.services.onepassword-secrets.secretPaths.previewCA;
-        in
-        {
-          RunAtLoad = true;
-          WatchPaths = [ certificate ];
-          ProgramArguments = [
-            "/usr/bin/security"
-            "add-trusted-cert"
-            "-d"
-            "-r"
-            "trustRoot"
-            "-p"
-            "ssl"
-            "-k"
-            "/Library/Keychains/System.keychain"
-            certificate
-          ];
-        };
 
       # --- [LOG_ROTATION] ---------------------------------------------------------------
 
@@ -104,21 +87,6 @@ in
             |> lib.unique
             |> map (logfilename: rotation // { inherit logfilename; })
           );
-      };
-
-      # --- [LAUNCHD] --------------------------------------------------------------------
-
-      config.launchd.daemons.sysctl-tuning = {
-        script = ''
-          /usr/sbin/sysctl -w ${
-            sysctl |> lib.mapAttrsToList (k: v: "${k}=${toString v}") |> lib.escapeShellArgs
-          }
-          /bin/launchctl limit maxfiles ${toString maxfiles.soft} ${maxfiles.hard}
-        '';
-        serviceConfig = {
-          RunAtLoad = true;
-          StandardErrorPath = "/var/log/sysctl-tuning.log";
-        };
       };
     };
 }

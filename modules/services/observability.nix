@@ -238,8 +238,11 @@ in
           victorialogs = [ { port = 9428; } ];
           victoriatraces = [ { port = 10428; } ];
         };
-        local.tailscale.services = lib.genAttrs ([ "grafana" ] ++ victoriaServices) (name: {
-          backends.https = socket name;
+        services.tailscale.serve.services = lib.genAttrs ([ "grafana" ] ++ victoriaServices) (name: {
+          endpoints = lib.mapAttrs' (
+            _: endpoint:
+            lib.nameValuePair "${endpoint.transport}:${toString endpoint.port}" "${endpoint.proxy}://${socket name}"
+          ) config.local.site.network.tailnet.services.${name}.endpoints;
         });
 
         # --- [VICTORIAMETRICS]
@@ -254,7 +257,6 @@ in
 
         services.victorialogs = {
           enable = true;
-          package = pkgs.local.victorialogs;
           listenAddress = socket "victorialogs";
           extraOptions = pushMetrics "victorialogs";
         };

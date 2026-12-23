@@ -43,7 +43,7 @@
         POWERSHELL_TELEMETRY_OPTOUT = "1";
         POWERSHELL_UPDATECHECK = "Off";
       }
-      // lib.optionalAttrs (row.dockerHost != null) { DOCKER_HOST = "ssh://${row.dockerHost}"; }
+      // lib.optionalAttrs (row.dockerUrl != null) { DOCKER_HOST = row.dockerUrl; }
       // lib.mapAttrs (_: dir: "${vm.devDrive.letter}:\\packages\\${dir}") {
         NUGET_PACKAGES = "nuget";
         npm_config_cache = "npm";

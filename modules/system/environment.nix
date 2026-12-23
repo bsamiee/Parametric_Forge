@@ -510,31 +510,6 @@ in
             |> lib.filterAttrs (_: v: v != "")
             |> lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v))
           );
-          config.launchd.agents.app-environment = lib.mkIf (!isLinux) {
-            enable = true;
-            config = {
-              ProgramArguments = [
-                "/bin/zsh"
-                "-fc"
-                ''
-                  typeset -A session=( "$@" )
-                  previous=($(/bin/launchctl getenv SESSION_ENV_NAMES))
-                  current=("''${(@k)session}")
-                  stale=("''${(@)previous:|current}")
-                  (( ! $#stale )) || /bin/launchctl unsetenv "''${stale[@]}"
-                  exec /bin/launchctl setenv "$@"
-                ''
-                "app-environment"
-              ]
-              ++ lib.concatLists (
-                lib.mapAttrsToList (name: value: [
-                  name
-                  value
-                ]) (lib.filterAttrs (_: value: value != "") config.local.shell.session)
-              );
-              RunAtLoad = true;
-            };
-          };
           config.xdg.configFile."environment.d/60-user-path.conf" = lib.mkIf isLinux {
             text = ''PATH="${xdg.binHome}:$PATH"'';
           };

@@ -143,7 +143,7 @@ in
           ''
             Match sessiontype subsystem,none
               ControlPath none
-            Match command "rsync --server*,nix-daemon --stdio*,nix-store --serve*"
+            Match command "rsync --server*"
               ControlPath none
           ''
           + lib.optionalString (builderHosts != [ ]) ''
@@ -161,7 +161,7 @@ in
     # --- [DARWIN]
 
     darwin.base =
-      { config, ... }:
+      { config, lib, ... }:
       {
 
         # --- [CLIENT]
@@ -174,6 +174,14 @@ in
           AuthenticationMethods publickey
           AuthorizedKeysFile none
         '';
+
+        # --- [KEY_EXCHANGE]
+
+        environment.etc =
+          lib.genAttrs [ "ssh/ssh_config.d/090-kex.conf" "ssh/sshd_config.d/090-kex.conf" ]
+            (_: {
+              text = "KexAlgorithms ^mlkem768x25519-sha256\n";
+            });
       };
 
     # --- [NIXOS]
@@ -225,13 +233,6 @@ in
               public = config.local.host.install != null;
             }) config.services.openssh.ports
           );
-
-          # --- [OOM]
-
-          systemd.services.sshd.serviceConfig = lib.mkIf config.services.openssh.enable {
-            MemoryMin = lib.mkDefault "64M";
-            ManagedOOMPreference = lib.mkDefault "omit";
-          };
         };
 
       # --- [ROLE_SERVER]

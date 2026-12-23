@@ -53,7 +53,10 @@ let
 
   # --- [SSH] ----------------------------------------------------------------------------
 
-  sshOptions = [ "ServerAliveInterval=5" ];
+  sshOptions = [
+    "ControlPath=none"
+    "ServerAliveInterval=5"
+  ];
   deploySshOpts = lib.cli.toCommandLineGNU { } { o = sshOptions; };
   deployBootTimeout = 300;
   deploySettle = "{ timeout ${toString deployBootTimeout} systemctl is-system-running --wait >/dev/null || { systemctl --failed --no-legend >&2; false; }; }";
@@ -174,7 +177,7 @@ in
           knownHosts = pkgs.writeText "${name}-known-hosts" "${address} ${host.keys.host}\n";
           ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
-          ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
+          ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && truncate -s 0 ${lib.escapeShellArg machineSecrets.tailscaleAuthKey} && tailscale status --json --peers=false";
           login = "${deployUser host}@${address}";
           joined = "${ssh} -oConnectionAttempts=90 ${login} ${lib.escapeShellArg ready} | jq -er .Self.ID";
           hostKeyFile =
