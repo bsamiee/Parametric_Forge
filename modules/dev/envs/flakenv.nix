@@ -136,6 +136,10 @@ in
 
       config.home.sessionVariables.BASH_ENV = "${config.home.profileDirectory}/${agentEnvRel}";
 
+      # --- [FILES]
+
+      config.home.file.".bashrc".source = "${agentEnv}/${agentEnvRel}";
+
       # --- [ACTIVATION]
 
       config.local.activationStamps = {

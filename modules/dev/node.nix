@@ -37,7 +37,7 @@
 
       home.sessionVariables = {
         CF_SEND_TELEMETRY = "false";
-        NODE_COMPILE_CACHE = "${xdg.cacheHome}/node";
+        NODE_COMPILE_CACHE = "${if isDarwin then "/tmp" else "/var/tmp"}/node-compile-cache";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";
