@@ -1042,6 +1042,11 @@
         },
         "version": "1.5.0"
     },
+    "unreal-debugpy": {
+        "hash": "sha256-MqZyvhA0HwpOnN172QrWtwbQIwtL5QVDdYn86eZRAmA=",
+        "url": "https://files.pythonhosted.org/packages/4f/de/08a1d8a6be5ef5b58326c7931b1bedcf3c0f659528705e4df03f6aa71fc9/debugpy-1.8.23-cp311-cp311-macosx_15_0_universal2.whl",
+        "version": "1.8.23"
+    },
     "utiluti": {
         "assets": {
             "aarch64-darwin": {
