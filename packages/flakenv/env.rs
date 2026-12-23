@@ -31,6 +31,7 @@ pub(crate) struct Layer {
     id: u128,
     pub(crate) root: PathBuf,
     pub(crate) attr: String,
+    #[serde(default)]
     pub(crate) chosen: bool,
     path: Vec<String>,
     changes: BTreeMap<String, Change>,
