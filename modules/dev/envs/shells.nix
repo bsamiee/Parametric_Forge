@@ -396,6 +396,14 @@ let
                   nix-store --realise --ignore-unknown ${shell}
                 '';
               };
+              stated = lib.recursiveUpdate {
+                version = 1;
+                base.auto_refresh = true;
+                run.env = sandboxVariables pkgs // {
+                  PATH = "$HOME/.nix-profile/bin:$PATH";
+                  XDG_CACHE_HOME = "$HOME/.local/cache";
+                };
+              } sandbox.definition;
               pack = ''
                 install -D -m 0644 "$(nix build --impure --no-link --print-out-paths --argstr paths "$(
                   printf '%s\n' "$(readlink -f ~/.nix-profile)" ${builtins.storeDir}/*-source
@@ -417,23 +425,17 @@ let
             in
             lib.optionalAttrs (sandbox.definition != { }) {
               "boatparty.toml" = "${toml.generate "boatparty.toml" (
-                lib.recursiveUpdate {
-                  version = 1;
-                  run.env = sandboxVariables pkgs // {
-                    PATH = "$HOME/.nix-profile/bin:$PATH";
-                    XDG_CACHE_HOME = "$HOME/.local/cache";
-                  };
-                } sandbox.definition
+                stated
                 // {
-                  setup = [ store ] ++ sandbox.definition.setup or [ ];
+                  setup = [ store ] ++ stated.setup or [ ];
                   ensure = [
                     nix
                     tools
                   ]
-                  ++ sandbox.definition.ensure or [ ];
-                  service = sandboxServices pkgs ++ sandbox.definition.service or [ ];
-                  base = sandbox.definition.base or { } // {
-                    warm = "${sandbox.definition.base.warm or ""}\n${pack}";
+                  ++ stated.ensure or [ ];
+                  service = sandboxServices pkgs ++ stated.service or [ ];
+                  base = stated.base // {
+                    warm = "${stated.base.warm or ""}\n${pack}";
                   };
                 }
               )}";
