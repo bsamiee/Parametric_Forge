@@ -231,6 +231,7 @@ let
     sync = ''["pack_bytes"]'';
     kills = ''["resources"]["oom_kills_since_last_run"]'';
     repeats = ''["repeats"]'';
+    speed = ''["thread_mib_per_second"]'';
   };
   measured = lib.mapAttrs (measure: _: "boatparty.run.${measure}") runFields;
   runRecords = stateHome: {
@@ -260,7 +261,7 @@ let
               "acquired"
               "project"
               "paid_start"
-              "cpu_model"
+              "slow_machine"
             ];
         sum.value = "1";
       }
@@ -270,7 +271,7 @@ let
       attributes = [
         { key = "start"; }
         {
-          key = "cpu_model";
+          key = "slow_machine";
           optional = true;
         }
       ];
@@ -868,15 +869,26 @@ let
             figures.billed = hourly ''"${runs}",paid_start="true"'';
           };
         })
-        (panel "metrics" { } shapes.recorded "Seconds a sandbox command ran, median by processor, by hour"
-          "s"
-          "{{figure}}"
+        (recorded "Sandbox runs on a machine slower than the engine's floor, by hour" "percentunit" {
+          machines = {
+            valued = ''"${runs}",slow_machine!=""'';
+            figures."below the floor" =
+              "${hourly ''"${runs}",slow_machine="true"''} / ${hourly ''"${runs}",slow_machine!=""''}";
+          };
+        })
+        (lines "Seconds a sandbox command ran on each side of the engine's floor, median by hour" "s"
+          "{{slow_machine}}"
           ''
-            (
-              label_move(${typical.median ''sum by (le,cpu_model) (sum_over_time({"${measured.duration}_bucket",cpu_model!=""}[1h]))''}, "cpu_model", "figure"),
-              label_set(${hourly ''"${runs}"''} - (${hourly ''"${runs}",cpu_model!=""''} or 0 * ${hourly ''"${runs}"''}), "figure", "processor ${unstated}")
-            )
+            label_map(${typical.median ''sum by (le,slow_machine) (sum_over_time({"${measured.duration}_bucket",slow_machine!=""}[1h]))''}, "slow_machine", "true", "below the floor", "false", "at or above the floor")
           ''
+        )
+        (recorded "Megabytes a sandbox machine hashes each second on one thread, by hour" "MiBs"
+          (distributed {
+            speed = {
+              inherit (typical) median;
+              "5th percentile" = quantile "0.05";
+            };
+          })
         )
       ];
     };
