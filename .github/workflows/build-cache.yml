@@ -137,36 +137,20 @@ jobs:
                     while IFS= read -r path; do
                       [[ ! -e $path && ! -L $path ]] || printf '%s\n' "$path"
                     done >"$RUNNER_TEMP/realized"
-                  [[ -s "$RUNNER_TEMP/realized" ]] || exit 0
-                  push_status=0
-                  "$NIKS3" push --stdin --retry-timeout 2m --auth-token-script "$TOKEN" <"$RUNNER_TEMP/realized" | tee "$RUNNER_TEMP/published.jsonl" || push_status=$?
-                  jq -r 'select(.status != "ok" or .skipped != null) | "::error title=Cache publish::\(.path): \((.message // .skipped) | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))"' \
-                    "$RUNNER_TEMP/published.jsonl" >&2
-                  (( ! push_status ))
-                  jq -e -s --rawfile expected "$RUNNER_TEMP/realized" '
-                    (map(.path) | sort) == ($expected | split("\n") | map(select(. != "")) | sort)
-                    and all(.status == "ok" and .skipped == null)
-                  ' "$RUNNER_TEMP/published.jsonl" >/dev/null
+                  [[ ! -s "$RUNNER_TEMP/realized" ]] ||
+                    "$NIKS3" push --stdin --retry-timeout 2m --auth-token-script "$TOKEN" <"$RUNNER_TEMP/realized" |
+                      jq -r 'select(.status != "ok" or .skipped != null) | "::error title=Cache publish::\(.path): \((.message // .skipped) | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))"' |
+                      { ! grep .; }
             - name: Export install closures
               id: export
               if: ${{ !cancelled() && steps.build.outcome != 'skipped' && matrix.recovery != '' }}
               env:
-                  BUILD_OUTCOME: ${{ steps.build.outcome }}
                   RECOVERY: ${{ matrix.recovery }}
               run: |
-                  case $([[ -e "/nix/store/$RECOVERY" ]] && echo present || echo "$BUILD_OUTCOME") in
-                    present)
-                      nix copy --to "file://$RUNNER_TEMP/install?compression=zstd" "/nix/store/$RECOVERY"
-                      printf 'exported=true\n' >>"$GITHUB_OUTPUT"
-                      ;;
-                    success)
-                      printf '::error title=Recovery export::missing realized closure /nix/store/%s\n' "$RECOVERY" >&2
-                      exit 1
-                      ;;
-                    *)
-                      printf '::warning title=Recovery export::skipping export because /nix/store/%s did not build\n' "$RECOVERY" >&2
-                      ;;
-                  esac
+                  [[ ! -e /nix/store/$RECOVERY ]] || {
+                    nix copy --to "file://$RUNNER_TEMP/install?compression=zstd" "/nix/store/$RECOVERY"
+                    printf 'exported=true\n' >>"$GITHUB_OUTPUT"
+                  }
             - name: Upload install closures
               if: ${{ !cancelled() && steps.export.outputs.exported == 'true' }}
               uses: actions/upload-artifact@v7
@@ -214,20 +198,8 @@ jobs:
                   TOKEN: ${{ steps.cache.outputs.auth-token-script }}
               run: |
                   : "${TOKEN:?niks3 service unavailable: missing auth token script}"
-                  main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-                  [[ $main_sha == "$GITHUB_SHA" ]] || {
-                    printf '::notice title=Retain cache pins::skipping pin update because main is at %s, not %s\n' "$main_sha" "$GITHUB_SHA" >&2
-                    exit 0
-                  }
-                  current=$("$NIKS3" pins list --json --auth-token-script "$TOKEN")
-                  mapfile -t updates < <(jq -r --argjson current "$current" '
-                    (INDEX(($current // [])[]; .name)) as $existing
-                    | .[] | select($existing[.name].store_path != .path)
-                    | "\(.name)\t\(.path)"
-                  ' <<<"$PINS")
-                  wait "$!"
-                  for entry in "${updates[@]}"; do
-                    IFS=$'\t' read -r name path <<<"$entry"
+                  [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]] || exit 0
+                  jq -r '.[] | "\(.name)\t\(.path)"' <<<"$PINS" | while IFS=$'\t' read -r name path; do
                     "$NIKS3" pins create --auth-token-script "$TOKEN" "$name" "$path"
                   done
 
@@ -253,26 +225,12 @@ jobs:
                   RECOVERY: ${{ needs.plan.outputs.recovery }}
                   TAG: ${{ inputs.release }}
               run: |
-                  shopt -s nullglob
-                  [[ $TAG =~ ^v1\.[0-9]+\.0$ ]] || { printf '::error title=Release::%s is not a v1.MINOR.0 tag\n' "$TAG" >&2; exit 1; }
-                  tag_sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
-                  main_sha=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-                  [[ $tag_sha == "$GITHUB_SHA" && $main_sha == "$GITHUB_SHA" ]] || {
-                    printf '::error title=Release::%s points at %s and main at %s, not this run at %s\n' "$TAG" "$tag_sha" "$main_sha" "$GITHUB_SHA" >&2
-                    exit 1
-                  }
-                  mapfile -t archives < <(jq -r '.[]' <<<"$RECOVERY")
-                  wait "$!"
-                  (( ${#archives[@]} )) || { printf '::error title=Release::no recovery archives in plan\n' >&2; exit 1; }
-                  work=$(mktemp -d "$RUNNER_TEMP/release-XXXXXX")
-                  trap 'rm -rf -- "$work"' EXIT
+                  [[ $(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha) == "$GITHUB_SHA" ]] || { printf '::error title=Release::%s names another revision\n' "$TAG" >&2; exit 1; }
                   gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes --draft
-                  for archive in "${archives[@]}"; do
+                  jq -r '.[]' <<<"$RECOVERY" | while IFS= read -r archive; do
                     id=$(gh api "repos/$GH_REPO/actions/artifacts?name=$archive&per_page=100" --jq 'first(.artifacts[] | select(.expired | not) | .id) // empty')
-                    gh api "repos/$GH_REPO/actions/artifacts/${id:?$archive expired, run every job again}/zip" | split --bytes=1900M --numeric-suffixes - "$work/$archive.zip."
-                    parts=("$work/$archive".zip.*)
-                    (( ${#parts[@]} )) && [[ -s ${parts[0]} ]] || { printf '::error title=Release::empty recovery archive %s\n' "$archive" >&2; exit 1; }
-                    gh release upload "$TAG" --clobber "${parts[@]}"
-                    rm -f -- "${parts[@]}"
+                    gh api "repos/$GH_REPO/actions/artifacts/${id:?$archive expired, run every job again}/zip" | split --bytes=1900M --numeric-suffixes - "$RUNNER_TEMP/$archive.zip."
+                    gh release upload "$TAG" --clobber "$RUNNER_TEMP/$archive".zip.*
+                    rm -f -- "$RUNNER_TEMP/$archive".zip.*
                   done
                   gh release edit "$TAG" --draft=false

@@ -124,6 +124,7 @@ in
         name = "ci-plan";
         runtimeInputs = [
           pkgs.coreutils
+          pkgs.findutils
           pkgs.gh
           pkgs.git
           pkgs.jq
@@ -132,88 +133,26 @@ in
         text = ''
           shopt -s array_expand_once inherit_errexit
           enable mktemp rm
-          include_recovery=false
-          while (( $# )); do
-            case $1 in
-              -h|--help)
-                printf 'usage: ci-plan [--include-recovery] [destination]\n'
-                exit 0
-                ;;
-              --include-recovery) include_recovery=true; shift ;;
-              --) shift; break ;;
-              -*) printf 'ci-plan: unknown option: %s\n' "$1" >&2; exit 2 ;;
-              *) break ;;
-            esac
-          done
-          (( $# <= 1 )) || { printf 'usage: ci-plan [--include-recovery] [destination]\n' >&2; exit 2; }
+          select=(--select 'builtins.mapAttrs (_: jobs: removeAttrs jobs [ "recovery" ])')
+          [[ ''${1-} != --include-recovery ]] || { select=(); shift; }
           destination=''${1-}
 
           dir=""
           mktemp -d -v dir >/dev/null
           trap 'rm -rf -- "$dir"' EXIT
 
-          cores=$(nproc)
-          ${
-            if pkgs.stdenv.hostPlatform.isLinux then
-              ''
-                mem_mib=0
-                while read -r key value _; do
-                  [[ $key != MemAvailable: ]] || { mem_mib=$(( value / 1024 )); break; }
-                done </proc/meminfo
-                limit=""
-                [[ ! -r /sys/fs/cgroup/memory.max ]] || read -r limit </sys/fs/cgroup/memory.max
-                case $limit in
-                  *[!0-9]*|"") ;;
-                  *)
-                    current=0
-                    reclaimable=0
-                    [[ ! -r /sys/fs/cgroup/memory.current ]] || read -r current </sys/fs/cgroup/memory.current
-                    [[ ! -r /sys/fs/cgroup/memory.stat ]] || while read -r key value _; do
-                      [[ $key != inactive_file ]] || { reclaimable=$value; break; }
-                    done </sys/fs/cgroup/memory.stat
-                    used=$(( current > reclaimable ? current - reclaimable : 0 ))
-                    cgroup_mib=$(( (limit > used ? limit - used : 0) / 1048576 ))
-                    (( cgroup_mib >= mem_mib )) || mem_mib=$cgroup_mib
-                    ;;
-                esac
-              ''
-            else
-              ''
-                mem_mib=$(( $(/usr/sbin/sysctl -n hw.memsize) / 1048576 ))
-              ''
-          }
-          budget=$(( mem_mib > 4096 ? mem_mib - 2048 : mem_mib * 3 / 4 ))
-          budget=$(( budget > 512 ? budget : 512 ))
-          by_mem=$(( budget / 3072 ))
-          workers=$(( by_mem < 1 ? 1 : by_mem < cores ? by_mem : cores ))
-          max_memory=$(( budget / workers ))
-
-          select=()
-          [[ $include_recovery == true ]] ||
-            select=(--select 'builtins.mapAttrs (_: jobs: removeAttrs jobs [ "recovery" ])')
           nix-eval-jobs --flake .#hydraJobs "''${select[@]}" --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
-            --workers "$workers" --max-memory-size "$max_memory" >"$dir/jobs"
-          jq -r '.neededBuilds[]?' "$dir/jobs" | sort -u >"$dir/needed"
-          if [[ -s $dir/needed ]]; then
-            nix derivation show --stdin <"$dir/needed" >"$dir/derivations"
-          else
-            printf '{"derivations":{}}\n' >"$dir/derivations"
-          fi
-          : >"$dir/archives"
-          [[ $include_recovery != true || -z ''${GITHUB_REPOSITORY-} || -z ''${GH_TOKEN-} ]] || {
-            mapfile -t recoveries < <(jq -r 'select((has("error") | not) and .attrPath[1] == "recovery").outputs.out | values / "/" | last' "$dir/jobs")
-            wait "$!"
-            for archive in "''${recoveries[@]}"; do
-              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$archive&per_page=100" \
-                --jq 'first(.artifacts[] | select(.expired | not).name) // empty'
-            done >"$dir/archives"
-          }
+            --workers 4 --max-memory-size 3072 >"$dir/jobs"
+          jq -r '.neededBuilds[]?' "$dir/jobs" | sort -u | xargs -r nix derivation show >"$dir/derivations"
+          jq -r 'select((has("error") | not) and .attrPath[1] == "recovery").outputs.out | values / "/" | last' "$dir/jobs" |
+            xargs -r -I @ gh api 'repos/{owner}/{repo}/actions/artifacts?name=@&per_page=100' \
+              --jq 'first(.artifacts[] | select(.expired | not).name) // empty' >"$dir/archives"
           jq -n --slurpfile derivations "$dir/derivations" --rawfile archives "$dir/archives" \
             --argjson pinned ${lib.escapeShellArg (builtins.toJSON pinnedPackages)} \
             --argjson runners ${lib.escapeShellArg (builtins.toJSON runners)} '
               ${publishable}
               def name: . / "/" | last;
-              ($derivations[0].derivations | map_values(select(publishable) | [.env[.outputs | keys[]] | values])) as $outputs
+              ($derivations | map(.derivations) | add // {} | map_values(select(publishable) | [.env[.outputs | keys[]] | values])) as $outputs
               | ($archives | split("\n") | map(select(. != ""))) as $existing
               | [inputs] as $jobs
               | [$jobs[] | select(has("error") | not)] as $evaluated
@@ -244,26 +183,19 @@ in
                 }
             ' "$dir/jobs" >"$dir/plan.json"
 
-          case $destination in
-            "")
-              jq . "$dir/plan.json"
-              jq -e '.errors == []' "$dir/plan.json" >/dev/null
-              ;;
-            *)
-              jq -r '.errors[] | "::error title=Nix evaluation::\(gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))"' "$dir/plan.json" >&2
-              jq -e '.errors == []' "$dir/plan.json" >/dev/null
-              mkdir -p "$destination"
-              cp "$dir/plan.json" "$destination"
-              ! jq -e '.systems != {}' "$dir/plan.json" >/dev/null ||
-                jq -r '.systems[].builds[]' "$dir/plan.json" |
-                  nix copy --derivation --stdin --to "file://$destination/store?compression=zstd"
-              jq -r '
-                "pins=\(.pins | tojson)",
-                "recovery=\(.recovery | tojson)",
-                "systems=\(.systems | to_entries | map({system: .key, publish: (.value.publish != [])} + (.value | del(.builds, .publish))) | tojson)"
-              ' "$dir/plan.json"
-              ;;
-          esac
+          jq -r '.errors[] | "::error title=Nix evaluation::\(gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))"' "$dir/plan.json" >&2
+          [[ -n $destination ]] || jq . "$dir/plan.json"
+          jq -e '.errors == []' "$dir/plan.json" >/dev/null
+          [[ -z $destination ]] || {
+            mkdir -p "$destination"
+            cp "$dir/plan.json" "$destination"
+            jq -r '.systems[].builds[]' "$dir/plan.json" | xargs -r nix copy --derivation --to "file://$destination/store?compression=zstd"
+            jq -r '
+              "pins=\(.pins | tojson)",
+              "recovery=\(.recovery | tojson)",
+              "systems=\(.systems | to_entries | map({system: .key, publish: (.value.publish != [])} + (.value | del(.builds, .publish))) | tojson)"
+            ' "$dir/plan.json"
+          }
         '';
       };
     in
@@ -276,27 +208,18 @@ in
             name:
             let
               pkg = pkgs.local.${name} or pkgs.${name};
-              outputs = pkg.outputs or [ "out" ];
             in
-            lib.optionals (lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) (
-              if lib.length outputs == 1 then
-                [ (lib.nameValuePair name pkg) ]
-              else
-                [ (lib.nameValuePair name (lib.genAttrs outputs (output: pkg.${output}))) ]
+            lib.optional (lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) (
+              lib.nameValuePair name (lib.genAttrs (pkg.outputs or [ "out" ]) (output: pkg.${output}))
             )
           )
           |> lib.listToAttrs
           |> (
             tools:
             tools
-            // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
-              let
-                sysroot = pkgs.local.llvm-sysroot;
-              in
-              {
-                "llvm${sysroot.major}-compiler-rt" = sysroot.compiler-rt;
-              }
-            )
+            // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+              inherit (pkgs.local.llvm-sysroot) compiler-rt;
+            }
           );
       };
     };

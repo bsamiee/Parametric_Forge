@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nix environment
-description: Install the pinned Nix package, attach the public read cache, and enter a project shell
+description: Install the pinned Nix package and attach the public read cache
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
@@ -9,8 +9,6 @@ inputs:
     strict-eval:
         description: Enable the strict evaluator settings
         default: "false"
-    dev-shell:
-        description: Local flake shell whose added and changed variables and PATH extend later steps, one per job
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
@@ -60,27 +58,3 @@ runs:
           run: |
               nix build "$PACKAGE" --out-link "$RUNNER_TEMP/nix-git"
               echo "$RUNNER_TEMP/nix-git/bin" >>"$GITHUB_PATH"
-        - name: Enter development shell
-          id: shell
-          if: ${{ inputs.dev-shell != '' }}
-          uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-          env:
-              DEV_SHELL: ${{ inputs.dev-shell }}
-          with:
-              script: |
-                  const { mkdtempSync, readFileSync } = require('node:fs');
-                  const { join } = require('node:path');
-                  const { DEV_SHELL, RUNNER_TEMP, PATH } = process.env;
-                  const work = mkdtempSync(join(RUNNER_TEMP, 'nix-shell-'));
-                  const [snapshot, profile] = ['environment.json', 'profile'].map(name => join(work, name));
-                  await exec.exec('nix', ['develop', `.#${DEV_SHELL}`, '--no-update-lock-file',
-                    '--profile', profile, '--command', process.execPath, '-e',
-                    "require('node:fs').writeFileSync(process.argv[1], JSON.stringify(process.env))", snapshot]);
-                  const { PATH: shellPath, ...variables } = JSON.parse(readFileSync(snapshot, 'utf8'));
-                  const prefix = shellPath.endsWith(':' + PATH) ? shellPath.slice(0, -PATH.length - 1) : shellPath === PATH ? '' : shellPath;
-                  [...new Set(prefix.split(':').filter(Boolean))].toReversed().forEach(path => core.addPath(path));
-                  const ignored = /^(?:TMPDIR|TEMP|TMP|NIX_BUILD_TOP|SHLVL|PWD|OLDPWD|_|IN_NIX_SHELL|NIX_GCROOT|shellHook|SHELL|NODE_OPTIONS|(?:GITHUB|RUNNER|ACTIONS)_\w*)$/;
-                  Object.entries(variables)
-                    .filter(([name, value]) => value !== process.env[name] && !ignored.test(name) && /^[A-Za-z_]\w*$/.test(name)
-                      && (name !== 'CARGO_HOME' || process.env.CARGO_HOME === undefined))
-                    .forEach(([name, value]) => core.exportVariable(name, value));
