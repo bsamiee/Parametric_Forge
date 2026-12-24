@@ -10,12 +10,12 @@
 # --- [PACKAGE] --------------------------------------------------------------------------
 
 mkPackageOverride pkgs.atuin (old: {
-  version = "18.29.0-unstable-2026-12-22";
+  version = "18.29.0-unstable-2026-12-24";
   src = fetchFromGitHub {
     owner = "atuinsh";
     repo = "atuin";
-    rev = "26281e945c184d96b7b1f96a70518b7712f91943";
-    hash = "sha256-RUsSO2/Nf2qzW0MGizKoHUe0cpfQ4UDx22gPCHQT9LA=";
+    rev = "1c0ee691f91544d0debcaef1bf234ca9e5eb602d";
+    hash = "sha256-HwDL7B3Y6ZgR8t7dMjVnLWwzBdwaPwZxr1wVpgCE0IA=";
   };
   cargoHash = "sha256-NW/QAGP9NxVr0Zu9jMcnh0ON/KLwXrpziSV2TlESVg4=";
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
@@ -30,7 +30,6 @@ mkPackageOverride pkgs.atuin (old: {
   };
   patches = [
     ./record-body-limit.patch
-    ./record-batch-split.patch
     ./pty-stop-signals.patch
     ./record-status-seek.patch
   ];
