@@ -124,6 +124,7 @@ in
         DOTNET_ROOT = "${spec.sdk}/share/dotnet";
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
         DOTNET_NOLOGO = "1";
+        LANGUAGE = null;
       }
       // lib.optionalAttrs isDarwin { MSBUILDDISABLENODEREUSE = "1"; };
     };
