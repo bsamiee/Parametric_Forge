@@ -322,7 +322,7 @@ let
         since=$(date -r "$1" +%s 2>/dev/null || echo $((now - 300)))
         window="between $since and $((now - 1))"
         {
-          printf '%s\0' ~root/.cache/nix/binary-cache-v*.sqlite | xargs -0 -I{} sqlite3 -readonly -json {} \
+          printf '%s\0' ~root/.cache/nix/binary-cache-v[0-9]*.sqlite | xargs -0 -I{} sqlite3 -readonly -json {} \
             "select 'nix.cache.lookups' name, c.url [nix.cache.url], iif(n.present, 'hit', 'miss') [nix.cache.outcome], count(*) value
               from NARs n join BinaryCaches c on c.id = n.cache where n.timestamp $window group by 2, 3"
           sqlite3 -readonly -json /nix/var/nix/db/db.sqlite \
