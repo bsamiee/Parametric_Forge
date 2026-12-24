@@ -21,8 +21,8 @@
       gateways = [ "173.231.61.217" ];
     };
     threads = 32;
-    cores = 16;
-    jobs = 8;
+    cores = 7;
+    jobs = 4;
     builder.speedFactor = 8;
     os = [
       {

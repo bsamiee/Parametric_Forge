@@ -9,8 +9,8 @@
       "media"
       "cliproxyapi"
     ];
-    cores = 8;
-    jobs = 2;
+    cores = 4;
+    jobs = 1;
     stateVersion = {
       os = 7;
       hm = "27.05";
