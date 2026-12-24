@@ -17,17 +17,20 @@ in
         "kern.maxvnodes" = 1048576;
         "kern.ipc.somaxconn" = 2048;
       };
+      supersededSysctlHash = builtins.hashString "sha256" (lib.generators.toKeyValue { } sysctl);
       previewCA = config.services.onepassword-secrets.secretPaths.previewCA;
     in
     {
 
-      # --- [SYSTEM] ---------------------------------------------------------------------
+      # --- [OPTIONS] --------------------------------------------------------------------
 
       options.local.power.batterySleep = lib.mkOption {
         type = lib.types.nullOr lib.types.ints.positive;
         default = null;
         description = "Idle minutes before sleep on battery power. A null value keeps the system setting.";
       };
+
+      # --- [SYSTEM] ---------------------------------------------------------------------
 
       config.documentation.enable = false;
       config.programs.info.enable = false;
@@ -39,19 +42,21 @@ in
 
       # --- [POWER] ----------------------------------------------------------------------
 
-      config.power = {
-        sleep.display = 30;
-        restartAfterFreeze = true;
-      };
-      config.system.activationScripts.postActivation.text = ''
-        [[ ''${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
-        /usr/bin/pmset -c sleep 0
-        ${lib.optionalString (batterySleep != null) ''
-          [[ ''${ /usr/bin/pmset -g custom; } != *'Battery Power:'* ]] || /usr/bin/pmset -b sleep ${toString batterySleep}
-        ''}
-        [[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||
-          /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain ${previewCA}
-      '';
+      config.power.restartAfterFreeze = true;
+      config.system.activationScripts.postActivation.text = lib.concatLines (
+        [
+          "[[ \${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2"
+          "/usr/bin/pmset -c displaysleep 30 sleep 0"
+        ]
+        ++
+          lib.optional (batterySleep != null)
+            "[[ \${ /usr/bin/pmset -g custom; } != *'Battery Power:'* ]] || /usr/bin/pmset -b sleep ${toString batterySleep}"
+        ++ [
+          "[[ ! -f /etc/sysctl.conf || -L /etc/sysctl.conf ]] || [[ \${ /usr/bin/shasum -a 256 /etc/sysctl.conf; } != ${supersededSysctlHash}\\ * ]] || /bin/rm -f -- /etc/sysctl.conf"
+          "[[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||"
+          "  /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain ${previewCA}"
+        ]
+      );
 
       config.services.onepassword-secrets.secrets.previewCA.reference = refs.PREVIEW_CA.ref;
 

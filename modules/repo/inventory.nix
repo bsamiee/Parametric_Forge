@@ -60,6 +60,7 @@ in
     inventory = {
       hosts = lib.mapAttrs (_: host: {
         inherit (host)
+          name
           class
           system
           modality
@@ -74,15 +75,27 @@ in
           addresses
           stateVersion
           builder
+          worker
           launchHost
           dockerHost
           ;
       }) hosts;
       workers =
-        lib.attrValues hosts
-        |> lib.filter (host: lib.elem "agent-host" host.roles)
-        |> lib.groupBy (host: host.system)
-        |> lib.mapAttrs (_: lib.catAttrs "name");
+        lib.filterAttrs (_: host: host.worker != null) hosts
+        |> lib.mapAttrs (
+          _: host: {
+            inherit (host)
+              name
+              class
+              system
+              roles
+              fqdn
+              user
+              devRoot
+              ;
+            inherit (host.worker) portable;
+          }
+        );
     };
 
     nixosInventory = lib.mapAttrs nixosHostInventory self.nixosConfigurations;
