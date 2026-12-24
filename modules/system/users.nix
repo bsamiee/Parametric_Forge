@@ -56,6 +56,11 @@ let
                   type = types.bool;
                   default = false;
                 };
+                project = mkOption {
+                  type = types.bool;
+                  default = true;
+                  description = "Agents open threads in this checkout.";
+                };
               };
             }
           );
@@ -103,7 +108,7 @@ in
         cloud = true;
       };
       mazan-group = { };
-      Rasm-Assets = { };
+      Rasm-Assets.project = false;
     };
     flakeRepository = "Parametric_Forge";
   };

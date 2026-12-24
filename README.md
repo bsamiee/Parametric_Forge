@@ -113,9 +113,19 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 ### [02.2]-[T3]
 
-Forge installs T3 Nightly on the Mac. T3 owns its service, settings and provider instances in `~/.t3` on each machine. Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account.
+Forge installs T3 Nightly on the Mac and declares T3's configuration on every machine with agents. [T3](modules/dev/t3.nix) writes the [managed policy](https://t3.codes/docs/managed-policy) to `/etc/t3code/policy.json` on NixOS agent hosts and to `/Library/Application Support/T3Code/policy.json` on Macs. Each switch renders `~/.t3/service.env` from 1Password and, while T3's server runs, adds each `project` checkout of the [site user](modules/system/users.nix) with `t3 project add`.
 
-Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. Open each repository once under its Git remote. In project settings, use worktrees for new threads and run `flakenv exec -- dev-setup` before the agent starts where the flake has setup steps. A linked machine has its own checkout.
+- Locked settings override the app and every project override, and T3 names Forge on each locked control
+- `local.t3.settings.<path>.value` sets a setting `t3 policy settings` lists, in a module for every machine or in a host row's `os` for one
+- `locked = false` turns a setting into a default the app can change, and `local.t3.limits` holds limits
+- T3 reads its policy when its server starts, so a change applies after `t3 service restart` or an update, which stops running agent turns
+- `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
+- T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
+- [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell has setup steps, and a host row replaces it
+
+Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account. Hidden models and model order of each picker, device preferences and keybindings stay in the app.
+
+Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. A linked machine has its own checkout.
 
 Give dedicated Linux agent hosts the highest [load balancing](https://t3.codes/docs/remote-access#balance-new-threads-across-machines) preference and exclude interactive workstations from automatic placement. Choose an Apple host for work that needs its SDK or desktop. These preferences apply to new threads. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
 
@@ -127,13 +137,7 @@ Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connec
 
 Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token`. For a terminal login on that host, run `cli-proxy-api -config ~/.cli-proxy-api/config.yaml` with `-claude-login` or `-codex-login`. Keep WebSockets and HTTP-to-WebSockets off on every Codex account. Both legs use streaming HTTP.
 
-In Settings → Providers, keep one pooled instance per harness. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers at the proxy. The picker selects the model and effort. The proxy selects the account.
-
-- Select Use existing CLI in [Codex](https://t3.codes/docs/providers-codex)
-- Set Launch arguments to `-c model_provider=cliproxyapi -c features.reasoning_effort_override=false`
-- In [Claude](https://t3.codes/docs/providers-claude), set `ANTHROPIC_BASE_URL=https://<host>:8317` and `ANTHROPIC_AUTH_TOKEN=cliproxyapi`
-- Add the host URL and management reference under [Usage providers](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub)
-- Enable `T3CODE_FEATURE_FLAGS=secret_providers` in `~/.t3/service.env` for the reference
+The proxy module adds its endpoint to [T3's policy](#022-t3) on every machine: launch arguments of the Codex instance, environment of the Claude instance, and the [usage hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with a 1Password reference to its management key. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers at the proxy. The picker selects the model and effort. The proxy selects the account.
 
 After changing the transport, let active turns finish and reopen the provider. The running Codex app server keeps its previous configuration.
 

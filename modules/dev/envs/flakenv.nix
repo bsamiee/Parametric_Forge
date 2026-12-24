@@ -6,7 +6,7 @@ let
 in
 {
 
-  # --- [CODEX] --------------------------------------------------------------------------
+  # --- [GENERIC] ------------------------------------------------------------------------
 
   flake.modules.generic.base =
     { config, pkgs, ... }:
@@ -14,6 +14,9 @@ in
       inherit (config.local) host user;
     in
     lib.mkIf host.homeManager {
+
+      # --- [CODEX]
+
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" (
         cliproxyapi.codex
         // {
@@ -26,6 +29,19 @@ in
             config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
         }
       );
+
+      # --- [T3]
+
+      local.t3.settings.defaultProjectScripts.value = lib.mkDefault [
+        {
+          id = "setup";
+          name = "Setup";
+          command = "${pkgs.local.flakenv.meta.mainProgram} exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup'";
+          icon = "configure";
+          runOnWorktreeCreate = true;
+          async = false;
+        }
+      ];
     };
 
   # --- [DEV] ----------------------------------------------------------------------------

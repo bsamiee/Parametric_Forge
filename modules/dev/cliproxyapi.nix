@@ -10,18 +10,21 @@ let
   inherit (config.local) hosts secrets;
   port = 8317;
   owner = lib.findSingle (host: lib.elem "cliproxyapi" host.aspects) null null (lib.attrValues hosts);
-  api = "https://${owner.fqdn}:${toString port}/v1";
+  endpoint = "https://${owner.fqdn}:${toString port}";
+  api = "${endpoint}/v1";
+  provider = "cliproxyapi";
+  bearer = "cliproxyapi";
 in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local.cliproxyapi.codex = mkDerived lib.types.raw {
-    model_providers.cliproxyapi = {
+    model_providers.${provider} = {
       name = "OpenAI";
       base_url = api;
       model_catalog_url = "${api}/models";
-      experimental_bearer_token = "cliproxyapi";
+      experimental_bearer_token = bearer;
       supports_websockets = false;
     };
   };
@@ -31,6 +34,41 @@ in
   config.local.secrets.refs.CLIPROXYAPI_MANAGEMENT_KEY = { };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
+
+  # --- [GENERIC]
+
+  config.flake.modules.generic.base =
+    { config, ... }:
+    {
+      local.t3.settings = lib.mkIf (owner != null) {
+        providerInstances.value = {
+          codex.config.launchArgs = "-c model_provider=${provider} -c features.reasoning_effort_override=false";
+          claudeAgent.environment =
+            lib.mapAttrsToList
+              (name: value: {
+                inherit name value;
+                sensitive = false;
+              })
+              {
+                ANTHROPIC_BASE_URL = endpoint;
+                ANTHROPIC_AUTH_TOKEN = bearer;
+                ANTHROPIC_DEFAULT_HAIKU_MODEL = "claude-haiku-5-5";
+                CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1";
+              };
+        };
+        usageLimitSources.value."cliproxy-${owner.fqdn}-${toString port}" = {
+          kind = "cliproxy";
+          url = endpoint;
+          enabled = true;
+          managementKey = {
+            provider = lib.head (lib.attrNames config.local.t3.settings.secretProviders.value);
+            reference = secrets.refs.CLIPROXYAPI_MANAGEMENT_KEY.ref;
+          };
+        };
+      };
+    };
+
+  # --- [HOME_MANAGER]
 
   config.flake.modules.homeManager = {
 
