@@ -1,7 +1,7 @@
 {
   flake.modules.nixos = {
     base =
-      { pkgs, ... }:
+      { lib, pkgs, ... }:
       let
         inherit (pkgs.bashInteractive) shellPath;
         socketBufferMax = 16 * 1024 * 1024;
@@ -52,6 +52,17 @@
         services.userborn = {
           enable = true;
           importLegacyState = false;
+        };
+
+        # --- [JOURNAL_AND_COREDUMPS] ----------------------------------------------------
+
+        services.journald.settings.Journal = {
+          SystemMaxUse = lib.mkDefault "500M";
+          MaxRetentionSec = lib.mkDefault "1month";
+        };
+        systemd.coredump.settings.Coredump = {
+          MaxUse = lib.mkDefault "512M";
+          ExternalSizeMax = lib.mkDefault "256M";
         };
 
         # --- [COMPAT_AND_XDG] -----------------------------------------------------------

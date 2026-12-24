@@ -170,7 +170,7 @@ in
       # --- [BASE]
 
       base =
-        { config, lib, ... }:
+        { config, ... }:
         {
 
           # --- [OPENSSH]

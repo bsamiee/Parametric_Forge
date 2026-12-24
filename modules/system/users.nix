@@ -165,7 +165,7 @@ in
     # --- [NIXOS]
 
     nixos.base =
-      { config, lib, ... }:
+      { config, ... }:
       let
         inherit (config.local) host user;
       in

@@ -35,15 +35,15 @@ Without further declarations, `default` holds the toolchain of each manifest at 
 
 Toolchains and the files deciding them:
 
-| [INDEX] | [TOOL]     | [SOURCE]                                                                                   |
-| :-----: | :--------- | :----------------------------------------------------------------------------------------- |
-|  [01]   | `cpp`      | `CMakePresets.json`, `vcpkg.json`, and the macOS deployment target of `Package.swift`      |
-|  [02]   | `dotnet`   | `global.json`                                                                              |
-|  [03]   | `java`     | Newest JDK, or `java.jdk`                                                                  |
-|  [04]   | `node`     | `devEngines`, `engines` and `packageManager` of `package.json`                             |
-|  [05]   | `python`   | `.python-version`, `requires-python` and `[tool.uv]` of `pyproject.toml`                   |
-|  [06]   | `rust`     | `rust-toolchain.toml`                                                                      |
-|  [07]   | `swift`    | Swift toolchain `swift.toolchain` on macOS                                                 |
+| [INDEX] | [TOOL]   | [SOURCE]                                                                              |
+| :-----: | :------- | :------------------------------------------------------------------------------------ |
+|  [01]   | `cpp`    | `CMakePresets.json`, `vcpkg.json`, and the macOS deployment target of `Package.swift` |
+|  [02]   | `dotnet` | `global.json`                                                                         |
+|  [03]   | `java`   | Newest JDK, or `java.jdk`                                                             |
+|  [04]   | `node`   | `devEngines`, `engines` and `packageManager` of `package.json`                        |
+|  [05]   | `python` | `.python-version`, `requires-python` and `[tool.uv]` of `pyproject.toml`              |
+|  [06]   | `rust`   | `rust-toolchain.toml`                                                                 |
+|  [07]   | `swift`  | Swift toolchain `swift.toolchain` on macOS                                            |
 
 - Variables with an empty value stay unset, and `null` removes one a required environment sets
 - `python.project` and `rust.project` name a folder other than the root, which enters that environment with its uv workspace members
@@ -53,35 +53,35 @@ Toolchains and the files deciding them:
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
 - `overlays.default` holds packages and wrappers
 
-Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry. CI uses them only with a configured remote cache. Run `redeploy pins` to compare project tools with the deployed platform and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry. CI uses them only with a configured remote cache. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
 Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Only shells with setup steps expose these commands. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
 ### [01.1]-[FLAKENV]
 
-Shells and agents under the development folder enter their folder's environment without waiting on Nix. `flakenv` works with every flake and lock file: it serves the captured environment, refreshes a stale one in the background, and evaluates a missing one there while the shell keeps its own tools. [CLI source](packages/flakenv/main.rs)
+Shells and agents under the development folder enter their folder's environment without waiting on Nix. `flakenv` serves the captured environment and refreshes stale or missing entries in the background. Shells retain their own tools during the first evaluation. [CLI source](packages/flakenv/main.rs)
 
-| [INDEX] | [COMMAND]                     | [EFFECT]                                                                    |
-| :-----: | :---------------------------- | :-------------------------------------------------------------------------- |
+| [INDEX] | [COMMAND]                     | [EFFECT]                                                                                     |
+| :-----: | :---------------------------- | :------------------------------------------------------------------------------------------- |
 |  [01]   | `flakenv exec -- <command>`   | Waits for a current environment. Children keep a shell chosen with `--root` or `--dev-shell` |
-|  [02]   | `flakenv reload`              | Evaluates the environment again                                             |
-|  [03]   | `flakenv status`              | Shows the environment's state and its last error                            |
-|  [04]   | `flakenv source`              | Prints the flake reference `nix build` takes for recipes Git does not track |
-|  [05]   | `flakenv prune --days <days>` | Drops environments of deleted checkouts and those unused for that long      |
+|  [02]   | `flakenv reload`              | Evaluates the environment again                                                              |
+|  [03]   | `flakenv status`              | Shows the environment's state and its last error                                             |
+|  [04]   | `flakenv source`              | Prints the flake reference `nix build` takes for recipes Git does not track                  |
+|  [05]   | `flakenv prune --days <days>` | Drops environments of deleted checkouts and those unused for that long                       |
 
-The deepest matching folder selects a shell. A clean checkout uses its Git revision. A dirty checkout uses the working copies of tracked and unignored new files, including files in initialized submodules. The index stays untouched.
+`flakenv` selects the shell of the deepest matching folder. Clean checkouts use their Git revision. Dirty checkouts supply the working copies of tracked files and unignored new files, including those in initialized submodules. Both preserve the index.
 
 Each shell from the environment module publishes its input paths, folder routes and entry script together. A matching checkout can reuse the immutable entry. Bash captures the destination checkout's paths, assignments and unsets. Changes to a virtual environment, editor link or selected SDK rerun the entry. A failed refresh keeps the last working profile. `flakenv exec` waits for the current result and reports the error if refresh fails. Other flakes use `nix print-dev-env`.
 
 Toolchains declare their own inputs. List additional project paths under `perSystem.devShellInputs`, relative to the flake root. For example, a project importing a separate shell definition declares `devShellInputs.read = [ ".config/nix/shells.nix" ];`.
 
-| [INDEX] | [INPUT] | [WHAT INVALIDATES THE SHELL] |
-| :-----: | :------ | :--------------------------- |
-|  [01]   | `read`  | A file's contents, executable bit or link target changes |
-|  [02]   | `find`  | A path appears or disappears |
-|  [03]   | `list`  | A directory entry is added, removed or changes type |
+| [INDEX] | [INPUT] | [WHAT_INVALIDATES_THE_SHELL]                              |
+| :-----: | :------ | :-------------------------------------------------------- |
+|  [01]   | `read`  | File contents, the executable bit or a link target change |
+|  [02]   | `find`  | Paths appear or disappear                                 |
+|  [03]   | `list`  | Directory entries appear, disappear or change type        |
 
-The shell passes the current Home Manager generation through `FLAKENV_STAMP`. An open pane reapplies its project environment when the session generation changes.
+Shells pass the Home Manager generation through `FLAKENV_STAMP`. Open panes reapply their project environment when the generation changes.
 
 ## [02]-[HOSTS]
 
@@ -109,7 +109,7 @@ Docker on each agent host listens on its local socket and on `network.tailnet.do
 
 Administer that engine from the Mac or the guest with `docker --context <host>`, which connects over SSH. Each new network takes a `/24` of `172.16.0.0/12`. Existing networks keep their subnets, and `docker0` keeps its own until the next boot. A daily prune of a running engine removes stopped containers, unused networks, untagged images and build cache older than 30 days, and every unused anonymous volume. Tagged images stay until `docker image prune --all`, as Docker records when an image was built and never when it was used.
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. `BOAT_API_KEY_FILE` names the file holding the Boat API key on Linux agent hosts, and no shell holds its value. `nix build .#nix-bootstrap` packs the fleet's Nix for a Linux guest without one: extract `result/tarball/nix-bootstrap.tar.xz` over an empty `/nix` the guest user owns with `tar --directory=/`, then run `/nix/var/nix/gcroots/nix/bin/nix-store --load-db </nix/registration`. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `nix develop -c <command>` when the shell has no activation hook. `BOAT_API_KEY_FILE` names the file holding the Boat API key on Linux agent hosts, and no shell holds its value. That controller key grants `account.read`, `sandbox.{create,read,update,delete-own}` and `ssh` without `exec`, so automation uses the Boat v1 HTTP API and OpenSSH directly instead of `boat new`. `nix build .#nix-bootstrap` packs the fleet's Nix for a Linux guest. Extract `result/tarball/nix-bootstrap.tar.xz` over an empty `/nix` the guest user owns with `tar --directory=/`, then run `/nix/var/nix/gcroots/nix/bin/nix-store --load-db </nix/registration`. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
 
@@ -155,7 +155,7 @@ Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account>
 
 ### [02.5]-[INVENTORY]
 
-Use `nix eval --json .#lib.inventory` for host identities and each system's workers, `lib.nixosInventory` for routes and listeners, and `lib.infrastructure` for cloud inputs. `lib.inventory.workers` lists the machines taking each system's work: its agent hosts, or its one Mac workstation while no Mac has the `agent-host` role. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services come from each host's Tailscale Serve settings. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
+Use `nix eval --json .#lib.inventory` for host identities and each system's workers, `lib.nixosInventory` for routes and listeners, and `lib.infrastructure` for cloud inputs. `lib.inventory.workers` lists enrolled `agent-host` machines per system, keeping personal workstations out of automatic inbound work until a Mac declares `agent-host`. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services come from each host's Tailscale Serve settings. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
 
 Derby exposes Atuin, Nx Cache and niks3 through public Traefik. The Nx cache owns writes to its bucket and optional `S3_PREFIX`. It serves disk hits and joins in-progress fills before consulting the remote catalogue. Until a full listing succeeds, misses still reach the object store. A separate writer would need to notify this service of new keys.
 
@@ -169,16 +169,18 @@ Windows guests consume the participating repositories’ `windows-toolchain` exp
 
 ## [03]-[MAC_BOOTSTRAP]
 
-1. Enable FileVault and install [upstream Nix for macOS](https://nix.dev/manual/nix/latest/installation/installing-binary#macos-installation)
-2. Enable `nix-command`, `flakes`, and `pipe-operators` in the Nix configuration and open a new shell
+1. Install [upstream Nix for macOS](https://nix.dev/manual/nix/latest/installation/installing-binary#macos-installation)
+2. Enable `nix-command`, `flakes`, and `pipe-operators` in Nix configuration and open a new shell
 3. Install Xcode Command Line Tools with `xcode-select --install` and install Homebrew
 4. Sign in to 1Password and enable its CLI integration
-5. Check out Forge at the location declared by the [site user](modules/system/users.nix)
+5. Check out Forge at the location declared by [site user](modules/system/users.nix)
 6. Set the Mac's Local Hostname to match its [host record](modules/hosts/macbook.nix) and enable Remote Login
 7. Read the store UUID with `diskutil info -plist /nix | plutil -extract VolumeUUID raw -`
-8. For a new Mac, add `modules/hosts/<name>.nix` with `system = "aarch64-darwin"`, its own state versions, cores, jobs and `local.nix.storeUuid`. Give a personal Mac the `workstation` role, and a Mac that only builds both `workstation` and `agent-host`, which moves Apple work off the personal one. Leave `builder` and `activate` unset. Keep media and the proxy on their owners. Keep the [Windows guest](modules/hosts/windows.nix) assigned to its existing Mac
-9. Include the host file in Git, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and include [the resulting public keys](modules/hosts/identities.json) in the fleet revision. [Identity provisioning](modules/hosts/install.nix) uses 1Password and GitHub CLI
-10. Set the [opnix](https://github.com/brizzbuzz/opnix) service account token with `sudo nix run --inputs-from . opnix -- token set` and open a new shell
+8. Add `modules/hosts/<name>.nix` for a new Mac with `system = "aarch64-darwin"`, state versions, cores, jobs and `local.nix.storeUuid`
+9. Stage the host file, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and stage [identities.json](modules/hosts/identities.json)
+10. Set the [opnix](https://github.com/brizzbuzz/opnix) token with `sudo nix run --inputs-from . opnix -- token set` and open a new shell
+
+FileVault is optional (`darwin-store` mounts both unlocked and FileVault-encrypted APFS store volumes). Give a personal Mac the `workstation` role alone, and give a dedicated Apple build host both `workstation` and `agent-host` so `lib.inventory.workers` enrolls it. Leave `builder` and `activate` unset, keep media and the proxy on their owners, and keep the [Windows guest](modules/hosts/windows.nix) bound to its existing Mac. [Identity provisioning](modules/hosts/install.nix) uses 1Password and GitHub CLI.
 
 From the repository root, activate the Mac using the locked [nix-darwin input](https://github.com/nix-darwin/nix-darwin#step-2-installing-nix-darwin).
 
@@ -207,9 +209,9 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 |  [09]   | `redeploy clean`            | Clean this host's caches and store          |
 |  [10]   | `redeploy build`            | Build this host without activating it       |
 |  [11]   | `redeploy repl`             | Inspect local host configuration            |
-|  [12]   | `redeploy boot [HOST...]`   | Stage NixOS for the next boot               |
+|  [12]   | `redeploy boot [HOST...]`   | Stage NixOS for next boot (`--all` for all) |
 
-`redeploy switch` runs the checkout's command and selects each target through `nh`. Pass `-- --dry` to inspect a switch. Force and upgrade require the local host among the targets. Force temporarily bypasses matching stamps, leaving the stamps in place. A declined confirmation or a failed switch skips the jobs that follow activation.
+`redeploy switch` runs the checkout's command and selects each target through `nh`. Pass `-- --dry` to inspect a switch. Force and upgrade require the local host among the targets. Force temporarily bypasses matching stamps, leaving the stamps in place. A declined confirmation or a failed switch skips the jobs that follow activation. `redeploy pins` asks Nix to resolve the platform input and compares shell versions only when the locked inputs differ.
 
 Runs targeting one host wait for each other, whichever machine starts them. Each run switches peers in sequence, placing remote builders after their clients and the local host last. Each successful switch prints the active system path and retires old profile generations. A later job can fail while that system stays active. Compare the path with `nix eval --json .#lib.deployment` and the revision in Grafana's Hosts dashboard.
 
@@ -225,7 +227,7 @@ To recover without a builder, publish the final identity-bearing revision, run `
 
 Each host sends builds of its own system to builders with a higher `speedFactor`, and builds of another system to every builder of that system. Ogden builds each x86-64 Linux system. CI builds Linux alone, and ARM64 Linux paths come from the cache its runner fills. A Mac builds and publishes its own paths, so no push starts a hosted Mac. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 
-On the Mac, only explicit upgrades run Homebrew upgrades, App Store updates and the Xcode installer. Changed apps that Homebrew stops by signal reopen in the background. The portable Mac stays awake on AC power. Its host row sets `local.power.batterySleep` to 15 idle minutes on battery. The Parallels guest keeps `launchHost = "macbook"` when another Mac joins.
+On the Mac, only explicit upgrades run Homebrew upgrades, App Store updates and the Xcode installer. Changed apps that Homebrew stops by signal reopen in the background. The portable Mac stays awake on AC power. Its host row sets `local.power.batterySleep` to 15 idle minutes on battery. A `launchd` daemon sets the kernel parameters and `maxfiles` at activation and boot. The Parallels guest keeps `launchHost = "macbook"` when another Mac joins.
 
 `redeploy clean` retires cached environments for deleted checkouts and generations unused for 14 days. It prunes the pnpm and uv caches and .NET workloads, drops uv caches of build ABIs no project environment names, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 

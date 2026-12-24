@@ -40,17 +40,14 @@ in
       # --- [POWER] ----------------------------------------------------------------------
 
       config.power = {
-        sleep = {
-          display = 30;
-          computer = lib.mkIf (batterySleep == null) "never";
-        };
+        sleep.display = 30;
         restartAfterFreeze = true;
       };
       config.system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
+        /usr/bin/pmset -c sleep 0
         ${lib.optionalString (batterySleep != null) ''
-          /usr/bin/pmset -c sleep 0
-          /usr/bin/pmset -b sleep ${toString batterySleep}
+          [[ ''${ /usr/bin/pmset -g custom; } != *'Battery Power:'* ]] || /usr/bin/pmset -b sleep ${toString batterySleep}
         ''}
         [[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||
           /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain ${previewCA}

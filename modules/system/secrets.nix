@@ -12,7 +12,6 @@ let
 
   # --- [OPNIX] --------------------------------------------------------------------------
 
-  # opnix names each secret in camelCase; its placeholder stands for the value in templates.
   secretName = lib.toCamelCase;
   secretRows =
     names:
@@ -47,8 +46,6 @@ let
 
   # --- [BOOTSTRAP_BUNDLES] --------------------------------------------------------------
 
-  # Installs run before opnix exists on the target, so they resolve references with one
-  # `op inject` call whose parts a form feed separates.
   bundle = lib.concatMapStrings (part: part + builtins.fromJSON ''"\u000c"'');
   inject = name: "{{ ${refs.${name}.ref} }}";
 in
@@ -229,7 +226,6 @@ in
 
     # --- [DARWIN]
 
-    # opnix's default token path, /etc/opnix-token, stays readable to the user through its group.
     darwin.base =
       { config, ... }:
       let
@@ -320,10 +316,10 @@ in
             path = sessionFile;
             content =
               lib.concatMapAttrsStringSep "" (name: path: ''
-                [ -n "''${${name}-}" ] || export ${name}="$(<${lib.escapeShellArg path})"
+                [ -n "''${${name}-}" ] || [ ! -r ${lib.escapeShellArg path} ] || { ${name}=$(<${lib.escapeShellArg path}) && export ${name}; }
               '') sessionPaths
               + ''
-                [ -n "''${GH_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
+                [ -n "''${GH_TOKEN-}" ] || [ -z "''${GH_PROJECTS_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
               '';
           };
         };

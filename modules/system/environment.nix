@@ -59,7 +59,7 @@ in
 
         # --- [USER_SESSION]
 
-        system.activationScripts.postActivation.text = ''
+        system.activationScripts.postActivation.text = lib.mkIf config.local.host.homeManager ''
           /bin/launchctl config user path ${lib.escapeShellArg userPath} >/dev/null
         '';
       };
@@ -351,7 +351,15 @@ in
       # --- [DARWIN]
 
       darwin =
-        { config, lib, ... }:
+        {
+          config,
+          lib,
+          osConfig,
+          ...
+        }:
+        let
+          expandUser = lib.replaceStrings [ "$USER" ] [ config.home.username ];
+        in
         {
           disabledModules = [ "targets/darwin/terminfo.nix" ];
 
@@ -362,11 +370,13 @@ in
             config.xdg.binHome
             "${config.home.profileDirectory}/bin"
           ];
-          home.sessionVariables = {
-            ASC_TELEMETRY_DISABLED = "1";
-            PDFM_MCP_TELEMETRY_DISABLED = "true";
-            PYMOBILEDEVICE3_NATIVE = "1";
-          };
+          home.sessionVariables =
+            lib.mapAttrs (_: v: lib.mkDefault (expandUser (toString v))) osConfig.environment.variables
+            // {
+              ASC_TELEMETRY_DISABLED = "1";
+              PDFM_MCP_TELEMETRY_DISABLED = "true";
+              PYMOBILEDEVICE3_NATIVE = "1";
+            };
         };
     };
   };
