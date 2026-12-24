@@ -21,8 +21,8 @@ in
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "boatparty";
-      rev = "e421b9604996b1bfda86d06502c2ede3a83486ef";
-      hash = "sha256-pybwZgtEgX3Vqb0pLZsKOoBB4u/Da8qsFaPuI1y8QIM=";
+      rev = "9bb2182426f10dfb3daa7e522d6db03cfd41ea5c";
+      hash = "sha256-gcy4r2HZVpkc9tOk6Ggvm5yY7GJARbj/MjC3si3mb9Q=";
     };
     cargoHash = "sha256-qiNHcsTDdlucUs3ngdNZzMJXxrPYDSpn+wrW3KOG+lU=";
     doCheck = false;
