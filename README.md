@@ -167,6 +167,7 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
 - [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell has setup steps, and a host row replaces it
+- Hosts with `sandboxes` add `boatparty release` at settle, and agent hosts among them run `dev-setup` in the background
 
 Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account. Hidden models and model order of each picker, device preferences and keybindings stay in the app.
 

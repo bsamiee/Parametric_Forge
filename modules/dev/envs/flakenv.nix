@@ -3,8 +3,13 @@ let
   inherit (config.local) cliproxyapi;
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
+  agentVariables.BOATPARTY_ROUTE = "1";
 in
 {
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit agentVariables; };
 
   # --- [GENERIC] ------------------------------------------------------------------------
 
@@ -25,8 +30,9 @@ in
           projects = lib.genAttrs (trustedDirs host user) (_: {
             trust_level = "trusted";
           });
-          shell_environment_policy.set.BASH_ENV =
-            config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
+          shell_environment_policy.set = agentVariables // {
+            inherit (config.home-manager.users.${host.user}.home.sessionVariables) BASH_ENV;
+          };
         }
         // lib.optionalAttrs (host.sandboxes != null) {
           background_terminal_max_timeout = host.sandboxes.timeoutMs;
@@ -35,16 +41,26 @@ in
 
       # --- [T3]
 
-      local.t3.settings.defaultProjectScripts.value = lib.mkDefault [
-        {
-          id = "setup";
-          name = "Setup";
-          command = "${pkgs.local.flakenv.meta.mainProgram} exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup'";
+      local.t3.settings.defaultProjectScripts.value = lib.mkDefault (
+        [
+          {
+            id = "setup";
+            name = "Setup";
+            command = "${pkgs.local.flakenv.meta.mainProgram} exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup'";
+            icon = "configure";
+            runOnWorktreeCreate = true;
+            async = host.sandboxes != null && lib.elem "agent-host" host.roles;
+          }
+        ]
+        ++ lib.optional (host.sandboxes != null) {
+          id = "release";
+          name = "Release";
+          command = "${pkgs.local.boatparty.meta.mainProgram} release";
           icon = "configure";
-          runOnWorktreeCreate = true;
-          async = false;
+          runOnWorktreeCreate = false;
+          runOnSettle = true;
         }
-      ];
+      );
     };
 
   # --- [DEV] ----------------------------------------------------------------------------
@@ -165,16 +181,18 @@ in
         package = null;
         mutableSettings = true;
         configDir = "${homeDir}/.claude";
-        settings.env = {
-          inherit (config.home.sessionVariables) BASH_ENV;
-          CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
-          CLAUDE_ENV_FILE = "${claudeEnv}";
-          MCP_DISCOVERY_CACHE = "1";
-          USE_BUILTIN_RIPGREP = "0";
-        }
-        // lib.optionalAttrs (host.sandboxes != null) {
-          BASH_DEFAULT_TIMEOUT_MS = toString host.sandboxes.timeoutMs;
-        };
+        settings.env =
+          agentVariables
+          // {
+            inherit (config.home.sessionVariables) BASH_ENV;
+            CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
+            CLAUDE_ENV_FILE = "${claudeEnv}";
+            MCP_DISCOVERY_CACHE = "1";
+            USE_BUILTIN_RIPGREP = "0";
+          }
+          // lib.optionalAttrs (host.sandboxes != null) {
+            BASH_DEFAULT_TIMEOUT_MS = toString host.sandboxes.timeoutMs;
+          };
       };
 
       # --- [PACKAGES]
