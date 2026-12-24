@@ -572,12 +572,10 @@ impl<'a> Checkout<'a> {
             let link = fs::read_link(&record.profile);
             *state != State::Stale || link.is_ok_and(|link| Some(&link) == facts.script.as_ref())
         });
+        let reference = source.as_ref().map_or(".", |(reference, _)| reference);
         let profile = match reused {
             Some((_, record)) => record.profile,
-            None => {
-                let reference = source.as_ref().map_or(".", |(reference, _)| reference);
-                self.materialize(&selection, reference, draft.path())?
-            }
+            None => self.materialize(&selection, reference, draft.path())?,
         };
         let shell = self.capture(&profile, facts)?;
         let settled = facts.stamp(&self.root) == *stamp
