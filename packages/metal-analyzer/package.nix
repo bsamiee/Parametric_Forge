@@ -9,27 +9,21 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "metal-analyzer";
-  version = "0.1.26";
+  version = "0.1.26-unstable-2026-12-24";
   src = fetchFromGitHub {
-    owner = "computer-graphics-tools";
+    owner = "bsamiee";
     repo = "metal-analyzer";
-    tag = finalAttrs.version;
-    hash = "sha256-C73NAdGznxykDBAymmPDYpg1rFtgGkzGdrKUBLqdmOw=";
+    rev = "688bb17ae8a0ec5d06305fd621d08191b7e28810";
+    hash = "sha256-9L1M3FFEe+eiPHaueycoWQb4cVhEDMSdJwNUNAoLd7Y=";
   };
   cargoHash = "sha256-P5XwQE/it/+OrJgwqesxCD5353BXHhCTaN/RTyHXzNc=";
-  patches = [
-    ./template-parameters.patch
-    ./index-compiler-inputs.patch
-    ./watch-compiler-inputs.patch
-    ./save-index-scope.patch
-    ./xdg-cache-home.patch
-  ];
   buildAndTestSubdir = "crates/metal-analyzer";
   doCheck = false;
-  passthru.updateScript = nix-update-script { };
+  passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   meta = {
     description = "Language server for Metal shaders";
-    homepage = "https://github.com/computer-graphics-tools/metal-analyzer";
+    homepage = "https://github.com/bsamiee/metal-analyzer";
+    changelog = "https://github.com/bsamiee/metal-analyzer/commits/${finalAttrs.src.rev}";
     mainProgram = "metal-analyzer";
     platforms = lib.platforms.darwin;
   };
