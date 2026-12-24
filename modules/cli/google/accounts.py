@@ -26,6 +26,7 @@ SCOPES = {"colab": "colaboratory", "docs": "cloud-platform", "drive": "drive", "
 
 
 def identity(name: str, /) -> tuple[str, str]:
+    """Read the email and project a gcloud configuration holds."""
     command = ["gcloud", "config", "configurations", "describe", name, "--format=json"]
     match json.loads(subprocess.check_output(command)):
         case {"properties": {"core": {"account": str(email), "project": str(project)}}} if email and project:
@@ -35,6 +36,7 @@ def identity(name: str, /) -> tuple[str, str]:
 
 
 def environment(name: str, gemini: str | None = None, /) -> dict[str, str]:
+    """Build a child environment that acts as one account and holds no other account's credentials."""
     inherited = {
         key: value
         for key, value in os.environ.items()
@@ -54,7 +56,7 @@ def environment(name: str, gemini: str | None = None, /) -> dict[str, str]:
         }
         and not key.startswith("CLOUDSDK_AUTH_")
     }
-    key = {"GEMINI_API_KEY": Path(gemini).read_text().strip()} if gemini else {}
+    key = {"GEMINI_API_KEY": Path(gemini).read_text(encoding="utf-8").strip()} if gemini is not None else {}
     return inherited | key | dict.fromkeys(("CLOUDSDK_ACTIVE_CONFIG_NAME", "GOG_ACCOUNT", "NOTEBOOKLM_PROFILE", "GOOGLE_ACCOUNT"), name)
 
 
@@ -73,10 +75,11 @@ def login(name: str, services: list[str], adc: Path, client: str, /) -> None:
 
 
 def browse(name: str, service: str, /) -> None:
+    """Open a Google site signed in as the account, or write its address where no browser opens."""
     email, project = identity(name)
     url = SITES[service] + "?" + urlencode({"authuser": email} | ({"project": project} if service == "cloud" else {}))
     if not webbrowser.open(url):
-        print(url)
+        sys.stdout.write(f"{url}\n")
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------
@@ -89,8 +92,8 @@ def main(settings: str, /, *args: str) -> None:
     profiles = {name: Path(account["adc"]) for name, account in accounts.items()}
     match args:
         case () | ("--help",):
-            print("google serve\ngoogle ACCOUNT COMMAND [ARG ...]\ngoogle ACCOUNT login\ngoogle ACCOUNT open", "|".join(SITES))
-            print("\n".join(f"{name:<16}{' '.join(held)}" for name, held in services.items()))
+            sys.stdout.write(f"google serve\ngoogle ACCOUNT COMMAND [ARG ...]\ngoogle ACCOUNT login\ngoogle ACCOUNT open {'|'.join(SITES)}\n")
+            sys.stdout.writelines(f"{name:<16}{' '.join(held)}\n" for name, held in services.items())
         case ("serve",):
             from gateway import serve
 
@@ -127,3 +130,7 @@ if __name__ == "__main__":
         sys.exit(error.returncode)
     except (OSError, ValueError) as error:
         sys.exit(str(error))
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

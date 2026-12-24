@@ -1,3 +1,5 @@
+"""Lease Colab runtimes to model clients through SSH tunnels, and run the Colab CLI as one account."""
+
 import asyncio
 from asyncio import to_thread
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -5,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import shlex
@@ -45,10 +48,14 @@ ALLOC_ROUNDS = 4
 ALLOC_BACKOFF_SECONDS = 5 * 60
 WAITS = 6
 
+log = logging.getLogger(__name__)
+
 # --- [ACCOUNTS] -------------------------------------------------------------------------
 
 
 class Account(common.State):
+    """Colab CLI state of one account, read from that account's own sign-in and session files."""
+
     def __init__(self, directory: Path, /) -> None:
         super().__init__()
         self.name = directory.name
@@ -65,23 +72,26 @@ class Account(common.State):
 
 
 def call[T: BaseModel](account: Account, path: str, schema: type[T] | None = None, /, **request: Any) -> T | None:
+    """Send one request to Colab's public API and decode its answer, or None for an empty one."""
     client = account.client
     return client._issue_request(urljoin(client.colab_public_api, path), schema=schema, **request)
 
 
 def usage(account: Account, /) -> ConsumptionUserInfo | None:
+    """Read an account's compute balance, or None where Colab reports none."""
     try:
         return account.client.get_consumption_user_info()
     except (ColabRequestError, GoogleAuthError, OSError, RequestException, SystemExit) as error:
-        print(f"[colab] {account.name} did not report a balance: {error}", flush=True)
+        log.warning("%s did not report a balance: %s", account.name, error)
         return None
 
 
 def list_matching(account: Account, spec: dict[str, str], /) -> Runtime | None:
+    """Find an account's running runtime of a spec, one this service requested before any other."""
     try:
         listed = call(account, "/v1beta/runtimes", ListRuntimesResponse)
     except (ColabRequestError, GoogleAuthError, OSError, RequestException) as error:
-        print(f"[colab] {account.name} could not list runtimes: {error}", flush=True)
+        log.warning("%s could not list runtimes: %s", account.name, error)
         return None
     runtimes = listed.runtimes if listed is not None and listed.runtimes is not None else ()
     matching = [rt for rt in runtimes if rt.runtime_spec.model_dump(mode="json") == spec]
@@ -89,6 +99,7 @@ def list_matching(account: Account, spec: dict[str, str], /) -> Runtime | None:
 
 
 def adc_email(path: Path, /) -> str | None:
+    """Read the account email a sign-in file holds, or None for a file without one."""
     with suppress(OSError, ValueError):
         payload: object = json.loads(path.read_bytes())
         match payload:
@@ -100,6 +111,7 @@ def adc_email(path: Path, /) -> str | None:
 
 
 def rank_accounts(accounts: list[Account], spec: dict[str, str], preferred: str | None = None, /) -> list[tuple[Account, ConsumptionUserInfo, Runtime | None]]:
+    """Order funded accounts by a running runtime, then the preferred name, then no assignment, then the larger balance."""
     funded = [(account, info) for account in accounts if (info := usage(account)) and info.paid_compute_units_balance > 0]
     discovered = [(account, info, list_matching(account, spec)) for account, info in funded]
     return sorted(discovered, key=lambda item: (item[2] is not None, item[0].name == preferred, item[1].assignments_count == 0, item[1].paid_compute_units_balance), reverse=True)
@@ -109,6 +121,7 @@ def rank_accounts(accounts: list[Account], spec: dict[str, str], preferred: str 
 
 
 def allocate(account: Account, name: str, spec: dict[str, str], report: Callable[[str], None], /) -> tuple[Runtime | None, str]:
+    """Request a runtime and wait for Colab's answer: the runtime, or None beside Colab's reason."""
     report(f"Requesting Colab {spec['accelerator']} on {account.name}…")
     created = call(account, "/v1beta/runtimes", Operation, method="POST", params={"runtimeId": name, "requestId": str(uuid4())}, json={"runtimeSpec": spec})
     if created is None:
@@ -127,6 +140,7 @@ def allocate(account: Account, name: str, spec: dict[str, str], report: Callable
 
 
 def refresh_runtime(account: Account, name: str, /) -> Runtime | None:
+    """Read a runtime's current connection, or None for one Colab no longer lists."""
     try:
         return call(account, f"/v1beta/runtimes/{name}", Runtime)
     except (ColabRequestError, GoogleAuthError, OSError, RequestException):
@@ -134,6 +148,7 @@ def refresh_runtime(account: Account, name: str, /) -> Runtime | None:
 
 
 def release_runtime(account: Account, name: str, /) -> None:
+    """Delete a runtime at Colab and its session in the account's records."""
     with suppress(ColabRequestError, GoogleAuthError, OSError, RequestException):
         call(account, f"/v1beta/runtimes/{name}", method="DELETE", params={"allowMissing": "true"})
     account.store.remove(name)
@@ -141,6 +156,7 @@ def release_runtime(account: Account, name: str, /) -> None:
 
 
 def record_session(account: Account, name: str, granted: Runtime, /) -> SessionState:
+    """Store a runtime as a Colab CLI session, which the SSH proxy command reads by name."""
     spec, link = granted.runtime_spec, granted.connection_info
     session = SessionState(
         name=name,
@@ -161,6 +177,7 @@ def record_session(account: Account, name: str, granted: Runtime, /) -> SessionS
 
 
 def bridge(account: Account, session: SessionState, identity: Path, port: int, model_json: str, /) -> list[str]:
+    """Build the ssh command that forwards a local port to the runtime's server and runs the server program there."""
     common.state.auth_provider = AuthProvider.ADC
     common.state.config_path = account.config_path
     options = {
@@ -182,13 +199,14 @@ def bridge(account: Account, session: SessionState, identity: Path, port: int, m
     ]
 
 
-async def race(*waits: Awaitable[Any], timeout: float | None = None) -> tuple[int, Any] | None:
+async def race(*waits: Awaitable[Any]) -> tuple[int, Any]:
+    """Await the first wait to finish and cancel the others, returning its position and result."""
     tasks = [asyncio.ensure_future(wait) for wait in waits]
-    done, pending = await asyncio.wait(tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     for task in pending:
         task.cancel()
     await asyncio.gather(*pending, return_exceptions=True)
-    return next(((index, task.result()) for index, task in enumerate(tasks) if task in done), None)
+    return next((index, task.result()) for index, task in enumerate(tasks) if task in done)
 
 
 # --- [LEASES] ---------------------------------------------------------------------------
@@ -196,6 +214,8 @@ async def race(*waits: Awaitable[Any], timeout: float | None = None) -> tuple[in
 
 @dataclass(eq=False)
 class Lease:
+    """One client's hold on a runtime, with the events its followers read and its tunnel's port."""
+
     id: str
     model: str
     pinned: str | None
@@ -212,7 +232,8 @@ class Lease:
     closing: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def emit(self, **event: Any) -> None:
-        print(f"[lease {self.id}]", *event.values(), flush=True)
+        """Record an event and wake every follower."""
+        log.info("lease %s %s", self.id, " ".join(map(str, event.values())))
         async with self.changed:
             self.events.append(event)
             self.changed.notify_all()
@@ -222,20 +243,23 @@ class Lease:
             self.port = port
             self.changed.notify_all()
 
-    async def wait_port(self, timeout: float = 60, /) -> int | None:
+    async def wait_port(self) -> int | None:
+        """Wait up to a minute for the tunnel's port, or None for a lease that closes first."""
         if self.port is not None:
             return self.port
         async with self.changed:
             with suppress(TimeoutError):
-                await asyncio.wait_for(self.changed.wait_for(lambda: self.port is not None or self.closing.is_set()), timeout=timeout)
+                await asyncio.wait_for(self.changed.wait_for(lambda: self.port is not None or self.closing.is_set()), timeout=60)
         return None if self.closing.is_set() else self.port
 
     def touch(self, *, active: int = 0, busy: bool | None = None) -> None:
+        """Count requests in progress and note a busy client, each of which holds off the idle limit."""
         self.active = max(0, self.active + active)
         self.busy = self.busy if busy is None else busy
         self.stirred.set()
 
     async def idled(self) -> None:
+        """Expire the lease after an idle window with no request in progress and no busy client."""
         while True:
             self.stirred.clear()
             try:
@@ -246,25 +270,24 @@ class Lease:
                 return
 
     async def follow(self) -> AsyncGenerator[bytes]:
+        """Stream events as JSON lines, with a ping per keepalive window, until the lease is ready or failed."""
         if self.port is not None and not self.closing.is_set():
             yield json.dumps({"ready": f"/colab/leases/{self.id}/v1"}).encode() + b"\n"
             return
         seen = 0
         while True:
             async with self.changed:
-                if len(self.events) == seen:
-                    try:
-                        await asyncio.wait_for(self.changed.wait_for(lambda: len(self.events) > seen), timeout=KEEPALIVE_SECONDS)
-                    except TimeoutError:
-                        yield b'{"ping":true}\n'
-                        continue
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.changed.wait_for(lambda: len(self.events) > seen), timeout=KEEPALIVE_SECONDS)
                 fresh, seen = self.events[seen:], len(self.events)
-            yield b"".join(json.dumps(event).encode() + b"\n" for event in fresh if "ready" not in event or self.port is not None)
+            yield b"".join(json.dumps(event).encode() + b"\n" for event in fresh if "ready" not in event or self.port is not None) if fresh else b'{"ping":true}\n'
             if any("error" in event or ("ready" in event and self.port is not None) for event in fresh):
                 return
 
 
 class Broker:
+    """Leases of one model across every account, each held by a task that keeps its tunnel up."""
+
     def __init__(self, directories: dict[str, Path], active: Path, program: Path, model: dict[str, Any], idle_minutes: int, /) -> None:
         self.directories = directories
         self.active = active
@@ -289,13 +312,15 @@ class Broker:
             await self.http.aclose()
 
     def active_account(self) -> str | None:
+        """Name the account whose sign-in the active file holds."""
         email = adc_email(self.active)
         return next((name for name, directory in self.directories.items() if email is not None and adc_email(directory / "adc.json") == email), None)
 
-    def status(self) -> dict[str, Any]:
+    async def status(self) -> dict[str, Any]:
+        """Report the accounts, the active one, the model and each lease."""
         return {
             "accounts": list(self.directories),
-            "active": self.active_account(),
+            "active": await to_thread(self.active_account),
             "model": self.model["id"],
             "leases": [
                 {
@@ -315,6 +340,7 @@ class Broker:
         return next((lease for lease in self.leases.values() if not lease.closing.is_set() and (pinned is None or lease.pinned == pinned or (lease.account and lease.account.name == pinned))), None)
 
     async def acquire_runtime(self, lease: Lease, report: Callable[[str], None], /) -> tuple[Account, str, Runtime]:
+        """Take a running runtime of any ranked account, else request one from each account in turn over several rounds."""
         spec = self.model["spec"]
         candidates = [Account(directory) for name, directory in self.directories.items() if lease.pinned in {None, name} and (directory / "adc.json").is_file()]
         ranked = await to_thread(rank_accounts, candidates, spec, self.active_account())
@@ -357,6 +383,7 @@ class Broker:
         raise RuntimeError(f"Colab had no {spec['accelerator']} available across {', '.join(a.name for a, _, _ in ranked)} ({last_reason}).")
 
     async def hold(self, lease: Lease, /) -> None:
+        """Hold a lease from its runtime to its end, and record why it ended."""
         loop = asyncio.get_running_loop()
 
         def report(text: str, /) -> None:
@@ -377,6 +404,7 @@ class Broker:
             await lease.emit(error=reason)
 
     async def serve_tunnel(self, lease: Lease, account: Account, name: str, runtime: Runtime, /) -> bool:
+        """Keep the tunnel up across lost connections, and return whether the runtime is to be released."""
         idle_task = asyncio.create_task(lease.idled())
         announced = False
         failures = 0
@@ -404,8 +432,8 @@ class Broker:
                         raise RuntimeError("Colab SSH streams unavailable")
                     relay = asyncio.create_task(self.relay(lease, stderr))
                     try:
-                        match await race(self.read_ready(lease, stdout), lease.closing.wait(), lease.expired.wait(), timeout=SETUP_SECONDS):
-                            case None:
+                        match await race(self.read_ready(lease, stdout), lease.closing.wait(), lease.expired.wait(), asyncio.sleep(SETUP_SECONDS)):
+                            case (3, _):
                                 raise RuntimeError(f"Colab did not finish loading {lease.model} within {SETUP_SECONDS // 60} minutes")
                             case (0, False):
                                 code = await server.wait()
@@ -445,6 +473,7 @@ class Broker:
 
     @staticmethod
     async def read_ready(lease: Lease, stdout: asyncio.StreamReader, /) -> bool:
+        """Relay setup progress until the server reports ready, or False where its output ends first."""
         async for line in stdout:
             try:
                 event = json.loads(line)
@@ -465,8 +494,6 @@ class Broker:
         async for line in stream:
             if text := line.decode(errors="replace").rstrip():
                 await lease.emit(log=text)
-
-    # --- [ROUTES]
 
     def routes(self) -> list[Route]:
         return [
@@ -516,6 +543,7 @@ class Broker:
                 return Response(status_code=204)
 
     async def forward(self, request: Request) -> Response:
+        """Pass a model request to the lease's runtime and stream its answer back."""
         key = request.path_params["lease"]
         lease = self.leases.get(key)
         port = await lease.wait_port() if lease and not lease.closing.is_set() else None
@@ -550,13 +578,16 @@ class Broker:
 
 
 def command(directory: Path, identity: str, args: list[str], /) -> None:
+    """Run a Colab CLI command as one account, with its failures as one-line exits."""
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(directory / "adc.json")
     os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "90")
     try:
         match args:
             case ["usage", "--json"]:
                 report = Account(directory).client.get_consumption_user_info()
-                print(json.dumps({"balance_cu": report.paid_compute_units_balance, "usage_rate": report.consumption_rate_hourly, "active_assignments": report.assignments_count}, allow_nan=False))
+                sys.stdout.write(
+                    json.dumps({"balance_cu": report.paid_compute_units_balance, "usage_rate": report.consumption_rate_hourly, "active_assignments": report.assignments_count}, allow_nan=False) + "\n"
+                )
             case _:
                 app(prog_name="colab", args=args, default_map={"auth": AuthProvider.ADC.value, "config": str(directory / "sessions.json"), "ssh": {"identity": identity}})
     except Exit as error:
@@ -569,3 +600,8 @@ def command(directory: Path, identity: str, args: list[str], /) -> None:
         sys.exit("Colab returned invalid state or an invalid response")
     except GoogleAuthError as error:
         sys.exit(str(error))
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

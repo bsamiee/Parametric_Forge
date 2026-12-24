@@ -1,3 +1,5 @@
+"""Install llama.cpp and a model's weights on a Colab runtime, serve the model on loopback, and report progress as JSON lines."""
+
 from contextlib import ExitStack, redirect_stdout, suppress
 import ctypes
 import hashlib
@@ -30,6 +32,7 @@ PROGRESS_SECONDS = 10
 
 
 def emit(**event: Any) -> None:
+    """Write one event as a JSON line to the process's own stdout, which the lease holder reads."""
     print(json.dumps(event), file=sys.__stdout__, flush=True)
 
 
@@ -37,6 +40,7 @@ def emit(**event: Any) -> None:
 
 
 def cuda_build(builds: dict[str, list[str]], /) -> str:
+    """Choose the newest CUDA build of llama.cpp the installed NVIDIA driver supports."""
     version = ctypes.c_int()
     if code := ctypes.CDLL("libcuda.so.1").cuDriverGetVersion(ctypes.byref(version)):
         raise RuntimeError(f"cuDriverGetVersion failed ({code})")
@@ -48,6 +52,7 @@ def cuda_build(builds: dict[str, list[str]], /) -> str:
 
 
 def ensure_engine(engine: dict[str, Any], /) -> Path:
+    """Install the llama.cpp release for the driver's CUDA version where it is missing, and return its folder."""
     release = engine["release"]
     cuda = cuda_build(engine["cuda"])
     target = ROOT / f"llama-{release}-cuda-{cuda}"
@@ -79,6 +84,7 @@ def ensure_engine(engine: dict[str, Any], /) -> Path:
 
 
 def stop(process: subprocess.Popen[bytes], /) -> None:
+    """Terminate a process, and kill it where it outlives 5 seconds."""
     with suppress(ProcessLookupError):
         process.terminate()
     try:
@@ -89,10 +95,12 @@ def stop(process: subprocess.Popen[bytes], /) -> None:
 
 
 def dir_bytes(path: Path, /) -> int:
+    """Sum the sizes of the regular files under a folder, links apart."""
     return sum(entry.stat(follow_symlinks=False).st_size for entry in path.rglob("*") if entry.is_file() and not entry.is_symlink()) if path.exists() else 0
 
 
 def ensure_weights(model: dict[str, Any], /) -> None:
+    """Download the model's missing files to disk or to the RAM disk, and link RAM files into the weights folder."""
     in_memory = tuple(model.get("inMemory", ()))
     disk_files = (*model["files"], model["projector"])
     missing_disk = tuple(p for p in disk_files if not (WEIGHTS / p).is_file())
@@ -155,6 +163,7 @@ def probe(http: urllib.request.OpenerDirector, port: int, route: str, /) -> Any:
 
 
 def healthy(http: urllib.request.OpenerDirector, port: int, model_id: str, /) -> int | None:
+    """Read the context size of the model a running server holds, or None where it serves another or none."""
     with suppress(OSError, HTTPException, ValueError):
         if probe(http, port, "health") != {"status": "ok"}:
             return None
@@ -167,16 +176,18 @@ def healthy(http: urllib.request.OpenerDirector, port: int, model_id: str, /) ->
 
 
 def alive(pid_file: Path, /) -> bool:
+    """Test whether the process a PID file names still runs."""
     if not pid_file.is_file():
         return False
     try:
-        os.kill(int(pid_file.read_text().strip()), 0)
+        os.kill(int(pid_file.read_bytes()), 0)
     except (OSError, ValueError):
         return False
     return True
 
 
 def launch(bundle: Path, model: dict[str, Any], port: int, /) -> None:
+    """Start llama-server detached from this session, so it outlives the SSH connection, and record its PID."""
     (binary,) = bundle.rglob("llama-server")
     libraries = sorted({str(path.parent) for path in bundle.rglob("*.so*")})
     env = os.environ | {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, (*libraries, os.environ.get("LD_LIBRARY_PATH"))))}
@@ -213,6 +224,7 @@ def launch(bundle: Path, model: dict[str, Any], port: int, /) -> None:
 
 
 def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, deadline: float, /) -> int:
+    """Wait for the server to hold the model and return its context size, failing where the server exits first."""
     while time.monotonic() < deadline:
         if (ctx := healthy(http, port, model_id)) is not None:
             return ctx
@@ -227,6 +239,7 @@ def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, de
 
 
 def main() -> None:
+    """Bring the model's server up where none serves it, report ready, then hold the connection open."""
     model = json.loads(sys.argv[1])
     port = int(sys.argv[2])
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -253,3 +266,7 @@ def main() -> None:
 if __name__ == "__main__":
     with redirect_stdout(sys.stderr):
         main()
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

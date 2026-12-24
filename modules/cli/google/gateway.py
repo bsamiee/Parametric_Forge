@@ -1,14 +1,18 @@
+"""Serve Google's hosted MCP servers for every signed-in account, and Colab model leases, on one socket."""
+
 import asyncio
 from asyncio import to_thread
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 import ctypes
 from functools import cache, partial
+import json
+import logging
 import os
 from pathlib import Path
 import socket
 import sys
-from typing import Any
+from typing import Any, override
 
 from fastmcp import FastMCP
 from fastmcp.client.transports.http import StreamableHttpTransport
@@ -26,6 +30,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 import uvicorn
+from uvicorn.server import HANDLED_SIGNALS
 
 import colab
 
@@ -38,24 +43,29 @@ SERVERS = {
     "docs": "https://developerknowledge.googleapis.com/mcp",
 }
 TLS = httpx2.create_ssl_context()
-UNCACHED = {"enabled": False}
 
 # --- [AUTHORIZATION] --------------------------------------------------------------------
 
 
 @cache
-def credentials(adc: Path, written: int, /) -> Credentials:
-    """Read an account's sign-in once per write, so a fresh login replaces the cached one."""
-    return Credentials.from_authorized_user_file(adc)
+def credentials(sign_in: bytes, /) -> Credentials:
+    """Build an account's credentials once per sign-in, so a fresh login replaces the cached ones."""
+    match Credentials.from_authorized_user_info(json.loads(sign_in)):
+        case Credentials() as held:
+            return held
+        case refused:
+            raise TypeError(refused)
 
 
 def authorization(adc: Path, url: str, /) -> dict[str, str]:
+    """Build the headers that sign a request to a URL as the account, with a current token."""
     headers: dict[str, str] = {}
-    credentials(adc, adc.stat().st_mtime_ns).before_request(google.auth.transport.requests.Request(), "POST", url, headers)
+    credentials(adc.read_bytes()).before_request(google.auth.transport.requests.Request(), "POST", url, headers)
     return headers
 
 
 def token(adc: Path, /) -> str:
+    """Read the account's current access token."""
     try:
         return authorization(adc, SERVERS["drive"])["authorization"].removeprefix("Bearer ")
     except GoogleAuthError as error:
@@ -68,6 +78,7 @@ class Grant(httpx2.Auth):
     def __init__(self, adc: Path, /) -> None:
         self.adc = adc
 
+    @override
     async def async_auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         request.headers.update(await to_thread(authorization, self.adc, str(request.url)))
         yield request
@@ -76,9 +87,10 @@ class Grant(httpx2.Auth):
 # --- [SERVICE] --------------------------------------------------------------------------
 
 
-class Upstream(ProxyClient):
+class Upstream(ProxyClient[StreamableHttpTransport]):
     """Ask for prompts where a server advertises them, as Drive refuses the listing."""
 
+    @override
     async def list_prompts(self, max_pages: int = 250) -> list[Prompt]:
         return await super().list_prompts(max_pages) if self.server_capabilities and self.server_capabilities.prompts else []
 
@@ -92,7 +104,7 @@ def upstream(url: str, adc: Path, /) -> Upstream:
 
 def gateway(service: str, grants: dict[str, Path], /) -> FastMCP:
     """One hosted server for every account holding the service, each tool prefixed by its account when several do."""
-    server = FastMCP(service, middleware=[ResponseCachingMiddleware(call_tool_settings=UNCACHED, read_resource_settings=UNCACHED, get_prompt_settings=UNCACHED)])
+    server = FastMCP(service, middleware=[ResponseCachingMiddleware(call_tool_settings={"enabled": False}, read_resource_settings={"enabled": False}, get_prompt_settings={"enabled": False})])
     for name, adc in grants.items():
         server.add_provider(ProxyProvider(partial(upstream, SERVERS[service], adc)), namespace=name if len(grants) > 1 else "")
     return server
@@ -115,9 +127,10 @@ class Service(uvicorn.Server):
         super().__init__(uvicorn.Config(application, log_level="warning", timeout_graceful_shutdown=15))
         self.broker = broker
 
+    @override
     async def main_loop(self) -> None:
         stopped, served = asyncio.Event(), -1
-        for number in uvicorn.server.HANDLED_SIGNALS:
+        for number in HANDLED_SIGNALS:
             asyncio.get_running_loop().add_signal_handler(number, stopped.set)
         while not stopped.is_set() and (served != self.server_state.total_requests or self.server_state.connections or self.broker.leases):
             served = self.server_state.total_requests
@@ -126,13 +139,24 @@ class Service(uvicorn.Server):
 
 
 def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict[str, Path], /) -> None:
+    """Serve each service's accounts and the Colab broker on the held socket until the service idles."""
+    logging.basicConfig(format="[%(name)s] %(message)s", stream=sys.stdout)
+    colab.log.setLevel(logging.INFO)
     grants = {service: {name: profiles[name] for name in profiles if service in services[name]} for service in SERVERS}
     servers = {service: gateway(service, grants[service]).http_app(path=f"/mcp/{service}", stateless_http=True) for service in SERVERS}
     broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["active"]), Path(config["program"]), config["model"], config["idleMinutes"])
 
+    def signed_in() -> dict[str, list[str]]:
+        return {service: [name for name, adc in names.items() if adc.is_file()] for service, names in grants.items()}
+
     async def status(_: Request) -> JSONResponse:
-        return JSONResponse({"mcp": {service: [name for name, adc in names.items() if adc.is_file()] for service, names in grants.items()}, "colab": broker.status()})
+        return JSONResponse({"mcp": await to_thread(signed_in), "colab": await broker.status()})
 
     routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items()), *broker.routes()]
     application = Starlette(routes=routes, lifespan=combine_lifespans(*(app.lifespan for app in servers.values()), broker.lifespan))
     Service(application, broker).run([listener()])
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

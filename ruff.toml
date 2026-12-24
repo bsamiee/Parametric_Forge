@@ -1,1 +1,8 @@
 extend = ".cache/lint/ruff/ruff.toml"
+src = ["modules/cli/google"]
+
+[lint.extend-per-file-ignores]
+"modules/apps/blender/debug_endpoint.py" = ["debugger"]  # Opening a debugpy endpoint is this module's purpose
+"modules/cli/google/accounts.py" = ["import-outside-top-level"]  # The tools' interpreter has no lazy import, and two commands alone load the service modules
+"modules/cli/google/colab.py" = ["import-private-name", "private-member-access"]  # colab_cli publishes no member for runtime requests or for its SSH proxy command
+"modules/cli/google/server.py" = ["hardcoded-temp-file"]  # In-memory weights sit on the Colab runtime's RAM disk
