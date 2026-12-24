@@ -499,7 +499,7 @@ let
           )
         '')
         (spanRanks "Tasks that ran for a new value of each kind of input" "short" "{{__name__}}" ''
-          "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":* NOT "span_attr:nx.task.forwarded":=true
+          "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":*
             | stats by ("span_attr:nx.task.project","span_attr:nx.task.target","span_attr:nx.task.configuration") count() runs, count_uniq("span_attr:nx.task.hash") keys, ${
               lib.concatMapStringsSep ", " (
                 kind: ''count_uniq("span_attr:nx.task.input.${kind}") ${kind}''
@@ -523,7 +523,7 @@ let
         (logRanks "Tasks that failed again with nothing changed" "short"
           "{{nx.task.project}}:{{nx.task.target}}"
           ''
-            service.name:=nx nx.task.hash:* NOT nx.task.forwarded:=true | stats by (nx.task.project,nx.task.target,nx.task.hash) count() runs | math runs - 1 as repeats
+            service.name:=nx nx.task.hash:* | stats by (nx.task.project,nx.task.target,nx.task.hash) count() runs | math runs - 1 as repeats
               | filter repeats:>0 | stats by (nx.task.project,nx.task.target) sum(repeats) repeats | sort by (repeats desc) | limit 10
           ''
         )
@@ -531,11 +531,11 @@ let
           topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum"}[$__range])))
         '')
         (bars "Run time by outcome" "s" "{{nx.run.outcome}}" ''
-          sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum","nx.run.role"!="worker"}[$__interval]))
+          sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))
         '')
         (linked (
           spanRanks "Slowest Nx runs" "s" "{{host}} {{name}} {{checkout}}" ''
-            "span_attr:nx.run.outcome":* NOT "span_attr:nx.run.role":=worker | stats by ("resource_attr:host.name",name,"span_attr:process.working_directory",trace_id) max(duration) duration
+            "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name",name,"span_attr:process.working_directory",trace_id) max(duration) duration
               | sort by (duration desc) | limit 10 | rename "resource_attr:host.name" as host, "span_attr:process.working_directory" as checkout
               | math duration / 1e9 as seconds | delete duration
           ''
@@ -545,7 +545,7 @@ let
             | sort by (cpu desc) | limit 10 | rename "resource_attr:host.name" as host
         '')
         (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
-          service.name:=nx nx.task.outcome:=failure NOT nx.task.forwarded:=true | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
+          service.name:=nx nx.task.outcome:=failure | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
         '')
         (bars "Nx cache requests, and transfers with object storage" "short" cacheLegend ''
           (
