@@ -9,13 +9,7 @@
       # --- [SERVICE] --------------------------------------------------------------------
 
       home.services.mcp-muxer = {
-        process = {
-          argv = [ muxer ];
-          flags = {
-            "--logs-exporter" = "otlp";
-            "--traces-exporter" = "otlp";
-          };
-        };
+        process.argv = [ muxer ];
         systemd.service = {
           wantedBy = [ ];
           unitConfig.X-SwitchMethod = "restart";

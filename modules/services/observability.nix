@@ -69,13 +69,7 @@ let
   ignoredServices = "^(buildx|core:.*)$";
   allowedMetrics =
     lib.concatMap (view: view.metrics or [ ]) (lib.concatMap (view: view.panels) (lib.attrValues views))
-    ++ [
-      "system.cpu.logical.count"
-      "cache.fill.coalesced"
-      "cache.upload.active"
-      "cache.upload.retries"
-      "cache.disk.unpersisted"
-    ]
+    ++ [ "system.cpu.logical.count" ]
     |> lib.unique;
   metricPattern = "^(${lib.concatMapStringsSep "|" lib.escapeRegex allowedMetrics})$";
   niks3Severity = {
@@ -266,35 +260,60 @@ let
         ];
       };
       file_log = {
-        include = map (resource: "/proc/pressure/${resource}") pressureResources;
+        include = map (resource: "/proc/pressure/${resource}") pressureResources ++ [
+          "/sys/fs/cgroup/**/*.service/cpu.stat"
+        ];
+        exclude = [ "/sys/fs/cgroup/**/*.service/**/*.service/cpu.stat" ];
+        include_file_path = true;
+        operators =
+          lib.mapAttrsToList
+            (name: expression: {
+              type = "add";
+              "if" = ''attributes["log.file.name"] == "cpu.stat"'';
+              field = ''attributes["${name}"]'';
+              value = "EXPR(${expression})";
+            })
+            {
+              "systemd.unit.name" = ''split(attributes["log.file.path"], "/")[-2]'';
+              "cpu.mode" = ''split(body, "_")[0]'';
+            };
         start_at = "beginning";
         on_truncate = "read_whole_file";
         poll_interval = "1m";
       };
-      systemd = { };
     };
-    connectors.signal_to_metrics.logs = map (
-      {
-        name,
-        resource,
-        kind,
-      }:
-      {
-        inherit name;
-        unit = "s";
-        conditions = [
-          ''log.attributes["log.file.name"] == "${resource}" and HasPrefix(log.body, "${kind} ")''
-        ];
-        gauge.value = ''Double(ExtractPatterns(log.body, "total=(?P<total>[0-9]+)")["total"]) / 1000000.0'';
-      }
-    ) pressures;
+    connectors.signal_to_metrics.logs =
+      map (
+        {
+          name,
+          resource,
+          kind,
+        }:
+        {
+          inherit name;
+          unit = "s";
+          conditions = [
+            ''log.attributes["log.file.name"] == "${resource}" and HasPrefix(log.body, "${kind} ")''
+          ];
+          gauge.value = ''Double(ExtractPatterns(log.body, "total=(?P<total>[0-9]+)")["total"]) / 1000000.0'';
+        }
+      ) pressures
+      ++ [
+        {
+          name = "systemd.service.cpu.time";
+          unit = "us";
+          attributes = [
+            { key = "systemd.unit.name"; }
+            { key = "cpu.mode"; }
+          ];
+          conditions = [ ''HasPrefix(log.body, "user_usec ") or HasPrefix(log.body, "system_usec ")'' ];
+          gauge.value = ''Int(Split(log.body, " ")[1])'';
+        }
+      ];
     service.pipelines = {
       logs.receivers = [ "journald" ];
-      metrics.receivers = [
-        "signal_to_metrics"
-        "systemd"
-      ];
-      "logs/pressure" = {
+      metrics.receivers = [ "signal_to_metrics" ];
+      "logs/kernel" = {
         receivers = [ "file_log" ];
         exporters = [ "signal_to_metrics" ];
       };
@@ -360,6 +379,7 @@ let
             {
               green = "success";
               red = ".*([Ff]ail(ure|ed)|unavailable).*";
+              orange = ".*(rejected|retried)";
               gray = ".*(stopped|interrupted|cancelled)";
             };
       };
@@ -490,7 +510,7 @@ let
           ''
         )
         (spanRanks "Tasks that ran for a new value of each kind of input" "short" "{{__name__}}" ''
-          "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":*
+          "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":* NOT "span_attr:nx.task.forwarded":=true
             | stats by ("span_attr:nx.task.project","span_attr:nx.task.target","span_attr:nx.task.configuration") count() runs, count_uniq("span_attr:nx.task.hash") keys, ${
               lib.concatMapStringsSep ", " (
                 kind: ''count_uniq("span_attr:nx.task.input.${kind}") ${kind}''
@@ -514,7 +534,7 @@ let
         (logRanks "Tasks that failed again with nothing changed" "short"
           "{{nx.task.project}}:{{nx.task.target}}"
           ''
-            service.name:=nx nx.task.hash:* | stats by (nx.task.project,nx.task.target,nx.task.hash) count() runs | math runs - 1 as repeats
+            service.name:=nx nx.task.hash:* NOT nx.task.forwarded:=true | stats by (nx.task.project,nx.task.target,nx.task.hash) count() runs | math runs - 1 as repeats
               | filter repeats:>0 | stats by (nx.task.project,nx.task.target) sum(repeats) repeats | sort by (repeats desc) | limit 10
           ''
         )
@@ -526,7 +546,7 @@ let
         '')
         (linked (
           spanRanks "Slowest Nx runs" "s" "{{host}} {{name}} {{checkout}}" ''
-            "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name",name,"span_attr:process.working_directory",trace_id) max(duration) duration
+            "span_attr:nx.run.outcome":* NOT "span_attr:nx.run.role":=worker | stats by ("resource_attr:host.name",name,"span_attr:process.working_directory",trace_id) max(duration) duration
               | sort by (duration desc) | limit 10 | rename "resource_attr:host.name" as host, "span_attr:process.working_directory" as checkout
               | math duration / 1e9 as seconds | delete duration
           ''
@@ -536,18 +556,24 @@ let
             | sort by (cpu desc) | limit 10 | rename "resource_attr:host.name" as host
         '')
         (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
-          service.name:=nx nx.task.outcome:=failure | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
+          service.name:=nx nx.task.outcome:=failure NOT nx.task.forwarded:=true | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
         '')
         (bars
           [
             "cache.requests"
             "cache.remote.duration"
+            "cache.fill.coalesced"
+            "cache.upload.retries"
           ]
           "Nx cache requests, and transfers with object storage"
           "short"
           cacheLegend
           ''
-            sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval]))
+            (
+              sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval])),
+              label_set(sum(increase_pure({"cache.fill.coalesced"}[$__interval])) > 0, "cache.operation", "fill", "cache.outcome", "coalesced"),
+              label_set(sum(increase_pure({"cache.upload.retries"}[$__interval])) > 0, "cache.operation", "upload", "cache.outcome", "retried")
+            )
           ''
         )
         (bars
@@ -578,13 +604,20 @@ let
         (lines
           [
             "cache.disk.usage"
+            "cache.disk.unpersisted"
             "cache.disk.limit"
           ]
           "Nx cache disk in use"
           "percentunit"
-          "{{host.name}}"
+          "{{host.name}} {{share}}"
           ''
-            max by ("host.name") ({"cache.disk.usage"}) / max by ("host.name") ({"cache.disk.limit"})
+            WITH (
+              limit = max by ("host.name") ({"cache.disk.limit"})
+            )
+            (
+              label_set(max by ("host.name") ({"cache.disk.usage"}) / limit, "share", "total"),
+              label_set(max by ("host.name") ({"cache.disk.unpersisted"}) / limit, "share", "unpersisted")
+            )
           ''
         )
         (lines [ "cache.upload.queue.depth" ] "Nx uploads waiting for object storage" "short"
@@ -757,11 +790,6 @@ in
             (hostCollector config.local)
             linuxCollector
           ];
-        };
-        systemd.services.opentelemetry-collector = {
-          after = [ "dbus.service" ];
-          requires = [ "dbus.service" ];
-          partOf = [ "dbus.service" ];
         };
       };
 
@@ -955,12 +983,13 @@ in
         log = "/var/log/otelcol.log";
         host = hostCollector config.local;
         uploadLogs =
-          lib.optionals (config.launchd.daemons ? niks3-auto-upload) (
-            lib.filter (path: path != null) [
-              config.launchd.daemons.niks3-auto-upload.serviceConfig.StandardErrorPath
-              config.launchd.daemons.niks3-auto-upload.serviceConfig.StandardOutPath
-            ]
-          )
+          let
+            service = config.launchd.daemons.niks3-auto-upload.serviceConfig or { };
+          in
+          lib.filter (path: path != null) [
+            (service.StandardErrorPath or null)
+            (service.StandardOutPath or null)
+          ]
           |> lib.unique;
         darwinCollector = lib.optionalAttrs (uploadLogs != [ ]) {
           receivers."file_log/uploads" = {
@@ -1013,10 +1042,7 @@ in
     homeManager.base =
       { osConfig, ... }:
       {
-        home.sessionVariables = telemetry osConfig.local // {
-          OTEL_LOGS_EXPORTER = "otlp";
-          OTEL_METRICS_EXPORTER = "otlp";
-        };
+        home.sessionVariables = telemetry osConfig.local;
       };
   };
 }
