@@ -93,7 +93,7 @@ def output(command: Sequence[str], directory: Path | None = None) -> str:
 
 def frontend(command: Sequence[str], directory: Path) -> list[str]:
     """Return the one compiler invocation the driver plans, response files and defaults expanded."""
-    planned = subprocess.run([*command, "-fsyntax-only", "-###"], cwd=directory, capture_output=True, check=False)
+    planned = subprocess.run([*command, "-fsyntax-only", "-Qunused-arguments", "-###"], cwd=directory, capture_output=True, check=False)
     match [shlex.split(line) for line in os.fsdecode(planned.stderr).splitlines() if line.startswith(' "')]:
         case [[program, "-cc1", *args]] if not planned.returncode and UNSEEN.isdisjoint(word.partition("=")[0] for word in args):
             return [
