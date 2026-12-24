@@ -146,7 +146,7 @@ def inputs(opts: ClangTidyCacheOpts, tidy: Sequence[str], sources: Sequence[str]
     stated = any(name in {"config", "config-file"} for name, _ in options)
     for source in {"." if stated else str(Path(source).absolute().parent): source for source in sources}.values():
         effective = output([*tidy, "--dump-config", source, *([] if compiler is None else ["--"])])
-        yield os.fsdecode(remove_matching_line(os.fsencode(effective), "User:.*$|HeaderFilterRegex:.*$")) if opts.exclude_user_config() else effective
+        yield os.fsdecode(remove_matching_line(os.fsencode(effective), "User:.*$|HeaderFilterRegex:.*$" if opts.exclude_user_config() else "^User:"))
 
 
 def digest(opts: ClangTidyCacheOpts, tidy: Sequence[str], sources: Sequence[str], compiler: Sequence[str] | None, roots: Sequence[str]) -> str:

@@ -19,8 +19,10 @@ python3Packages.buildPythonApplication {
   };
   postPatch = ''
     cp ${./replay.py} src/ctcache/replay.py
-    substituteInPlace src/ctcache/clang_tidy_cache.py --replace-fail \
-      'return run_clang_tidy_cached(log, opts)' 'from ctcache.replay import replay; return replay(log, opts)'
+    substituteInPlace src/ctcache/clang_tidy_cache.py \
+      --replace-fail 'return run_clang_tidy_cached(log, opts)' 'from ctcache.replay import replay; return replay(log, opts)' \
+      --replace-fail "data={'data': data}" 'data=data' \
+      --replace-fail 'if query.status_code != 200:' 'if not query.ok:'
   '';
   env.SETUPTOOLS_SCM_PRETEND_VERSION = "1.2.0";
   build-system = [ python3Packages.setuptools-scm ];
@@ -31,20 +33,22 @@ python3Packages.buildPythonApplication {
     "--run"
     ''export CTCACHE_DIR="''${CTCACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/ctcache}"''
   ]
-  ++
-    lib.concatMap
-      (name: [
+  ++ lib.concatLists (
+    lib.mapAttrsToList
+      (name: value: [
         "--set-default"
         "CTCACHE_${name}"
-        "1"
+        value
       ])
-      [
-        "HASH_INCLUDED_FILES"
-        "LOCAL"
-        "NO_LOCAL_STATS"
-        "SAVE_OUTPUT"
-        "STRIP_SRC"
-      ];
+      {
+        HASH_INCLUDED_FILES = "1";
+        LOCAL = "1";
+        PORT = "443";
+        PROTO = "https";
+        SAVE_OUTPUT = "1";
+        STRIP_SRC = "1";
+      }
+  );
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   meta = {
     description = "Cache for clang-tidy static analysis results";

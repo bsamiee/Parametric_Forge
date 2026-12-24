@@ -285,6 +285,10 @@ in
         options.local.secrets = {
           sessionFile = mkDerived lib.types.str sessionFile;
           gamServiceAccount = mkDerived lib.types.str gamServiceAccount;
+          derived = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            default = { };
+          };
         };
         options.programs.onepassword-secrets =
           lib.mapAttrs
@@ -323,7 +327,10 @@ in
               '') sessionPaths
               + ''
                 [ -n "''${GH_TOKEN-}" ] || [ -z "''${GH_PROJECTS_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
-              '';
+              ''
+              + lib.concatMapAttrsStringSep "" (name: word: ''
+                [ -n "''${${name}-}" ] || export ${name}="${word}"
+              '') config.local.secrets.derived;
           };
         };
 

@@ -18,6 +18,20 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
+  flake.modules.homeManager.dev =
+    { config, pkgs, ... }:
+    let
+      inherit (config.local.site.network.services.${store}) host url;
+      writer = "\${SCCACHE_WEBDAV_PASSWORD:+";
+    in
+    {
+      local.secrets.derived = {
+        CTCACHE_HOST = "${writer}${store}:$SCCACHE_WEBDAV_PASSWORD@}${host}";
+        CTCACHE_HOST_READ_ONLY = "$((\${#SCCACHE_WEBDAV_PASSWORD} == 0))";
+        VCPKG_BINARY_SOURCES = "http,${url}/vcpkg/{sha}.zip,read${writer}write,Authorization: Basic $(printf %s ${store}:$SCCACHE_WEBDAV_PASSWORD | ${pkgs.coreutils}/bin/base64 -w0)}";
+      };
+    };
+
   flake.modules.nixos.${store} =
     { config, lib, ... }:
     let
