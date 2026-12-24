@@ -140,7 +140,7 @@ jobs:
                   [[ ! -s "$RUNNER_TEMP/realized" ]] ||
                     "$NIKS3" push --stdin --retry-timeout 2m --auth-token-script "$TOKEN" <"$RUNNER_TEMP/realized" |
                       jq -r 'select(.status != "ok" or .skipped != null) | "::error title=Cache publish::\(.path): \((.message // .skipped) | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))"' |
-                      { ! grep .; }
+                      (! grep .)
             - name: Export install closures
               id: export
               if: ${{ !cancelled() && steps.build.outcome != 'skipped' && matrix.recovery != '' }}
