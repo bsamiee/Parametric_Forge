@@ -115,7 +115,7 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 Forge installs T3 Nightly on the Mac. T3 owns its service, settings and provider instances in `~/.t3` on each machine. Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account.
 
-Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. Open each repository once under its Git remote. In project settings, use worktrees for new threads and run `nix run .#setup` before the agent starts where the flake provides it. A linked machine has its own checkout.
+Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. Open each repository once under its Git remote. In project settings, use worktrees for new threads and run `flakenv exec -- dev-setup` before the agent starts where the flake has setup steps. A linked machine has its own checkout.
 
 Give dedicated Linux agent hosts the highest [load balancing](https://t3.codes/docs/remote-access#balance-new-threads-across-machines) preference and exclude interactive workstations from automatic placement. Choose an Apple host for work that needs its SDK or desktop. These preferences apply to new threads. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
 
