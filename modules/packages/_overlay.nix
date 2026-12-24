@@ -486,10 +486,28 @@ let
               plutil -extract CFBundleIdentifier json -o - "$bundle/Info.plist" | jq -jr . > "$out/bundle-id"
             '';
           };
-        linux.install = ''
-          mkdir "$out"
-          tar -xzf "$src" -C "$out" --strip-components=2
-        '';
+        linux = {
+          passthru.libraries = [
+            final.curl
+            final.libuuid
+            final.libxml2_13
+            (final.ncurses.override {
+              unicodeSupport = false;
+              withTermlib = true;
+            })
+            final.python312
+            final.sqlite
+            final.stdenv.cc.cc
+            final.zlib
+            (final.linkFarm "libedit-debian-soname" {
+              "lib/libedit.so.2" = "${lib.getLib final.libedit}/lib/libedit.so";
+            })
+          ];
+          install = ''
+            mkdir "$out"
+            tar -xzf "$src" -C "$out" --strip-components=2
+          '';
+        };
       }
       .${hostPlatform.parsed.kernel.name};
     ty =

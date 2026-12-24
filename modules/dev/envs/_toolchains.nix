@@ -545,7 +545,27 @@ in
           EXTERNAL_TOOLCHAINS_DIR = "${spec.toolchain}";
           TOOLCHAINS = ''$(<"$EXTERNAL_TOOLCHAINS_DIR/bundle-id")'';
         };
-        linux.packages = [ (lib.lowPrio spec.toolchain) ];
+        linux = {
+          packages = [ (lib.lowPrio spec.toolchain) ];
+          variables = {
+            NIX_LD_LIBRARY_PATH = "\${NIX_LD_LIBRARY_PATH:+$NIX_LD_LIBRARY_PATH:}${lib.makeLibraryPath spec.toolchain.libraries}";
+            SDKROOT = "$([[ -e /usr/include/unistd.h ]] || printf %s ${
+              pkgs.linkFarm "swift-sdk" {
+                usr = pkgs.symlinkJoin {
+                  name = "swift-sdk-usr";
+                  paths = [
+                    pkgs.stdenv.cc.libc_dev
+                    pkgs.stdenv.cc.libc_lib
+                    pkgs.stdenv.cc.cc
+                    pkgs.stdenv.cc.cc.lib
+                    pkgs.binutils-unwrapped
+                  ];
+                  postBuild = ''ln -s ${spec.toolchain}/lib/swift "$out/lib/swift"'';
+                };
+              }
+            })";
+          };
+        };
       }
       .${pkgs.stdenv.hostPlatform.parsed.kernel.name};
   };
