@@ -51,6 +51,7 @@ def environment(name: str, gemini: str | None = None, /) -> dict[str, str]:
             "GOOGLE_APPLICATION_CREDENTIALS",
             "GOOGLE_CLOUD_PROJECT",
             "GOOGLE_CLOUD_QUOTA_PROJECT",
+            "GOOGLE_CREDENTIALS",
             "NOTEBOOKLM_AUTH_JSON",
             "NOTEBOOKLM_NOTEBOOK",
         }
@@ -115,7 +116,7 @@ def main(settings: str, /, *args: str) -> None:
         case name, ("notebooklm" | "colab") as tool, *_ if name in accounts and tool.removesuffix("lm") not in services[name]:
             raise ValueError(f"No {tool} profile for {name}")
         case name, command, *rest if name in accounts and command not in {"open", "login"}:
-            adc = {"GOOGLE_APPLICATION_CREDENTIALS": str(profiles[name])} if profiles[name].is_file() else {}
+            adc = {"GOOGLE_APPLICATION_CREDENTIALS": str(profiles[name]), "GOOGLE_CREDENTIALS": profiles[name].read_text(encoding="utf-8")} if profiles[name].is_file() else {}
             os.execvpe(command, [command, *rest], environment(name, accounts[name]["gemini"]) | adc)
         case _:
             raise ValueError("Run google to list accounts and commands")
