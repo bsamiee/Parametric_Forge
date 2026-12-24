@@ -69,6 +69,7 @@ in
             }
           ];
           inherit root;
+          locations."= /stats".return = "200 '{}'";
           locations."/".extraConfig = ''
             client_max_body_size 0;
             client_body_temp_path ${dirOf root}/client_body;
