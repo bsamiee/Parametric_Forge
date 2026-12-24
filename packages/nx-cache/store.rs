@@ -7,7 +7,7 @@ use std::sync::{Mutex, TryLockError};
 use std::time::SystemTime;
 
 use blake3::Hasher;
-use flate2::bufread::GzDecoder;
+use flate2::bufread::MultiGzDecoder;
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, CrcReader};
 use rustix::fs::{CWD, RenameFlags};
@@ -181,7 +181,7 @@ impl Store {
             io::copy(&mut body, &mut io::sink())?;
             return Err(CacheError::Conflict);
         }
-        let mut archive = CrcReader::new(GzDecoder::new(body));
+        let mut archive = CrcReader::new(MultiGzDecoder::new(body));
         let mut parts = Parts {
             store: self,
             folder: TempDir::new_in(&self.staging)?,
