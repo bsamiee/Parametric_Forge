@@ -203,9 +203,11 @@ let
                     unset ${toString launchers} SCCACHE_BASEDIRS
                   fi
                 ''}
-                ${lib.concatMapAttrsStringSep "\n" (link: target: ''
-                  [[ "$PRJ_ROOT/${link}" -ef ${lib.escapeShellArg target} ]] || { mkdir -p -- "$PRJ_ROOT/${dirOf link}" && ln -sfn -- ${lib.escapeShellArg target} "$PRJ_ROOT/${link}"; }
-                '') links}
+                ${lib.optionalString (links != { }) ''
+                  link() { [[ -z $2 || $1 -ef $2 ]] || { mkdir -p -- "''${1%/*}" && ln -sfn -- "$2" "$1"; }; }
+                  ${lib.concatMapAttrsStringSep "\n" (link: target: ''link "$PRJ_ROOT/${link}" "${target}"'') links}
+                  unset -f link
+                ''}
               '';
               makefile = pkgs.writeText "${name}-setup.mk" (
                 ''
@@ -400,7 +402,7 @@ let
                 version = 1;
                 base.auto_refresh = true;
                 run.env = sandboxVariables pkgs // {
-                  PATH = "$HOME/.nix-profile/bin:$PATH";
+                  PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
                   XDG_CACHE_HOME = "$HOME/.local/cache";
                 };
               } sandbox.definition;

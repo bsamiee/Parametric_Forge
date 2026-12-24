@@ -29,7 +29,7 @@ Without further declarations, `default` holds the toolchain of each manifest at 
 |  [02]   | `requires`  | Environments merged into this one, lists joined and switches on when one sets them |
 |  [03]   | `packages`  | Packages on `PATH`                                                                 |
 |  [04]   | `variables` | Bash words expanded on entry (`$PRJ_ROOT`, `$XDG_CACHE_HOME`, `$(<command>)`)      |
-|  [05]   | `links`     | Store paths linked in the checkout by path                                         |
+|  [05]   | `links`     | Bash words expanded on entry and linked in the checkout by path, none when empty   |
 |  [06]   | `setup`     | `dev-setup` steps, each a command or `{ run, dir, needs }`                         |
 |  [07]   | `folders`   | Folders that enter this environment in place of `default`                          |
 
