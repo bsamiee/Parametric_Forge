@@ -407,8 +407,6 @@ let
                 '';
               };
               stated = lib.recursiveUpdate {
-                version = 1;
-                base.auto_refresh = true;
                 run.env = sandboxVariables pkgs // {
                   PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
                   XDG_CACHE_HOME = "$HOME/.local/cache";
@@ -439,7 +437,7 @@ let
                   ]
                   ++ stated.ensure or [ ];
                   service = sandboxServices pkgs ++ stated.service or [ ];
-                  base = stated.base // {
+                  base = stated.base or { } // {
                     warm = "${stated.base.warm or ""}\n${pack}";
                   };
                 }

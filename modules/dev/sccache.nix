@@ -40,8 +40,6 @@ let
             )
           } exec ${mainProgram}";
           check = ''test -S "$SCCACHE_SERVER_UDS"'';
-          stop = "${mainProgram} --stop-server";
-          autostart = true;
         }
       ];
     };

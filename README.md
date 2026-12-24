@@ -114,7 +114,6 @@ devSandbox = {
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
 - `dev-setup` gains step `sandbox`, which runs `boatparty start`, and its other steps resolve real programs
-- Forge states `version` and `[base] auto_refresh`, as its packaged `boatparty` reads no file and builds no base without them
 - `[run.env]` receives the cache and telemetry settings hosts use, and keys a repository states replace them
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
 - `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
@@ -229,10 +228,10 @@ Host rows with `sandboxes` run linked program names in Boat sandboxes, and rows 
 local.hosts.<host>.sandboxes.account.defaults.idle_minutes = 5;
 ```
 
-- Home Manager links `~/.config/boatparty/account.toml`, with the row's name as `[account] machine` and `paid_starts` on
+- Home Manager links `~/.config/boatparty/account.toml`, with the row's name as `[account] machine`
 - `[defaults]` holds `max_sandboxes = 200` and `acquire_wait_seconds = 90` for every repository, and no table names one
 - `sandboxes = { }` gives a host Forge's values alone
-- Switches replace a file `boatparty` wrote over that link, so limits change in host rows
+- `boatparty` reads that file and writes none, so limits change in host rows
 - `acquire_wait_seconds` and `startSeconds` sum to one command wait per host
 - Claude Code takes that wait as `BASH_DEFAULT_TIMEOUT_MS` and Codex as `background_terminal_max_timeout`
 - Antigravity has no setting for command time

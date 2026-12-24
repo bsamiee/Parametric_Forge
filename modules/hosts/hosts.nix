@@ -206,11 +206,7 @@ let
                 type = types.attrsOf types.anything;
                 default = { };
                 apply = lib.recursiveUpdate {
-                  version = 1;
-                  account = {
-                    machine = name;
-                    paid_starts = true;
-                  };
+                  account.machine = name;
                   defaults = {
                     max_sandboxes = 200;
                     acquire_wait_seconds = 90;
