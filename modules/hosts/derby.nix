@@ -11,6 +11,7 @@
       "traefik"
       "atuin"
       "nx-cache"
+      "compiler-cache"
       "observability"
     ];
     stateVersion = "27.05";

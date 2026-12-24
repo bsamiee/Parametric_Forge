@@ -53,7 +53,7 @@ Toolchains and the files deciding them:
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
 - `overlays.default` holds packages and wrappers
 
-Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. The `sccache` package carries the settings that decide cache keys, so every machine installing it computes the same ones. A host adds its Cargo home to the base directories and the compiler cache behind its disk cache. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
 Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Only shells with setup steps expose these commands. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
@@ -157,7 +157,7 @@ Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account>
 
 Use `nix eval --json .#lib.inventory` for host identities, `lib.nixosInventory` for routes and listeners, and `lib.infrastructure` for cloud inputs. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services come from each host's Tailscale Serve settings. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
 
-Derby exposes Atuin, Nx Cache and niks3 through public Traefik. The Nx cache owns writes to its bucket and optional `S3_PREFIX`. It serves disk hits and joins in-progress fills before consulting the remote catalogue. Until a full listing succeeds, misses still reach the object store. A separate writer would need to notify this service of new keys.
+Derby exposes Atuin, Nx Cache, the compiler cache and niks3 through public Traefik. The Nx cache keeps each file of every result once on Derby's disk and removes the results read longest ago when they outgrow the free space. The compiler cache is nginx's DAV module over a folder of that disk, which publishes each upload by rename and holds it for 14 days. Both answer reads without a token and take writes with the Nx cache token, so a machine holding no secret still restores what others built. [Nx cache](modules/services/nx-cache.nix) · [Compiler cache](modules/services/compiler-cache.nix)
 
 GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby.
 

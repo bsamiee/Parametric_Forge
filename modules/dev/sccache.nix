@@ -9,6 +9,8 @@
     let
       inherit (config) xdg;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit (pkgs.local.sccache.meta) mainProgram;
+      store = "compiler-cache";
       configHome =
         if isDarwin then
           "${config.home.homeDirectory}/Library/Application Support/Mozilla.sccache"
@@ -21,16 +23,7 @@
           size = "64G";
         };
       };
-    in
-    {
-
-      # --- [PACKAGES] -------------------------------------------------------------------
-
-      home.packages = [ pkgs.local.sccache ];
-
-      # --- [SCCACHE] --------------------------------------------------------------------
-
-      home.sessionVariables =
+      variables =
         lib.genAttrs (
           [
             "RUSTC_WRAPPER"
@@ -41,24 +34,32 @@
             "CMAKE_OBJC_COMPILER_LAUNCHER"
             "CMAKE_OBJCXX_COMPILER_LAUNCHER"
           ]
-        ) (_: pkgs.local.sccache.meta.mainProgram)
+        ) (_: mainProgram)
         // {
-          SCCACHE_ALLOW_INCREMENTAL = "1";
-          SCCACHE_BASEDIRS_GIT_ROOT = "1";
-          SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
-          SCCACHE_CACHE_PROC_MACROS = "1";
+          SCCACHE_BASEDIRS = config.home.sessionVariables.CARGO_HOME;
           SCCACHE_CONF = "${configHome}/config";
-          SCCACHE_MAX_FRAME_LENGTH = "4294967295";
+          SCCACHE_MULTILEVEL_CHAIN = "disk,webdav";
           SCCACHE_SERVER_UDS = socket;
-        }
-        // lib.optionalAttrs isDarwin {
-          SCCACHE_CACHE_MULTIARCH = "1";
+          SCCACHE_WEBDAV_DISABLE_CREATE_DIR = "1";
+          SCCACHE_WEBDAV_ENDPOINT = config.local.site.network.services.${store}.url;
+          SCCACHE_WEBDAV_KEY_PREFIX = mainProgram;
+          SCCACHE_WEBDAV_USERNAME = store;
         };
+    in
+    {
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [ pkgs.local.sccache ];
+
+      # --- [SCCACHE] --------------------------------------------------------------------
+
+      home.sessionVariables = variables;
       home.file."${configHome}/config".source = configuration;
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      local.activationStamps.sccacheServer.key = "${pkgs.local.sccache}:${configuration}";
+      local.activationStamps.sccacheServer.key = "${pkgs.local.sccache}:${configuration}:${builtins.toJSON variables}";
       home.activation.sccacheServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         [[ ! -S ${lib.escapeShellArg socket} ]] || run env SCCACHE_SERVER_UDS=${lib.escapeShellArg socket} ${lib.getExe pkgs.local.sccache} --stop-server >/dev/null 2>&1 || true
       '';
