@@ -1,4 +1,5 @@
 {
+  cargoHome,
   exists,
   inputs,
   lib,
@@ -498,6 +499,12 @@ in
           (lib.lowPrio toolchain)
         ]
         ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc);
+        setup = lib.optionalAttrs isLinux {
+          cargo-home.run = ''
+            store=''${XDG_DATA_HOME:-$HOME/.local/share}/cargo
+            [[ $CARGO_HOME -ef $store ]] || { mkdir -p -- "$store" && sudo ln -sfnT -- "$store" "$CARGO_HOME"; }
+          '';
+        };
         variables = {
           RUSTUP_HOME = "${pkgs.linkFarm "rustup-home" {
             "settings.toml" = generate "settings.toml" {
@@ -510,6 +517,7 @@ in
           RUSTUP_AUTO_INSTALL = "0";
           RUSTUP_TOOLCHAIN = name;
         }
+        // lib.optionalAttrs isLinux { CARGO_HOME = cargoHome; }
         // lib.optionalAttrs (lib.any (component: component.pkg == "rust-src") installed) {
           RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/library";
         };

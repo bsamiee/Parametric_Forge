@@ -1,4 +1,5 @@
 {
+  cargoHome,
   inputs,
   lib,
   ...
@@ -55,6 +56,7 @@ let
           bash = lib.getExe pkgs.bashInteractive;
           rows = import ./_toolchains.nix {
             inherit
+              cargoHome
               exists
               inputs
               lib
@@ -156,9 +158,11 @@ let
                 '') ordered}
                 ${lib.optionalString (launchers != [ ]) ''
                   if type -P sccache >/dev/null; then
-                    export ${lib.concatMapStringsSep " " (key: "${key}=sccache") launchers}
+                    export ${
+                      lib.concatMapStringsSep " " (key: "${key}=sccache") launchers
+                    } SCCACHE_BASEDIRS="''${CARGO_HOME:-$HOME/.cargo}:$PRJ_ROOT"
                   else
-                    unset ${toString launchers}
+                    unset ${toString launchers} SCCACHE_BASEDIRS
                   fi
                 ''}
                 ${lib.concatMapAttrsStringSep "\n" (link: target: ''

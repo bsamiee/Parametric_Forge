@@ -254,6 +254,7 @@ in
               pwsh
               row
               ;
+            sccacheSettings = pkgs.local.sccache.settings;
           };
           guest = import ./_files.nix {
             inherit

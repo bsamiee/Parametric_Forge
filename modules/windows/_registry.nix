@@ -8,6 +8,7 @@
   paths,
   pwsh,
   row,
+  sccacheSettings,
 }:
 {
   "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" = {
@@ -53,13 +54,9 @@
         POWERSHELL_TELEMETRY_OPTOUT = "1";
         POWERSHELL_UPDATECHECK = "Off";
         RUSTC_WRAPPER = "sccache";
-        SCCACHE_ALLOW_INCREMENTAL = "1";
-        SCCACHE_BASEDIRS_GIT_ROOT = "1";
-        SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
-        SCCACHE_CACHE_PROC_MACROS = "1";
         SCCACHE_IGNORE_SERVER_IO_ERROR = "1";
-        SCCACHE_MAX_FRAME_LENGTH = "4294967295";
       }
+      // sccacheSettings
       // lib.optionalAttrs (row.dockerUrl != null) { DOCKER_HOST = row.dockerUrl; }
       // lib.mapAttrs (_: dir: "${packageRoot}\\${dir}") {
         NUGET_PACKAGES = "nuget";

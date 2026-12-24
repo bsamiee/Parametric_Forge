@@ -1,3 +1,4 @@
+{ secretName, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -10,6 +11,7 @@
       inherit (config) xdg;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (pkgs.local.sccache.meta) mainProgram;
+      opnix = config.programs.onepassword-secrets;
       store = "compiler-cache";
       configHome =
         if isDarwin then
@@ -18,24 +20,41 @@
           "${xdg.configHome}/${mainProgram}";
       directory = "${xdg.cacheHome}/${mainProgram}";
       socket = "${directory}.sock";
-      endpoint = "${config.local.site.network.services.${store}.url}/${mainProgram}";
-      configuration = (pkgs.formats.toml { }).generate "sccache.toml" {
-        cache = {
-          multilevel.chain = [
-            "disk"
-            "webdav"
-          ];
-          disk = {
-            dir = directory;
-            size = "64G";
-          };
-          webdav = {
-            inherit endpoint;
-            disable_create_dir = true;
-          };
-        };
+      server = {
+        SCCACHE_IDLE_TIMEOUT = "0";
+        SCCACHE_NO_DAEMON = "1";
+        SCCACHE_SERVER_UDS = socket;
+        SCCACHE_START_SERVER = "1";
       };
-      variables =
+      configuration =
+        lib.generators.toINI
+          { mkKeyValue = lib.generators.mkKeyValueDefault { mkValueString = builtins.toJSON; } " = "; }
+          {
+            "cache.multilevel".chain = [
+              "disk"
+              "webdav"
+            ];
+            "cache.disk" = {
+              dir = directory;
+              size = "64G";
+            };
+            "cache.webdav" = {
+              endpoint = "${config.local.site.network.services.${store}.url}/${mainProgram}";
+              username = store;
+              password = opnix.placeholder.${secretName "SCCACHE_WEBDAV_PASSWORD"};
+              disable_create_dir = true;
+            };
+          };
+    in
+    {
+
+      # --- [PACKAGES] -------------------------------------------------------------------
+
+      home.packages = [ pkgs.local.sccache ];
+
+      # --- [SCCACHE] --------------------------------------------------------------------
+
+      home.sessionVariables =
         lib.genAttrs (
           [
             "RUSTC_WRAPPER"
@@ -48,29 +67,35 @@
           ]
         ) (_: mainProgram)
         // {
-          SCCACHE_BASEDIRS = config.home.sessionVariables.CARGO_HOME;
           SCCACHE_SERVER_UDS = socket;
-          SCCACHE_WEBDAV_DISABLE_CREATE_DIR = "1";
-          SCCACHE_WEBDAV_ENDPOINT = endpoint;
-          SCCACHE_WEBDAV_USERNAME = store;
         };
-    in
-    {
+      programs.onepassword-secrets.templates.${mainProgram} = {
+        path = "${configHome}/config";
+        content = configuration;
+      };
 
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [SERVICE] --------------------------------------------------------------------
 
-      home.packages = [ pkgs.local.sccache ];
-
-      # --- [SCCACHE] --------------------------------------------------------------------
-
-      home.sessionVariables = variables;
-      home.file."${configHome}/config".source = configuration;
+      home.services.${mainProgram} = {
+        process.argv = [ (lib.getExe pkgs.local.sccache) ];
+        systemd.service = {
+          environment = server;
+          serviceConfig.Restart = "always";
+        };
+      };
+      launchd.agents.${mainProgram}.config.EnvironmentVariables = server;
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      local.activationStamps.sccacheServer.key = "${pkgs.local.sccache}:${configuration}:${builtins.toJSON variables}";
-      home.activation.sccacheServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        [[ ! -S ${lib.escapeShellArg socket} ]] || run env SCCACHE_SERVER_UDS=${lib.escapeShellArg socket} ${lib.getExe pkgs.local.sccache} --stop-server >/dev/null 2>&1 || true
-      '';
+      local.activationStamps.sccacheServer.key = "${pkgs.local.sccache}:${configuration}";
+      home.activation.sccacheServer =
+        lib.hm.dag.entryAfter
+          [
+            "writeBoundary"
+            "retrieveOpnixSecrets"
+          ]
+          ''
+            [[ ! -S ${lib.escapeShellArg socket} ]] || run env SCCACHE_SERVER_UDS=${lib.escapeShellArg socket} ${lib.getExe pkgs.local.sccache} --stop-server >/dev/null 2>&1 || true
+          '';
     };
 }

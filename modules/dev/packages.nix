@@ -1,5 +1,23 @@
 { aspects, inputs, ... }:
+let
+  cargoHome = "/var/cache/cargo";
+in
 {
+  _module.args = { inherit cargoHome; };
+
+  flake.modules.nixos.base =
+    { config, lib, ... }:
+    let
+      home = config.home-manager.users.${config.local.user.username};
+    in
+    {
+      systemd.tmpfiles.settings.cargo =
+        lib.mkIf (config.local.host.homeManager && home.programs.cargo.enable)
+          {
+            ${cargoHome}.L.argument = "${home.home.homeDirectory}/${home.programs.cargo.cargoHome}";
+          };
+    };
+
   flake.modules.homeManager = {
 
     # --- [BASE] -------------------------------------------------------------------------
@@ -120,6 +138,7 @@
           settings.install.root = dirOf config.xdg.binHome;
         };
         home.sessionVariables = {
+          CARGO_HOME = lib.mkIf isLinux (lib.mkForce cargoHome);
           RUSTUP_HOME = "${config.xdg.dataHome}/rustup";
           RUSTUP_AUTO_INSTALL = "0";
         };
