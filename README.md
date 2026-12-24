@@ -55,7 +55,7 @@ Toolchains and the files deciding them:
 
 Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. The `sccache` package strips Git roots from cache keys and preserves manifest paths a Rust crate reads with `env!`. Each compiling shell names Cargo's home, its Rust toolchain and the checkout root in `SCCACHE_BASEDIRS`, as Cargo's `trim-paths` writes each into every compile. Linux builders hold Cargo's home at `/usr/local/cargo`, a directory hosts declare and `dev-setup cargo-home` makes where none exists, as a crate reading `CARGO_MANIFEST_DIR` keys on that path and a compile's working directory resolves every link in it. Hosts run the server as a user service and consult Derby on local misses. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
-Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Only shells with setup steps expose these commands. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
+Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
 ### [01.1]-[FLAKENV]
 
@@ -120,7 +120,7 @@ devSandbox = {
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
 - `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
-- `tools` fetches `flakenv`, `sccache` and the `default` shell by store path, and `flakenv` builds a shell no cache holds
+- `tools` fetches `flakenv`, `sccache` and the `default` shell's profile by store path, and `flakenv` builds a shell no cache holds
 - Those paths are x86-64 Linux ones on every caller, so files written on a Mac and on Linux name one base
 - Shell entry on x86-64 Linux builds those paths, so a host's upload puts them in the cache a sandbox reads
 - `[[service]]` `sccache` starts one compiler server after the ensure steps
@@ -166,7 +166,7 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - T3 reads its policy when its server starts, so a change applies after `t3 service restart` or an update, which stops running agent turns
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
-- [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell has setup steps, and a host row replaces it
+- [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell holds it, and a host row replaces it
 - Hosts with `sandboxes` add `boatparty release` at settle, and agent hosts among them run `dev-setup` in the background
 
 Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account. Hidden models and model order of each picker, device preferences and keybindings stay in the app.

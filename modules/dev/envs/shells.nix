@@ -65,12 +65,24 @@ let
           bash = lib.getExe pkgs.bashInteractive;
           toml = pkgs.formats.toml { };
           program = package: package.meta.mainProgram;
+          setup = "dev-setup";
+          out = placeholder "out";
           without = directory: ''
             PATH=:$PATH:
             until [[ $PATH != *:${directory}:* ]]; do PATH=''${PATH//:${directory}:/:}; done
             PATH=''${PATH#:}
             PATH=''${PATH%:}
           '';
+          file =
+            mode: path: text:
+            let
+              end = "END_${builtins.hashString "sha256" text}";
+            in
+            ''
+              install -D -m ${mode} /dev/stdin "$out/${path}" <<'${end}'
+              ${text}
+              ${end}
+            '';
           rows = import ./_toolchains.nix {
             inherit
               cargoHome
@@ -108,7 +120,7 @@ let
           # --- [ENVIRONMENT]
 
           mkShell =
-            definition: name: _:
+            name: _:
             let
               closure = member: lib.concatMap closure cfg.${member}.requires ++ [ member ];
               members = map (member: cfg.${member}) (lib.unique (closure name));
@@ -129,38 +141,23 @@ let
               links = every "links" // definition;
               steps =
                 every "setup"
-                // lib.optionalAttrs (definition != { }) {
+                // lib.optionalAttrs (sandbox.definition != { }) {
                   sandbox.run = "${lib.getExe pkgs.local.boatparty} start";
                 };
               launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
                 lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
               );
-              programs = lib.optionals (definition != { }) (
+              programs = lib.optionals (sandbox.definition != { }) (
                 lib.subtractLists unrouted (
                   lib.unique (
-                    sandbox.programs
-                    ++ lib.optionals sandbox.drivers (map program (all "drivers") ++ [ setup.meta.mainProgram ])
+                    sandbox.programs ++ lib.optionals sandbox.drivers (map program (all "drivers") ++ [ setup ])
                   )
                 )
               );
-              routed =
-                lib.optional (programs != [ ])
-                  "${
-                    pkgs.linkFarm "${name}-sandbox" (
-                      lib.genAttrs' programs (called: lib.nameValuePair "bin/${called}" (lib.getExe pkgs.local.boatparty))
-                    )
-                  }/bin";
               profile = pkgs.buildEnv {
-                name = "${name}-env";
-                paths = lib.imap0 (
-                  index: package:
-                  package
-                  // {
-                    meta = package.meta or { } // {
-                      priority = (package.meta.priority or lib.meta.defaultPriority) * (lib.length packages + 1) + index;
-                    };
-                  }
-                ) packages;
+                name = "${name}-profile";
+                paths = packages;
+                ignoreCollisions = true;
                 pathsToLink = [
                   "/bin"
                   "/share/aclocal"
@@ -172,6 +169,25 @@ let
                   allowSubstitutes = true;
                   preferLocalBuild = false;
                 };
+                postBuild = ''
+                  shopt -s nullglob
+                  ${file "0755" "editor-tools/dev-exec" ''
+                    #!${pkgs.runtimeShell}
+                    root=$(CDPATH="" cd -- "''${0%/*}" && pwd)
+                    ${without ''"$root"''}
+                    until [[ -f $root/flake.lock || -z $root ]]; do root=''${root%/*}; done
+                    tool=(${pkgs.runtimeShell} -c ${lib.escapeShellArg ''
+                      unset VIRTUAL_ENV
+                      ${without ''"${out}/sandbox/bin"''}
+                      exec "$@"
+                    ''} "$0" "''${0##*/}" "$@")
+                    type -P flakenv >/dev/null && exec flakenv exec --root "$root" --dev-shell ${name} -- "''${tool[@]}"
+                    exec nix develop "$root#${name}" --command "''${tool[@]}"
+                  ''}
+                  mkdir -p "$out/editor-tools/bin" "$out/sandbox/bin"
+                  for path in "$out"/bin/*; do ln -s ../dev-exec "$out/editor-tools/bin/''${path##*/}"; done
+                  for called in ${lib.escapeShellArgs programs}; do ln -s ${lib.getExe pkgs.local.boatparty} "$out/sandbox/bin/$called"; done
+                '';
               };
               sorted = lib.toposort (
                 a: b:
@@ -181,120 +197,104 @@ let
                 sorted.result or (throw "devEnvs.${name}: cyclic variable reference: ${
                   lib.concatMapStringsSep " -> " (variable: variable.name) sorted.cycle
                 }");
-              activate = pkgs.writeText "${name}-activate" ''
-                PRJ_ROOT=$PWD
-                until [[ -f $PRJ_ROOT/flake.lock || -z $PRJ_ROOT ]]; do PRJ_ROOT=''${PRJ_ROOT%/*}; done
-                PRJ_ROOT=''${PRJ_ROOT:-$PWD} XDG_CACHE_HOME=''${XDG_CACHE_HOME:-$HOME/.cache}
-                export PRJ_ROOT XDG_CACHE_HOME PATH="${
-                  lib.concatMapStrings (path: "${path}:") (all "path")
-                }${profile}/bin''${PATH:+:$PATH}"
-                ${lib.concatMapStrings (key: "unset ${key}\n") (
-                  lib.attrNames (lib.filterAttrs (_: v: v == null) variables)
-                )}
-                ${lib.concatMapStrings (variable: ''
-                  ${variable.name}="${variable.value}"; [[ -n ''$${variable.name} ]] && export ${variable.name} || unset ${variable.name}
-                '') ordered}
-                ${lib.optionalString (launchers != [ ]) ''
-                  if type -P sccache >/dev/null; then
-                    export ${lib.concatMapStringsSep " " (key: "${key}=sccache") launchers} SCCACHE_BASEDIRS="${
-                      lib.concatStringsSep ":" (all "basedirs" ++ [ "$PRJ_ROOT" ])
-                    }"
-                  else
-                    unset ${toString launchers} SCCACHE_BASEDIRS
-                  fi
-                ''}
-                ${lib.optionalString (links != { }) ''
-                  link() { [[ -z $2 || $1 -ef $2 ]] || { mkdir -p -- "''${1%/*}" && ln -sfn -- "$2" "$1"; }; }
-                  ${lib.concatMapAttrsStringSep "\n" (link: target: ''link "$PRJ_ROOT/${link}" "${target}"'') links}
-                  unset -f link
-                ''}
-              '';
-              makefile = pkgs.writeText "${name}-setup.mk" (
+              activation = pkgs.runCommand "${name}-activation" { } (
+                file "0644" "activate" ''
+                  PRJ_ROOT=$PWD
+                  until [[ -f $PRJ_ROOT/flake.lock || -z $PRJ_ROOT ]]; do PRJ_ROOT=''${PRJ_ROOT%/*}; done
+                  PRJ_ROOT=''${PRJ_ROOT:-$PWD} XDG_CACHE_HOME=''${XDG_CACHE_HOME:-$HOME/.cache}
+                  export PRJ_ROOT XDG_CACHE_HOME PATH="${
+                    lib.concatMapStrings (path: "${path}:") (all "path")
+                  }${profile}/bin''${PATH:+:$PATH}"
+                  ${lib.concatMapStrings (key: "unset ${key}\n") (
+                    lib.attrNames (lib.filterAttrs (_: v: v == null) variables)
+                  )}
+                  ${lib.concatMapStrings (variable: ''
+                    ${variable.name}="${variable.value}"; [[ -n ''$${variable.name} ]] && export ${variable.name} || unset ${variable.name}
+                  '') ordered}
+                  ${lib.optionalString (launchers != [ ]) ''
+                    if type -P sccache >/dev/null; then
+                      export ${lib.concatMapStringsSep " " (key: "${key}=sccache") launchers} SCCACHE_BASEDIRS="${
+                        lib.concatStringsSep ":" (all "basedirs" ++ [ "$PRJ_ROOT" ])
+                      }"
+                    else
+                      unset ${toString launchers} SCCACHE_BASEDIRS
+                    fi
+                  ''}
+                  ${lib.optionalString (links != { }) ''
+                    link() { [[ -z $2 || $1 -ef $2 ]] || { mkdir -p -- "''${1%/*}" && ln -sfn -- "$2" "$1"; }; }
+                    ${lib.concatMapAttrsStringSep "\n" (link: target: ''link "$PRJ_ROOT/${link}" "${target}"'') links}
+                    unset -f link
+                  ''}
                 ''
-                  .SILENT:
-                  .PHONY: all ${toString (lib.attrNames steps)}
-                  all: ${toString (lib.attrNames steps)}
+                + file "0644" "entry" ''
+                  source ${out}/activate
+                  export PATH="${profile}/sandbox/bin:${out}/bin:$PATH"
                 ''
-                + lib.concatMapAttrsStringSep "\n" (
+                + file "0755" "bin/${setup}" ''
+                  #!${pkgs.runtimeShell}
+                  source ${out}/activate
+                  exec ${lib.getExe pkgs.gnumake} --jobs --no-builtin-rules --no-print-directory --file=${out}/setup.mk "$@"
+                ''
+                + file "0644" "setup.mk" (
+                  ''
+                    .SILENT:
+                    .PHONY: all ${toString (lib.attrNames steps)}
+                    all: ${toString (lib.attrNames steps)}
+                  ''
+                  + lib.concatMapAttrsStringSep "\n" (
+                    step: row:
+                    "${step}: ${
+                      toString (lib.filter (need: steps ? ${need}) (row.needs or [ ]))
+                    }\n\t${out}/steps/${step}"
+                  ) steps
+                )
+                + lib.concatMapAttrsStringSep "" (
                   step: row:
-                  "${step}: ${toString (lib.filter (need: steps ? ${need}) (row.needs or [ ]))}\n\t"
-                  + pkgs.writeShellScript "${name}-step-${step}" ''
+                  file "0755" "steps/${step}" ''
+                    #!${pkgs.runtimeShell}
                     set -Eeuo pipefail
                     unset -v MAKEFLAGS MAKELEVEL MFLAGS
                     cd -- "$PRJ_ROOT/${row.dir or "."}"
                     ${row.run}
                   ''
                 ) steps
-              );
-              setup = pkgs.writeShellScriptBin "dev-setup" ''
-                source ${activate}
-                exec ${lib.getExe pkgs.gnumake} --jobs --no-builtin-rules --no-print-directory --file=${makefile} "$@"
-              '';
-              editorTools =
-                pkgs.runCommandLocal "${name}-editor-tools"
-                  {
-                    tool = pkgs.writeShellScript "dev-exec" ''
-                      root=$(CDPATH="" cd -- "''${0%/*}" && pwd) tool=(${pkgs.writeShellScript "dev-unrouted" ''
-                        unset VIRTUAL_ENV
-                        ${lib.concatMapStrings (directory: without ''"${directory}"'') routed}
-                        exec "$@"
-                      ''} "''${0##*/}" "$@")
-                      ${without ''"$root"''}
-                      until [[ -f $root/flake.lock || -z $root ]]; do root=''${root%/*}; done
-                      type -P flakenv >/dev/null && exec flakenv exec --root "$root" --dev-shell ${name} -- "''${tool[@]}"
-                      exec nix develop "$root#${name}" --command "''${tool[@]}"
-                    '';
+                + file "0644" "flakenv.json" (
+                  builtins.toJSON {
+                    inherit enter;
+                    inherit (devShellInputs) list;
+                    read = map relative (
+                      lib.unique (
+                        devShellInputs.read
+                        ++ all "read"
+                        ++ routeInputs
+                        ++ [
+                          "flake.nix"
+                          "flake.lock"
+                        ]
+                      )
+                    );
+                    find = map relative (
+                      lib.unique (
+                        devShellInputs.find
+                        ++ all "find"
+                        ++ lib.optionals (options.devEnvs.highestPrio == (lib.mkOptionDefault null).priority) (
+                          lib.concatMap (row: row.manifests) (lib.attrValues rows)
+                        )
+                      )
+                    );
                   }
-                  ''
-                    shopt -s nullglob
-                    mkdir -p "$out/bin"
-                    for path in ${profile}/bin/*; do ln -s "$tool" "$out/bin/''${path##*/}"; done
-                  '';
-              facts = {
-                drv = builtins.unsafeDiscardStringContext entry.drvPath;
-                script = builtins.unsafeDiscardStringContext entry.outPath;
-                inherit enter;
-                read = map relative (
-                  lib.unique (
-                    devShellInputs.read
-                    ++ all "read"
-                    ++ routeInputs
-                    ++ [
-                      "flake.nix"
-                      "flake.lock"
-                    ]
-                  )
-                );
-                find = map relative (
-                  lib.unique (
-                    devShellInputs.find
-                    ++ all "find"
-                    ++ lib.optionals (options.devEnvs.highestPrio == (lib.mkOptionDefault null).priority) (
-                      lib.concatMap (row: row.manifests) (lib.attrValues rows)
-                    )
-                  )
-                );
-                inherit (devShellInputs) list;
-                watch = lib.attrNames links ++ all "watch";
-                variables = lib.attrNames variables ++ launchers;
-              };
+                )
+              );
               passthru = {
-                inherit editorTools;
-                bare = bare.${name};
-                flakenv = facts;
+                inherit profile;
+                editorTools = "${profile}/editor-tools";
+                setup = "${activation}/bin/${setup}";
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
                     lib.filter (p: p ? version) packages
                   )
                 );
-                setup = if steps == { } then null else setup;
               };
-              entry = pkgs.writeText "${name}-env" ''
-                source ${activate}
-                export PATH="${
-                  lib.concatMapStrings (path: "${path}:") (routed ++ lib.optional (steps != { }) "${setup}/bin")
-                }$PATH"
-              '';
             in
             builtins.derivation {
               inherit name;
@@ -302,14 +302,14 @@ let
               builder = bash;
               args = [
                 "-c"
-                ''enable ln && ln -s ${entry} "$out"''
+                ''enable ln && ln -s ${activation} "$out"''
               ];
               outputs = [ "out" ];
               shellHook = ''
                 PATH=$nix_saved_PATH
                 [[ ''${NIX_BUILD_TOP-} != */nix-shell.* ]] || { rmdir -- "$NIX_BUILD_TOP"; export TMPDIR=''${NIX_BUILD_TOP%/*}; }
                 unset NIX_BUILD_CORES NIX_BUILD_TOP NIX_STORE TEMP TEMPDIR TMP builder dontAddDisableDepTrack name out outputs system
-                source ${entry}
+                source ${activation}/entry
               '';
             }
             // passthru
@@ -321,7 +321,6 @@ let
           # --- [SANDBOX]
 
           sandbox = config.devSandbox;
-          bare = lib.mapAttrs (mkShell { }) cfg;
           unrouted = [
             "bash"
             "git"
@@ -337,7 +336,7 @@ let
                   inherit (pkgs.local) flakenv sccache;
                   inherit (pkgs.stdenv.hostPlatform) system;
                   inherit (nixFor pkgs) version;
-                  shell = config.devShells.default.bare;
+                  shell = config.devShells.default.profile;
                 }
               );
               stored =
@@ -482,18 +481,17 @@ let
           };
           config =
             let
-              shells = lib.mapAttrs (mkShell definition) cfg;
-              setups = lib.filterAttrs (_: setup: setup != null) (lib.mapAttrs (_: shell: shell.setup) shells);
+              shells = lib.mapAttrs mkShell cfg;
             in
             {
               devShells = shells;
-              apps = lib.mapAttrs' (name: program: {
+              apps = lib.mapAttrs' (name: shell: {
                 name = if name == "default" then "setup" else "${name}-setup";
                 value = {
-                  inherit program;
+                  program = shell.setup;
                   meta.description = "Set the ${name} environment's checkout up";
                 };
-              }) setups;
+              }) shells;
             };
         }
       );

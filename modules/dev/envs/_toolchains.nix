@@ -19,11 +19,11 @@ let
     lib.concatMap (n: lib.optional (set ? "${prefix}${toString n}") set."${prefix}${toString n}") (
       lib.reverseList (lib.range 1 99)
     );
-  deploymentTarget =
-    if isDarwin && exists "Package.swift" then
-      ''$(/usr/bin/xcrun ''${TOOLCHAINS:+--toolchain "$TOOLCHAINS"} swift package --package-path "$PRJ_ROOT" dump-package | ${lib.getExe pkgs.jq} -r '.platforms[]? | select(.platformName == "macos") | .version')''
-    else
-      null;
+  deploymentTarget = lib.mapNullable (found: "${lib.head found}.0") (
+    builtins.match ".*platforms:[^]]*\\.macOS\\(\\.v([0-9]+)\\).*" (
+      lib.optionalString isDarwin (text "Package.swift")
+    )
+  );
   appleManifest = lib.optional isDarwin "Package.swift";
 in
 {
@@ -306,8 +306,7 @@ in
           abi = builtins.substring 0 24 (
             builtins.hashString "sha256" (
               builtins.toJSON {
-                inherit buildVariables;
-                manifest = lib.optionalString (deploymentTarget != null) (text "Package.swift");
+                inherit buildVariables deploymentTarget;
               }
             )
           );
