@@ -166,7 +166,11 @@ let
       };
       toml = {
         extension = "toml";
-        inherit (pkgs.formats.toml { }) generate;
+        generate =
+          name: value:
+          ((pkgs.formats.toml { }).generate name value).overrideAttrs {
+            allowSubstitutes = false;
+          };
       };
     in
     lib.mapAttrs (

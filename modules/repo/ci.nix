@@ -119,8 +119,8 @@ in
 
   config.perSystem =
     { pkgs, ... }:
-    {
-      legacyPackages.ci-plan = pkgs.writeShellApplication {
+    let
+      ci-plan = pkgs.writeShellApplication {
         name = "ci-plan";
         runtimeInputs = [
           pkgs.coreutils
@@ -135,12 +135,17 @@ in
           include_recovery=false
           while (( $# )); do
             case $1 in
+              -h|--help)
+                printf 'usage: ci-plan [--include-recovery] [destination]\n'
+                exit 0
+                ;;
               --include-recovery) include_recovery=true; shift ;;
               --) shift; break ;;
               -*) printf 'ci-plan: unknown option: %s\n' "$1" >&2; exit 2 ;;
               *) break ;;
             esac
           done
+          (( $# <= 1 )) || { printf 'usage: ci-plan [--include-recovery] [destination]\n' >&2; exit 2; }
           destination=''${1-}
 
           dir=""
@@ -161,8 +166,13 @@ in
                   *[!0-9]*|"") ;;
                   *)
                     current=0
+                    reclaimable=0
                     [[ ! -r /sys/fs/cgroup/memory.current ]] || read -r current </sys/fs/cgroup/memory.current
-                    cgroup_mib=$(( (limit > current ? limit - current : 0) / 1048576 ))
+                    [[ ! -r /sys/fs/cgroup/memory.stat ]] || while read -r key value _; do
+                      [[ $key != inactive_file ]] || { reclaimable=$value; break; }
+                    done </sys/fs/cgroup/memory.stat
+                    used=$(( current > reclaimable ? current - reclaimable : 0 ))
+                    cgroup_mib=$(( (limit > used ? limit - used : 0) / 1048576 ))
                     (( cgroup_mib >= mem_mib )) || mem_mib=$cgroup_mib
                     ;;
                 esac
@@ -183,7 +193,12 @@ in
             select=(--select 'builtins.mapAttrs (_: jobs: removeAttrs jobs [ "recovery" ])')
           nix-eval-jobs --flake .#hydraJobs "''${select[@]}" --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
             --workers "$workers" --max-memory-size "$max_memory" >"$dir/jobs"
-          jq -r '.neededBuilds[]?' "$dir/jobs" | sort -u | nix derivation show --stdin >"$dir/derivations"
+          jq -r '.neededBuilds[]?' "$dir/jobs" | sort -u >"$dir/needed"
+          if [[ -s $dir/needed ]]; then
+            nix derivation show --stdin <"$dir/needed" >"$dir/derivations"
+          else
+            printf '{"derivations":{}}\n' >"$dir/derivations"
+          fi
           : >"$dir/archives"
           [[ $include_recovery != true || -z ''${GITHUB_REPOSITORY-} || -z ''${GH_TOKEN-} ]] || {
             mapfile -t recoveries < <(jq -r 'select((has("error") | not) and .attrPath[1] == "recovery").outputs.out | values / "/" | last' "$dir/jobs")
@@ -219,8 +234,8 @@ in
                           key: $system,
                           value: ($runners[$system] + {
                             recovery: ($exports[0].name // ""),
-                            builds: [$needed[], $exports[].drvPath | "\(.)^*"],
-                            publish: [$outputs[$needed[] | name][]]
+                            builds: ([$needed[], $exports[].drvPath | "\(.)^*"] | unique),
+                            publish: ([$outputs[$needed[] | name][]] | unique)
                           })
                         }
                       | select(.value.builds != [])
@@ -251,33 +266,38 @@ in
           esac
         '';
       };
-      legacyPackages.ci-tools =
-        extraPackages
-        |> lib.concatMap (
-          name:
-          let
-            pkg = pkgs.local.${name} or pkgs.${name};
-            outputs = pkg.outputs or [ "out" ];
-          in
-          lib.optionals (lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) (
-            if lib.length outputs == 1 then
-              [ (lib.nameValuePair name pkg) ]
-            else
-              [ (lib.nameValuePair name (lib.genAttrs outputs (output: pkg.${output}))) ]
-          )
-        )
-        |> lib.listToAttrs
-        |> (
-          tools:
-          tools
-          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
+    in
+    {
+      legacyPackages = {
+        inherit ci-plan;
+        ci-tools =
+          extraPackages
+          |> lib.concatMap (
+            name:
             let
-              sysroot = pkgs.local.llvm-sysroot;
+              pkg = pkgs.local.${name} or pkgs.${name};
+              outputs = pkg.outputs or [ "out" ];
             in
-            {
-              "llvm${sysroot.major}-compiler-rt" = sysroot.compiler-rt;
-            }
+            lib.optionals (lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) (
+              if lib.length outputs == 1 then
+                [ (lib.nameValuePair name pkg) ]
+              else
+                [ (lib.nameValuePair name (lib.genAttrs outputs (output: pkg.${output}))) ]
+            )
           )
-        );
+          |> lib.listToAttrs
+          |> (
+            tools:
+            tools
+            // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
+              let
+                sysroot = pkgs.local.llvm-sysroot;
+              in
+              {
+                "llvm${sysroot.major}-compiler-rt" = sysroot.compiler-rt;
+              }
+            )
+          );
+      };
     };
 }

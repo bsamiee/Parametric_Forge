@@ -128,6 +128,10 @@ in
       upload = config.services.niks3-auto-upload;
       publishOutputs = pkgs.writeShellApplication {
         name = "publish-outputs";
+        derivationArgs = {
+          allowSubstitutes = false;
+          preferLocalBuild = true;
+        };
         runtimeInputs = [
           config.nix.package
           pkgs.jq
@@ -137,12 +141,18 @@ in
           [[ -n ''${OUT_PATHS-} ]] || exit 0
           if [[ -e ''${DRV_PATH-} ]]; then
             eligible=$(nix derivation show "$DRV_PATH" |
-              jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"})
+              jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) || {
+              printf 'publish-outputs: failed to inspect %s\n' "$DRV_PATH" >&2
+              exit 0
+            }
             [[ $eligible == true ]] || exit 0
           else
             OUT_PATHS=$(nix path-info --stdin --json --json-format 1 <<<"''${OUT_PATHS// /$'\n'}" |
               jq -r '${publicName}
-                [to_entries[] | select(.value.narSize >= ${toString largePath} and (.key | split("/") | last | .[33:] | publicName)).key] | join(" ")')
+                [to_entries[] | select(.value.narSize >= ${toString largePath} and (.key | split("/") | last | .[33:] | publicName)).key] | join(" ")') || {
+              printf 'publish-outputs: failed to inspect outputs\n' >&2
+              exit 0
+            }
             [[ -n $OUT_PATHS ]] || exit 0
             export DRV_PATH=""
           fi
@@ -202,7 +212,7 @@ in
               systems = [ peer.system ];
               inherit (peer.builder) speedFactor;
               maxJobs = peer.jobs;
-              supportedFeatures = nix.settings.system-features;
+              supportedFeatures = nix.settings.system-features or [ ];
             }
             // {
               darwin.sshUser = peer.user;
@@ -386,6 +396,10 @@ in
         ) config.local.shell.nonInteractiveEnvVars;
         commaPicker = pkgs.writeShellApplication {
           name = "comma-picker";
+          derivationArgs = {
+            allowSubstitutes = false;
+            preferLocalBuild = true;
+          };
           text = ''
             shopt -s array_expand_once
             [[ ! -t 2 || ''${TERM:-dumb} == dumb${
