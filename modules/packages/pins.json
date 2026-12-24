@@ -103,23 +103,6 @@
         },
         "version": "1.0.180"
     },
-    "boatparty": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-YqLQiGw00mkmJayfEPC/6dv4B4vobrEBlIs9qnycjTo=",
-                "url": "https://github.com/amxv/boatparty/releases/download/v0.8.0/boatparty-0.8.0-aarch64-apple-darwin.tar.gz"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-kuFf/EY6oYQR4uQhGU6xYsjWM8c9taSYLM7DoB++pmU=",
-                "url": "https://github.com/amxv/boatparty/releases/download/v0.8.0/boatparty-0.8.0-aarch64-unknown-linux-gnu.tar.gz"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-ey5Ix1m39eOnaQsFzdaUmGcWFf8Dk78cd/qJn6OhinQ=",
-                "url": "https://github.com/amxv/boatparty/releases/download/v0.8.0/boatparty-0.8.0-x86_64-unknown-linux-gnu.tar.gz"
-            }
-        },
-        "version": "0.8.0"
-    },
     "bottom": {
         "assets": {
             "aarch64-darwin": {

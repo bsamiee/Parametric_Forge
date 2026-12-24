@@ -252,16 +252,6 @@ let
           platforms = targets.node;
         };
       };
-      boatparty = {
-        description = "Runs commands of a Git worktree on a Boat sandbox kept for it";
-        homepage = "https://boatparty.ashray.xyz/";
-        source = {
-          repo = "amxv/boatparty";
-          unpack = true;
-          asset = "boatparty-{ver}-{plat}.tar.gz";
-          platforms = targets.rustGnu;
-        };
-      };
       bottom = {
         version = "0-nightly-${pins.bottom.version}";
         mainProgram = "btm";

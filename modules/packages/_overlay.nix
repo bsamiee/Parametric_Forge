@@ -900,6 +900,7 @@ in
           });
         callRecipe = self.newScope {
           inherit
+            mkBuildToolchain
             mkCrate
             mkDotnetModule
             mkPackageOverride
