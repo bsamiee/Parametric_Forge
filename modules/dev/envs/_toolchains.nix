@@ -529,15 +529,17 @@ in
   # --- [SWIFT] --------------------------------------------------------------------------
 
   swift = {
-    manifests = appleManifest;
+    manifests = [ "Package.swift" ];
     defaults = _: { toolchain = pkgs.local.swift-toolchain; };
     render =
       spec:
-      lib.optionalAttrs isDarwin {
-        variables = {
+      {
+        darwin.variables = {
           EXTERNAL_TOOLCHAINS_DIR = "${spec.toolchain}";
           TOOLCHAINS = ''$(<"$EXTERNAL_TOOLCHAINS_DIR/bundle-id")'';
         };
-      };
+        linux.packages = [ (lib.lowPrio spec.toolchain) ];
+      }
+      .${pkgs.stdenv.hostPlatform.parsed.kernel.name};
   };
 }

@@ -416,70 +416,80 @@ let
     sqlean = library;
     swift-toolchain =
       row:
-      let
-        sources = manifest.pins.swift-host-sources;
-        rebuilt = {
-          ObservationMacros = {
-            folder = "plugins";
-            links = [
-              "SwiftSyntaxMacros"
-              "SwiftSyntaxBuilder"
-              "SwiftSyntax"
-              "SwiftDiagnostics"
-            ];
-            rpaths = [ ];
-          };
-          SwiftInProcPluginServer = {
-            folder = ".";
-            links = [
-              "SwiftCompilerPluginMessageHandling"
-              "SwiftLibraryPluginProvider"
-            ];
-            rpaths = [ "@loader_path" ];
-          };
-        };
-      in
-      assert lib.assertMsg (
-        sources.version == row.version
-      ) "swift-host-sources pins ${sources.version}, swift-toolchain ${row.version}";
       {
-        nativeBuildInputs = [
-          bp.xar
-          bp.cpio
-          bp.xcbuild
-          bp.jq
-        ];
         dontFixup = true;
-        install = ''
-          bundle="$out/swift-${row.version}.xctoolchain"
-          xar -xf "$src"
-          mkdir -p "$bundle"
-          gzip -dc ./*.pkg/Payload | cpio -idm --quiet -D "$bundle"
-          printf '%s\n' '#!/bin/sh' \
-            'ld=$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld) || exit' \
-            'for arg; do case $arg in -lto_library|-lto_library=*) exec "$ld" "$@" ;; esac; done' \
-            'exec "$ld" -lto_library "''${ld%/*/*}/lib/libLTO.dylib" "$@"' > "$bundle/usr/bin/ld"
-          chmod 555 "$bundle/usr/bin/ld"
-          mv "$bundle/usr/bin/dsymutil" "$bundle/usr/bin/llvm-dsymutil"
-          printf '%s\n' '#!/bin/sh' 'exec "''${0%/*}/llvm-dsymutil" --verify-dwarf=none "$@"' > "$bundle/usr/bin/dsymutil"
-          chmod 555 "$bundle/usr/bin/dsymutil"
-          host="$bundle/usr/lib/swift/host"
-          ${lib.concatMapAttrsStringSep "\n" (
-            file: asset: ''install -D -m 644 ${final.fetchurl asset} "$TMPDIR/host-sources/${file}"''
-          ) sources.assets}
-          patch -d "$TMPDIR/host-sources" -p1 -i ${./patches/swift-toolchain-host.patch}
-          ${lib.concatMapAttrsStringSep "\n" (module: library: ''
-            "$bundle/usr/bin/swiftc" -sdk ${bp.apple-sdk_27.sdkroot} -target arm64-apple-macos15.0 -swift-version 5 -O \
-              -module-cache-path "$TMPDIR/module-cache" -ld-path=${bp.ld64}/bin/ld \
-              -parse-as-library -emit-library -module-name ${module} -I "$host" -L "$host" \
-              ${lib.concatMapStringsSep " " (link: "-l${link}") library.links} \
-              ${lib.concatMapStringsSep " " (rpath: "-Xlinker -rpath -Xlinker ${rpath}") library.rpaths} \
-              -Xlinker -install_name -Xlinker @rpath/lib${module}.dylib \
-              "$TMPDIR/host-sources/${module}"/*.swift -o "$host/${library.folder}/lib${module}.dylib"
-          '') rebuilt}
-          plutil -extract CFBundleIdentifier json -o - "$bundle/Info.plist" | jq -jr . > "$out/bundle-id"
+      }
+      // {
+        darwin =
+          let
+            sources = manifest.pins.swift-host-sources;
+            rebuilt = {
+              ObservationMacros = {
+                folder = "plugins";
+                links = [
+                  "SwiftSyntaxMacros"
+                  "SwiftSyntaxBuilder"
+                  "SwiftSyntax"
+                  "SwiftDiagnostics"
+                ];
+                rpaths = [ ];
+              };
+              SwiftInProcPluginServer = {
+                folder = ".";
+                links = [
+                  "SwiftCompilerPluginMessageHandling"
+                  "SwiftLibraryPluginProvider"
+                ];
+                rpaths = [ "@loader_path" ];
+              };
+            };
+          in
+          assert lib.assertMsg (
+            sources.version == row.version
+          ) "swift-host-sources pins ${sources.version}, swift-toolchain ${row.version}";
+          {
+            nativeBuildInputs = [
+              bp.xar
+              bp.cpio
+              bp.xcbuild
+              bp.jq
+            ];
+            install = ''
+              bundle="$out/swift-${row.version}.xctoolchain"
+              xar -xf "$src"
+              mkdir -p "$bundle"
+              gzip -dc ./*.pkg/Payload | cpio -idm --quiet -D "$bundle"
+              printf '%s\n' '#!/bin/sh' \
+                'ld=$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld) || exit' \
+                'for arg; do case $arg in -lto_library|-lto_library=*) exec "$ld" "$@" ;; esac; done' \
+                'exec "$ld" -lto_library "''${ld%/*/*}/lib/libLTO.dylib" "$@"' > "$bundle/usr/bin/ld"
+              chmod 555 "$bundle/usr/bin/ld"
+              mv "$bundle/usr/bin/dsymutil" "$bundle/usr/bin/llvm-dsymutil"
+              printf '%s\n' '#!/bin/sh' 'exec "''${0%/*}/llvm-dsymutil" --verify-dwarf=none "$@"' > "$bundle/usr/bin/dsymutil"
+              chmod 555 "$bundle/usr/bin/dsymutil"
+              host="$bundle/usr/lib/swift/host"
+              ${lib.concatMapAttrsStringSep "\n" (
+                file: asset: ''install -D -m 644 ${final.fetchurl asset} "$TMPDIR/host-sources/${file}"''
+              ) sources.assets}
+              patch -d "$TMPDIR/host-sources" -p1 -i ${./patches/swift-toolchain-host.patch}
+              ${lib.concatMapAttrsStringSep "\n" (module: library: ''
+                "$bundle/usr/bin/swiftc" -sdk ${bp.apple-sdk_27.sdkroot} -target arm64-apple-macos15.0 -swift-version 5 -O \
+                  -module-cache-path "$TMPDIR/module-cache" -ld-path=${bp.ld64}/bin/ld \
+                  -parse-as-library -emit-library -module-name ${module} -I "$host" -L "$host" \
+                  ${lib.concatMapStringsSep " " (link: "-l${link}") library.links} \
+                  ${lib.concatMapStringsSep " " (rpath: "-Xlinker -rpath -Xlinker ${rpath}") library.rpaths} \
+                  -Xlinker -install_name -Xlinker @rpath/lib${module}.dylib \
+                  "$TMPDIR/host-sources/${module}"/*.swift -o "$host/${library.folder}/lib${module}.dylib"
+              '') rebuilt}
+              plutil -extract CFBundleIdentifier json -o - "$bundle/Info.plist" | jq -jr . > "$out/bundle-id"
+            '';
+          };
+        linux.install = ''
+          mkdir "$out"
+          tar -xzf "$src" -C "$out" --strip-components=2
         '';
-      };
+      }
+      .${hostPlatform.parsed.kernel.name};
     ty =
       row:
       cli row

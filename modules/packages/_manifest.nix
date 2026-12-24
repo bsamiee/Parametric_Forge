@@ -810,12 +810,16 @@ let
         };
       };
       swift-toolchain = {
-        mainProgram = null;
-        description = "Swift ${swiftBranch} development snapshot toolchain that xcrun and xcodebuild select by bundle identifier";
-        homepage = "https://www.swift.org/install/macos/";
+        mainProgram = "swift";
+        description = "Swift ${swiftBranch} development snapshot toolchain, a bundle xcrun and xcodebuild select by identifier on macOS";
+        homepage = "https://www.swift.org/install/";
         source = swiftSnapshot // {
-          assetUrl = "https://download.swift.org/swift-${swiftBranch}-branch/xcode/swift-{ver}/swift-{ver}-osx.pkg";
-          platforms.aarch64-darwin = "";
+          assetUrl = "https://download.swift.org/swift-${swiftBranch}-branch/{plat}";
+          platforms = {
+            aarch64-darwin = "xcode/swift-{ver}/swift-{ver}-osx.pkg";
+            aarch64-linux = "ubuntu2404-aarch64/swift-{ver}/swift-{ver}-ubuntu24.04-aarch64.tar.gz";
+            x86_64-linux = "ubuntu2404/swift-{ver}/swift-{ver}-ubuntu24.04.tar.gz";
+          };
         };
       };
       traefik = {

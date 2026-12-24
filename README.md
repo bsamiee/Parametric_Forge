@@ -43,7 +43,7 @@ Toolchains and the files deciding them:
 |  [04]   | `node`   | `devEngines`, `engines` and `packageManager` of `package.json`                        |
 |  [05]   | `python` | `.python-version`, `requires-python` and `[tool.uv]` of `pyproject.toml`              |
 |  [06]   | `rust`   | `rust-toolchain.toml`                                                                 |
-|  [07]   | `swift`  | Swift toolchain `swift.toolchain` on macOS                                            |
+|  [07]   | `swift`  | Pinned Swift snapshot, or `swift.toolchain`                                           |
 
 - Variables with an empty value stay unset, and `null` removes one a required environment sets
 - `python.project` and `rust.project` name a folder other than the root, which enters that environment with its uv workspace members

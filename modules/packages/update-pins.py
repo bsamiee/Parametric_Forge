@@ -199,7 +199,7 @@ class IndexedSource(SourceBase, frozen=True, rename="camel", kw_only=True):
 
     def candidate(self, version: str, digest: str | None = None, /) -> Candidate:
         """Expand the release URLs and published checksums for all target platforms."""
-        targets = self.platforms or {"": ""}
+        targets = {system: platform.format(ver=version) for system, platform in (self.platforms or {"": ""}).items()}
         urls = {system: self.asset_url.format(ver=version, plat=platform) for system, platform in targets.items()}
         checksums = {urls[system]: self.digest_url.format(ver=version, plat=platform) for system, platform in targets.items()} if self.digest_url is not None else frozendict()
         return Candidate(version, urls, {urls[""]: digest} if "" in urls and digest is not None else frozendict(), checksums)
