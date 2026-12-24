@@ -16,6 +16,8 @@
       lease_minutes = 5;
       idle_minutes = 5;
       starts_per_hour = 260;
+      spares = 4;
+      min_thread_mib_per_second = 1536;
     };
     stateVersion = {
       os = 7;
