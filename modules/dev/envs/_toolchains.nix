@@ -436,22 +436,12 @@ in
               buildCommand =
                 old.buildCommand
                 + lib.optionalString isLinux ''
-                  rebind() {
-                    local origin=$1 file rpath
-                    shift
-                    for file in "$@"; do
-                      [[ -f $file && ! -L $file ]] || continue
-                      rpath=:$(patchelf --print-rpath "$file"):
-                      [[ $rpath == *:"$out/lib":* ]] || continue
-                      rpath=''${rpath//:"$out/lib":/:"$origin":}
-                      rpath=''${rpath#:}
-                      patchelf --set-rpath "''${rpath%:}" "$file"
-                    done
-                  }
                   shopt -s nullglob
-                  rebind '$ORIGIN/../lib' "$out"/bin/{rustc,rustdoc,miri,.cargo-miri-wrapped,cargo-clippy,clippy-driver}
-                  rebind '$ORIGIN' "$out"/lib/librustc_driver*
-                  rebind '$ORIGIN/../../..' "$out"/lib/rustlib/*/lib/librustc_driver*
+                  for file in "$out"/bin/{rustc,rustdoc,miri,.cargo-miri-wrapped,cargo-clippy,clippy-driver} "$out"/lib/{,rustlib/*/lib/}librustc_driver*.so; do
+                    [[ -f $file ]] || continue
+                    rpath=$(patchelf --print-rpath "$file")
+                    patchelf --set-rpath "\$ORIGIN/$(realpath --relative-to="''${file%/*}" "$out/lib")''${rpath#"$out/lib"}" "$file"
+                  done
                 '';
             });
         packages = lib.mapAttrs (
