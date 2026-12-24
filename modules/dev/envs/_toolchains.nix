@@ -124,6 +124,7 @@ in
       variables = {
         DOTNET_ROOT = "${spec.sdk}/share/dotnet";
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+        DOTNET_CLI_USE_MSBUILD_SERVER = "0";
         DOTNET_NOLOGO = "1";
         LANGUAGE = null;
       }

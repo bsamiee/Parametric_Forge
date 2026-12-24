@@ -1,4 +1,4 @@
-{ pythonFor, self, ... }:
+{ pythonFor, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -83,23 +83,17 @@
       programs.uv = {
         enable = true;
         package = pkgs.local.uv;
-        settings = {
-          preview = true;
-          python-preference = "only-system";
-        };
+        settings.python-preference = "only-system";
       };
 
       programs.ruff = {
         enable = true;
         package = pkgs.local.ruff;
-        settings = self.lib.lint.ruff // {
-          cache-dir = "${xdg.cacheHome}/ruff";
-        };
+        settings.cache-dir = "${xdg.cacheHome}/ruff";
       };
       programs.ty = {
         enable = true;
         package = pkgs.local.ty;
-        settings = self.lib.lint.ty;
       };
     };
 }

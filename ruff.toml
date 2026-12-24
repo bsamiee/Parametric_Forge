@@ -1,0 +1,1 @@
+extend = ".cache/lint/ruff/ruff.toml"

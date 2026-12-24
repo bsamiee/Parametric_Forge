@@ -235,11 +235,6 @@ in
             LESSHISTFILE = "${xdg.stateHome}/less/history";
             INPUTRC = "${xdg.configHome}/readline/inputrc";
 
-            # --- [DIAGNOSTICS]
-
-            RUST_BACKTRACE = "1";
-            RUST_LIB_BACKTRACE = "0";
-
             # --- [SERVICE_CLIENTS]
 
             AWS_CLI_AGENT_TOOLKIT_HINT_DISABLED = "true";
@@ -287,10 +282,6 @@ in
 
             AB_AV1_TEMP_DIR = "${xdg.cacheHome}/ab-av1";
             VLC_MISSING_FONTS = "error";
-
-            # --- [GIS]
-
-            PROJ_NETWORK = "ON";
 
             # --- [DOCUMENTS]
 

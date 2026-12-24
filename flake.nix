@@ -140,7 +140,9 @@
                 variables = {
                   DOPPLER_PROJECT = doppler.project;
                   DOPPLER_CONFIG = doppler.config;
+                  TY_CONFIG_FILE = "${(config.flake.lib.mkLintFiles pkgs).ty}";
                 };
+                links.".cache/lint" = "${config.flake.lib.mkLintHome pkgs}/.config";
               };
               rust = {
                 folders = [
