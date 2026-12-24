@@ -67,6 +67,9 @@ enum Action {
         /// Shell every process of the command stays in, the folder's own by default
         #[arg(long)]
         dev_shell: Option<String>,
+        /// Build a stale environment before the command, in place of behind it
+        #[arg(long, env = "FLAKENV_CURRENT")]
+        current: bool,
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
@@ -131,6 +134,7 @@ fn run() -> Result<(), Error> {
         Action::Exec {
             root,
             dev_shell,
+            current,
             command,
         } => {
             let stated = root.is_some();
@@ -140,7 +144,7 @@ fn run() -> Result<(), Error> {
             let next = if !stated && choice.is_none() && env.contains_key("IN_NIX_SHELL") {
                 env
             } else if let Some(checkout) = Checkout::find(&folder, &base, held, choice) {
-                let (attr, shell) = checkout.wait(false)?;
+                let (attr, shell) = checkout.wait(|shell| shell.current || !current)?;
                 let place = (&*checkout.root, &*attr, stated || checkout.choice.is_some());
                 entered(&checkout, place, &shell)?
             } else if choice.is_some() {
@@ -161,7 +165,7 @@ fn run() -> Result<(), Error> {
                 source,
             })
         }
-        Action::Reload => checkout()?.wait(true).map(drop),
+        Action::Reload => checkout()?.wait(|_| false).map(drop),
         Action::Refresh { folder, attr } => Checkout::find(&folder, &base, held, attr.as_deref())
             .ok_or_else(|| Error::NoFlake(folder.clone()))?
             .refresh(),

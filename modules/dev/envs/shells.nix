@@ -408,6 +408,7 @@ let
               };
               stated = lib.recursiveUpdate {
                 run.env = sandboxVariables pkgs // {
+                  FLAKENV_CURRENT = "true";
                   PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
                   XDG_CACHE_HOME = "$HOME/.local/cache";
                 };

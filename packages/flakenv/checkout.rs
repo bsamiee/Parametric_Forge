@@ -93,7 +93,7 @@ pub(crate) struct Held {
     inputs: Option<Facts>,
     script: PathBuf,
     stamp: u128,
-    current: bool,
+    pub(crate) current: bool,
 }
 
 #[derive(Debug)]
@@ -432,18 +432,18 @@ impl<'a> Checkout<'a> {
         (attr, served)
     }
 
-    pub(crate) fn wait(&self, force: bool) -> Result<(String, Held), Error> {
-        let (attr, held) = self.resolve();
-        match held.filter(|_| !force) {
-            Some(held) => {
-                self.follow(&attr, Some(&held));
-                Ok((attr, held))
-            }
-            None => self.lock(&attr).and_then(|lock| {
-                _ = lock.try_lock();
-                self.enter(&attr)
-            }),
-        }
+    pub(crate) fn wait(&self, accept: impl Fn(&Held) -> bool) -> Result<(String, Held), Error> {
+        let served = |(attr, held): (String, Option<Held>)| match held {
+            Some(held) if accept(&held) => Ok((attr, held)),
+            _ => Err(attr),
+        };
+        served(self.resolve())
+            .inspect(|(attr, held)| self.follow(attr, Some(held)))
+            .or_else(|attr| {
+                let lock = self.lock(&attr)?;
+                lock.lock().map_err(at(&self.folder(&attr)))?;
+                served(self.resolve()).or_else(|attr| self.enter(&attr))
+            })
     }
 
     pub(crate) fn refresh(&self) -> Result<(), Error> {

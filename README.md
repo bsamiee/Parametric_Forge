@@ -70,7 +70,7 @@ Shells and agents under the development folder enter their folder's environment 
 
 `flakenv` selects the shell of the deepest matching folder. The first build of a checkout reads its Git revision when clean, and the working copies of tracked files and unignored new files when dirty, including those in initialized submodules. Later builds read a copy of the shell's inputs and every `.nix` file Git sees. Each preserves the index.
 
-Each shell from the environment module holds its inputs, folder routes and entry script in one output, which `flakenv` links at `.cache/flakenv/<shell>/shell` of its checkout. That link roots the shell for Nix's garbage collector, so a deleted checkout frees its shell at the next collection. Checkouts with equal inputs share one evaluation through Nix's evaluation cache. Bash runs the entry in the caller's environment at each entry, so a value read from that environment or from the checkout is current. A failed refresh keeps the last working shell. `flakenv exec` waits only where a checkout holds no shell and reports the error if that build fails. Other flakes use `nix print-dev-env`.
+Each shell from the environment module holds its inputs, folder routes and entry script in one output, which `flakenv` links at `.cache/flakenv/<shell>/shell` of its checkout. That link roots the shell for Nix's garbage collector, so a deleted checkout frees its shell at the next collection. Checkouts with equal inputs share one evaluation through Nix's evaluation cache. Bash runs the entry in the caller's environment at each entry, so a value read from that environment or from the checkout is current. A failed refresh keeps the last working shell. `flakenv exec` waits only where a checkout holds no shell and reports the error if that build fails. Under `--current` or `FLAKENV_CURRENT=true` it builds a stale shell first too, and commands that arrive together wait on one build. Other flakes use `nix print-dev-env`.
 
 Toolchains declare their own inputs, and the files defining `devEnvs` and `devSandbox` join them. List each other project path a shell's evaluation reads under `perSystem.devShellInputs`, relative to the flake root.
 
@@ -115,6 +115,7 @@ devSandbox = {
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
 - `dev-setup` gains step `sandbox`, which runs `boatparty start`, and its other steps resolve real programs
 - `[run.env]` receives the cache and telemetry settings hosts use, and keys a repository states replace them
+- `[run.env]` sets `FLAKENV_CURRENT`, so each step and command runs in the shell of the files the sandbox received
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
 - `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
