@@ -374,6 +374,14 @@ in
           settings.timeout = 14400;
         };
       };
+
+    # --- [ROLE_AGENT_HOST]
+
+    role-agent-host =
+      { config, ... }:
+      {
+        systemd.services.nix-daemon.serviceConfig.Slice = config.systemd.slices.batch.name;
+      };
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------

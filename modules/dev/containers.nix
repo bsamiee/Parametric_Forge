@@ -48,6 +48,7 @@
           "/run/docker.sock"
           (toString port)
         ];
+        daemon.settings.cgroup-parent = config.systemd.slices.batch.name;
       };
       local.listeners.docker = [
         {

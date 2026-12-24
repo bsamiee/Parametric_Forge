@@ -20,6 +20,7 @@
       addresses = [ "173.231.61.218/29" ];
       gateways = [ "173.231.61.217" ];
     };
+    threads = 32;
     cores = 16;
     jobs = 8;
     builder.speedFactor = 8;
