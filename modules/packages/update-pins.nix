@@ -2,6 +2,7 @@
   config,
   inputs,
   lib,
+  toolchainsFor,
   ...
 }:
 let
@@ -117,7 +118,10 @@ in
           ''
             makeBinaryWrapper ${lib.getExe python} "$out/bin/update-pins" \
               --add-flag ${./update-pins.py} --add-flag --config --add-flag ${configFile} \
-              --set PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS false \
+              ${
+                lib.concatMapAttrsStringSep " " (name: value: "--set ${name} ${value}")
+                  (toolchainsFor pkgs).node.settings
+              } \
               --prefix PATH : ${
                 lib.makeBinPath [
                   pkgs.cargo

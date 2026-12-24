@@ -8,6 +8,7 @@
   sshLoginKeys,
   tailnetPolicy,
   tailscaledEnv,
+  toolchainsFor,
   ...
 }:
 let
@@ -254,7 +255,8 @@ in
               pwsh
               row
               ;
-            sccacheSettings = pkgs.local.sccache.settings;
+            inherit (pkgs.local) sccache;
+            toolchains = toolchainsFor pkgs;
           };
           guest = import ./_files.nix {
             inherit

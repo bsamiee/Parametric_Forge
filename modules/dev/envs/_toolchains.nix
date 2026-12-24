@@ -1,12 +1,12 @@
 {
   cargoHome,
-  exists,
   inputs,
   lib,
   pkgs,
-  projects,
-  relative,
-  text,
+  exists ? _: false,
+  projects ? _: [ ],
+  relative ? lib.id,
+  text ? _: "",
 }:
 let
   inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
@@ -35,6 +35,18 @@ in
       "CMakeLists.txt"
       "CMakePresets.json"
     ];
+    launchers =
+      platform:
+      map (lang: "CMAKE_${lang}_COMPILER_LAUNCHER") (
+        [
+          "C"
+          "CXX"
+        ]
+        ++ lib.optionals platform.isDarwin [
+          "OBJC"
+          "OBJCXX"
+        ]
+      );
     defaults = _: {
       vcpkg = exists "vcpkg.json";
       environmentPackages = [ ];
@@ -67,16 +79,6 @@ in
           "CMakePresets.json"
           "vcpkg.json"
         ];
-        launchers = map (lang: "CMAKE_${lang}_COMPILER_LAUNCHER") (
-          [
-            "C"
-            "CXX"
-          ]
-          ++ lib.optionals isDarwin [
-            "OBJC"
-            "OBJCXX"
-          ]
-        );
         watch = lib.optional isDarwin "/var/db/xcode_select_link/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.plist";
         variables =
           lib.optionalAttrs spec.vcpkg (
@@ -178,8 +180,10 @@ in
         (manifest.engines.pnpm or null)
         (if locked then "" else null)
       ];
+      settings.PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
     in
     {
+      inherit settings;
       manifests = [ "package.json" ];
       defaults = _: {
         package = lib.defaultTo pkgs.local.nodejs (
@@ -211,9 +215,7 @@ in
         packages = [ spec.package ] ++ drivers;
         drivers = lib.optional (spec.packageManager != null) spec.packageManager;
         path = lib.optional (exists "package.json") "$PRJ_ROOT/node_modules/.bin";
-        variables = lib.optionalAttrs (spec.packageManager != null) {
-          PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
-        };
+        variables = lib.optionalAttrs (spec.packageManager != null) settings;
         setup = lib.optionalAttrs (spec.packageManager != null && locked) {
           pnpm.run = "pnpm install --frozen-lockfile";
         };
@@ -415,6 +417,7 @@ in
       "Cargo.toml"
       "rust-toolchain.toml"
     ];
+    launchers = _: [ "RUSTC_WRAPPER" ];
     defaults =
       spec:
       {
@@ -498,7 +501,6 @@ in
       in
       {
         read = [ "${spec.project}/rust-toolchain.toml" ];
-        launchers = [ "RUSTC_WRAPPER" ];
         drivers = [ selected.availableComponents.cargo ];
         basedirs = [
           "\${CARGO_HOME:-$HOME/.cargo}"

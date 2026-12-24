@@ -1,3 +1,4 @@
+{ toolchainsFor, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -10,6 +11,7 @@
     let
       inherit (config) xdg;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit ((toolchainsFor pkgs).node) settings;
       compileCache = "${xdg.cacheHome}/node-compile-cache";
       storeDir = "${xdg.cacheHome}/pnpm/store";
       pnpm = lib.getExe config.programs.pnpm.package;
@@ -20,7 +22,11 @@
 
       local.redeploy.cleaners = {
         node = "[[ ! -d ${lib.escapeShellArg compileCache} ]] || ${lib.getExe pkgs.fd} --type file --hidden --no-ignore --changed-before 30d . ${lib.escapeShellArg compileCache} --exec-batch rm -f --";
-        pnpm = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
+        pnpm = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${
+          lib.concatMapAttrsStringSep " " (name: value: "${name}=${lib.escapeShellArg value}") (
+            settings // { PNPM_CONFIG_STORE_DIR = storeDir; }
+          )
+        } ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
@@ -42,11 +48,11 @@
         CF_SEND_TELEMETRY = "false";
         NODE_COMPILE_CACHE = compileCache;
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
-        PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_STORE_DIR = storeDir;
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";
       }
+      // settings
       // lib.optionalAttrs isDarwin {
         PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_STORE_DIR = "true";
       };

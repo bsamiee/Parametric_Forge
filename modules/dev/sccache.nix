@@ -2,6 +2,7 @@
   config,
   lib,
   secretName,
+  toolchainsFor,
   ...
 }:
 let
@@ -106,17 +107,9 @@ in
       # --- [SCCACHE] --------------------------------------------------------------------
 
       home.sessionVariables =
-        lib.genAttrs (
-          [
-            "RUSTC_WRAPPER"
-            "CMAKE_C_COMPILER_LAUNCHER"
-            "CMAKE_CXX_COMPILER_LAUNCHER"
-          ]
-          ++ lib.optionals isDarwin [
-            "CMAKE_OBJC_COMPILER_LAUNCHER"
-            "CMAKE_OBJCXX_COMPILER_LAUNCHER"
-          ]
-        ) (_: mainProgram)
+        lib.genAttrs (lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
+          lib.catAttrs "launchers" (lib.attrValues (toolchainsFor pkgs))
+        )) (_: mainProgram)
         // {
           SCCACHE_SERVER_UDS = socket;
         };

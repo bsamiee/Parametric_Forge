@@ -132,7 +132,9 @@ let
                 // lib.optionalAttrs (definition != { }) {
                   sandbox.run = "${lib.getExe pkgs.local.boatparty} start";
                 };
-              launchers = all "launchers";
+              launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
+                lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
+              );
               programs = lib.optionals (definition != { }) (
                 lib.subtractLists unrouted (
                   lib.unique (
@@ -502,6 +504,19 @@ in
     sandboxVariables = option (types.functionTo (types.attrsOf types.str)) (_: { });
     sandboxServices = option (types.functionTo (types.listOf (types.attrsOf types.anything))) (_: [ ]);
   };
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  config._module.args.toolchainsFor =
+    pkgs:
+    import ./_toolchains.nix {
+      inherit
+        cargoHome
+        inputs
+        lib
+        pkgs
+        ;
+    };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

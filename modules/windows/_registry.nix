@@ -8,7 +8,8 @@
   paths,
   pwsh,
   row,
-  sccacheSettings,
+  sccache,
+  toolchains,
 }:
 {
   "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" = {
@@ -43,20 +44,19 @@
     |> lib.mapAttrs (_: toString)
     |> lib.mergeAttrs (
       {
-        CMAKE_C_COMPILER_LAUNCHER = "sccache";
-        CMAKE_CXX_COMPILER_LAUNCHER = "sccache";
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
         DOTNET_CLI_USE_MSBUILD_SERVER = "0";
         DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = "true";
         DOTNET_NOLOGO = "1";
         DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
-        PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
         POWERSHELL_TELEMETRY_OPTOUT = "1";
         POWERSHELL_UPDATECHECK = "Off";
-        RUSTC_WRAPPER = "sccache";
-        SCCACHE_IGNORE_SERVER_IO_ERROR = "1";
       }
-      // sccacheSettings
+      // lib.genAttrs (lib.concatMap (launchers: launchers (lib.systems.elaborate row.system)) (
+        lib.catAttrs "launchers" (lib.attrValues toolchains)
+      )) (_: sccache.meta.mainProgram)
+      // toolchains.node.settings
+      // sccache.settings
       // lib.optionalAttrs (row.dockerUrl != null) { DOCKER_HOST = row.dockerUrl; }
       // lib.mapAttrs (_: dir: "${packageRoot}\\${dir}") {
         NUGET_PACKAGES = "nuget";
