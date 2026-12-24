@@ -357,20 +357,6 @@ let
               flakenv = stored target.flakenv;
               sccache = stored target.sccache;
               image = "$HOME/.local/nix/store.sqsh";
-              settings =
-                lib.generators.toKeyValue
-                  {
-                    mkKeyValue = lib.generators.mkKeyValueDefault {
-                      mkValueString =
-                        value: lib.concatMapStringsSep " " (lib.generators.mkValueStringDefault { }) (lib.toList value);
-                    } " = ";
-                  }
-                  (
-                    removeAttrs base [
-                      "max-free"
-                      "min-free"
-                    ]
-                  );
               store = {
                 name = "store";
                 check = ''test ! -e "${image}" || mountpoint -q /nix/store'';
@@ -392,7 +378,7 @@ let
                     install -D -m 0755 /dev/stdin ~/.local/bin/nix
                   ln -sf nix ~/.local/bin/nix-store
                   install -D -m 0644 /dev/stdin ~/.config/nix/nix.conf <<'END'
-                  ${settings}
+                  ${base}
                   END
                 '';
               };

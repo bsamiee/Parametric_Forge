@@ -33,13 +33,10 @@ runs:
           run: |
               jq -r '
                 "version=\(.version)",
-                "upload=\(.nixConf.private.serverUrl)",
-                "cache=\(.nixConf.private.readUrl)",
+                "upload=\(.upload)",
+                "cache=\(.cache)",
                 "config<<END",
-                (.nixConf | .base
-                  + ((select($ENV.STRICT == "true") | .strictEval) // {})
-                  + (.runnerOs[$ENV.RUNNER_OS] // {})
-                  | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"),
+                (.conf | .base, .runner, (select($ENV.STRICT == "true") | .strictEval), (.[$ENV.RUNNER_OS] // empty)),
                 "END"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Install Nix

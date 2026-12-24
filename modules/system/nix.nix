@@ -66,37 +66,47 @@ in
     nixFor = pkgs: pkgs.nixVersions.latest;
   };
 
-  config.flake.lib.ciNixConf = {
-    base = sharedNixSettings // {
-      extra-substituters = lib.catAttrs "readUrl" publicCaches;
-      extra-trusted-public-keys = lib.catAttrs "publicKey" publicCaches;
-      max-jobs = "auto";
-      max-substitution-jobs = 64;
-      min-free = 2 * 1024 * 1024 * 1024;
-      max-free = 6 * 1024 * 1024 * 1024;
-    };
-    strictEval = {
-      allow-import-from-derivation = false;
-      abort-on-warn = true;
-      lint-url-literals = "fatal";
-      lint-short-path-literals = "fatal";
-    };
-    runnerOs.macOS = darwinSettings;
-    private = {
-      inherit (config.local.network.caches.private) readUrl;
-      serverUrl = config.local.network.services.niks3.url;
-    };
-  };
+  config.flake.lib.ciNixConf =
+    {
+      base = sharedNixSettings // {
+        extra-substituters = lib.catAttrs "readUrl" publicCaches;
+        extra-trusted-public-keys = lib.catAttrs "publicKey" publicCaches;
+        max-jobs = "auto";
+        max-substitution-jobs = 64;
+      };
+      runner = {
+        min-free = 2 * 1024 * 1024 * 1024;
+        max-free = 6 * 1024 * 1024 * 1024;
+      };
+      strictEval = {
+        allow-import-from-derivation = false;
+        abort-on-warn = true;
+        lint-url-literals = "fatal";
+        lint-short-path-literals = "fatal";
+      };
+      macOS = darwinSettings;
+    }
+    |> lib.mapAttrs (
+      _:
+      lib.generators.toKeyValue {
+        mkKeyValue = lib.generators.mkKeyValueDefault {
+          mkValueString =
+            value: lib.concatMapStringsSep " " (lib.generators.mkValueStringDefault { }) (lib.toList value);
+        } " = ";
+      }
+    );
 
   config.perSystem =
     { pkgs, ... }:
     {
-      local.generatedFiles = lib.mapAttrs' (name: lib.nameValuePair ".github/actions/nix-env/${name}") {
-        "versions.json" = (pkgs.formats.json { }).generate "versions.json" {
-          nixConf = config.flake.lib.ciNixConf;
-          inherit (nixFor pkgs) version;
-        };
-      };
+      local.generatedFiles.".github/actions/nix-env/versions.json" =
+        (pkgs.formats.json { }).generate "versions.json"
+          {
+            inherit (nixFor pkgs) version;
+            conf = config.flake.lib.ciNixConf;
+            cache = config.local.network.caches.private.readUrl;
+            upload = config.local.network.services.niks3.url;
+          };
     };
 
   # --- [GENERIC] ------------------------------------------------------------------------

@@ -1,50 +1,11 @@
 {
-  "nixConf": {
-    "base": {
-      "builders-use-substitutes": true,
-      "experimental-features": [
-        "nix-command",
-        "flakes",
-        "pipe-operators"
-      ],
-      "extra-substituters": [
-        "https://nix-cache.parametric-arsenal.cloud?priority=45"
-      ],
-      "extra-trusted-public-keys": [
-        "nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo="
-      ],
-      "fallback": true,
-      "flake-registry": "",
-      "http-connections": 64,
-      "http3": true,
-      "keep-build-log": false,
-      "keep-going": true,
-      "lint-short-path-literals": "warn",
-      "lint-url-literals": "warn",
-      "max-free": 6442450944,
-      "max-jobs": "auto",
-      "max-silent-time": 1800,
-      "max-substitution-jobs": 64,
-      "min-free": 2147483648,
-      "narinfo-cache-negative-ttl": 60,
-      "narinfo-cache-positive-ttl": 3600,
-      "warn-dirty": false
-    },
-    "private": {
-      "readUrl": "https://nix-cache.parametric-arsenal.cloud?priority=45",
-      "serverUrl": "https://niks3.parametric-arsenal.cloud"
-    },
-    "runnerOs": {
-      "macOS": {
-        "sandbox": "relaxed"
-      }
-    },
-    "strictEval": {
-      "abort-on-warn": true,
-      "allow-import-from-derivation": false,
-      "lint-short-path-literals": "fatal",
-      "lint-url-literals": "fatal"
-    }
+  "cache": "https://nix-cache.parametric-arsenal.cloud?priority=45",
+  "conf": {
+    "base": "builders-use-substitutes = true\nexperimental-features = nix-command flakes pipe-operators\nextra-substituters = https://nix-cache.parametric-arsenal.cloud?priority=45\nextra-trusted-public-keys = nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=\nfallback = true\nflake-registry = \nhttp-connections = 64\nhttp3 = true\nkeep-build-log = false\nkeep-going = true\nlint-short-path-literals = warn\nlint-url-literals = warn\nmax-jobs = auto\nmax-silent-time = 1800\nmax-substitution-jobs = 64\nnarinfo-cache-negative-ttl = 60\nnarinfo-cache-positive-ttl = 3600\nwarn-dirty = false\n",
+    "macOS": "sandbox = relaxed\n",
+    "runner": "max-free = 6442450944\nmin-free = 2147483648\n",
+    "strictEval": "abort-on-warn = true\nallow-import-from-derivation = false\nlint-short-path-literals = fatal\nlint-url-literals = fatal\n"
   },
+  "upload": "https://niks3.parametric-arsenal.cloud",
   "version": "2.36.1"
 }

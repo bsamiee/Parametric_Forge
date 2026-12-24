@@ -40,20 +40,6 @@ let
     "docker-client"
     "dotnet-sdk"
   ];
-
-  # --- [JOBS] ---------------------------------------------------------------------------
-
-  strictOptions =
-    config.flake.lib.ciNixConf.strictEval
-    |> lib.mapAttrsToList (
-      name: value: [
-        "--option"
-        name
-        (lib.generators.mkValueStringDefault { } value)
-      ]
-    )
-    |> lib.concatLists
-    |> lib.escapeShellArgs;
 in
 {
 
@@ -114,7 +100,8 @@ in
           mktemp -d -v dir >/dev/null
           trap 'rm -rf -- "$dir"' EXIT
 
-          nix-eval-jobs --flake .#hydraJobs "''${select[@]}" --force-recurse --gc-roots-dir "$dir" --check-cache-status ${strictOptions} \
+          NIX_CONFIG=''${NIX_CONFIG-}$'\n'${lib.escapeShellArg config.flake.lib.ciNixConf.strictEval} \
+            nix-eval-jobs --flake .#hydraJobs "''${select[@]}" --force-recurse --gc-roots-dir "$dir" --check-cache-status \
             --workers 4 --max-memory-size 3072 >"$dir/jobs"
           jq -r '.neededBuilds[]?' "$dir/jobs" | sort -u | xargs -r nix derivation show >"$dir/derivations"
           jq -r 'select((has("error") | not) and .attrPath[1] == "recovery").outputs.out | values / "/" | last' "$dir/jobs" |
