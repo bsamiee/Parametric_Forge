@@ -116,6 +116,7 @@ in
           "BACKBLAZE_ACCESS_KEY_ID"
           "BACKBLAZE_SECRET_ACCESS_KEY"
           "CLOUDFLARE_API_TOKEN"
+          "BOAT_API_KEY"
           "OPENTOPOGRAPHY_API_KEY"
           "GODADDY_API_TOKEN"
           "CODERABBIT_API_KEY"
@@ -147,9 +148,12 @@ in
           field = "password";
         };
         NIX_CACHE_SIGNING_KEY = { };
+        BOATPARTY_BOAT_API_KEY = {
+          item = "BOAT_API_KEY";
+          session = true;
+        };
         OP_SERVICE_ACCOUNT_TOKEN = { };
         NIKS3_TOKEN.field = "password";
-        BOAT_API_KEY = { };
         GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS = { };
         GOOGLE_WORKSPACE_SERVICE_ACCOUNT = { };
       };
@@ -260,7 +264,6 @@ in
       }:
       let
         inherit (config.local) host;
-        controller = host.class == "nixos" && lib.elem "agent-host" host.roles;
         opnix = config.programs.onepassword-secrets;
         sessionNames = refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames;
         sessionPaths = lib.genAttrs sessionNames (name: opnix.secretPaths.${secretName name}) // {
@@ -309,7 +312,7 @@ in
           enable = true;
           inherit (osConfig.services.onepassword-secrets) tokenFile;
           secrets =
-            secretRows (sessionNames ++ lib.optional controller "BOAT_API_KEY")
+            secretRows sessionNames
             // stored "${gamDir}/client_secrets.json" [ "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS" ]
             // stored gamServiceAccount [ "GOOGLE_WORKSPACE_SERVICE_ACCOUNT" ];
           templates.session = {
@@ -326,12 +329,7 @@ in
 
         # --- [SESSION_VARIABLES]
 
-        config.home.sessionVariables = {
-          GAMCFGDIR = gamDir;
-        }
-        // lib.optionalAttrs controller {
-          BOAT_API_KEY_FILE = opnix.secretPaths.${secretName "BOAT_API_KEY"};
-        };
+        config.home.sessionVariables.GAMCFGDIR = gamDir;
 
         # --- [PACKAGES]
 
