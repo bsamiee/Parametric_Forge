@@ -22,16 +22,15 @@ aws-smithy-http-client = { version = "1", default-features = false, features = [
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"] }
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
-futures-util = { version = "0.3", default-features = false, features = ["channel", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = { version = "0.4", default-features = false, features = ["alloc"] }
 lru = "0.19"
-md-5 = "0.11"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-appender-tracing = { version = "0.33", default-features = false }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "logs", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "metrics"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
-rustix = { version = "1.1", default-features = false, features = ["fs", "net", "process", "std", "system"] }
+rustix = { version = "1.1", default-features = false, features = ["fs", "net", "process", "std"] }
 sha2 = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 subtle = "2"

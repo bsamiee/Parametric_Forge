@@ -1,6 +1,5 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod auth;
 mod config;
 mod disk;
 mod error;
@@ -10,7 +9,6 @@ mod server;
 mod telemetry;
 mod upload;
 
-use std::collections::HashSet;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -20,30 +18,16 @@ use rustix::net::sockopt;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::watch;
-use tokio::task;
-use tokio_util::task::TaskTracker;
+use tokio::task::JoinSet;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
-use crate::auth::Authorizer;
 use crate::config::Config;
 use crate::disk::{BUFFER_BYTES, DiskCache};
 use crate::remote::RemoteStore;
 use crate::server::AppState;
 use crate::telemetry::Telemetry;
-use crate::upload::UploadQueue;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Shutdown {
-    Running,
-    Draining,
-    Closing,
-    Stopping,
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,55 +36,33 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
     let mut terminate = signal(SignalKind::terminate())?;
     let listener = TcpListener::bind((config.bind_address, config.port)).await?;
     sockopt::set_socket_send_buffer_size(&listener, BUFFER_BYTES)?;
-    let remote = Arc::new(RemoteStore::new(&config.s3)?);
-    let (stop, shutdown) = watch::channel(Shutdown::Running);
-    let (disk, unfinished, reclaim) =
-        DiskCache::load(config.cache_directory, shutdown.clone()).await?;
+    let remote = Arc::new(RemoteStore::new(&config)?);
+    let (disk, unfinished) = DiskCache::load(config.cache_directory).await?;
     telemetry.observe(&disk);
-    let pending: HashSet<_> = unfinished
-        .iter()
-        .map(|(object, _)| object.hash().clone())
-        .collect();
-    let (uploads, worker) = UploadQueue::spawn(
-        Arc::clone(&remote),
-        Arc::clone(&telemetry),
-        unfinished,
-        shutdown.clone(),
-    );
-    let discovery = Arc::clone(&remote).spawn_index(pending, shutdown.clone());
-    let tasks = TaskTracker::new();
-    tracing::info!(address = %listener.local_addr()?, "listening");
-    let router = server::router(AppState::new(
-        Authorizer::new(&config.service_access_token),
+    let mut background = JoinSet::new();
+    background.spawn(Arc::clone(&remote).discover());
+    background.spawn(Arc::clone(&disk).reclaim());
+    let state = Arc::new(AppState::new(
+        &config.service_access_token,
         disk,
         remote,
-        uploads,
         telemetry,
-        tasks.clone(),
-        shutdown,
     ));
+    for (object, size) in unfinished {
+        state.upload(object, size, None);
+    }
+    tracing::info!(address = %listener.local_addr()?, "listening");
 
-    let signal_stop = stop.clone();
-    let served = axum::serve(listener, router)
+    let served = axum::serve(listener, server::router(Arc::clone(&state)))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = interrupt.recv() => {}
                 _ = terminate.recv() => {}
             }
-            _ = signal_stop.send_replace(Shutdown::Draining);
         })
         .await;
-    _ = stop.send_replace(Shutdown::Closing);
-    tasks.close();
-    tasks.wait().await;
-    let uploaded = worker.await;
-    _ = stop.send_replace(Shutdown::Stopping);
-    let reclaimed = reclaim.await;
-    let discovered = discovery.await;
+    state.close().await;
     served?;
-    uploaded?;
-    reclaimed?;
-    discovered?;
     tracing::info!("every request and upload finished");
     Ok(())
 }
@@ -113,17 +75,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         .with(fmt::layer())
         .with(OpenTelemetryTracingBridge::new(&logs))
         .init();
-    Runtime::new()?.block_on(async {
-        let served = serve(config, telemetry)
-            .await
-            .inspect_err(|error| tracing::error!(%error, "nx-cache exited with error"));
-        _ = task::spawn_blocking(move || {
-            _ = metrics
-                .shutdown()
-                .inspect_err(|error| tracing::warn!(%error, "final metrics were not exported"));
-            _ = logs.shutdown();
-        })
-        .await;
-        served
-    })
+    let served = Runtime::new()?
+        .block_on(serve(config, telemetry))
+        .inspect_err(|error| tracing::error!(%error, "nx-cache exited with error"));
+    _ = metrics
+        .shutdown()
+        .inspect_err(|error| tracing::warn!(%error, "final metrics were not exported"));
+    _ = logs.shutdown();
+    served
 }

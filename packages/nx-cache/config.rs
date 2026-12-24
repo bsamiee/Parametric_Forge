@@ -2,13 +2,25 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use aws_s3_transfer::config::TargetThroughput;
+use clap::Parser;
 use clap::builder::NonEmptyStringValueParser;
-use clap::{Args, Parser};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Args)]
-pub(crate) struct S3Settings {
+#[derive(Debug, Parser)]
+#[command(
+    version,
+    about = "Streaming remote artifact cache server with local NVMe LRU and S3-compatible backing store"
+)]
+pub(crate) struct Config {
+    #[arg(long, env)]
+    pub(crate) bind_address: IpAddr,
+    #[arg(long, env)]
+    pub(crate) port: u16,
+    #[arg(long, env, value_parser = NonEmptyStringValueParser::new())]
+    pub(crate) service_access_token: String,
+    #[arg(long, env)]
+    pub(crate) cache_directory: PathBuf,
     #[arg(long, env, value_parser = NonEmptyStringValueParser::new())]
     pub(crate) s3_bucket_name: String,
     #[arg(long, env, default_value = "")]
@@ -23,24 +35,6 @@ pub(crate) struct S3Settings {
     pub(crate) aws_access_key_id: String,
     #[arg(long, env, value_parser = NonEmptyStringValueParser::new())]
     pub(crate) aws_secret_access_key: String,
-}
-
-#[derive(Debug, Clone, Parser)]
-#[command(
-    version,
-    about = "Streaming remote artifact cache server with local NVMe LRU and S3-compatible backing store"
-)]
-pub(crate) struct Config {
-    #[arg(long, env)]
-    pub(crate) bind_address: IpAddr,
-    #[arg(long, env)]
-    pub(crate) port: u16,
-    #[arg(long, env, value_parser = NonEmptyStringValueParser::new())]
-    pub(crate) service_access_token: String,
-    #[arg(long, env)]
-    pub(crate) cache_directory: PathBuf,
-    #[command(flatten)]
-    pub(crate) s3: S3Settings,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

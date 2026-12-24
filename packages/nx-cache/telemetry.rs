@@ -100,34 +100,29 @@ impl Transfer {
         };
     }
 
-    pub(crate) const fn complete(&mut self, outcome: Outcome, bytes: u64) {
-        self.status = Some(StatusCode::OK);
-        self.outcome = outcome;
-        self.bytes = bytes;
-    }
-
     pub(crate) fn retry(&self) {
         self.telemetry.upload_retries.add(1, &[]);
     }
 
-    pub(crate) fn fail(&mut self, error: &CacheError) {
-        self.status = Some(error.status());
-        self.outcome = match error.root() {
-            CacheError::Conflict => Outcome::Present,
-            CacheError::Overloaded => Outcome::Rejected,
-            CacheError::Body(_) | CacheError::Closing | CacheError::Stopped(_) => {
-                Outcome::Interrupted
-            }
-            CacheError::NotFound => Outcome::Miss,
-            _ => Outcome::Failed,
-        };
-        _ = matches!(
-            error,
-            CacheError::Disk(_) | CacheError::Remote(_) | CacheError::Stopped(_)
-        )
-        .then(|| {
-            tracing::error!(operation = self.operation.into_str(), %error, "transfer failed");
+    pub(crate) fn settle(&mut self, result: Result<(Outcome, u64), &CacheError>) {
+        self.status = Some(result.map_or_else(CacheError::status, |_| StatusCode::OK));
+        (self.outcome, self.bytes) = result.unwrap_or_else(|error| {
+            let outcome = match error.root() {
+                CacheError::Conflict => Outcome::Present,
+                CacheError::Overloaded => Outcome::Rejected,
+                CacheError::Body(_) | CacheError::Closing | CacheError::Stopped(_) => {
+                    Outcome::Interrupted
+                }
+                CacheError::NotFound => Outcome::Miss,
+                _ => Outcome::Failed,
+            };
+            (outcome, self.bytes)
         });
+        if let Err(error @ (CacheError::Disk(_) | CacheError::Remote(_) | CacheError::Stopped(_))) =
+            result
+        {
+            tracing::error!(operation = self.operation.into_str(), %error, "transfer failed");
+        }
     }
 }
 
@@ -281,30 +276,34 @@ impl Telemetry {
     }
 
     pub(crate) fn observe(&self, disk: &Arc<DiskCache>) {
-        let gauge = |name: &'static str, description: &'static str, read: fn(&DiskCache) -> u64| {
+        let gauge = |name: &'static str,
+                     description: &'static str,
+                     read: fn(&DiskCache) -> io::Result<u64>| {
             let disk = Arc::clone(disk);
             _ = self
                 .meter
                 .u64_observable_gauge(name)
                 .with_unit("By")
                 .with_description(description)
-                .with_callback(move |observer| observer.observe(read(&disk), &[]))
+                .with_callback(move |observer| {
+                    _ = read(&disk).map(|bytes| observer.observe(bytes, &[]));
+                })
                 .build();
         };
         gauge(
             "cache.disk.usage",
             "Bytes stored in the local disk cache",
-            DiskCache::usage,
+            |disk| Ok(disk.usage()),
         );
         gauge(
             "cache.disk.unpersisted",
             "Bytes stored locally awaiting remote confirmation",
-            DiskCache::unpersisted,
+            |disk| Ok(disk.unpersisted()),
         );
         gauge(
             "cache.disk.limit",
             "Bytes the local disk cache may hold",
-            |disk| disk.capacity(disk.usage()),
+            DiskCache::capacity,
         );
     }
 }
