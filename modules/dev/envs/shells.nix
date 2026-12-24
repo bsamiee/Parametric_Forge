@@ -79,9 +79,11 @@ let
               end = "END_${builtins.hashString "sha256" text}";
             in
             ''
-              install -D -m ${mode} /dev/stdin "$out/${path}" <<'${end}'
+              mkdir -p "$out/${dirOf path}"
+              cat >"$out/${path}" <<'${end}'
               ${text}
               ${end}
+              chmod ${mode} "$out/${path}"
             '';
           rows = import ./_toolchains.nix {
             inherit
