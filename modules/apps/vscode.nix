@@ -146,12 +146,12 @@ in
       # --- [EXTENSIONS]
 
       remoteExtensions = [
+        "ast-grep.ast-grep-vscode"
         "oxc.oxc-vscode"
         "typescriptteam.native-preview"
       ];
       extensionSpec = {
         release = remoteExtensions ++ [
-          "ast-grep.ast-grep-vscode"
           "astral-sh.ty"
           "charliermarsh.ruff"
           "ctcuff.font-preview"
