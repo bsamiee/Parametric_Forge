@@ -62,7 +62,6 @@ let
             |> lib.remove null
             |> map (spec: spec.project or ".")
             |> lib.unique;
-          bash = lib.getExe pkgs.bashInteractive;
           toml = pkgs.formats.toml { };
           program = package: package.meta.mainProgram;
           setup = "dev-setup";
@@ -73,18 +72,11 @@ let
             PATH=''${PATH#:}
             PATH=''${PATH%:}
           '';
-          file =
-            mode: path: text:
-            let
-              end = "END_${builtins.hashString "sha256" text}";
-            in
-            ''
-              mkdir -p "$out/${dirOf path}"
-              cat >"$out/${path}" <<'${end}'
-              ${text}
-              ${end}
-              chmod ${mode} "$out/${path}"
-            '';
+          file = path: text: ''
+            mkdir -p "$out/${dirOf path}"
+            printf '%s\n' ${lib.escapeShellArg text} >"$out/${path}"
+            ${lib.optionalString (lib.hasPrefix "#!" text) ''chmod +x "$out/${path}"''}
+          '';
           rows = import ./_toolchains.nix {
             inherit
               cargoHome
@@ -173,7 +165,7 @@ let
                 };
                 postBuild = ''
                   shopt -s nullglob
-                  ${file "0755" "editor-tools/dev-exec" ''
+                  ${file "editor-tools/dev-exec" ''
                     #!${pkgs.runtimeShell}
                     root=$(CDPATH="" cd -- "''${0%/*}" && pwd)
                     ${without ''"$root"''}
@@ -200,7 +192,7 @@ let
                   lib.concatMapStringsSep " -> " (variable: variable.name) sorted.cycle
                 }");
               activation = pkgs.runCommand "${name}-activation" { } (
-                file "0644" "activate" ''
+                file "activate" ''
                   PRJ_ROOT=$PWD
                   until [[ -f $PRJ_ROOT/flake.lock || -z $PRJ_ROOT ]]; do PRJ_ROOT=''${PRJ_ROOT%/*}; done
                   PRJ_ROOT=''${PRJ_ROOT:-$PWD} XDG_CACHE_HOME=''${XDG_CACHE_HOME:-$HOME/.cache}
@@ -228,16 +220,16 @@ let
                     unset -f link
                   ''}
                 ''
-                + file "0644" "entry" ''
+                + file "entry" ''
                   source ${out}/activate
                   export PATH="${profile}/sandbox/bin:${out}/bin:$PATH"
                 ''
-                + file "0755" "bin/${setup}" ''
+                + file "bin/${setup}" ''
                   #!${pkgs.runtimeShell}
                   source ${out}/activate
                   exec ${lib.getExe pkgs.gnumake} --jobs --no-builtin-rules --no-print-directory --file=${out}/setup.mk "$@"
                 ''
-                + file "0644" "setup.mk" (
+                + file "setup.mk" (
                   ''
                     .SILENT:
                     .PHONY: all ${toString (lib.attrNames steps)}
@@ -252,7 +244,7 @@ let
                 )
                 + lib.concatMapAttrsStringSep "" (
                   step: row:
-                  file "0755" "steps/${step}" ''
+                  file "steps/${step}" ''
                     #!${pkgs.runtimeShell}
                     set -Eeuo pipefail
                     unset -v MAKEFLAGS MAKELEVEL MFLAGS
@@ -260,7 +252,7 @@ let
                     ${row.run}
                   ''
                 ) steps
-                + file "0644" "flakenv.json" (
+                + file "flakenv.json" (
                   builtins.toJSON {
                     inherit enter;
                     inherit (devShellInputs) list;
@@ -294,21 +286,11 @@ let
                   }
                 )
               );
-              passthru = {
-                inherit activation profile;
-                editorTools = "${profile}/editor-tools";
-                setup = "${activation}/bin/${setup}";
-                versions = lib.listToAttrs (
-                  map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
-                    lib.filter (p: p ? version) packages
-                  )
-                );
-              };
             in
             builtins.derivation {
               inherit name;
               inherit (pkgs.stdenv.hostPlatform) system;
-              builder = bash;
+              builder = lib.getExe pkgs.bashInteractive;
               args = [
                 "-c"
                 ''enable ln && ln -s ${activation} "$out"''
@@ -321,10 +303,15 @@ let
                 source ${activation}/entry
               '';
             }
-            // passthru
             // {
-              inherit passthru;
-              meta = { };
+              inherit activation profile;
+              editorTools = "${profile}/editor-tools";
+              setup = "${activation}/bin/${setup}";
+              versions = lib.listToAttrs (
+                map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
+                  lib.filter (p: p ? version) packages
+                )
+              );
             };
 
           # --- [SANDBOX]
