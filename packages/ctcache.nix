@@ -16,10 +16,7 @@ python3Packages.buildPythonApplication {
     rev = "311a479de1ef92d7f5547181c31fd856f8c6e7cd";
     hash = "sha256-VrD3dnTwWrRR204rJ2Ip2/hVVklw/bVXZiHKsyls8eM=";
   };
-  postPatch = ''
-    substituteInPlace src/ctcache/clang_tidy_cache.py \
-      --replace-fail '".hpp", ".cxx"]' '".hpp", ".cxx", ".m", ".mm"]'
-  '';
+  patches = [ ../modules/packages/patches/ctcache.patch ];
   env.SETUPTOOLS_SCM_PRETEND_VERSION = "1.2.0";
   build-system = [ python3Packages.setuptools-scm ];
   dependencies = [

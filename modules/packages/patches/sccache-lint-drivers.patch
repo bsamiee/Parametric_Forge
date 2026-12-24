@@ -1,6 +1,28 @@
 --- a/src/compiler/compiler.rs
 +++ b/src/compiler/compiler.rs
-@@ -1553,6 +1553,6 @@
+@@ -576,4 +576,8 @@
+     ) -> Result<HashResult<T>>;
+ 
++    fn native_driver(&self) -> Option<&Path> {
++        None
++    }
++
+     /// Return the state of any `--color` option passed to the compiler.
+     fn color_mode(&self) -> ColorMode;
+@@ -620,4 +624,12 @@
+         );
+         let (key, compilation, weak_toolchain_key, direct_cache_type) = match result {
++            Err(error) if self.native_driver().is_some() => {
++                let driver = self.native_driver().context("missing native driver")?;
++                let mut cmd = creator.clone().new_command_with_env(driver, env_vars.into_iter());
++                cmd.args(&arguments).current_dir(&cwd);
++                debug!("Running driver without cache: {error:#}");
++                let output = run_input_output(cmd, None).await?;
++                return Ok((CompileResult::NotCacheable(DistType::NoDist, start.elapsed()), output));
++            }
+             Err(e) => {
+                 return match e.downcast::<ProcessError>() {
+@@ -1553,6 +1565,6 @@
              .map(|s| s.to_string_lossy().to_lowercase())
              .as_deref(),
 -        Some("rustc") | Some("clippy-driver")
@@ -11,38 +33,140 @@
  
 --- a/src/compiler/rust.rs
 +++ b/src/compiler/rust.rs
-@@ -877,4 +877,11 @@
+@@ -877,4 +877,10 @@
  
  impl Rust {
 +    pub(super) fn is_lint_driver(path: &Path) -> bool {
-+        matches!(
-+            path.file_stem().map(|s| s.to_ascii_lowercase()).as_deref().and_then(OsStr::to_str),
-+            Some("clippy-driver" | "dylint-driver")
-+        )
++        path.file_stem().is_some_and(|name| {
++            name.eq_ignore_ascii_case("clippy-driver") || name.eq_ignore_ascii_case("dylint-driver")
++        })
 +    }
 +
      /// Create a new Rust compiler instance, calculating the hashes of
      /// all the shared libraries in its sysroot.
-@@ -905,4 +912,5 @@
+@@ -905,4 +911,5 @@
              .arg("--print=target-libdir");
          let hashed_archive = dist_archive.clone();
 +        let driver = Self::is_lint_driver(&executable).then(|| executable.clone());
          let sysroot_and_libs = async move {
              let output = run_input_output(cmd, None).await?;
-@@ -935,4 +943,5 @@
+@@ -935,4 +942,5 @@
                  libs.push(path);
              }
 +            libs.extend(driver);
              libs.sort();
              Result::Ok((sysroot, target_libdir, libs))
-@@ -1020,4 +1029,10 @@
+@@ -1020,4 +1028,15 @@
          env_vars: &[(OsString, OsString)],
      ) -> CompilerArguments<Box<dyn CompilerHasher<T> + 'static>> {
-+        let arguments = match arguments {
-+            [compiler, rest @ ..]
-+                if Self::is_lint_driver(&self.executable)
-+                    && Path::new(compiler).file_stem() == Some(OsStr::new("rustc")) => rest,
-+            _ => arguments,
++        let (arguments, rustc) = match arguments {
++            [compiler, rest @ ..] if Self::is_lint_driver(&self.executable)
++                && Path::new(compiler).file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case("rustc")) => {
++                let path = env_vars.iter().find(|(k, _)| env_var_name_matches(k, "PATH")).map(|(_, v)| v);
++                let Ok(compiler) = which::which_in(compiler, path, cwd) else {
++                    cannot_cache!("missing rustc")
++                };
++                (rest, Some(compiler))
++            }
++            _ => (arguments, None),
 +        };
          match parse_arguments(arguments, cwd, env_vars, &self.host) {
              CompilerArguments::Ok(args) => CompilerArguments::Ok(Box::new(RustHasher {
+@@ -1032,5 +1051,8 @@
+                 #[cfg(feature = "dist-client")]
+                 rlib_dep_reader: self.rlib_dep_reader.clone(),
+-                parsed_args: args,
++                parsed_args: ParsedArguments {
++                    externs: args.externs.into_iter().chain(rustc).collect(),
++                    ..args
++                },
+             })),
+             CompilerArguments::NotCompilation => CompilerArguments::NotCompilation,
+@@ -1764,4 +1786,5 @@
+     let mut output_dir = None;
+     let mut crate_name = None;
++    let mut binary = false;
+     let mut crate_types = CrateTypes {
+         rlib: false,
+@@ -1839,4 +1862,6 @@
+                 {
+                     crate_types.proc_macro = true;
++                } else if others.len() == 1 && others.contains("bin") {
++                    binary = true;
+                 } else if !others.is_empty() {
+                     let mut others: Vec<&str> = others.iter().map(String::as_str).collect();
+@@ -1952,5 +1977,11 @@
+     // so it will usually be inferred as a binary, though the `#![crate_type`
+     // annotation may dictate otherwise - either way, we don't know what to do.
+-    if let CrateTypes {
++    if binary {
++        if crate_name.starts_with("build_script_") || crate_types.rlib || crate_types.staticlib || crate_types.proc_macro
++            || emit.len() != 2 || !emit.contains("metadata") || !emit.contains("dep-info")
++        {
++            cannot_cache!("crate-type", "bin".to_owned())
++        }
++    } else if let CrateTypes {
+         rlib: false,
+         staticlib: false,
+@@ -2255,4 +2286,22 @@
+             )
+             .await?;
++            let mut source_files = source_files;
++            let mut env_deps = env_deps;
++            if Rust::is_lint_driver(&self.executable) {
++                anyhow::ensure!(!source_files.is_empty(), "missing driver dependency information");
++                for (key, value) in &env_vars {
++                    if key == "DYLINT_LIBS" {
++                        let paths: Vec<PathBuf> = serde_json::from_str(value.to_str().context("invalid plugin paths")?)?;
++                        source_files.extend(paths.into_iter().map(|path| cwd.join(path)));
++                    }
++                    if key.starts_with("DYLINT_") || key.starts_with("CLIPPY_") {
++                        env_deps.push((key.clone(), Some(value.clone())));
++                    }
++                }
++                source_files.sort();
++                source_files.dedup();
++                env_deps.sort();
++                env_deps.dedup();
++            }
+             let source_hashes = hash_all(&source_files, pool).await?;
+             Ok::<_, Error>((source_files, source_hashes, env_deps, dep_info))
+@@ -2260,5 +2309,5 @@
+ 
+         let (inputs, (source_files, source_hashes, mut env_deps, dep_info_text), mut outputs) =
+-            match remembered_dep_info(&dep_info_key) {
++            match (!Rust::is_lint_driver(&self.executable)).then(|| remembered_dep_info(&dep_info_key)).flatten() {
+                 Some(remembered) => {
+                     let inputs = inputs.await?;
+@@ -2473,4 +2522,10 @@
+         if emit_generates_only_metadata {
+             outputs.retain(|o| o.ends_with(".rlib") || o.ends_with(".rmeta"));
++            let types = &self.parsed_args.crate_types;
++            if !types.rlib && !types.staticlib && !types.proc_macro && outputs.is_empty()
++                && let Some(dep) = &self.parsed_args.dep_info
++            {
++                outputs.push(format!("lib{}", dep.with_extension(RMETA_EXTENSION).display()));
++            }
+         }
+ 
+@@ -2617,4 +2672,8 @@
+             direct_cache_type: DirectCacheType::NotAttempted,
+         })
++    }
++
++    fn native_driver(&self) -> Option<&Path> {
++        Rust::is_lint_driver(&self.executable).then_some(&self.executable)
+     }
+ 
+--- a/src/compiler/c.rs
++++ b/src/compiler/c.rs
+@@ -511,4 +511,9 @@
+         };
+ 
++        let use_preprocessor_cache_mode = use_preprocessor_cache_mode && env_vars.iter().all(|(key, value)| {
++            !crate::util::env_var_name_matches(key, "OUT_DIR") || [absolute_input_path.as_os_str(), cwd.join(value).as_os_str()].iter().all(|path| {
++                crate::util::basedir_prefix_len(path.as_encoded_bytes(), &basedirs).is_some()
++            })
++        });
+         let mut preprocessor_key = if use_preprocessor_cache_mode {
+             preprocessor_cache_entry_hash_key(

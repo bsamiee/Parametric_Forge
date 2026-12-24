@@ -1,0 +1,370 @@
+--- a/src/ctcache/clang_tidy_cache.py
++++ b/src/ctcache/clang_tidy_cache.py
+@@ -23,2 +23,3 @@
+ import os
++from pathlib import Path
+ import re
+@@ -104,3 +105,3 @@
+         args = self._split_compiler_clang_tidy_args(args)
+-        self._adjust_compiler_args()
++
+ 
+@@ -131,3 +132,3 @@
+         # splits arguments starting with - on the first =
+-        args = [arg.split('=', 1) if arg.startswith('-p') else [arg] for arg in args]
++        args = [arg.split('=', 1) if arg.startswith('-p=') else [arg] for arg in args]
+         args = [arg for sub in args for arg in sub]
+@@ -144,20 +145,5 @@
+ 
+-            i += 1
+-            if i >= len(args):
+-                return None
+-
+-            cdb_path = args[i]
+-            if os.path.isdir(cdb_path):
+-                cdb_path = os.path.join(cdb_path, "compile_commands.json")
+-            self._load_compile_command_db(cdb_path)
+-
+-            i += 1
+-            if i >= len(args):
+-                return None
+-
+-            # This assumes that the filename occurs after the -p <cdb path>
+-            # and that there is only one of them
+-            filenames = [arg for arg in args[i:] if not arg.startswith("-")]
+-            if len(filenames) > 0:
+-                self._compiler_args = self._compiler_args_for(filenames[0])
++            if i + 1 < len(args):
++                path = Path(args[i + 1])
++                self._load_compile_command_db(path / "compile_commands.json" if path.is_dir() else path)
+         else:
+@@ -168,32 +154,13 @@
+     # --------------------------------------------------------------------------
+-    def _adjust_compiler_args(self) -> None:
+-        if self._compiler_args:
+-            is_msvc_like = self.running_on_msvc() or self.running_on_clang_cl()
+-            # Remove MSVC-style single-token output flags (/Fo<path>, /Fe<path>)
+-            # before the paired-arg loop, since they aren't two-token pairs.
+-            # Note: only handles CMake-style single-token forms (e.g. /FoDebug/x.obj),
+-            # not the two-token /Fo Debug/x.obj variant.
+-            if is_msvc_like:
+-                self._compiler_args = [
+-                    a for a in self._compiler_args
+-                    if not a.startswith(("/Fo", "/Fe"))
+-                ]
+-            pos = next((pos for pos, arg in enumerate(self._compiler_args) if arg.startswith('-D')), 1)
+-            self._compiler_args.insert(pos, "-D__clang_analyzer__=1")
+-            for i in range(1, len(self._compiler_args)):
+-                if self._compiler_args[i-1] in ["-o", "--output"]:
+-                    self._compiler_args[i] = "-"
+-                if self._compiler_args[i-1] in ["-c", "/c"]:
+-                    self._compiler_args[i-1] = "-E"
+-            for i in range(1, len(self._compiler_args)):
+-                if self._compiler_args[i-1] in ["-E"]:
+-                    if is_msvc_like:
+-                        self._compiler_args[i-1] = "-EP"
+-                    if self.keep_comments():
+-                        if is_msvc_like:
+-                            self._compiler_args.insert(i, "/C")
+-                        else:
+-                            self._compiler_args.insert(i, "-C")
+-
+-    # --------------------------------------------------------------------------
++    def command(self, source, tidy):
++        if self._compile_commands_db is not None:
++            return self._compiler_args_for(source)
++        if "--" in self._original_args:
++            args = self.compiler_args()
++            if args and not args[0].startswith(("-", "/D", "/I", "/std:")):
++                return args, None
++            clang = tidy.with_name("clang")
++            return [str(clang) if clang.is_file() else "clang", *args, source], None
++        return [], None
++
+     def _load_compile_command_db(self, filename: os.PathLike) -> None:
+@@ -234,9 +201,4 @@
+                 if os.path.samefile(filename, db_filename):
+-                    try:
+-                        return split_command(command["command"])
+-                    except KeyError:
+-                        try:
+-                            return command["arguments"]
+-                        except:
+-                            return ["clang-tidy"]
++                    args = command.get("arguments") or split_command(command["command"])
++                    return args, command.get("directory")
+             except FileNotFoundError:
+@@ -244,3 +206,3 @@
+ 
+-        return []
++        return [], None
+ 
+@@ -288,3 +250,3 @@
+         for item in self._strip_list:
+-            text = re.sub(item, '', text)
++            text = text.replace(item, "") if os.path.isdir(item) else re.sub(item, "", text)
+         return text
+@@ -1285,3 +1247,3 @@
+ # ------------------------------------------------------------------------------
+-def _line_marker_files(preprocessed: bytes) -> List[str]:
++def _line_marker_files(preprocessed: bytes, cwd) -> List[str]:
+     """Existing files named by the line markers, in order of first appearance."""
+@@ -1289,3 +1251,3 @@
+     files = dict.fromkeys(os.fsdecode(re.sub(rb'\\(.)', rb'\1', name)) for name in names)
+-    return [name for name in files if os.path.isfile(name)]
++    return [path for name in files if (path := Path(cwd or ".") / name).is_file()]
+ 
+@@ -1294,127 +1256,93 @@
+     ct_args = opts.clang_tidy_args()
+-    co_args = opts.compiler_args()
+-
+-    if not ct_args and not co_args:
++    bypass = opts.bypass_flags_regex()
++    actions = {"fix", "fix-errors", "fix-notes", "export-fixes", "store-check-profile",
++               "dump-config", "verify-config", "explain-config", "list-checks", "enable-check-profile"}
++    if not ct_args or getenv_boolean_flag("CTCACHE_DISABLE") or any(
++        arg.startswith("@") or arg.lstrip("-").partition("=")[0] in actions or (bypass and re.search(bypass, arg))
++        for arg in ct_args[1:]
++    ):
+         return None
+ 
+-    bypass_flags_regex = opts.bypass_flags_regex()
+-    if bypass_flags_regex:
+-        for ct_arg in ct_args:
+-            if re.search(bypass_flags_regex, ct_arg):
+-                log.debug(f"Skip caching because of {ct_arg}")
+-                return None
+-
+-    def _is_src_ext(s):
+-        exts = [".cppm", ".cpp", ".c", ".cc", ".h", ".hpp", ".cxx"]
+-        return any(s.lower().endswith(ext) for ext in exts)
+-
+     result = ClangTidyCacheHash(opts)
+-
+-    # --- Source file content (potentially pre-processed)
+-    if len(co_args) == 0:
+-        for arg in ct_args[1:]:
+-            if _is_src_ext(arg) and os.path.exists(arg):
+-                with open(arg, "rb") as srcfd:
+-                    src_data_binary = srcfd.read()
+-                    if opts.strip_src():
+-                        src_data = src_data_binary.decode(encoding="utf-8")
+-                        src_data = opts.strip_paths(src_data)
+-                        src_data_binary = src_data.encode("utf-8")
+-                    result.update(src_data_binary)
+-    else:
+-        # Execute the compiler command defined by the compiler arguments. At this
+-        # point if we have compiler arguments with expect that it defines a valid
+-        # command to get the pre-processed output.
+-        # If we have a valid output this gets added to the hash.
+-        proc = subprocess.Popen(
+-            co_args,
+-            stdout=subprocess.PIPE,
+-            stderr=subprocess.PIPE
+-        )
+-        stdout, stderr = proc.communicate()
+-        if opts.running_on_msvc() or opts.running_on_clang_cl():
+-            if proc.returncode != 0:
+-                return None
+-        else:
+-            if stderr:
+-                log.error(f"Error executing compile command: #{co_args}.\n#{stderr}")
+-                return None
+-
++    def update(data):
++        if opts.strip_src():
++            data = os.fsencode(opts.strip_paths(os.fsdecode(data)))
++        result.update(len(data).to_bytes(8) + data)
++
++    def binary(path):
++        resolved = path.resolve(strict=True)
++        update(os.fsencode(resolved))
++        if not resolved.is_relative_to("/nix/store"):
++            with resolved.open("rb") as stream:
++                result.update(hashlib.file_digest(stream, "sha256").digest())
++        return resolved
++
++    def arguments(args):
++        for arg in args:
++            chunk = os.fsencode(opts.strip_paths(arg))
++            if not opts.exclude_hash(chunk):
++                update(chunk)
++
++    def values(name):
++        for i, arg in enumerate(ct_args):
++            key, eq, value = arg.lstrip("-").partition("=")
++            if key == name:
++                yield value if eq else ct_args[i + 1]
++
++    tidy = binary(Path(shutil.which(ct_args[0]) or ct_args[0]))
++    for plugin in values("load"):
++        binary(Path(plugin))
++    arguments(ct_args)
++    sources = [arg for arg in ct_args[1:] if not arg.startswith("-") and Path(arg).is_file()
++               and arg.lower().endswith((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh",
++                                         ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".m", ".mm", ".tpp"))]
++    if not sources:
++        return None
++    for source in sources:
++        command, cwd = opts.command(source, tidy)
++        if not command:
++            return None
++        driver, *args = command
++        if any(arg.startswith("@") for arg in args):
++            return None
++        driver_path = Path(cwd or ".") / driver if os.path.dirname(driver) else Path(shutil.which(driver) or driver)
++        binary(driver_path)
++        arguments(command)
++        update(os.fsencode(cwd or os.getcwd()))
++        update(Path(source).read_bytes())
++        msvc = Path(driver).name.lower() in ("cl.exe", "clang-cl.exe")
++        flags = [*values("extra-arg-before"), *args, *values("extra-arg")]
++        prep = [driver, "-D__clang_analyzer__=1"]
++        for i, arg in enumerate(flags):
++            if arg in ("-c", "/c", "-fsyntax-only", "-MD", "-MMD", "-MP") or (
++                arg.startswith(("-MF", "-MT", "-MQ", "-MJ")) or (i and flags[i - 1] in ("-MF", "-MT", "-MQ", "-MJ"))
++            ):
++                continue
++            if (arg == "-Xclang" and flags[i+1:i+2] == ["-emit-obj"]) or (
++                arg == "-emit-obj" and i and flags[i - 1] == "-Xclang"
++            ):
++                continue
++            if msvc and arg.startswith(("/Fo", "/Fe")):
++                continue
++            prep.append(arg)
++        prep.extend(["-EP"] if msvc else ["-E", "-o", "-"])
++        if opts.keep_comments():
++            prep.append("/C" if msvc else "-C")
++        proc = subprocess.run(prep, cwd=cwd, capture_output=True)
++        if proc.returncode or not proc.stdout or (proc.stderr and not msvc):
++            return None
++        update(proc.stdout)
+         if opts.hash_included_files():
+-            for included_file in _line_marker_files(stdout):
+-                with open(included_file, "rb") as included:
+-                    result.update(included.read())
+-
+-        if opts.strip_src():
+-            stdout_str = stdout.decode(encoding="utf-8")
+-            stdout_str = opts.strip_paths(stdout_str)
+-            stdout = stdout_str.encode("utf-8")
+-
+-        result.update(stdout)
+-
+-        # Hash #include directives from source files so that changes to the include list
+-        # (which may not alter preprocessed output due to include guards) still invalidate the cache.
+-        # This prevents stale results from checks like misc-include-cleaner that inspect the source directly.
+-        for arg in ct_args[1:]:
+-            if _is_src_ext(arg) and os.path.exists(arg):
+-                try:
+-                    with open(arg, "r", encoding="utf-8", errors="replace") as srcfd:
+-                        for line in srcfd:
+-                            stripped = line.strip()
+-                            if stripped.startswith("#"):
+-                                rest = stripped[1:].lstrip()
+-                                if rest.startswith("include"):
+-                                    result.update(stripped.encode("utf-8"))
+-                except IOError:
+-                    pass
+-
+-    # --- Config Contents ------------------------------------------------------
+-    # (as obtained by running clang-tidy with --dump-config flag)
+-
+-    ct_args_flags = [ ct_args[0] ]
+-    source_files = []
+-
+-    for arg in ct_args[1:]:
+-        if _is_src_ext(arg) and os.path.exists(arg):
+-            source_files.append(os.path.normpath(os.path.realpath(arg)))
+-        else:
+-            ct_args_flags.append(arg)
+-
+-    for source_file in sorted(source_files):
+-        ct_dump_cfg_source_file = ct_args_flags + [ "--dump-config",  source_file ]
+-        proc = subprocess.Popen(
+-            ct_dump_cfg_source_file,
+-            stdout=subprocess.PIPE,
+-            stderr=subprocess.PIPE
+-        )
+-        stdout, stderr = proc.communicate()
++            for path in _line_marker_files(proc.stdout, cwd):
++                update(path.read_bytes())
++        config = [arg for arg in ct_args if arg not in sources] + ["--dump-config", source]
++        if "--" in opts.original_args():
++            config.append("--")
++        proc = subprocess.run(config, capture_output=True)
++        if proc.returncode or proc.stderr or not proc.stdout:
++            return None
++        data = proc.stdout
+         if opts.exclude_user_config():
+-            stdout = remove_matching_line(stdout, "User:.*$")
+-            stdout = remove_matching_line(stdout, "HeaderFilterRegex:.*$")
+-
+-        if (proc.returncode == 0) and (len(stdout) > 0):
+-            result.update(stdout)
+-        else:
+-            msg = f"Failed dumping the clang-tidy config with <{' '.join(ct_dump_cfg_source_file)}>"
+-            raise RuntimeError(msg)
+-
+-    # --- Clang-Tidy and Compiler Args -----------------------------------------
+-
+-    def _omit_after(args, excl):
+-        omit_next = False
+-        for arg in args:
+-            omit_this = arg in excl
+-            if not omit_this and not omit_next:
+-                yield arg
+-            omit_next = omit_this
+-
+-    ct_args = list(_omit_after(ct_args, ["-export-fixes"]))
+-
+-    for chunk in sorted(set(opts.adjust_chunk(arg) for arg in ct_args[1:])):
+-        if not opts.exclude_hash(chunk):
+-            result.update(chunk)
+-
+-    for chunk in sorted(set(opts.adjust_chunk(arg) for arg in co_args[1:])):
+-        if not opts.exclude_hash(chunk):
+-            result.update(chunk)
++            data = remove_matching_line(data, "User:.*$|HeaderFilterRegex:.*$")
++        update(data)
+ 
+@@ -1552,2 +1480,4 @@
+     digest = None
++    root = opts._strip_list[0] if len(opts._strip_list) == 1 else ""
++    token = b"\0CTCACHE_ROOT\0"
+     try:
+@@ -1557,5 +1487,6 @@
+             if data is not None:
+-                returncode = int(data[0])
+-                sys.stdout.write(data[1:].decode("utf8"))
+-                return returncode
++                code, out, err = json.loads(data)
++                for stream, value in ((sys.stdout, out), (sys.stderr, err)):
++                    stream.buffer.write(os.fsencode(value).replace(token, os.fsencode(root)))
++                return code
+         elif digest and cache.is_cached(digest):
+@@ -1578,4 +1509,4 @@
+     stdout, stderr = proc.communicate()
+-    sys.stdout.write(stdout.decode("utf8"))
+-    sys.stderr.write(stderr.decode("utf8"))
++    sys.stdout.buffer.write(stdout)
++    sys.stderr.buffer.write(stderr)
+ 
+@@ -1591,3 +1522,3 @@
+     # (as the first byte in the corresponding key's value)
+-    save_even_without_success = opts.save_all() and opts.save_output()
++    save_even_without_success = opts.save_output() and getenv_boolean_flag("CTCACHE_SAVE_ALL") and bool(stdout)
+ 
+@@ -1596,6 +1527,8 @@
+             if opts.save_output():
+-                # Mask to low byte for single-byte encoding;
+-                # on Windows, crash codes like 0xC0000005 would overflow bytes()
+-                rc = proc.returncode & 0xFF
+-                returncode_and_ct_output = bytes([rc]) + stdout
++                def store(data):
++                    if root and os.path.isdir(root):
++                        for base in {root, os.path.realpath(root)}:
++                            data = data.replace(os.fsencode(base), token)
++                    return os.fsdecode(data)
++                returncode_and_ct_output = json.dumps([proc.returncode, store(stdout), store(stderr)]).encode()
+                 cache.store_in_cache_with_data(digest, returncode_and_ct_output)
