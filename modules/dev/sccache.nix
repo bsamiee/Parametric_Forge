@@ -20,12 +20,15 @@
           "${xdg.configHome}/${mainProgram}";
       directory = "${xdg.cacheHome}/${mainProgram}";
       socket = "${directory}.sock";
-      server = {
+      environment = {
         SCCACHE_IDLE_TIMEOUT = "0";
         SCCACHE_NO_DAEMON = "1";
         SCCACHE_SERVER_UDS = socket;
-        SCCACHE_START_SERVER = "1";
       };
+      server = pkgs.writeShellScript "${mainProgram}-server" ''
+        ${lib.getExe pkgs.local.sccache} --stop-server >/dev/null 2>&1
+        SCCACHE_START_SERVER=1 exec ${lib.getExe pkgs.local.sccache}
+      '';
       configuration =
         lib.generators.toINI
           { mkKeyValue = lib.generators.mkKeyValueDefault { mkValueString = builtins.toJSON; } " = "; }
@@ -77,28 +80,18 @@
       # --- [SERVICE] --------------------------------------------------------------------
 
       home.services.${mainProgram} = {
-        process.argv = [ (lib.getExe pkgs.local.sccache) ];
+        process.argv = [
+          server
+          (builtins.hashString "sha256" configuration)
+        ];
         systemd.service = {
-          environment = server;
+          inherit environment;
           serviceConfig = {
             Restart = "always";
             Slice = "background.slice";
           };
         };
       };
-      launchd.agents.${mainProgram}.config.EnvironmentVariables = server;
-
-      # --- [ACTIVATION] -----------------------------------------------------------------
-
-      local.activationStamps.sccacheServer.key = "${pkgs.local.sccache}:${configuration}";
-      home.activation.sccacheServer =
-        lib.hm.dag.entryAfter
-          [
-            "writeBoundary"
-            "retrieveOpnixSecrets"
-          ]
-          ''
-            [[ ! -S ${lib.escapeShellArg socket} ]] || run env SCCACHE_SERVER_UDS=${lib.escapeShellArg socket} ${lib.getExe pkgs.local.sccache} --stop-server >/dev/null 2>&1 || true
-          '';
+      launchd.agents.${mainProgram}.config.EnvironmentVariables = environment;
     };
 }
