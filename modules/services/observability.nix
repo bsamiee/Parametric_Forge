@@ -271,11 +271,16 @@ let
         value = "Double(log.attributes${field})";
         buckets = [
           0
-          0.125
-          0.25
-          0.5
         ]
-        ++ lib.genList (power: lib.foldl' (bound: _: 2 * bound) 1 (lib.range 1 power)) 35;
+        ++ lib.concatMap (
+          power:
+          map (part: part * lib.foldl' (bound: _: 2 * bound) 0.125 (lib.range 1 power)) [
+            1
+            1.25
+            1.5
+            1.75
+          ]
+        ) (lib.range 0 37);
       };
     }) runFields;
     service.pipelines = {
@@ -738,7 +743,9 @@ let
           ''
             (
               label_set(count by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "running"),
-              label_set(sum by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "busy")
+              label_set(sum by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "busy"),
+              label_set(max({"boat.account.sandboxes.active"}), "state", "running on the account"),
+              label_set(max({"boat.account.sandboxes.limit"}), "state", "limit of the plan")
             )
           ''
         )
