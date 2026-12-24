@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  self,
   webPorts,
   ...
 }:
@@ -777,6 +778,18 @@ let
         unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
         and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
     '')
+    (
+      let
+        holder = lib.findSingle (host: lib.elem "compiler-cache" host.aspects) null null (
+          lib.attrValues config.local.hosts
+        );
+      in
+      metricAlert "A cache host's free disk space is under the level at which its Nix daemon collects garbage" ''
+        min by ("host.name") ({"system.filesystem.usage",state="free",mountpoint="/","host.name"="${holder.name}"}) < ${
+          toString self.nixosConfigurations.${holder.name}.config.nix.settings.min-free
+        }
+      ''
+    )
   ];
   views = {
     Compute = {
