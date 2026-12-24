@@ -67,11 +67,10 @@ let
 
   collectorListener.opentelemetry-collector = [ { port = 14318; } ];
   ignoredServices = "^(buildx|core:.*)$";
-  allowedMetrics =
-    lib.concatMap (view: view.metrics or [ ]) (lib.concatMap (view: view.panels) (lib.attrValues views))
-    ++ [ "system.cpu.logical.count" ]
-    |> lib.unique;
-  metricPattern = "^(${lib.concatMapStringsSep "|" lib.escapeRegex allowedMetrics})$";
+  readMetrics =
+    lib.concatMap (view: view.panels) (lib.attrValues views)
+    |> lib.concatMap (panel: lib.catAttrs "expr" panel.targets)
+    |> lib.concatLines;
   niks3Severity = {
     parse_from = "attributes.level";
     overwrite_text = true;
@@ -128,7 +127,9 @@ let
       processors = {
         filter = {
           log_conditions = [ ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")'' ];
-          metric_conditions = [ "not IsMatch(metric.name, ${builtins.toJSON metricPattern})" ];
+          metric_conditions = [
+            "metric.name != \"system.cpu.logical.count\" and Index(${builtins.toJSON readMetrics}, metric.name) < 0"
+          ];
           trace_conditions = [
             ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")''
             "span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000"
@@ -175,36 +176,36 @@ let
             }
           ];
         };
-        pipelines = {
-          logs = {
-            receivers = [ "otlp" ];
-            processors = [
-              "filter"
-              "resource"
-            ];
-            exporters = [ "otlp_http/logs" ];
-          };
-          metrics = {
-            receivers = [
-              "file_stats"
-              "host_metrics"
-              "otlp"
-            ];
-            processors = [
-              "filter"
-              "resource"
-            ];
-            exporters = [ "otlp_http" ];
-          };
-          traces = {
-            receivers = [ "otlp" ];
-            processors = [
-              "filter"
-              "resource"
-            ];
-            exporters = [ "otlp_http" ];
-          };
-        };
+        pipelines =
+          lib.mapAttrs
+            (
+              _: route:
+              route
+              // {
+                processors = [
+                  "filter"
+                  "resource"
+                ];
+              }
+            )
+            {
+              logs = {
+                receivers = [ "otlp" ];
+                exporters = [ "otlp_http/logs" ];
+              };
+              metrics = {
+                receivers = [
+                  "file_stats"
+                  "host_metrics"
+                  "otlp"
+                ];
+                exporters = [ "otlp_http" ];
+              };
+              traces = {
+                receivers = [ "otlp" ];
+                exporters = [ "otlp_http" ];
+              };
+            };
       };
     };
 
@@ -403,12 +404,9 @@ let
       };
     };
   };
-  metricPanel =
-    query: shape: metrics: title: unit: legendFormat: expr:
-    panel "metrics" query shape title unit legendFormat expr // { inherit metrics; };
-  lines = metricPanel { } shapes.lines;
-  bars = metricPanel { } shapes.bars;
-  ranks = metricPanel { instant = true; } shapes.ranks;
+  lines = panel "metrics" { } shapes.lines;
+  bars = panel "metrics" { } shapes.bars;
+  ranks = panel "metrics" { instant = true; } shapes.ranks;
   logBars = panel "logs" { queryType = "statsRange"; } shapes.bars;
   logRanks = panel "logs" { queryType = "stats"; } shapes.ranks;
   records = title: panel "logs" { queryType = "instant"; } shapes.records title "short" "";
@@ -448,7 +446,7 @@ let
       };
       panels = lib.imap0 (
         index: view:
-        removeAttrs view [ "metrics" ]
+        view
         // {
           id = index + 1;
           gridPos = {
@@ -485,30 +483,21 @@ let
     Build = {
       title = "Nx and caches";
       panels = [
-        (bars [ "nx.tasks" ] "Tasks by outcome" "short" "{{nx.task.outcome}}" ''
+        (bars "Tasks by outcome" "short" "{{nx.task.outcome}}" ''
           sum by ("nx.task.outcome") (sum_over_time({"nx.tasks"}[$__interval]))
         '')
-        (lines
-          [
-            "nx.tasks"
-            "compiler.cache.requests"
-          ]
-          "Lookups each cache answers, by hour"
-          "percentunit"
-          "{{host.name}} {{cache}}"
-          ''
-            WITH (
-              tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
-              compiles(outcomes) = increase({"compiler.cache.requests","compiler.cache.outcome"=~outcomes}[1h]),
-              share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
-            )
-            (
-              share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
-              share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
-              share("compiler", compiles("hit"), compiles("hit|miss"))
-            )
-          ''
-        )
+        (lines "Lookups each cache answers, by hour" "percentunit" "{{host.name}} {{cache}}" ''
+          WITH (
+            tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
+            compiles(outcomes) = increase({"compiler.cache.requests","compiler.cache.outcome"=~outcomes}[1h]),
+            share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
+          )
+          (
+            share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
+            share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
+            share("compiler", compiles("hit"), compiles("hit|miss"))
+          )
+        '')
         (spanRanks "Tasks that ran for a new value of each kind of input" "short" "{{__name__}}" ''
           "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":* NOT "span_attr:nx.task.forwarded":=true
             | stats by ("span_attr:nx.task.project","span_attr:nx.task.target","span_attr:nx.task.configuration") count() runs, count_uniq("span_attr:nx.task.hash") keys, ${
@@ -525,7 +514,7 @@ let
               )
             }
         '')
-        (ranks [ "compiler.cache.requests" ] "Compiler cache misses and refusals" "short"
+        (ranks "Compiler cache misses and refusals" "short"
           "{{compiler.cache.outcome}} {{compiler.cache.subject}}"
           ''
             topk(10, sum by ("compiler.cache.outcome","compiler.cache.subject") (increase({"compiler.cache.requests","compiler.cache.outcome"!="hit"}[$__range])))
@@ -538,10 +527,10 @@ let
               | filter repeats:>0 | stats by (nx.task.project,nx.task.target) sum(repeats) repeats | sort by (repeats desc) | limit 10
           ''
         )
-        (ranks [ "nx.task.duration" ] "Time spent running each target" "s" "{{nx.task.target}}" ''
+        (ranks "Time spent running each target" "s" "{{nx.task.target}}" ''
           topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum"}[$__range])))
         '')
-        (bars [ "nx.run.duration" ] "Run time by outcome" "s" "{{nx.run.outcome}}" ''
+        (bars "Run time by outcome" "s" "{{nx.run.outcome}}" ''
           sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum","nx.run.role"!="worker"}[$__interval]))
         '')
         (linked (
@@ -558,131 +547,74 @@ let
         (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
           service.name:=nx nx.task.outcome:=failure NOT nx.task.forwarded:=true | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
         '')
-        (bars
-          [
-            "cache.requests"
-            "cache.remote.duration"
-            "cache.fill.coalesced"
-            "cache.upload.retries"
-          ]
-          "Nx cache requests, and transfers with object storage"
-          "short"
-          cacheLegend
-          ''
-            (
-              sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval])),
-              label_set(sum(increase_pure({"cache.fill.coalesced"}[$__interval])) > 0, "cache.operation", "fill", "cache.outcome", "coalesced"),
-              label_set(sum(increase_pure({"cache.upload.retries"}[$__interval])) > 0, "cache.operation", "upload", "cache.outcome", "retried")
-            )
-          ''
-        )
-        (bars
-          [
-            "cache.io"
-            "cache.remote.io"
-          ]
-          "Nx cache bytes delivered, stored and discarded"
-          "bytes"
-          cacheLegend
-          ''
-            sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.io|cache.remote.io"}[$__interval])) > 0
-          ''
-        )
-        (lines
-          [
-            "http.server.request.duration"
-            "cache.first_byte.duration"
-          ]
-          "Nx cache response time through the last byte, and to the first, 95th percentile"
-          "s"
+        (bars "Nx cache requests, and transfers with object storage" "short" cacheLegend ''
+          (
+            sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval])),
+            label_set(sum(increase_pure({"cache.fill.coalesced"}[$__interval])) > 0, "cache.operation", "fill", "cache.outcome", "coalesced"),
+            label_set(sum(increase_pure({"cache.upload.retries"}[$__interval])) > 0, "cache.operation", "upload", "cache.outcome", "retried")
+          )
+        '')
+        (bars "Nx cache bytes delivered, stored and discarded" "bytes" cacheLegend ''
+          sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.io|cache.remote.io"}[$__interval])) > 0
+        '')
+        (lines "Nx cache response time through the last byte, and to the first, 95th percentile" "s"
           cacheLegend
           ''
             (histogram_quantile(0.95, sum by (le,"cache.operation","cache.outcome") (increase_pure({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
               label_replace(histogram_quantile(0.95, sum by (le,"cache.tier") (increase_pure({"cache.first_byte.duration_bucket"}[1h]))), "cache.outcome", "first byte from $1", "cache.tier", "(.+)"))
           ''
         )
-        (lines
-          [
-            "cache.disk.usage"
-            "cache.disk.unpersisted"
-            "cache.disk.limit"
-          ]
-          "Nx cache disk in use"
-          "percentunit"
-          "{{host.name}} {{share}}"
-          ''
-            WITH (
-              limit = max by ("host.name") ({"cache.disk.limit"})
-            )
-            (
-              label_set(max by ("host.name") ({"cache.disk.usage"}) / limit, "share", "total"),
-              label_set(max by ("host.name") ({"cache.disk.unpersisted"}) / limit, "share", "unpersisted")
-            )
-          ''
-        )
-        (lines [ "cache.upload.queue.depth" ] "Nx uploads waiting for object storage" "short"
-          "{{host.name}}"
-          ''
-            max by ("host.name") ({"cache.upload.queue.depth"})
-          ''
-        )
+        (lines "Nx cache disk in use" "percentunit" "{{host.name}} {{share}}" ''
+          WITH (
+            limit = max by ("host.name") ({"cache.disk.limit"})
+          )
+          (
+            label_set(max by ("host.name") ({"cache.disk.usage"}) / limit, "share", "total"),
+            label_set(max by ("host.name") ({"cache.disk.unpersisted"}) / limit, "share", "unpersisted")
+          )
+        '')
+        (lines "Nx uploads waiting for object storage" "short" "{{host.name}}" ''
+          max by ("host.name") ({"cache.upload.queue.depth"})
+        '')
       ];
     };
     Infrastructure = {
       title = "Hosts";
       panels = [
-        (ranks
-          [
-            "file.mtime"
-            "system.uptime"
-          ]
-          "Uptime and running revision"
-          "s"
-          "{{host.name}} {{file.name}}"
-          ''
-            ({"file.mtime"} >= bool 0) * on ("host.name") group_left() max by ("host.name") ({"system.uptime"})
-          ''
-        )
+        (ranks "Uptime and running revision" "s" "{{host.name}} {{file.name}}" ''
+          ({"file.mtime"} >= bool 0) * on ("host.name") group_left() max by ("host.name") ({"system.uptime"})
+        '')
         (logBars "Processes the kernel or systemd-oomd killed for memory" "short"
           "{{host.name}} {{service.name}}"
           ''
             service.name:in(kernel,systemd-oomd) ("Killed process" or "for killing") | stats by (host.name,service.name) count() kills
           ''
         )
-        (lines [ "system.cpu.time" ] "CPU in use" "percentunit" "{{host.name}}" ''
+        (lines "CPU in use" "percentunit" "{{host.name}}" ''
           sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"})) / sum by ("host.name") (rate({"system.cpu.time"}))
         '')
-        (lines pressureNames "Time work stalled for CPU, memory or I/O on Linux" "percentunit"
+        (lines "Time work stalled for CPU, memory or I/O on Linux" "percentunit"
           "{{host.name}} {{resource}}"
           ''
             max by ("host.name",resource) (label_replace(rate({__name__=~"${lib.concatStringsSep "|" pressureNames}"}) keep_metric_names, "resource", "$1 $2", "__name__", "system.(.+).linux.pressure.(.+)_time"))
           ''
         )
-        (lines [ "system.cpu.load_average.1m" ] "Load per logical CPU" "short" "{{host.name}}" ''
+        (lines "Load per logical CPU" "short" "{{host.name}}" ''
           max by ("host.name") ({"system.cpu.load_average.1m"})
         '')
-        (lines
-          [
-            "system.linux.memory.available"
-            "system.memory.usage"
-          ]
-          "Memory free to start more work"
-          "bytes"
-          "{{host.name}}"
-          ''
-            max by ("host.name") ({"system.linux.memory.available"}) or sum by ("host.name") ({"system.memory.usage",state=~"free|inactive"})
-          ''
-        )
-        (lines [ "system.paging.usage" ] "Swap in use" "bytes" "{{host.name}}" ''
+        (lines "Memory free to start more work" "bytes" "{{host.name}}" ''
+          max by ("host.name") ({"system.linux.memory.available"}) or sum by ("host.name") ({"system.memory.usage",state=~"free|inactive"})
+        '')
+        (lines "Swap in use" "bytes" "{{host.name}}" ''
           sum by ("host.name") ({"system.paging.usage",state="used"})
         '')
-        (lines [ "system.filesystem.usage" ] "Free disk space" "bytes" "{{host.name}} {{mountpoint}}" ''
+        (lines "Free disk space" "bytes" "{{host.name}} {{mountpoint}}" ''
           max by ("host.name",mountpoint) ({"system.filesystem.usage",state="free",mountpoint=~"/|/home"})
         '')
-        (lines [ "system.disk.io" ] "Busiest disk throughput" "Bps" "{{host.name}} {{direction}}" ''
+        (lines "Busiest disk throughput" "Bps" "{{host.name}} {{direction}}" ''
           max by ("host.name",direction) (rate({"system.disk.io"}))
         '')
-        (lines [ "system.network.io" ] "Busiest network interface" "Bps" "{{host.name}} {{direction}}" ''
+        (lines "Busiest network interface" "Bps" "{{host.name}} {{direction}}" ''
           max by ("host.name",direction) (rate({"system.network.io"}))
         '')
         (logBars "Nix cache uploads, and paths never queued" "short" "{{host.name}} {{event}}" ''
@@ -696,64 +628,40 @@ let
     Services = {
       title = "Agents and telemetry";
       panels = [
-        (ranks
-          [
-            "cache.disk.usage"
-            "t3_server_resident_bytes"
-          ]
-          "Time since each sender's last sample"
-          "s"
-          "{{service.name}} on {{host.name}}"
-          ''
-            sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes"}[$__range])))
-          ''
-        )
-        (bars [ "t3_otlp_export_attempt_failures_total" ] "Telemetry each sender failed to deliver" "short"
-          "{{service.name}} on {{host.name}}"
-          ''
-            sum by ("service.name","host.name") (increase_pure({__name__=~"${undelivered}|t3_otlp_export_attempt_failures_total"}[$__interval]))
-          ''
-        )
-        (bars [ "t3_runs_total" ] "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
+        (ranks "Time since each sender's last sample" "s" "{{service.name}} on {{host.name}}" ''
+          sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes"}[$__range])))
+        '')
+        (bars "Telemetry each sender failed to deliver" "short" "{{service.name}} on {{host.name}}" ''
+          sum by ("service.name","host.name") (increase_pure({__name__=~"${undelivered}|t3_otlp_export_attempt_failures_total"}[$__interval]))
+        '')
+        (bars "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
           sum by (provider,outcome) (increase_pure(t3_runs_total[$__interval]))
         '')
-        (lines [ "t3_run_queue_wait" ] "Wait before a run starts, 95th percentile" "ms" "{{provider}}" ''
+        (lines "Wait before a run starts, 95th percentile" "ms" "{{provider}}" ''
           histogram_quantile(0.95, sum by (provider,le) (increase_pure(t3_run_queue_wait_bucket[1h])))
         '')
-        (lines [ "t3_process_group_resident_bytes" ] "Agent process memory" "bytes"
-          "{{host.name}} {{group}}"
-          ''
-            max by ("host.name",group) (t3_process_group_resident_bytes)
-          ''
-        )
-        (lines [ "process.memory.usage" ] "Memory by service" "bytes" "{{host.name}} {{service.name}}" ''
+        (lines "Agent process memory" "bytes" "{{host.name}} {{group}}" ''
+          max by ("host.name",group) (t3_process_group_resident_bytes)
+        '')
+        (lines "Memory by service" "bytes" "{{host.name}} {{service.name}}" ''
           max by ("host.name","service.name") ({"process.memory.usage"})
         '')
-        (lines
-          [
-            "systemd.service.cpu.time"
-            "process.cpu.time"
-          ]
-          "CPU cores in use by systemd unit, or by program where it reports itself"
-          "short"
+        (lines "CPU cores in use by systemd unit, or by program where it reports itself" "short"
           "{{host.name}} {{unit}}"
           ''
             topk_max(10, sum by ("host.name",unit) (label_replace(rate({"systemd.service.cpu.time"}) / 1e6, "unit", "$1", "systemd.unit.name", "(.+)[.]service")
               or label_replace(rate({"process.cpu.time"}), "unit", "$1", "service.name", "(.+)")))
           ''
         )
-        (ranks [ "mcp.server.operation.duration" ] "MCP response time, 95th percentile" "s"
+        (ranks "MCP response time, 95th percentile" "s"
           "{{service.name}} {{mcp.method.name}} {{gen_ai.tool.name}}"
           ''
             topk(10, histogram_quantile(0.95, sum by (le,"service.name","mcp.method.name","gen_ai.tool.name") (increase_pure({"mcp.server.operation.duration_bucket"}[$__range]))))
           ''
         )
-        (bars [ "mcp.server.operation.duration" ] "Failed MCP calls" "short"
-          "{{service.name}} {{error.type}}"
-          ''
-            sum by ("service.name","error.type") (increase_pure({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
-          ''
-        )
+        (bars "Failed MCP calls" "short" "{{service.name}} {{error.type}}" ''
+          sum by ("service.name","error.type") (increase_pure({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
+        '')
         (records "Errors of services, units and Nx tasks" ''
           severity_number:>=17 | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id
         '')
@@ -982,18 +890,13 @@ in
       let
         log = "/var/log/otelcol.log";
         host = hostCollector config.local;
-        uploadLogs =
-          let
-            service = config.launchd.daemons.niks3-auto-upload.serviceConfig or { };
-          in
-          lib.filter (path: path != null) [
-            (service.StandardErrorPath or null)
-            (service.StandardOutPath or null)
-          ]
-          |> lib.unique;
-        darwinCollector = lib.optionalAttrs (uploadLogs != [ ]) {
+        inherit (config.launchd.daemons.niks3-auto-upload) serviceConfig;
+        uploads = {
           receivers."file_log/uploads" = {
-            include = uploadLogs;
+            include = lib.unique [
+              serviceConfig.StandardErrorPath
+              serviceConfig.StandardOutPath
+            ];
             start_at = "beginning";
             storage = "file_storage";
             poll_interval = "1m";
@@ -1021,9 +924,7 @@ in
             "file_log/uploads"
           ];
         };
-        settings = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (
-          lib.recursiveUpdate host darwinCollector
-        );
+        settings = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (lib.recursiveUpdate host uploads);
       in
       {
         local.listeners = collectorListener;
