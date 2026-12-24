@@ -196,9 +196,6 @@ let
         builder = nullable (record {
           speedFactor = defaultOption types.ints.positive 1;
         });
-        worker = defaultOption (types.nullOr (record {
-          portable = defaultOption types.bool (config.class == "nixos");
-        })) (if spec.eval != null && lib.elem "agent-host" config.roles then { } else null);
         launchHost =
           nullable (types.enum (lib.attrNames hosts))
           // lib.optionalAttrs (launchers ? ${toString config.modality}) {
