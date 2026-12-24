@@ -53,7 +53,7 @@ Toolchains and the files deciding them:
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
 - `overlays.default` holds packages and wrappers
 
-Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry. CI uses them only with a configured remote cache. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
 Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Only shells with setup steps expose these commands. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
@@ -161,7 +161,7 @@ Derby exposes Atuin, Nx Cache and niks3 through public Traefik. The Nx cache own
 
 GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby.
 
-Grafana and telemetry use tailnet Services. Grafana's Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events, spans of 10 ms or more and one in 256 of the rest. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
+Grafana and telemetry use tailnet Services. Grafana's Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events and spans of 10 ms or more. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
 
 Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token through the upstream automatic uploader. Each host queues fetched sources and the outputs of derivations that neither refuse substitution nor prefer a local build, which leaves out its system, units and Home Manager files. For a build another host sent, the builder queues outputs of 64 MiB or more and the sender queues the rest.
 

@@ -268,16 +268,8 @@ impl<'a> Checkout<'a> {
 
     fn input(&self) -> impl Iterator<Item = (&String, &String)> {
         self.caller.iter().filter(|(key, _)| {
-            [
-                "HOME",
-                "USER",
-                "CI",
-                "ACTIONS_RESULTS_URL",
-                "ACTIONS_RUNTIME_TOKEN",
-            ]
-            .contains(&key.as_str())
+            ["HOME", "USER"].contains(&key.as_str())
                 || key.starts_with("XDG_") && key.ends_with("_HOME")
-                || key.starts_with("SCCACHE_")
         })
     }
 
@@ -534,7 +526,7 @@ impl<'a> Checkout<'a> {
                     .map_or_else(
                         || {
                             let source = self.source()?;
-                            Ok((self.select(&source.0)?, Some(source)))
+                            Ok((self.select(&source)?, Some(source)))
                         },
                         |selection| Ok((selection, None)),
                     )
@@ -561,7 +553,7 @@ impl<'a> Checkout<'a> {
     fn publish(
         &self,
         selection: Selection,
-        source: Option<(String, Option<u128>)>,
+        source: Option<String>,
         held: Option<(State, Record)>,
     ) -> Result<Record, Error> {
         let Selection { attr, facts, stamp } = &selection;
@@ -572,7 +564,7 @@ impl<'a> Checkout<'a> {
             let link = fs::read_link(&record.profile);
             *state != State::Stale || link.is_ok_and(|link| Some(&link) == facts.script.as_ref())
         });
-        let reference = source.as_ref().map_or(".", |(reference, _)| reference);
+        let reference = source.as_deref().unwrap_or(".");
         let profile = match reused {
             Some((_, record)) => record.profile,
             None => self.materialize(&selection, reference, draft.path())?,
@@ -581,7 +573,7 @@ impl<'a> Checkout<'a> {
         let settled = facts.stamp(&self.root) == *stamp
             && match source {
                 Some(before) => {
-                    facts.stamp(Path::new(&before.0)) == *stamp || self.source()? == before
+                    facts.stamp(Path::new(&before)) == *stamp || self.source()? == before
                 }
                 None => true,
             };
@@ -676,11 +668,11 @@ impl<'a> Checkout<'a> {
 
     // --- [SOURCE]
 
-    pub(crate) fn source(&self) -> Result<(String, Option<u128>), Error> {
+    pub(crate) fn source(&self) -> Result<String, Error> {
         let encoded =
             |path: &Path| percent_encode(path.as_os_str().as_bytes(), URL_PATH).to_string();
         let Some(git_root) = self.root.ancestors().find(|dir| dir.join(".git").exists()) else {
-            return Ok((format!("path:{}", encoded(&self.root)), None));
+            return Ok(format!("path:{}", encoded(&self.root)));
         };
         let status = run(&mut self.git([
             "status",
@@ -691,33 +683,20 @@ impl<'a> Checkout<'a> {
         ]))?;
         let (headers, changes) =
             (status.split_terminator('\0')).partition::<Vec<_>, _>(|line| line.starts_with("# "));
-        let head = (headers.iter())
-            .find_map(|line| line.strip_prefix("# branch.oid "))
-            .filter(|head| !head.starts_with('('));
-        let hidden = changes.iter().any(|line| {
-            let module = line.split(' ').nth(2);
-            line.starts_with('?') || module.is_some_and(|sub| sub.starts_with('S') && sub != "S...")
-        });
-        let url = |rev: Option<&str>| {
-            let folder = self.root.strip_prefix(git_root).ok().map(encoded);
-            let query = [
-                rev.map(|rev| format!("rev={rev}")),
-                folder
-                    .filter(|dir| !dir.is_empty())
-                    .map(|dir| format!("dir={dir}")),
-                (git_root.join(".gitmodules").is_file()).then(|| "submodules=1".to_owned()),
-            ];
-            let query = query.into_iter().flatten().collect::<Vec<_>>().join("&");
-            format!("git+file://{}?{query}", encoded(git_root))
+        let head = (headers.iter()).find_map(|line| line.strip_prefix("# branch.oid "));
+        let Some(head) = head.filter(|_| changes.is_empty()) else {
+            return self.copied();
         };
-        match head {
-            Some(head) if changes.is_empty() => Ok((url(Some(head)), None)),
-            Some(_) if !hidden => {
-                let diff = ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv"];
-                Ok((url(None), Some(digest(&run(&mut self.git(diff))?))))
-            }
-            _ => Ok((self.copied()?, None)),
-        }
+        let folder = self.root.strip_prefix(git_root).ok().map(encoded);
+        let query = [
+            Some(format!("rev={head}")),
+            folder
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| format!("dir={dir}")),
+            (git_root.join(".gitmodules").is_file()).then(|| "submodules=1".to_owned()),
+        ];
+        let query = query.into_iter().flatten().collect::<Vec<_>>().join("&");
+        Ok(format!("git+file://{}?{query}", encoded(git_root)))
     }
 
     fn copied(&self) -> Result<String, Error> {
