@@ -1,12 +1,10 @@
 {
-  config,
   inputs,
   lib,
   ...
 }:
 let
   inherit (lib) mkOption types;
-  inherit (config.local.manifest) pins;
   option = type: default: mkOption { inherit type default; };
   state = fact: builtins.traceVerbose (builtins.toJSON fact);
 
@@ -51,7 +49,6 @@ let
               exists
               inputs
               lib
-              pins
               pkgs
               relative
               text

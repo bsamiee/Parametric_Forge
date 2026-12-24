@@ -1003,11 +1003,6 @@
         },
         "version": "3.8.3"
     },
-    "tree-sitter-c-sharp": {
-        "hash": "sha256-9uLuI5EwUSyMRPqpyGUkqSIS5OkNZLXYQ3+6v3W+5/s=",
-        "url": "https://github.com/tree-sitter/tree-sitter-c-sharp/releases/download/v0.25.0/tree-sitter-c-sharp.tar.gz",
-        "version": "0.25.0"
-    },
     "tscli": {
         "assets": {
             "aarch64-darwin": {

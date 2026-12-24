@@ -37,14 +37,13 @@ Toolchains and the files deciding them:
 
 | [INDEX] | [TOOL]     | [SOURCE]                                                                                   |
 | :-----: | :--------- | :----------------------------------------------------------------------------------------- |
-|  [01]   | `ast-grep` | `sgconfig.yml`, grammars of its custom languages built from nixpkgs or `ast-grep.grammars` |
-|  [02]   | `cpp`      | `CMakePresets.json`, `vcpkg.json`, and the macOS deployment target of `Package.swift`      |
-|  [03]   | `dotnet`   | `global.json`                                                                              |
-|  [04]   | `java`     | Newest JDK, or `java.jdk`                                                                  |
-|  [05]   | `node`     | `devEngines`, `engines` and `packageManager` of `package.json`                             |
-|  [06]   | `python`   | `.python-version`, `requires-python` and `[tool.uv]` of `pyproject.toml`                   |
-|  [07]   | `rust`     | `rust-toolchain.toml`                                                                      |
-|  [08]   | `swift`    | Swift toolchain `swift.toolchain` on macOS                                                 |
+|  [01]   | `cpp`      | `CMakePresets.json`, `vcpkg.json`, and the macOS deployment target of `Package.swift`      |
+|  [02]   | `dotnet`   | `global.json`                                                                              |
+|  [03]   | `java`     | Newest JDK, or `java.jdk`                                                                  |
+|  [04]   | `node`     | `devEngines`, `engines` and `packageManager` of `package.json`                             |
+|  [05]   | `python`   | `.python-version`, `requires-python` and `[tool.uv]` of `pyproject.toml`                   |
+|  [06]   | `rust`     | `rust-toolchain.toml`                                                                      |
+|  [07]   | `swift`    | Swift toolchain `swift.toolchain` on macOS                                                 |
 
 - Variables with an empty value stay unset, and `null` removes one a required environment sets
 - `python.project` and `rust.project` name a folder other than the root, which enters that environment with its uv workspace members

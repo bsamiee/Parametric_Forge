@@ -2,7 +2,6 @@
   exists,
   inputs,
   lib,
-  pins,
   pkgs,
   projects,
   relative,
@@ -25,66 +24,6 @@ let
       (builtins.match ".*\n[^/*\n]*[.]macOS[(]([.]v([0-9_]+)|\"([0-9.]+)\")[)].*" (text "Package.swift"));
 in
 {
-
-  # --- [AST_GREP] -----------------------------------------------------------------------
-
-  ast-grep = {
-    manifests = [ "sgconfig.yml" ];
-    defaults = _: { grammars = null; };
-    render =
-      { grammars }:
-      let
-        libraries = lib.filter lib.isList (
-          builtins.split "([^[:space:]]+)/([A-Za-z0-9_-]+)[.]so" (text "sgconfig.yml")
-        );
-        grammar =
-          language:
-          let
-            name = "tree-sitter-${language}";
-            upstream = pkgs.tree-sitter.grammars.${name};
-          in
-          if grammars != null && builtins.pathExists (grammars + "/${language}.js") then
-            (pkgs.tree-sitter.buildGrammar {
-              inherit language;
-              inherit (upstream) version src;
-            }).overrideAttrs
-              (old: {
-                nativeBuildInputs = old.nativeBuildInputs ++ [
-                  pkgs.tree-sitter
-                  pkgs.local.nodejs
-                ];
-                preBuild = "tree-sitter generate -o src ${lib.escapeShellArg "${grammars + "/${language}.js"}"}";
-              })
-          else if pins ? ${name} then
-            pkgs.tree-sitter.buildGrammar {
-              inherit language;
-              inherit (pins.${name}) version;
-              src = pkgs.fetchzip {
-                inherit (pins.${name}) url hash;
-                stripRoot = false;
-              };
-            }
-          else
-            pkgs.tree-sitter-grammars.${name};
-        built = pkgs.linkFarm "ast-grep-grammars" (
-          lib.genAttrs' (lib.unique (map lib.last libraries)) (
-            language: lib.nameValuePair "${language}.so" "${grammar language}/parser"
-          )
-        );
-      in
-      {
-        packages = [ pkgs.ast-grep ];
-      }
-      // lib.optionalAttrs (libraries != [ ]) {
-        variables.AST_GREP_TRUST_DIR = "$PRJ_ROOT/${lib.head (lib.head libraries)}";
-        setup.ast-grep.run = ''
-          mkdir -p -- "$AST_GREP_TRUST_DIR" && cd -- "$AST_GREP_TRUST_DIR"
-          ln -sfn ${built} grammars
-          ln -sf grammars/*.so .
-          ${lib.getExe pkgs.jq} -cn --arg config "$PRJ_ROOT/sgconfig.yml" '[$config]' >trusted-configs.json
-        '';
-      };
-  };
 
   # --- [CPP] ----------------------------------------------------------------------------
 

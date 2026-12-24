@@ -974,18 +974,6 @@ let
     };
   };
 
-  # --- [GRAMMAR_SOURCES] ----------------------------------------------------------------
-
-  grammarSources = lib.genAttrs' [ "c-sharp" ] (
-    language:
-    lib.nameValuePair "tree-sitter-${language}" {
-      repo = "tree-sitter/tree-sitter-${language}";
-      asset = "tree-sitter-${language}.tar.gz";
-      unpack = true;
-      stripRoot = false;
-    }
-  );
-
   # --- [GUEST_SOURCES] ------------------------------------------------------------------
 
   guestSources = {
@@ -1091,7 +1079,6 @@ let
     ) psModules
     // extensionSources
     // grafanaPluginSources
-    // grammarSources
     // guestSources
     // modelSources
     // {
