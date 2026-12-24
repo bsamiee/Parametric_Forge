@@ -19,9 +19,11 @@ let
       lib.reverseList (lib.range 1 99)
     );
   deploymentTarget =
-    lib.mapNullable
-      (found: lib.versions.pad 2 (lib.replaceStrings [ "_" ] [ "." ] (first (lib.tail found))))
-      (builtins.match ".*\n[^/*\n]*[.]macOS[(]([.]v([0-9_]+)|\"([0-9.]+)\")[)].*" (text "Package.swift"));
+    if isDarwin && exists "Package.swift" then
+      ''$(/usr/bin/xcrun swift package --package-path "$PRJ_ROOT" dump-package | ${lib.getExe pkgs.jq} -r '.platforms[] | select(.platformName == "macos") | .version')''
+    else
+      null;
+  appleManifest = lib.optional isDarwin "Package.swift";
 in
 {
 
@@ -58,6 +60,21 @@ in
       in
       {
         inherit packages;
+        read = appleManifest;
+        find = [
+          "CMakePresets.json"
+          "vcpkg.json"
+        ];
+        launchers = map (lang: "CMAKE_${lang}_COMPILER_LAUNCHER") (
+          [
+            "C"
+            "CXX"
+          ]
+          ++ lib.optionals isDarwin [
+            "OBJC"
+            "OBJCXX"
+          ]
+        );
         watch = lib.optional isDarwin "/var/db/xcode_select_link/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.plist";
         variables =
           lib.optionalAttrs spec.vcpkg (
@@ -72,7 +89,7 @@ in
             CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH";
             CMAKE_SYSTEM_ENVIRONMENT_ID =
               identity
-              + lib.optionalString isDarwin ":$(/usr/bin/plutil -extract ProductBuildVersion raw \"$SDKROOT/System/Library/CoreServices/SystemVersion.plist\"):\${MACOSX_DEPLOYMENT_TARGET-}";
+              + lib.optionalString isDarwin ":$(/usr/bin/xcrun --sdk macosx --show-sdk-build-version):\${MACOSX_DEPLOYMENT_TARGET-}";
           }
           // lib.optionalAttrs isDarwin {
             CC = "/usr/bin/clang";
@@ -101,6 +118,7 @@ in
       );
     };
     render = spec: {
+      read = [ "global.json" ];
       packages = [ spec.sdk ];
       variables = {
         DOTNET_ROOT = "${spec.sdk}/share/dotnet";
@@ -183,10 +201,12 @@ in
         ) pnpm;
       };
       render = spec: {
+        read = [ "package.json" ];
+        find = [ "pnpm-lock.yaml" ];
         packages = [ spec.package ] ++ lib.optional (spec.packageManager != null) spec.packageManager;
         path = lib.optional (exists "package.json") "$PRJ_ROOT/node_modules/.bin";
         setup = lib.optionalAttrs (spec.packageManager != null && locked) {
-          pnpm.run = "pnpm install --frozen-lockfile && pnpm run --if-present prepare";
+          pnpm.run = "pnpm install --frozen-lockfile";
         };
       };
     };
@@ -270,13 +290,15 @@ in
               CC = lib.getExe' cc "${cc.targetPrefix}cc";
               CXX = lib.getExe' cc "${cc.targetPrefix}c++";
             }
-            // lib.optionalAttrs (sdk != null) { SDKROOT = "${sdk}"; }
-            // lib.optionalAttrs (isDarwin && deploymentTarget != null) {
-              MACOSX_DEPLOYMENT_TARGET = deploymentTarget;
-            };
+            // lib.optionalAttrs (sdk != null) { SDKROOT = "${sdk}"; };
           build = native || spec.compiler != null || sdk != null || spec.variables != { };
           abi = builtins.substring 0 24 (
-            builtins.hashString "sha256" (builtins.toJSON { inherit buildVariables; })
+            builtins.hashString "sha256" (
+              builtins.toJSON {
+                inherit buildVariables;
+                manifest = lib.optionalString (deploymentTarget != null) (text "Package.swift");
+              }
+            )
           );
           loader = if isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH";
           wrap =
@@ -323,8 +345,17 @@ in
               ) environments
             );
           venv = relative "${spec.project}/.venv";
+          siblings = projects "python";
+          locked = lib.filter (project: exists "${project}/uv.lock") siblings;
         in
         {
+          read =
+            lib.concatMap (project: [
+              "${project}/pyproject.toml"
+              "${project}/.python-version"
+            ]) (lib.unique ([ spec.project ] ++ locked))
+            ++ lib.optionals build appleManifest;
+          find = map (project: "${project}/uv.lock") siblings;
           packages = [
             python
             (lib.hiPrio uv)
@@ -339,13 +370,14 @@ in
               )
               (
                 lib.filter (other: other.pythonVersion != interpreter.pythonVersion) (
-                  lib.unique (
-                    map interpreterFor (lib.filter (project: exists "${project}/uv.lock") (projects "python"))
-                  )
+                  lib.unique (map interpreterFor locked)
                 )
               );
           variables = {
             UV_PYTHON_PREFERENCE = "only-system";
+          }
+          // lib.optionalAttrs (build && deploymentTarget != null) {
+            MACOSX_DEPLOYMENT_TARGET = deploymentTarget;
           }
           // lib.optionalAttrs build { UV_CACHE_DIR = "$XDG_CACHE_HOME/uv-abi/${abi}"; }
           // lib.optionalAttrs sync {
@@ -397,6 +429,7 @@ in
         selected =
           ((rustBin.fromRustupToolchain selection).override { enableLibsecret = false; }).overrideAttrs
             (old: {
+              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ lib.optional isLinux pkgs.patchelf;
               paths = lib.subtractLists (map (target: toString (dist._components.${target}.rustc-dev or "")) (
                 lib.remove host selection.targets
               )) old.paths;
@@ -404,8 +437,10 @@ in
                 old.buildCommand
                 + lib.optionalString isLinux ''
                   for driver in "$out"/lib/librustc_driver-*.so; do
-                    rpath=$(patchelf --print-rpath "$driver")
-                    patchelf --set-rpath "\$ORIGIN''${rpath#"$out/lib"}" "$driver"
+                    rpath=:$(patchelf --print-rpath "$driver"):
+                    rpath=''${rpath//:"$out/lib":/:\$ORIGIN:}
+                    rpath=''${rpath#:}
+                    patchelf --set-rpath "''${rpath%:}" "$driver"
                   done
                 '';
             });
@@ -452,6 +487,8 @@ in
         };
       in
       {
+        read = [ "${spec.project}/rust-toolchain.toml" ];
+        launchers = [ "RUSTC_WRAPPER" ];
         packages = [
           pkgs.rustup
           (lib.lowPrio toolchain)
@@ -478,7 +515,7 @@ in
   # --- [SWIFT] --------------------------------------------------------------------------
 
   swift = {
-    manifests = [ "Package.swift" ];
+    manifests = appleManifest;
     defaults = _: { toolchain = pkgs.local.swift-toolchain; };
     render =
       spec:

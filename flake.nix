@@ -95,11 +95,39 @@
         imports = [
           flake-parts.modules.flake.flakeModules
           flake-parts.modules.flake.touchup
-          (builtins.traceVerbose (builtins.toJSON { read = [ "modules" ]; }) (inputs.import-tree ./modules))
+          (inputs.import-tree ./modules)
         ];
         perSystem =
           { pkgs, ... }:
           {
+            devShellInputs =
+              let
+                files =
+                  lib.filesystem.listFilesRecursive ./modules ++ lib.filesystem.listFilesRecursive ./packages
+                  |> map (path: lib.removePrefix "${toString ./.}/" (toString path));
+              in
+              {
+                list = lib.unique (
+                  [
+                    "modules"
+                    "packages"
+                  ]
+                  ++ map dirOf files
+                );
+                read =
+                  files
+                  |> lib.filter (
+                    path:
+                    lib.any (suffix: lib.hasSuffix suffix (toString path)) [
+                      ".nix"
+                      ".patch"
+                      ".toml"
+                      ".json"
+                      ".yaml"
+                      ".lock"
+                    ]
+                  );
+              };
             devEnvs = {
               default = {
                 packages = [

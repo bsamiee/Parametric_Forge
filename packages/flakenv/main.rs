@@ -32,6 +32,8 @@ pub(crate) enum Error {
     Json(#[from] serde_json::Error),
     #[error("shell hook of {0} exited before exporting its environment")]
     Hook(PathBuf),
+    #[error("inputs changed while entering {0}")]
+    Changed(PathBuf),
     #[error(
         "environment of {root} ({attr}) is building, and `flakenv exec -- <command>` waits for it"
     )]
@@ -79,7 +81,10 @@ enum Action {
     Reload,
     /// Refresh a shell no other process is refreshing
     #[command(hide = true)]
-    Refresh { attr: String },
+    Refresh {
+        folder: PathBuf,
+        attr: Option<String>,
+    },
     /// Print the flake reference of this folder's project with its files as they are, new ones included
     Source,
     /// Show this folder's environment
@@ -113,10 +118,11 @@ fn sync(cwd: &Path, within: &Path, cache: &Path, env: &Env, held: Option<&Layer>
     let next = Checkout::find(cwd, Some(&within), cache, base).map(|checkout| {
         let resident = held.filter(|layer| layer.root == checkout.root);
         let chosen = resident.filter(|layer| layer.chosen);
-        let attr = chosen.map_or_else(|| checkout.attr(cwd), |layer| layer.attr.clone());
+        let choice = chosen.map(|layer| layer.attr.as_str());
+        let attr = choice.map_or_else(|| checkout.attr(cwd), str::to_owned);
         let enter =
             |shell| Layer::enter(held, env, (&checkout.root, &attr, chosen.is_some()), shell);
-        match checkout.serve(&attr) {
+        match checkout.serve(cwd, choice, &attr) {
             Ok(record) => enter(record.shell),
             Err(_) if resident.is_some_and(|layer| layer.attr == attr) => env.clone(),
             Err(error) => {
@@ -147,13 +153,24 @@ fn run() -> Result<(), Error> {
             dev_shell,
             command,
         } => {
+            let root_is_implicit = root.is_none();
             let folder =
                 root.map_or_else(|| cwd.clone(), |root| root.canonicalize().unwrap_or(root));
+            let dev_shell = dev_shell.or_else(|| {
+                held.as_ref()
+                    .filter(|layer| layer.chosen && folder.starts_with(&layer.root))
+                    .map(|layer| layer.attr.clone())
+            });
             let next = match Checkout::find(&folder, None, &cache, &base) {
-                _ if dev_shell.is_none() && env.contains_key("IN_NIX_SHELL") => Ok(env),
+                _ if dev_shell.is_none()
+                    && root_is_implicit
+                    && env.contains_key("IN_NIX_SHELL") =>
+                {
+                    Ok(env)
+                }
                 Some(checkout) => {
                     checkout
-                        .wait(&folder, dev_shell.as_deref())
+                        .wait(&folder, dev_shell.as_deref(), false)
                         .map(|(attr, record)| {
                             let place = (&*checkout.root, &*attr, dev_shell.is_some());
                             Layer::enter(held.as_ref(), &env, place, record.shell)
@@ -177,17 +194,24 @@ fn run() -> Result<(), Error> {
         }
         Action::Reload => {
             let checkout = checkout()?;
-            checkout.fresh(&checkout.attr(&cwd), true).map(drop)
+            let chosen = held
+                .as_ref()
+                .filter(|layer| layer.root == checkout.root && layer.chosen)
+                .map(|layer| layer.attr.as_str());
+            checkout.wait(&cwd, chosen, true).map(drop)
         }
-        Action::Refresh { attr } => checkout()?.refresh(&attr),
+        Action::Refresh { folder, attr } => checkout()?.refresh(&folder, attr.as_deref()),
         Action::Source => {
             let checkout = checkout()?;
-            println!("{}{}", checkout.root.display(), checkout.source()?);
+            println!("{}", checkout.source()?);
             Ok(())
         }
         Action::Status => {
             let checkout = checkout()?;
-            let attr = checkout.attr(&cwd);
+            let attr = held
+                .as_ref()
+                .filter(|layer| layer.root == checkout.root && layer.chosen)
+                .map_or_else(|| checkout.attr(&cwd), |layer| layer.attr.clone());
             let (state, failure) = checkout.status(&attr);
             let failure = failure.map_or_default(|error| format!("\nrefresh: {error}"));
             println!(

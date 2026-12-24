@@ -23,6 +23,7 @@ pub(crate) type Env = BTreeMap<String, String>;
 #[derive(Debug, Default, Hash, Deserialize, Serialize)]
 pub(crate) struct Shell {
     pub(crate) variables: Env,
+    pub(crate) unset: Vec<String>,
     pub(crate) path: Vec<String>,
 }
 
@@ -40,7 +41,7 @@ pub(crate) struct Layer {
 #[derive(Debug, Deserialize, Serialize)]
 struct Change {
     before: Option<String>,
-    after: String,
+    after: Option<String>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -77,12 +78,23 @@ impl Layer {
     }
 
     pub(crate) fn leave(held: Option<&Self>, env: &Env) -> Env {
+        let restore = held
+            .into_iter()
+            .flat_map(|layer| &layer.changes)
+            .filter(|(key, change)| change.after.is_none() && !env.contains_key(*key))
+            .filter_map(|(key, change)| Some((key.clone(), change.before.clone()?)));
         env.iter()
             .filter(|(key, _)| *key != STATE)
             .filter_map(|(key, value)| {
                 let change = held.and_then(|layer| layer.changes.get(key));
                 let restored = match (change, held) {
-                    (Some(Change { before, after }), _) if after == value => before.clone(),
+                    (
+                        Some(Change {
+                            before,
+                            after: Some(after),
+                        }),
+                        _,
+                    ) if after == value => before.clone(),
                     (_, Some(Self { path, .. })) if key == PATH => Some(
                         entries(env)
                             .filter(|entry| !path.iter().any(|added| added == entry))
@@ -93,6 +105,7 @@ impl Layer {
                 };
                 Some((key.clone(), restored?))
             })
+            .chain(restore)
             .collect()
     }
 
@@ -111,9 +124,9 @@ impl Layer {
                 .collect();
         }
         let base = Self::leave(held, env);
-        let changes = shell.variables.iter().map(|(key, after)| {
+        let changes = shell.variables.keys().chain(&shell.unset).map(|key| {
             let before = base.get(key).cloned();
-            let after = after.clone();
+            let after = shell.variables.get(key).cloned();
             (key.clone(), Change { before, after })
         });
         let layer = Self {
@@ -129,6 +142,7 @@ impl Layer {
         let state = serde_json::to_string(&layer).ok();
         let path = fronted(&base, &layer.path);
         base.into_iter()
+            .filter(|(key, _)| !shell.unset.contains(key))
             .chain(shell.variables)
             .chain(path)
             .chain(state.map(|state| (STATE.to_owned(), state)))
