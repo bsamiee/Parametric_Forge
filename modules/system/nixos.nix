@@ -84,6 +84,7 @@
 
         # --- [BROWSERS]
 
+        boot.kernel.sysctl."net.ipv6.conf.default.addr_gen_mode" = 1;
         programs.nix-ld.libraries =
           let
             inherit (pkgs.playwright-driver.components) chromium chromium-headless-shell firefox;

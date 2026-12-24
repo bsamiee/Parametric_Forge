@@ -75,10 +75,6 @@
           enable = lib.mkDefault true;
           dates = lib.mkDefault "daily";
           flags = lib.mkDefault [ "--filter=until=720h" ];
-          allVolumes = {
-            enable = lib.mkDefault true;
-            flags = [ "--filter=label=com.docker.volume.anonymous" ];
-          };
         };
         daemon.settings = {
           live-restore = true;
@@ -95,6 +91,7 @@
       systemd.services.docker-prune = lib.mkIf config.virtualisation.docker.enable {
         requires = lib.mkForce [ ];
         serviceConfig.ExecCondition = "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet docker.service";
+        serviceConfig.ExecStartPost = "${lib.getExe' config.virtualisation.docker.package "docker"} volume prune --force";
       };
     };
 

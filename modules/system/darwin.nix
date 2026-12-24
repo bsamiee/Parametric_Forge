@@ -8,22 +8,26 @@ in
     {
       config,
       lib,
-      pkgs,
       ...
     }:
     let
       inherit (config.local) host user;
+      inherit (config.local.power) batterySleep;
+      sysctl = {
+        "kern.maxvnodes" = 1048576;
+        "kern.ipc.somaxconn" = 2048;
+      };
       previewCA = config.services.onepassword-secrets.secretPaths.previewCA;
-      sysctlConf = pkgs.writeText "sysctl.conf" (
-        lib.generators.toKeyValue { } {
-          "kern.maxvnodes" = 1048576;
-          "kern.ipc.somaxconn" = 2048;
-        }
-      );
     in
     {
 
       # --- [SYSTEM] ---------------------------------------------------------------------
+
+      options.local.power.batterySleep = lib.mkOption {
+        type = lib.types.nullOr lib.types.ints.positive;
+        default = null;
+        description = "Idle minutes before sleep on battery power. A null value keeps the system setting.";
+      };
 
       config.documentation.enable = false;
       config.programs.info.enable = false;
@@ -38,14 +42,16 @@ in
       config.power = {
         sleep = {
           display = 30;
-          computer = "never";
+          computer = lib.mkIf (batterySleep == null) "never";
         };
         restartAfterFreeze = true;
       };
       config.system.activationScripts.postActivation.text = ''
         [[ ''${ /usr/bin/pmset -g cap; } != *highpowermode* ]] || /usr/bin/pmset -c powermode 2
-        /usr/bin/pmset -b sleep 0
-        install -m 0644 ${sysctlConf} /etc/sysctl.conf
+        ${lib.optionalString (batterySleep != null) ''
+          /usr/bin/pmset -c sleep 0
+          /usr/bin/pmset -b sleep ${toString batterySleep}
+        ''}
         [[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||
           /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain ${previewCA}
       '';
@@ -88,6 +94,22 @@ in
             |> lib.unique
             |> map (logfilename: rotation // { inherit logfilename; })
           );
+      };
+
+      # --- [LAUNCHD] --------------------------------------------------------------------
+
+      config.launchd.daemons.sysctl-tuning = {
+        script = ''
+          set -eu
+          /usr/sbin/sysctl -w ${
+            sysctl |> lib.mapAttrsToList (k: v: "${k}=${toString v}") |> lib.escapeShellArgs
+          }
+          /bin/launchctl limit maxfiles 65536 unlimited
+        '';
+        serviceConfig = {
+          RunAtLoad = true;
+          StandardErrorPath = "/var/log/sysctl-tuning.log";
+        };
       };
     };
 }

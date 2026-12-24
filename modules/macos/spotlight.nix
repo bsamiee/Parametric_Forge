@@ -16,22 +16,35 @@
       paths =
         spotlight.paths
         ++ lib.concatMap (app: app.spotlightExclude) (lib.attrValues config.local.site.applications)
-        |> map absolute
+        |> map (path: lib.removeSuffix "/" (absolute path))
         |> lib.unique;
       command = pkgs.writeShellApplication {
         name = "spotlight-exclusions";
         text = ''
           shopt -s nullglob
-          paths=(${lib.escapeShellArgs paths})
+          static=(${lib.escapeShellArgs paths})
+          paths=("''${static[@]}")
           for repository in ${lib.escapeShellArg host.devRoot}/*/.git; do
+            repo=''${repository%/.git}
+            for root in "''${static[@]}"; do
+              case $repo in
+                "$root" | "$root"/*) continue 2 ;;
+              esac
+            done
             mapfile -d "" -t ignored < <(
-              /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe pkgs.git} -C "''${repository%.git}" \
+              /usr/bin/sudo -H -u ${lib.escapeShellArg user.username} ${lib.getExe pkgs.git} -C "$repo" \
                 ls-files --others --ignored --exclude-standard --directory -z
             )
             wait "$!"
-            paths+=("''${ignored[@]/#/"''${repository%.git}"}")
+            for entry in "''${ignored[@]}"; do
+              case /$entry in
+                */.* | *.noindex/*) ;;
+                */) paths+=("$repo/''${entry%/}") ;;
+              esac
+            done
           done
-          /usr/bin/osascript -l JavaScript ${./spotlight.js} ${volume} "''${ /usr/bin/mdutil -P ${volume}; }" "''${paths[@]%/}"
+          plist=''${ /usr/bin/mdutil -P ${volume}; }
+          /usr/bin/osascript -l JavaScript ${./spotlight.js} ${volume} "$plist" "''${paths[@]}"
         '';
       };
     in
