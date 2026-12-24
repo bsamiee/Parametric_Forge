@@ -19,10 +19,9 @@ python3Packages.buildPythonApplication {
   patches = [ ../modules/packages/patches/ctcache.patch ];
   env.SETUPTOOLS_SCM_PRETEND_VERSION = "1.2.0";
   build-system = [ python3Packages.setuptools-scm ];
-  dependencies = [
-    python3Packages.flask
-    python3Packages.requests
-  ];
+  nativeBuildInputs = [ python3Packages.pythonRelaxDepsHook ];
+  pythonRemoveDeps = [ "flask" ];
+  dependencies = [ python3Packages.requests ];
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   meta = {
     description = "Cache for clang-tidy static analysis results";

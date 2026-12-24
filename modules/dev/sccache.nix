@@ -14,6 +14,13 @@
           "${config.home.homeDirectory}/Library/Application Support/Mozilla.sccache"
         else
           "${xdg.configHome}/sccache";
+      socket = "${xdg.cacheHome}/sccache.sock";
+      configuration = (pkgs.formats.toml { }).generate "sccache.toml" {
+        cache.disk = {
+          dir = "${xdg.cacheHome}/sccache";
+          size = "64G";
+        };
+      };
     in
     {
 
@@ -48,16 +55,18 @@
           SCCACHE_CACHE_PROC_MACROS = "1";
           SCCACHE_CONF = "${configHome}/config";
           SCCACHE_MAX_FRAME_LENGTH = "4294967295";
+          SCCACHE_SERVER_UDS = socket;
         }
         // lib.optionalAttrs isDarwin {
           SCCACHE_CACHE_MULTIARCH = "1";
         };
-      home.file."${configHome}/config".source = (pkgs.formats.toml { }).generate "sccache.toml" {
-        client_side_mode = true;
-        cache.disk = {
-          dir = "${xdg.cacheHome}/sccache";
-          size = "64G";
-        };
-      };
+      home.file."${configHome}/config".source = configuration;
+
+      # --- [ACTIVATION] -----------------------------------------------------------------
+
+      local.activationStamps.sccacheServer.key = "${pkgs.local.sccache}:${configuration}";
+      home.activation.sccacheServer = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        [[ ! -S ${lib.escapeShellArg socket} ]] || run env SCCACHE_SERVER_UDS=${lib.escapeShellArg socket} ${lib.getExe pkgs.local.sccache} --stop-server >/dev/null 2>&1 || true
+      '';
     };
 }

@@ -1,28 +1,7 @@
 --- a/src/compiler/compiler.rs
 +++ b/src/compiler/compiler.rs
-@@ -576,4 +576,8 @@
-     ) -> Result<HashResult<T>>;
- 
-+    fn native_driver(&self) -> Option<&Path> {
-+        None
-+    }
-+
-     /// Return the state of any `--color` option passed to the compiler.
-     fn color_mode(&self) -> ColorMode;
-@@ -620,4 +624,12 @@
-         );
-         let (key, compilation, weak_toolchain_key, direct_cache_type) = match result {
-+            Err(error) if self.native_driver().is_some() => {
-+                let driver = self.native_driver().context("missing native driver")?;
-+                let mut cmd = creator.clone().new_command_with_env(driver, env_vars.into_iter());
-+                cmd.args(&arguments).current_dir(&cwd);
-+                debug!("Running driver without cache: {error:#}");
-+                let output = run_input_output(cmd, None).await?;
-+                return Ok((CompileResult::NotCacheable(DistType::NoDist, start.elapsed()), output));
-+            }
-             Err(e) => {
-                 return match e.downcast::<ProcessError>() {
-@@ -1553,6 +1565,6 @@
+@@ -1552,8 +1552,8 @@ fn is_rustc_like<P: AsRef<Path>>(p: P) -> bool {
+             .file_stem()
              .map(|s| s.to_string_lossy().to_lowercase())
              .as_deref(),
 -        Some("rustc") | Some("clippy-driver")
@@ -31,9 +10,98 @@
 +    ) || Rust::is_lint_driver(p.as_ref())
  }
  
+ /// Returns true if the given path looks like cudafe++
+--- a/src/compiler/c.rs
++++ b/src/compiler/c.rs
+@@ -510,6 +510,76 @@ where
+             Cow::Borrowed(&*direct_basedirs)
+         };
+ 
++        let use_preprocessor_cache_mode = use_preprocessor_cache_mode
++            && env_vars
++                .iter()
++                .find(|(key, _)| crate::util::env_var_name_matches(key, "OUT_DIR"))
++                .is_none_or(|(_, value)| {
++                    let canonical = |path: &Path| {
++                        let resolved =
++                            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
++                        #[cfg(windows)]
++                        if let Some(stripped) =
++                            resolved.to_str().and_then(|p| p.strip_prefix(r"\\?\"))
++                            && stripped.as_bytes().get(1) == Some(&b':')
++                        {
++                            return PathBuf::from(stripped);
++                        }
++                        resolved
++                    };
++                    let normalize = |path: &Path| {
++                        let raw = path.as_os_str().as_encoded_bytes();
++                        #[cfg(windows)]
++                        let bytes = crate::util::normalize_win_path(raw);
++                        #[cfg(not(windows))]
++                        let bytes = raw.to_vec();
++                        let len = bytes
++                            .iter()
++                            .rposition(|&b| b != b'/' && b != b'\\')
++                            .map_or(0, |i| i + 1);
++                        bytes[..len].to_vec()
++                    };
++                    let input_canon = canonical(&absolute_input_path);
++                    let out_dir_raw = cwd.join(value);
++                    let out_dir_canon = canonical(&out_dir_raw);
++                    let in_basedirs = [&absolute_input_path, &input_canon].into_iter().any(|path| {
++                        crate::util::basedir_prefix_len(
++                            path.as_os_str().as_encoded_bytes(),
++                            &basedirs,
++                        )
++                        .is_some()
++                    });
++                    let out_needles: Vec<Vec<u8>> = [
++                        Some(out_dir_raw.as_path()),
++                        Some(out_dir_canon.as_path()),
++                        out_dir_raw.strip_prefix(&cwd).ok(),
++                        out_dir_canon.strip_prefix(&cwd).ok(),
++                    ]
++                    .into_iter()
++                    .flatten()
++                    .map(normalize)
++                    .filter(|needle| !needle.is_empty())
++                    .collect();
++                    let args_mention_out_dir = preprocessor_and_arch_args.iter().any(|arg| {
++                        let raw = arg.as_encoded_bytes();
++                        #[cfg(windows)]
++                        let hay = crate::util::normalize_win_path(raw);
++                        #[cfg(not(windows))]
++                        let hay = raw;
++                        out_needles.iter().any(|needle| {
++                            hay.windows(needle.len()).enumerate().any(|(pos, win)| {
++                                win == needle.as_slice()
++                                    && matches!(
++                                        hay.get(pos + needle.len()),
++                                        None | Some(b'/' | b'\\')
++                                    )
++                            })
++                        })
++                    });
++                    in_basedirs
++                        && !input_canon.starts_with(&out_dir_canon)
++                        && !args_mention_out_dir
++                });
+         let mut preprocessor_key = if use_preprocessor_cache_mode {
+             preprocessor_cache_entry_hash_key(
+                 &self.executable_digest,
 --- a/src/compiler/rust.rs
 +++ b/src/compiler/rust.rs
-@@ -877,4 +877,10 @@
+@@ -335,6 +335,7 @@ pub struct RustHasher {
+ #[derive(Debug, Clone)]
+ pub struct RustupProxy {
+     proxy_executable: PathBuf,
++    tool: OsString,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+@@ -876,6 +877,12 @@ where
+ }
  
  impl Rust {
 +    pub(super) fn is_lint_driver(path: &Path) -> bool {
@@ -44,80 +112,273 @@
 +
      /// Create a new Rust compiler instance, calculating the hashes of
      /// all the shared libraries in its sysroot.
-@@ -905,4 +911,5 @@
+     pub async fn new<T>(
+@@ -904,6 +911,7 @@ impl Rust {
+             .arg("--print=sysroot")
              .arg("--print=target-libdir");
          let hashed_archive = dist_archive.clone();
 +        let driver = Self::is_lint_driver(&executable).then(|| executable.clone());
          let sysroot_and_libs = async move {
              let output = run_input_output(cmd, None).await?;
-@@ -935,4 +942,5 @@
+             //debug!("output.and_then: {}", output);
+@@ -934,6 +942,7 @@ impl Rust {
+                 trace!("Hashing {:?} along with rustc libs.", path);
                  libs.push(path);
              }
 +            libs.extend(driver);
              libs.sort();
              Result::Ok((sysroot, target_libdir, libs))
-@@ -1020,4 +1028,15 @@
+         };
+@@ -1019,6 +1028,33 @@ where
+         cwd: &Path,
          env_vars: &[(OsString, OsString)],
      ) -> CompilerArguments<Box<dyn CompilerHasher<T> + 'static>> {
-+        let (arguments, rustc) = match arguments {
-+            [compiler, rest @ ..] if Self::is_lint_driver(&self.executable)
-+                && Path::new(compiler).file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case("rustc")) => {
-+                let path = env_vars.iter().find(|(k, _)| env_var_name_matches(k, "PATH")).map(|(_, v)| v);
-+                let Ok(compiler) = which::which_in(compiler, path, cwd) else {
-+                    cannot_cache!("missing rustc")
-+                };
-+                (rest, Some(compiler))
++        let arguments = match arguments {
++            [compiler, rest @ ..]
++                if Self::is_lint_driver(&self.executable)
++                    && Path::new(compiler)
++                        .file_stem()
++                        .is_some_and(|stem| stem.eq_ignore_ascii_case("rustc")) =>
++            {
++                rest
 +            }
-+            _ => (arguments, None),
++            _ => arguments,
 +        };
++        if Self::is_lint_driver(&self.executable)
++            && let Some((_, value)) = env_vars
++                .iter()
++                .find(|(k, _)| env_var_name_matches(k, "DYLINT_LIBS"))
++        {
++            let Ok(paths) = value
++                .to_str()
++                .ok_or(())
++                .and_then(|s| serde_json::from_str::<Vec<PathBuf>>(s).map_err(|_| ()))
++            else {
++                cannot_cache!("invalid DYLINT_LIBS")
++            };
++            if paths.iter().any(|path| !cwd.join(path).is_file()) {
++                cannot_cache!("missing dylint library")
++            }
++        }
          match parse_arguments(arguments, cwd, env_vars, &self.host) {
              CompilerArguments::Ok(args) => CompilerArguments::Ok(Box::new(RustHasher {
-@@ -1032,5 +1051,8 @@
-                 #[cfg(feature = "dist-client")]
-                 rlib_dep_reader: self.rlib_dep_reader.clone(),
--                parsed_args: args,
-+                parsed_args: ParsedArguments {
-+                    externs: args.externs.into_iter().chain(rustc).collect(),
-+                    ..args
-+                },
-             })),
-             CompilerArguments::NotCompilation => CompilerArguments::NotCompilation,
-@@ -1764,4 +1786,5 @@
+                 executable: self.executable.clone(), // if rustup exists, this must already contain the true resolved compiler path
+@@ -1056,7 +1092,9 @@ where
+         env: &[(OsString, OsString)],
+     ) -> Pin<Box<dyn Future<Output = Result<(PathBuf, FileTime)>> + Send>> {
+         let mut child = creator.new_command_with_env(&self.proxy_executable, env.iter().cloned());
+-        child.current_dir(&cwd).args(&["which", "rustc"]);
++        child
++            .current_dir(&cwd)
++            .args(&[OsStr::new("which"), self.tool.as_os_str()]);
+ 
+         Box::pin(async move {
+             let output = run_input_output(child, None)
+@@ -1089,12 +1127,15 @@ where
+ }
+ 
+ impl RustupProxy {
+-    pub fn new<P>(proxy_executable: P) -> Result<Self>
++    pub fn new<P>(proxy_executable: P, tool: OsString) -> Result<Self>
+     where
+         P: AsRef<Path>,
+     {
+         let proxy_executable = proxy_executable.as_ref().to_owned();
+-        Ok(Self { proxy_executable })
++        Ok(Self {
++            proxy_executable,
++            tool,
++        })
+     }
+ 
+     pub async fn find_proxy_executable<T>(
+@@ -1206,7 +1247,11 @@ impl RustupProxy {
+                     .map_err(|_e| anyhow!("Response of `rustup --version` is not valid UTF-8"))?;
+                 Ok(if stdout.trim().starts_with("rustup ") {
+                     trace!("PROXY rustup --version produced: {}", stdout);
+-                    Self::new(&proxy_executable).map(Some)
++                    let tool = compiler_executable
++                        .file_stem()
++                        .unwrap_or_else(|| OsStr::new("rustc"))
++                        .to_os_string();
++                    Self::new(&proxy_executable, tool).map(Some)
+                 } else {
+                     Err(anyhow!("Unexpected output or `rustup --version`"))
+                 })
+@@ -1763,6 +1808,7 @@ fn parse_arguments(
+     let mut input = None;
      let mut output_dir = None;
      let mut crate_name = None;
-+    let mut binary = false;
++    let mut other_crate_types = Vec::new();
      let mut crate_types = CrateTypes {
          rlib: false,
-@@ -1839,4 +1862,6 @@
+         staticlib: false,
+@@ -1839,10 +1885,7 @@ fn parse_arguments(
                  {
                      crate_types.proc_macro = true;
-+                } else if others.len() == 1 && others.contains("bin") {
-+                    binary = true;
                  } else if !others.is_empty() {
-                     let mut others: Vec<&str> = others.iter().map(String::as_str).collect();
-@@ -1952,5 +1977,11 @@
+-                    let mut others: Vec<&str> = others.iter().map(String::as_str).collect();
+-                    others.sort_unstable();
+-                    let others_string = others.join(",");
+-                    cannot_cache!("crate-type", others_string)
++                    other_crate_types.extend(others.iter().cloned());
+                 }
+                 crate_types.rlib |= rlib;
+                 crate_types.staticlib |= staticlib;
+@@ -1951,15 +1994,24 @@ fn parse_arguments(
+     // If it's not an rlib and not a staticlib then crate-type wasn't passed,
      // so it will usually be inferred as a binary, though the `#![crate_type`
      // annotation may dictate otherwise - either way, we don't know what to do.
 -    if let CrateTypes {
-+    if binary {
-+        if crate_name.starts_with("build_script_") || crate_types.rlib || crate_types.staticlib || crate_types.proc_macro
-+            || emit.len() != 2 || !emit.contains("metadata") || !emit.contains("dep-info")
-+        {
-+            cannot_cache!("crate-type", "bin".to_owned())
+-        rlib: false,
+-        staticlib: false,
+-        proc_macro: false,
+-    } = crate_types
+-    {
+-        cannot_cache!("crate-type", NO_CRATE_TYPE_PASSED.to_owned())
++    let metadata_only =
++        emit.contains("metadata") && emit.iter().all(|e| e == "metadata" || e == "dep-info");
++    if !metadata_only {
++        if !other_crate_types.is_empty() {
++            other_crate_types.sort_unstable();
++            other_crate_types.dedup();
++            cannot_cache!("crate-type", other_crate_types.join(","))
 +        }
-+    } else if let CrateTypes {
-         rlib: false,
-         staticlib: false,
-@@ -2255,4 +2286,22 @@
++        if let CrateTypes {
++            rlib: false,
++            staticlib: false,
++            proc_macro: false,
++        } = crate_types
++        {
++            cannot_cache!("crate-type", NO_CRATE_TYPE_PASSED.to_owned())
++        }
+     }
+-    let linker = if crate_types.proc_macro {
++    let linker = if crate_types.proc_macro && !metadata_only {
+         // The linker finds a native library itself, so its contents aren't hashed.
+         if let Some(name) = unbundled_library {
+             cannot_cache!("proc-macro native library", name)
+@@ -2080,6 +2132,47 @@ fn strip_basedirs_os<'a>(value: &'a OsStr, basedirs: &[Vec<u8>]) -> Cow<'a, OsSt
+     }
+ }
+ 
++fn strip_basedirs_json(value: &mut serde_json::Value, basedirs: &[Vec<u8>]) {
++    match value {
++        serde_json::Value::String(text) => {
++            let prefix = if cfg!(windows) {
++                "path+file:///"
++            } else {
++                "path+file://"
++            };
++            let stripped = match text.strip_prefix(prefix) {
++                Some(rest) => {
++                    let (path, frag) = rest.split_once('#').map_or((rest, ""), |(p, f)| (p, f));
++                    match strip_basedirs_os(OsStr::new(path), basedirs) {
++                        Cow::Owned(p) => p.into_string().ok().map(|p| {
++                            if frag.is_empty() {
++                                format!("{prefix}{p}")
++                            } else {
++                                format!("{prefix}{p}#{frag}")
++                            }
++                        }),
++                        Cow::Borrowed(_) => None,
++                    }
++                }
++                None => match strip_basedirs_os(OsStr::new(text.as_str()), basedirs) {
++                    Cow::Owned(stripped) => stripped.into_string().ok(),
++                    Cow::Borrowed(_) => None,
++                },
++            };
++            if let Some(stripped) = stripped {
++                *text = stripped;
++            }
++        }
++        serde_json::Value::Array(items) => items
++            .iter_mut()
++            .for_each(|v| strip_basedirs_json(v, basedirs)),
++        serde_json::Value::Object(entries) => entries
++            .values_mut()
++            .for_each(|v| strip_basedirs_json(v, basedirs)),
++        _ => {}
++    }
++}
++
+ /// The Cargo build directory holding `output_dir`, as a basedir: its nearest ancestor with
+ /// `.rustc_info.json` or `CACHEDIR.TAG`. Cargo writes both there, but either can be missing.
+ fn cargo_build_root_basedir(output_dir: &Path) -> Option<Vec<u8>> {
+@@ -2183,13 +2276,41 @@ where
+             .flat_map(|(arg, val)| iter::once(arg).chain(val))
+             .collect();
+         let dep_info_key_arguments = flat_os_string_arguments.clone();
+-        let outputs = get_compiler_outputs(
+-            creator,
+-            &self.executable,
+-            flat_os_string_arguments,
+-            &cwd,
+-            &env_vars,
+-        );
++        let emit_generates_only_metadata = self.parsed_args.emit.contains("metadata")
++            && self
++                .parsed_args
++                .emit
++                .iter()
++                .all(|e| e == "metadata" || e == "dep-info");
++        let outputs = async {
++            if emit_generates_only_metadata {
++                let extra = self
++                    .parsed_args
++                    .arguments
++                    .iter()
++                    .rev()
++                    .find_map(|arg| match arg.get_data() {
++                        Some(CodeGen(ArgCodegen { opt, value })) if opt == "extra-filename" => {
++                            value.as_deref()
++                        }
++                        _ => None,
++                    })
++                    .unwrap_or("");
++                Ok(vec![format!(
++                    "lib{}{}.rmeta",
++                    self.parsed_args.crate_name, extra
++                )])
++            } else {
++                get_compiler_outputs(
++                    creator,
++                    &self.executable,
++                    flat_os_string_arguments,
++                    &cwd,
++                    &env_vars,
++                )
++                .await
++            }
++        };
+ 
+         // Hash the contents of the externs listed on the commandline.
+         trace!(
+@@ -2243,8 +2364,9 @@ where
+             &cwd,
+             &env_vars,
+         );
++        let is_lint_driver = Rust::is_lint_driver(&self.executable);
+         let source_files_and_hashes_and_env_deps = async {
+-            let (source_files, env_deps, dep_info) = get_source_files_and_env_deps(
++            let (mut source_files, mut env_deps, dep_info) = get_source_files_and_env_deps(
+                 creator,
+                 &self.parsed_args.crate_name,
+                 &self.executable,
+@@ -2254,12 +2376,35 @@ where
+                 pool,
              )
              .await?;
-+            let mut source_files = source_files;
-+            let mut env_deps = env_deps;
-+            if Rust::is_lint_driver(&self.executable) {
-+                anyhow::ensure!(!source_files.is_empty(), "missing driver dependency information");
++            if is_lint_driver {
++                anyhow::ensure!(
++                    !source_files.is_empty(),
++                    "missing driver dependency information"
++                );
 +                for (key, value) in &env_vars {
-+                    if key == "DYLINT_LIBS" {
-+                        let paths: Vec<PathBuf> = serde_json::from_str(value.to_str().context("invalid plugin paths")?)?;
++                    if env_var_name_matches(key, "DYLINT_LIBS") {
++                        let paths: Vec<PathBuf> =
++                            serde_json::from_str(value.to_str().context("invalid DYLINT_LIBS")?)?;
 +                        source_files.extend(paths.into_iter().map(|path| cwd.join(path)));
 +                    }
 +                    if key.starts_with("DYLINT_") || key.starts_with("CLIPPY_") {
@@ -131,42 +392,118 @@
 +            }
              let source_hashes = hash_all(&source_files, pool).await?;
              Ok::<_, Error>((source_files, source_hashes, env_deps, dep_info))
-@@ -2260,5 +2309,5 @@
+         };
  
          let (inputs, (source_files, source_hashes, mut env_deps, dep_info_text), mut outputs) =
 -            match remembered_dep_info(&dep_info_key) {
-+            match (!Rust::is_lint_driver(&self.executable)).then(|| remembered_dep_info(&dep_info_key)).flatten() {
++            match (!is_lint_driver)
++                .then(|| remembered_dep_info(&dep_info_key))
++                .flatten()
++            {
                  Some(remembered) => {
                      let inputs = inputs.await?;
-@@ -2473,4 +2522,10 @@
+                     if remembered.is_current(&inputs, pool).await {
+@@ -2295,7 +2440,9 @@ where
+                     // hashing operations on the files at once.
+                     let (inputs, sources, outputs) =
+                         futures::try_join!(inputs, source_files_and_hashes_and_env_deps, outputs)?;
+-                    remember_dep_info(dep_info_key, inputs.clone(), &sources, &outputs);
++                    if !is_lint_driver {
++                        remember_dep_info(dep_info_key, inputs.clone(), &sources, &outputs);
++                    }
+                     (inputs, sources, outputs)
+                 }
+             };
+@@ -2381,7 +2528,7 @@ where
+         env_deps.sort();
+         let env_dep_basedirs: Cow<'_, [Vec<u8>]> = match &*basedirs {
+             // No env-deps, nothing to strip: skip the stat calls.
+-            all if (all.is_empty() && !uses_git_root) || env_deps.is_empty() => Cow::Borrowed(all),
++            all if all.is_empty() && !uses_git_root => Cow::Borrowed(all),
+             all => match cargo_build_root_basedir(&output_dir) {
+                 Some(root) => Cow::Owned(all.iter().cloned().chain([root]).collect()),
+                 None => Cow::Borrowed(all),
+@@ -2399,6 +2546,13 @@ where
+             m.update(b"=");
+             if verbatim(var) {
+                 val.hash(&mut HashToDigest { digest: &mut m });
++            } else if var.starts_with("DYLINT_")
++                && let Some(mut json) = val
++                    .to_str()
++                    .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
++            {
++                strip_basedirs_json(&mut json, &env_dep_basedirs);
++                OsStr::new(&json.to_string()).hash(&mut HashToDigest { digest: &mut m });
+             } else {
+                 strip_basedirs_os(val, &env_dep_basedirs)
+                     .hash(&mut HashToDigest { digest: &mut m });
+@@ -2413,33 +2567,26 @@ where
+             .collect();
+         env_vars.sort();
+         for (var, val) in env_vars.iter() {
+-            if !var.starts_with("CARGO_") {
++            let Some(suffix) = var.to_str().and_then(|s| s.strip_prefix("CARGO_")) else {
+                 continue;
+-            }
+-
+-            // CARGO_MAKEFLAGS will have jobserver info which is extremely non-cacheable.
+-            // CARGO_REGISTRIES_*_TOKEN contains non-cacheable secrets.
+-            // Registry override config doesn't need to be hashed, because deps' package IDs
+-            // already uniquely identify the relevant registries.
+-            // CARGO_TARGET_DIR and CARGO_BUILD_* configure Cargo. What they change for rustc
+-            // arrives as arguments, which are hashed. A crate that reads one with `env!` gets it
+-            // through dep-info, also hashed.
+-            // CARGO_TRIM_PATHS_* are for build scripts to forward to the tools they run.
+-            // rustc does not read them
+-            // CARGO_ENCODED_RUSTFLAGS is already cached in argument list
+-            if var == "CARGO_MAKEFLAGS"
+-                || var.starts_with("CARGO_REGISTRIES_")
+-                || var == "CARGO_TARGET_DIR"
+-                || var.starts_with("CARGO_BUILD_")
+-                || var.starts_with("CARGO_TRIM_PATHS_")
+-                || var == "CARGO_ENCODED_RUSTFLAGS"
++            };
++            if ![
++                "BIN_",
++                "CRATE_NAME",
++                "MANIFEST_",
++                "PKG_",
++                "PRIMARY_PACKAGE",
++                "RUSTC_CURRENT_DIR",
++                "TARGET_TMPDIR",
++            ]
++            .iter()
++            .any(|prefix| suffix.starts_with(prefix))
+             {
+                 continue;
+             }
+-
+             var.hash(&mut HashToDigest { digest: &mut m });
+             m.update(b"=");
+-            strip_basedirs_os(val, &basedirs).hash(&mut HashToDigest { digest: &mut m });
++            strip_basedirs_os(val, &env_dep_basedirs).hash(&mut HashToDigest { digest: &mut m });
+         }
+         // 9. The cwd of the compile. This will wind up in the rlib.
+         Path::new(&strip_basedirs_os(cwd.as_os_str(), &basedirs))
+@@ -2463,13 +2610,6 @@ where
+         // rmeta.
+         //
+         // This can go away once the above rustc PR makes it in.
+-        let emit_generates_only_metadata = !self.parsed_args.emit.is_empty()
+-            && self
+-                .parsed_args
+-                .emit
+-                .iter()
+-                .all(|e| e == "metadata" || e == "dep-info");
+-
          if emit_generates_only_metadata {
              outputs.retain(|o| o.ends_with(".rlib") || o.ends_with(".rmeta"));
-+            let types = &self.parsed_args.crate_types;
-+            if !types.rlib && !types.staticlib && !types.proc_macro && outputs.is_empty()
-+                && let Some(dep) = &self.parsed_args.dep_info
-+            {
-+                outputs.push(format!("lib{}", dep.with_extension(RMETA_EXTENSION).display()));
-+            }
          }
- 
-@@ -2617,4 +2672,8 @@
-             direct_cache_type: DirectCacheType::NotAttempted,
-         })
-+    }
-+
-+    fn native_driver(&self) -> Option<&Path> {
-+        Rust::is_lint_driver(&self.executable).then_some(&self.executable)
-     }
- 
---- a/src/compiler/c.rs
-+++ b/src/compiler/c.rs
-@@ -511,4 +511,9 @@
-         };
- 
-+        let use_preprocessor_cache_mode = use_preprocessor_cache_mode && env_vars.iter().all(|(key, value)| {
-+            !crate::util::env_var_name_matches(key, "OUT_DIR") || [absolute_input_path.as_os_str(), cwd.join(value).as_os_str()].iter().all(|path| {
-+                crate::util::basedir_prefix_len(path.as_encoded_bytes(), &basedirs).is_some()
-+            })
-+        });
-         let mut preprocessor_key = if use_preprocessor_cache_mode {
-             preprocessor_cache_entry_hash_key(
+@@ -2708,6 +2848,6 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
+                 return None;
+             }
+             // The linker is local.
+-            if crate_types.proc_macro {
++            if crate_types.proc_macro || Rust::is_lint_driver(executable) {
+                 return None;
+             }

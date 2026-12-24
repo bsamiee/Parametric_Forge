@@ -20,7 +20,7 @@ let
     );
   deploymentTarget =
     if isDarwin && exists "Package.swift" then
-      ''$(/usr/bin/xcrun swift package --package-path "$PRJ_ROOT" dump-package | ${lib.getExe pkgs.jq} -r '.platforms[] | select(.platformName == "macos") | .version')''
+      ''$(/usr/bin/xcrun ''${TOOLCHAINS:+--toolchain "$TOOLCHAINS"} swift package --package-path "$PRJ_ROOT" dump-package | ${lib.getExe pkgs.jq} -r '.platforms[]? | select(.platformName == "macos") | .version')''
     else
       null;
   appleManifest = lib.optional isDarwin "Package.swift";
@@ -436,12 +436,22 @@ in
               buildCommand =
                 old.buildCommand
                 + lib.optionalString isLinux ''
-                  for driver in "$out"/lib/librustc_driver-*.so; do
-                    rpath=:$(patchelf --print-rpath "$driver"):
-                    rpath=''${rpath//:"$out/lib":/:\$ORIGIN:}
-                    rpath=''${rpath#:}
-                    patchelf --set-rpath "''${rpath%:}" "$driver"
-                  done
+                  rebind() {
+                    local origin=$1 file rpath
+                    shift
+                    for file in "$@"; do
+                      [[ -f $file && ! -L $file ]] || continue
+                      rpath=:$(patchelf --print-rpath "$file"):
+                      [[ $rpath == *:"$out/lib":* ]] || continue
+                      rpath=''${rpath//:"$out/lib":/:"$origin":}
+                      rpath=''${rpath#:}
+                      patchelf --set-rpath "''${rpath%:}" "$file"
+                    done
+                  }
+                  shopt -s nullglob
+                  rebind '$ORIGIN/../lib' "$out"/bin/{rustc,rustdoc,miri,.cargo-miri-wrapped,cargo-clippy,clippy-driver}
+                  rebind '$ORIGIN' "$out"/lib/librustc_driver*
+                  rebind '$ORIGIN/../../..' "$out"/lib/rustlib/*/lib/librustc_driver*
                 '';
             });
         packages = lib.mapAttrs (
@@ -522,7 +532,7 @@ in
       lib.optionalAttrs isDarwin {
         variables = {
           EXTERNAL_TOOLCHAINS_DIR = "${spec.toolchain}";
-          TOOLCHAINS = "$(<${spec.toolchain}/bundle-id)";
+          TOOLCHAINS = ''$(<"$EXTERNAL_TOOLCHAINS_DIR/bundle-id")'';
         };
       };
   };
