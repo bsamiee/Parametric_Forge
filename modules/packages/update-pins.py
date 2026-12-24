@@ -8,7 +8,7 @@
 
 import argparse
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import AsyncExitStack, contextmanager, suppress
+from contextlib import AsyncExitStack, contextmanager
 from datetime import date
 from enum import auto, StrEnum
 from functools import partial, reduce
@@ -19,19 +19,17 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import override, Self
+from typing import Self
 lazy import base64
 lazy import fcntl
 lazy import hashlib
 lazy import shutil
-lazy import signal
 lazy import tempfile
 lazy import tomllib
 lazy import traceback
 lazy import urllib.parse
 
 import anyio
-import anyio.abc
 import anyio.to_thread
 from expression import Error, Ok, Result
 import httpx
@@ -70,13 +68,7 @@ class Cadence(StrEnum):
 
     def matches(self, *, nightly: bool) -> bool:
         """Return whether an item with the given nightly flag runs under this cadence."""
-        match self:
-            case Cadence.ALL:
-                return True
-            case Cadence.STABLE:
-                return not nightly
-            case Cadence.NIGHTLY:
-                return nightly
+        return self is Cadence.ALL or nightly == (self is Cadence.NIGHTLY)
 
 
 class LockKind(StrEnum):
@@ -90,10 +82,8 @@ class LockKind(StrEnum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 TIMEOUT = 600.0
-MAX_REDIRECTS = 10
 REQUEST_TIMEOUT = 60.0
 REQUEST_CONCURRENCY = 16
-BREW_CONCURRENCY = 4
 GITHUB_API_HOST = "api.github.com"
 S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 MARKETPLACE_API = "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery"
@@ -102,8 +92,6 @@ MARKETPLACE_FLAGS = 0x1 | 0x2 | 0x10 | 0x80
 VSIX_ASSET_TYPE = "Microsoft.VisualStudio.Services.VSIXPackage"
 VSIX_SHA256_KEY = "Microsoft.VisualStudio.Services.VsixSha256"
 HASH_BYTES = frozendict({"sha256": 32, "sha512": 64})
-HEAD_REFUSED_STATUSES = frozenset((HTTPStatus.FORBIDDEN, HTTPStatus.METHOD_NOT_ALLOWED, HTTPStatus.NOT_IMPLEMENTED))
-STREAM_CHUNK_BYTES = 65536
 NIGHTLY_UPDATE_FLAGS = frozenset(("--version=branch", "--version=unstable"))
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -470,18 +458,7 @@ class LivecheckEntry(msgspec.Struct, frozen=True):
     messages: tuple[str, ...] | None = None
 
 
-# --- [DECODERS] -------------------------------------------------------------------------
-
-DECODE_CONFIG = msgspec.json.Decoder(Config).decode
-DECODE_PINS = msgspec.json.Decoder(dict[str, Pin]).decode
-DECODE_RELEASES = msgspec.json.Decoder(tuple[GitHubRelease, ...]).decode
-DECODE_BLENDER = msgspec.json.Decoder(tuple[BlenderBuild, ...]).decode
-DECODE_GITEA_COMMIT = msgspec.json.Decoder(GiteaCommit).decode
-DECODE_PYPI = msgspec.json.Decoder(PyPIProject).decode
-DECODE_HUGGINGFACE = msgspec.json.Decoder(HuggingFaceModel).decode
-DECODE_FLAKE_LOCK = msgspec.json.Decoder(FlakeLock).decode
-DECODE_LIVECHECK = msgspec.json.Decoder(tuple[LivecheckEntry, ...]).decode
-DECODE_STR_MAP = msgspec.json.Decoder(dict[str, str]).decode
+# --- [ERRORS] ---------------------------------------------------------------------------
 
 EXPECTED_ERRORS = (OSError, LookupError, ValueError, httpx.HTTPError, msgspec.DecodeError, subprocess.SubprocessError)
 
@@ -489,59 +466,16 @@ EXPECTED_ERRORS = (OSError, LookupError, ValueError, httpx.HTTPError, msgspec.De
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class SameOriginBearer(httpx.Auth):
-    """Attach a bearer token strictly to HTTPS requests targeting the token host."""
-
-    def __init__(self, token: str, host: str) -> None:
-        """Store bearer header and target host."""
-        self._header = f"Bearer {token}" if token else ""
-        self._host = host
-
-    @override
-    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
-        """Inject Authorization only when scheme is HTTPS and host matches."""
-        if self._header and request.url.scheme == "https" and request.url.host == self._host:
-            request.headers["Authorization"] = self._header
-        yield request
-
-
-async def _drain(stream: anyio.abc.ByteReceiveStream, sink: list[bytes], /) -> None:
-    """Read an async byte stream until EOF."""
-    sink.extend([chunk async for chunk in stream])
-
-
-async def run(*command: str, cwd: Path | None = None, env: Mapping[str, str] | None = None, stdin: bytes | None = None, capture: bool = True, check: bool = True) -> str:
-    """Run a process group under TIMEOUT, terminating the entire group on timeout or cancellation."""
-    pipe = subprocess.PIPE
-    stdout_chunks: list[bytes] = []
-    stderr_chunks: list[bytes] = []
-    async with await anyio.open_process(
-        command, cwd=cwd, env=env, stdin=pipe if stdin is not None else None, stdout=pipe if capture else None, stderr=pipe if capture else None, start_new_session=True
-    ) as process:
-        try:
-            with anyio.fail_after(TIMEOUT):
-                if stdin is not None and process.stdin is not None:
-                    await process.stdin.send(stdin)
-                    await process.stdin.aclose()
-                async with anyio.create_task_group() as group:
-                    if process.stdout is not None:
-                        group.start_soon(_drain, process.stdout, stdout_chunks)
-                    if process.stderr is not None:
-                        group.start_soon(_drain, process.stderr, stderr_chunks)
-                returncode = await process.wait()
-        except BaseException:
-            with anyio.CancelScope(shield=True):
-                if process.returncode is None:
-                    with suppress(ProcessLookupError):
-                        os.killpg(process.pid, signal.SIGKILL)
-                    await process.wait()
-            raise
-    stdout_bytes, stderr_bytes = b"".join(stdout_chunks), b"".join(stderr_chunks)
-    if check and returncode != 0:
-        error = subprocess.CalledProcessError(returncode, command, stdout_bytes, stderr_bytes)
-        error.add_note(stderr_bytes.decode(errors="replace").strip())
+async def run(*command: str, cwd: Path | None = None, env: Mapping[str, str] | None = None, capture: bool = True, check: bool = True) -> str:
+    """Run a command under TIMEOUT, killing it on timeout or cancellation."""
+    stream = subprocess.PIPE if capture else None
+    with anyio.fail_after(TIMEOUT):
+        ran = await anyio.run_process(command, cwd=cwd, env=env, stdout=stream, stderr=stream, check=False)
+    if check and ran.returncode:
+        error = subprocess.CalledProcessError(ran.returncode, command, ran.stdout, ran.stderr)
+        error.add_note((ran.stderr or b"").decode(errors="replace").strip())
         raise error
-    return stdout_bytes.decode(errors="replace")
+    return (ran.stdout or b"").decode(errors="replace")
 
 
 async def effect(*command: str, cwd: Path, env: Mapping[str, str], dry_run: bool) -> None:
@@ -645,7 +579,7 @@ async def whole(root: Path, env: Mapping[str, str], locks: dict[Path, anyio.Lock
 
 
 class Resolver:
-    """Pooled HTTP/2 client, metadata singleflight cache, and bounded asset hasher."""
+    """Pooled HTTP/2 client, metadata cache and bounded asset hasher."""
 
     def __init__(self, *, client: httpx.AsyncClient, limiter: anyio.CapacityLimiter, dry_run: bool, nixpkgs: str, env: Mapping[str, str]) -> None:
         """Initialize resolver state and shared HTTP/2 client."""
@@ -654,42 +588,23 @@ class Resolver:
         self.dry_run = dry_run
         self.nixpkgs = nixpkgs
         self.env = env
-        self._inflight: dict[tuple[str, str | None], anyio.Event] = {}
-        self._cache: dict[tuple[str, str | None], Result[bytes, Exception]] = {}
+        self._metadata: dict[tuple[str, str], tuple[anyio.Lock, list[bytes]]] = {}
 
-    async def content(self, url: str, /, *, accept: str | None = None) -> bytes:
-        """Coalesce identical metadata GETs within one run over the shared HTTP/2 pool."""
-        key = (url, accept)
-        if (cached := self._cache.get(key)) is not None:
-            match cached:
-                case Ok(data):
-                    return data
-                case Error(error):
-                    raise error
-        if (event := self._inflight.get(key)) is not None:
-            await event.wait()
-            return await self.content(url, accept=accept)
-        event = anyio.Event()
-        self._inflight[key] = event
-        try:
-            async with self.limiter:
-                response = await self.client.get(url, headers={"Accept": accept} if accept is not None else None)
-                response.raise_for_status()
-                data = response.content
-        except EXPECTED_ERRORS as error:
-            self._cache[key] = Error(error)
-            raise
-        else:
-            self._cache[key] = Ok(data)
-            return data
-        finally:
-            self._inflight.pop(key, None)
-            event.set()
+    async def content(self, url: str, /, *, accept: str = "*/*") -> bytes:
+        """Read each metadata document once in a run."""
+        lock, held = self._metadata.setdefault((url, accept), (anyio.Lock(), []))
+        async with lock:
+            if not held:
+                token = self.env.get("GITHUB_TOKEN") if httpx.URL(url).host == GITHUB_API_HOST else None
+                async with self.limiter:
+                    response = await self.client.get(url, headers={"Accept": accept} | ({"Authorization": f"Bearer {token}"} if token else {}))
+                held.append(response.raise_for_status().content)
+        return held[0]
 
     async def page_batches(self, route: str, /) -> AsyncIterator[tuple[GitHubRelease, ...]]:
         """Yield GitHub API release pages on demand, stopping at the first empty page."""
         for page in count(1):
-            if not (records := DECODE_RELEASES(await self.content(f"https://{GITHUB_API_HOST}/repos/{route}?page={page}"))):
+            if not (records := msgspec.json.decode(await self.content(f"https://{GITHUB_API_HOST}/repos/{route}?page={page}"), type=tuple[GitHubRelease, ...])):
                 return
             yield records
 
@@ -700,25 +615,11 @@ class Resolver:
                 yield record
 
     async def published(self, urls: Iterable[str], /) -> bool:
-        """Report whether every URL is published, falling back to a single-byte GET when HEAD is refused."""
+        """Report whether every URL is published, reading the response headers alone."""
 
         async def present(url: str) -> bool:
-            async with self.limiter:
-                response = await self.client.head(url)
-                if response.status_code == HTTPStatus.NOT_FOUND:
-                    return False
-                if response.status_code in HEAD_REFUSED_STATUSES:
-                    async with self.client.stream("GET", url, headers={"Range": "bytes=0-0"}) as probe:
-                        if probe.status_code == HTTPStatus.NOT_FOUND:
-                            return False
-                        if probe.status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE:
-                            return True
-                        probe.raise_for_status()
-                        if probe.status_code == HTTPStatus.PARTIAL_CONTENT and probe.headers.get("content-length") == "1":
-                            await probe.aread()
-                        return True
-                response.raise_for_status()
-                return True
+            async with self.limiter, self.client.stream("GET", url) as response:
+                return response.status_code != HTTPStatus.NOT_FOUND and response.raise_for_status().is_success
 
         return all((await gather_map(tuple((url, partial(present, url)) for url in dict.fromkeys(urls)))).values())
 
@@ -727,7 +628,7 @@ class Resolver:
         async with self.limiter, self.client.stream("GET", url) as response:
             response.raise_for_status()
             digest = hashlib.sha256()
-            async for chunk in response.aiter_bytes(STREAM_CHUNK_BYTES):
+            async for chunk in response.aiter_bytes():
                 digest.update(chunk)
             return sri(digest.hexdigest())
 
@@ -752,7 +653,7 @@ class Resolver:
 
     async def checkout(self, checkout: GiteaCheckout, commit: str, cached: GiteaRevision | None, /) -> GiteaRevision:
         """Resolve a commit's full revision, reuse a held pin of the same arguments, else hash the checkout as fetchFromGitea fetches it."""
-        arguments = msgspec.to_builtins(checkout) | {"rev": DECODE_GITEA_COMMIT(await self.content(checkout.commit(commit))).sha}
+        arguments = msgspec.to_builtins(checkout) | {"rev": msgspec.json.decode(await self.content(checkout.commit(commit)), type=GiteaCommit).sha}
         if cached is not None and msgspec.to_builtins(cached) == arguments | {"hash": cached.hash}:
             return cached
         if self.dry_run:
@@ -921,7 +822,7 @@ async def indexed(r: Resolver, source: JsonSource | XmlSource | GitSource, /) ->
 
 async def huggingface(r: Resolver, source: HuggingFaceSource, old: Pin | None, /) -> Pin:
     """Pin a commit or the highest versioned filename with its LFS digest."""
-    model = DECODE_HUGGINGFACE(await r.content(f"https://huggingface.co/api/models/{source.repo}?blobs=true"))
+    model = msgspec.json.decode(await r.content(f"https://huggingface.co/api/models/{source.repo}?blobs=true"), type=HuggingFaceModel)
     ref = model.sha if source.file is not None else "main"
     files = (
         Candidate(version, {"": url}, {url: digest} if digest is not None else frozendict())
@@ -969,7 +870,10 @@ async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None
     """Pin the newest alpha whose commit is published for every platform the source names, with that commit's source checkout."""
     feeds = await gather_map(tuple((url, partial(r.content, url)) for url in source.feeds))
     builds = tuple(
-        row for feed in feeds.values() for row in DECODE_BLENDER(feed) if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
+        row
+        for feed in feeds.values()
+        for row in msgspec.json.decode(feed, type=tuple[BlenderBuild, ...])
+        if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
     )
     commits = frozenset.intersection(*(frozenset(row.hash for row in builds if row.platform == platform) for platform in source.builds))
     match max((row for row in builds if row.hash in commits), key=lambda row: int(row.file_mtime), default=None):
@@ -1047,7 +951,7 @@ async def resolve(r: Resolver, source: Source, old: Pin | None, /) -> Pin:
         case MarketplaceSource():
             return await marketplace(r, source, old)
         case PyPISource():
-            project = DECODE_PYPI(await r.content(f"https://pypi.org/pypi/{source.pkg}/json"))
+            project = msgspec.json.decode(await r.content(f"https://pypi.org/pypi/{source.pkg}/json"), type=PyPIProject)
             match next((file for file in project.urls if file.filename.endswith(source.wheel) and not file.yanked), None):
                 case None:
                     raise LookupError(f"{source.pkg} publishes no {source.wheel} wheel")
@@ -1085,7 +989,7 @@ def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
 
 async def update_flake(root: Path, r: Resolver, pattern: re.Pattern[str], /) -> bool:
     """Update the flake inputs matching pattern and report whether an update ran."""
-    lock = DECODE_FLAKE_LOCK((root / "flake.lock").read_bytes())
+    lock = msgspec.json.decode((root / "flake.lock").read_bytes(), type=FlakeLock)
     root_inputs = lock.nodes[lock.root].inputs
     inputs = tuple(filter(pattern.search, root_inputs)) if pattern.pattern else ()
     if pattern.pattern and not inputs:
@@ -1107,7 +1011,7 @@ async def write_generated(root: Path, r: Resolver, /) -> tuple[StageFailure, ...
 async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], cadence: Cadence, /) -> tuple[StageFailure, ...]:
     """Resolve selected pins matching pattern and cadence, writing accepted changes and pruning dropped rows."""
     path = root / cfg.pins
-    pins = DECODE_PINS(path.read_bytes())
+    pins = msgspec.json.decode(path.read_bytes(), type=dict[str, Pin])
     selected = {name: source for name, source in cfg.spec.items() if pattern.search(name) and cadence.matches(nightly=source.is_nightly)}
     resolved, failures = partition_results(await run_all(tuple((name, partial(resolve, r, source, pins.get(name))) for name, source in selected.items())))
     updates = {name: pin for name, pin in resolved.items() if pin != pins.get(name)}
@@ -1163,7 +1067,7 @@ async def update_tools(
 
     async def git_hashes(uv_root: str) -> tuple[StageFailure, ...]:
         path = root / uv_root / "git-hashes.json"
-        held = DECODE_STR_MAP(path.read_bytes()) if path.exists() else {}
+        held = msgspec.json.decode(path.read_bytes(), type=dict[str, str]) if path.exists() else {}
         uv_locks = (root / row.dir / row.kind for row in cfg.locks if row.kind is LockKind.UV and row.root == uv_root)
         sources = sorted({str(package["source"]["git"]) for lock in uv_locks for package in tomllib.loads(lock.read_text(encoding="utf-8"))["package"] if "git" in package.get("source", {})})
 
@@ -1276,7 +1180,7 @@ async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern:
         tap = f"local/casks-update-{Path(home).name.rsplit('-', 1)[-1].lower()}"
         tap_dir = Path((await run("brew", "--repository", tap, env=env)).strip())
         brew_env = {**env, "XDG_CONFIG_HOME": home}
-        limit = anyio.CapacityLimiter(BREW_CONCURRENCY)
+        limit = anyio.CapacityLimiter(4)
 
         async def bump_entry(token: str, entry: LivecheckEntry) -> tuple[StageFailure, ...]:
             match entry:
@@ -1304,7 +1208,7 @@ async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern:
         async def check_one(token: str) -> tuple[StageFailure, ...]:
             async with limit:
                 raw = await run("brew", "livecheck", "--json", "--cask", f"{tap}/{token}", env=brew_env, check=False)
-            return await collect_failures(tuple((f"cask:{token}", partial(bump_entry, token, entry)) for entry in DECODE_LIVECHECK(raw.encode())))
+            return await collect_failures(tuple((f"cask:{token}", partial(bump_entry, token, entry)) for entry in msgspec.json.decode(raw.encode(), type=tuple[LivecheckEntry, ...])))
 
         def prepare_tap() -> None:
             tap_dir.mkdir(parents=True, exist_ok=True)
@@ -1325,7 +1229,7 @@ async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern:
 async def updated(args: argparse.Namespace, /) -> int:
     """Run selected stages in Mode order and report every expected failure."""
     root = Path((await run("git", "rev-parse", "--show-toplevel")).strip())
-    cfg = DECODE_CONFIG(args.config.read_bytes())
+    cfg = msgspec.json.decode(args.config.read_bytes(), type=Config)
     with locked((root / cfg.pins).parent):
         explicit = set(args.modes) | ({Mode.PACKAGES} if args.packages else set())
         selected = explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.GENERATED, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set())
@@ -1343,10 +1247,8 @@ async def updated(args: argparse.Namespace, /) -> int:
         async with httpx.AsyncClient(
             http2=True,
             follow_redirects=True,
-            max_redirects=MAX_REDIRECTS,
             timeout=REQUEST_TIMEOUT,
             headers={"User-Agent": "update-pins"},
-            auth=SameOriginBearer(token, GITHUB_API_HOST),
             limits=httpx.Limits(max_connections=REQUEST_CONCURRENCY * 2, max_keepalive_connections=REQUEST_CONCURRENCY),
         ) as client:
             r = Resolver(client=client, limiter=limiter, dry_run=args.dry_run, nixpkgs=cfg.nixpkgs, env=env)
