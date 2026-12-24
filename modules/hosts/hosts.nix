@@ -176,8 +176,9 @@ let
         threads = nullable types.ints.positive;
         cores = nullable types.ints.positive;
         jobs = defaultOption types.ints.positive 1;
-        memory = nullable types.ints.positive;
-        disk = nullable types.ints.positive;
+        guest = nullable (
+          record (lib.genAttrs [ "cores" "memory" "disk" ] (_: mkOption { type = types.ints.positive; }))
+        );
         keys =
           let
             generated = [ "user" ] ++ lib.optional (config.install != null || config.class == "windows") "host";

@@ -60,8 +60,8 @@ in
           vm = {
             hostname = row.name;
             settings = {
-              cpus = row.cores;
-              memsize = row.memory;
+              cpus = row.guest.cores;
+              memsize = row.guest.memory;
               auto-compress = "on";
               battery-status = "off";
               auto-switch-fullscreen = "off";
@@ -100,7 +100,7 @@ in
               auto-share-camera = "off";
             };
             devDrive = {
-              sizeMiB = row.disk;
+              sizeMiB = row.guest.disk;
               label = "Dev";
             };
             folders = [
