@@ -11,6 +11,8 @@ use tokio::task::JoinError;
 pub(crate) enum CacheError {
     #[error("unauthorized request")]
     Unauthorized,
+    #[error("anonymous requests read alone")]
+    Anonymous,
     #[error("invalid cache hash")]
     InvalidHash,
     #[error("artifact already exists")]
@@ -29,6 +31,7 @@ impl CacheError {
     pub(crate) const fn status(&self) -> StatusCode {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Anonymous => StatusCode::FORBIDDEN,
             Self::InvalidHash | Self::Archive(_) => StatusCode::BAD_REQUEST,
             Self::Conflict => StatusCode::CONFLICT,
             Self::NotFound => StatusCode::NOT_FOUND,

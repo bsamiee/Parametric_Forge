@@ -41,14 +41,16 @@ impl AppState {
         }
     }
 
-    fn requested(&self, headers: &HeaderMap, hash: String) -> Result<CacheHash, CacheError> {
+    fn writer(&self, headers: &HeaderMap) -> Result<(), CacheError> {
         headers
             .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
+            .ok_or(CacheError::Anonymous)?
+            .to_str()
+            .ok()
             .and_then(|value| value.strip_prefix("Bearer "))
             .filter(|token| blake3::hash(token.as_bytes()) == self.token)
+            .map(drop)
             .ok_or(CacheError::Unauthorized)
-            .and_then(|_| CacheHash::parse(hash))
     }
 }
 
@@ -65,12 +67,11 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
 #[tracing::instrument(skip_all, fields(hash))]
 async fn get_artifact(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Path(hash): Path<String>,
 ) -> Result<Response, CacheError> {
     let mut transfer = state.telemetry.begin(Operation::Get);
     let parts = async {
-        let hash = state.requested(&headers, hash)?;
+        let hash = CacheHash::parse(hash)?;
         let store = Arc::clone(&state.store);
         task::spawn_blocking(move || store.read(&hash)).await?
     }
@@ -106,13 +107,22 @@ async fn put_artifact(
     let mut transfer = state.telemetry.begin(Operation::Put);
     let size = body.size_hint().lower();
     let stored = async {
-        let hash = state.requested(&headers, hash)?;
-        let store = Arc::clone(&state.store);
         let received = body
             .into_data_stream()
             .map_err(|error| io::Error::new(ErrorKind::ConnectionAborted, error));
-        let archive = SyncIoBridge::new(StreamReader::new(received));
-        task::spawn_blocking(move || store.write(&hash, archive)).await?
+        match state.writer(&headers) {
+            Ok(()) => {
+                let hash = CacheHash::parse(hash)?;
+                let store = Arc::clone(&state.store);
+                let archive = SyncIoBridge::new(StreamReader::new(received));
+                task::spawn_blocking(move || store.write(&hash, archive)).await?
+            }
+            refused => received
+                .try_for_each(async |_| Ok(()))
+                .await
+                .map_err(CacheError::from)
+                .and(refused),
+        }
     }
     .await;
     transfer.settle(stored.as_ref().map(|()| (Outcome::Stored, size)));

@@ -15,7 +15,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use reqwest::StatusCode;
-use reqwest::blocking::{Body, Client};
+use reqwest::blocking::{Body, Client, RequestBuilder};
 use rstest::rstest;
 use rustix::process::{Pid, Signal, kill_process};
 use tar::{Builder, Header};
@@ -255,6 +255,34 @@ fn result_whose_client_leaves_before_its_end_leaves_nothing() -> Outcome {
     assert_eq!(stored(folder.path())?, 0);
     let server = Server::over(folder.path())?;
     assert_eq!(server.put("result", whole)?, StatusCode::OK);
+    Ok(())
+}
+
+#[test]
+fn result_is_read_by_anyone_and_written_with_the_token_alone() -> Outcome {
+    let folder = TempDir::new()?;
+    let server = Server::over(folder.path())?;
+    let whole = packed([("file", &*noise("file", 64 * LARGE))])?;
+    let put = |token: Option<&str>| {
+        token
+            .into_iter()
+            .fold(
+                server.client.put(server.url("result")).body(whole.clone()),
+                RequestBuilder::bearer_auth,
+            )
+            .send()
+            .map(|answer| answer.status())
+    };
+
+    assert_eq!(put(None)?, StatusCode::FORBIDDEN);
+    assert_eq!(put(Some("another"))?, StatusCode::UNAUTHORIZED);
+    assert_eq!(stored(folder.path())?, 0);
+    assert_eq!(put(Some(TOKEN))?, StatusCode::OK);
+    let read = server.client.get(server.url("result")).send()?;
+    assert_eq!(
+        content(&read.error_for_status()?.bytes()?)?,
+        content(&whole)?
+    );
     Ok(())
 }
 

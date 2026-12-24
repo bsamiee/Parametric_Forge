@@ -43,6 +43,7 @@ pub(crate) enum Outcome {
     Miss,
     Stored,
     Present,
+    Refused,
     Failed,
     Interrupted,
 }
@@ -90,9 +91,8 @@ impl Transfer {
                 CacheError::Conflict => Outcome::Present,
                 CacheError::NotFound => Outcome::Miss,
                 CacheError::Archive(_) | CacheError::Stopped(_) => Outcome::Interrupted,
-                CacheError::Unauthorized | CacheError::InvalidHash | CacheError::Disk(_) => {
-                    Outcome::Failed
-                }
+                CacheError::Unauthorized | CacheError::Anonymous => Outcome::Refused,
+                CacheError::InvalidHash | CacheError::Disk(_) => Outcome::Failed,
             };
             (outcome, self.bytes)
         });
