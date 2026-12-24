@@ -119,6 +119,9 @@ in
         [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] || {
           ${dedupBashPath "$_flakenv_path:$PATH"}
         }
+        ${config.lib.shell.exportAll (
+          lib.filterAttrs (name: _: lib.hasPrefix "OTEL_" name) config.home.sessionVariables
+        )}
       '';
 
       trustInto =
