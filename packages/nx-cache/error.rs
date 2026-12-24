@@ -23,6 +23,10 @@ pub(crate) enum CacheError {
     PayloadTooLarge,
     #[error("artifact not found")]
     NotFound,
+    #[error("cache capacity or concurrency limit reached")]
+    Overloaded,
+    #[error("service is shutting down")]
+    Closing,
     #[error("request body ended early: {0}")]
     Body(axum::Error),
     #[error("disk operation failed: {0}")]
@@ -37,22 +41,67 @@ pub(crate) enum CacheError {
 
 impl CacheError {
     pub(crate) fn status(&self) -> StatusCode {
-        match self {
+        match self.root() {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::InvalidHash | Self::Body(_) => StatusCode::BAD_REQUEST,
             Self::Conflict => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Disk(_) | Self::Remote(_) => StatusCode::BAD_GATEWAY,
-            Self::Stopped(_) => StatusCode::SERVICE_UNAVAILABLE,
-            Self::Fill(cause) => cause.status(),
+            Self::Overloaded | Self::Closing | Self::Stopped(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Disk(_) | Self::Remote(_) | Self::Fill(_) => StatusCode::BAD_GATEWAY,
+        }
+    }
+
+    pub(crate) fn root(&self) -> &Self {
+        match self {
+            Self::Fill(cause) => cause.root(),
+            _ => self,
         }
     }
 
     pub(crate) fn is_io(&self) -> bool {
-        match self {
+        match self.root() {
             Self::Disk(_) => true,
             Self::Remote(error) => matches!(error.kind(), ErrorKind::IOError),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_local_corrupt(&self) -> bool {
+        matches!(
+            self.root(),
+            Self::Disk(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::InvalidData
+                        | io::ErrorKind::UnexpectedEof
+                )
+        )
+    }
+
+    pub(crate) fn is_retryable(&self) -> bool {
+        match self.root() {
+            Self::Disk(_) => !self.is_local_corrupt(),
+            Self::Remote(error) => match error.kind() {
+                ErrorKind::InputInvalid
+                | ErrorKind::ObjectNotDiscoverable
+                | ErrorKind::OperationCancelled => false,
+                ErrorKind::ServiceError => !matches!(
+                    error.code(),
+                    Some(
+                        "AccessDenied"
+                            | "BadRequest"
+                            | "EntityTooLarge"
+                            | "InvalidAccessKeyId"
+                            | "InvalidArgument"
+                            | "MalformedXML"
+                            | "NoSuchBucket"
+                            | "SignatureDoesNotMatch"
+                    )
+                ),
+                _ => true,
+            },
             _ => false,
         }
     }

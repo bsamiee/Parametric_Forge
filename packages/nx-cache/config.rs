@@ -11,6 +11,8 @@ use clap::{Args, Parser};
 pub(crate) struct S3Settings {
     #[arg(long, env, value_parser = NonEmptyStringValueParser::new())]
     pub(crate) s3_bucket_name: String,
+    #[arg(long, env, default_value = "")]
+    pub(crate) s3_prefix: String,
     #[arg(long, env, value_parser = NonEmptyStringValueParser::new())]
     pub(crate) s3_endpoint_url: String,
     #[arg(long, env, value_parser = parse_throughput)]

@@ -36,6 +36,10 @@ in
       inherit (config.local.site.network) cloudflare;
       opnix = config.services.onepassword-secrets;
       socket = lib.head config.local.listeners.nx-cache;
+      dependencies = [
+        "network-online.target"
+        "opentelemetry-collector.service"
+      ];
       credentials = {
         SERVICE_ACCESS_TOKEN = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
         AWS_ACCESS_KEY_ID = "NX_CACHE_S3_ACCESS_KEY";
@@ -72,8 +76,8 @@ in
       systemd.services.nx-cache = {
         description = "Nx remote cache server";
         wantedBy = [ "multi-user.target" ];
-        wants = [ "network-online.target" ];
-        after = [ "network-online.target" ];
+        wants = dependencies;
+        after = dependencies;
         stopIfChanged = false;
         environment = telemetry config.local // {
           BIND_ADDRESS = socket.address;

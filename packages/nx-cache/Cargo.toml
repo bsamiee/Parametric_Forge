@@ -29,12 +29,12 @@ opentelemetry-appender-tracing = { version = "0.33", default-features = false }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "logs", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "metrics"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
-rustix = { version = "1.1", default-features = false, features = ["fs", "net", "std"] }
+rustix = { version = "1.1", default-features = false, features = ["fs", "net", "process", "std", "system"] }
 sha2 = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 

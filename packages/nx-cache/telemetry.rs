@@ -45,6 +45,7 @@ pub(crate) enum Outcome {
     Miss,
     Stored,
     Present,
+    Rejected,
     Failed,
     Interrupted,
 }
@@ -59,6 +60,17 @@ pub(crate) enum CacheTier {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
+pub(crate) struct ActiveUpload {
+    telemetry: Arc<Telemetry>,
+}
+
+impl Drop for ActiveUpload {
+    fn drop(&mut self) {
+        self.telemetry.upload_active.add(-1, &[]);
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct Transfer {
     telemetry: Arc<Telemetry>,
     operation: Operation,
@@ -70,9 +82,13 @@ pub(crate) struct Transfer {
 }
 
 impl Transfer {
-    pub(crate) fn respond(&mut self, tier: CacheTier) {
+    pub(crate) fn respond(&mut self, tier: CacheTier, size: u64) {
         self.tier = Some(tier);
         self.status = Some(StatusCode::OK);
+        self.outcome = match size {
+            0 => Outcome::Hit,
+            _ => Outcome::Interrupted,
+        };
         self.telemetry.first_byte.record(
             self.started.elapsed().as_secs_f64(),
             &[KeyValue::new("cache.tier", tier.into_str())],
@@ -94,12 +110,26 @@ impl Transfer {
         self.bytes = bytes;
     }
 
+    pub(crate) fn activate(&self) -> ActiveUpload {
+        self.telemetry.upload_active.add(1, &[]);
+        ActiveUpload {
+            telemetry: Arc::clone(&self.telemetry),
+        }
+    }
+
+    pub(crate) fn retry(&self) {
+        self.telemetry.upload_retries.add(1, &[]);
+    }
+
     pub(crate) fn fail(&mut self, error: &CacheError) {
         self.status = Some(error.status());
-        self.outcome = match error {
+        self.outcome = match error.root() {
             CacheError::Conflict => Outcome::Present,
-            CacheError::Body(_) | CacheError::Stopped(_) => Outcome::Interrupted,
-            _ if error.status() == StatusCode::NOT_FOUND => Outcome::Miss,
+            CacheError::Overloaded => Outcome::Rejected,
+            CacheError::Body(_) | CacheError::Closing | CacheError::Stopped(_) => {
+                Outcome::Interrupted
+            }
+            CacheError::NotFound => Outcome::Miss,
             _ => Outcome::Failed,
         };
         if let CacheError::Disk(_) | CacheError::Remote(_) = error {
@@ -151,12 +181,15 @@ impl Drop for Transfer {
 
 #[derive(Debug)]
 pub(crate) struct Telemetry {
-    meter: Meter,
     requests: Counter<u64>,
     first_byte: Histogram<f64>,
     served: (Counter<u64>, Histogram<f64>),
     remote: (Counter<u64>, Histogram<f64>),
+    coalesced: Counter<u64>,
     upload_depth: UpDownCounter<i64>,
+    upload_active: UpDownCounter<i64>,
+    upload_retries: Counter<u64>,
+    meter: Meter,
 }
 
 impl Telemetry {
@@ -217,14 +250,30 @@ impl Telemetry {
                     "Time from the start of a fill or the acceptance of an upload to its end",
                 ),
             ),
+            coalesced: meter
+                .u64_counter("cache.fill.coalesced")
+                .with_unit("{request}")
+                .with_description("Artifact requests that joined a running fill")
+                .build(),
             upload_depth: meter
                 .i64_up_down_counter("cache.upload.queue.depth")
                 .with_unit("{job}")
                 .with_description("Accepted artifacts awaiting object storage")
                 .build(),
+            upload_active: meter
+                .i64_up_down_counter("cache.upload.active")
+                .with_unit("{job}")
+                .with_description("Artifacts actively transferring to object storage")
+                .build(),
+            upload_retries: meter
+                .u64_counter("cache.upload.retries")
+                .with_unit("{retry}")
+                .with_description("Upload attempts retried after transient failures")
+                .build(),
             meter,
         };
         telemetry.upload_depth.add(0, &[]);
+        telemetry.upload_active.add(0, &[]);
         Ok((logs, provider, Arc::new(telemetry)))
     }
 
@@ -239,6 +288,10 @@ impl Telemetry {
             outcome: Outcome::Interrupted,
             bytes: 0,
         }
+    }
+
+    pub(crate) fn coalesced(&self) {
+        self.coalesced.add(1, &[]);
     }
 
     pub(crate) fn observe(&self, disk: &Arc<DiskCache>) {
@@ -256,6 +309,11 @@ impl Telemetry {
             "cache.disk.usage",
             "Bytes stored in the local disk cache",
             DiskCache::usage,
+        );
+        gauge(
+            "cache.disk.unpersisted",
+            "Bytes stored locally awaiting remote confirmation",
+            DiskCache::unpersisted,
         );
         gauge(
             "cache.disk.limit",
