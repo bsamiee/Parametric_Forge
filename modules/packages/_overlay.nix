@@ -468,7 +468,10 @@ let
           xar -xf "$src"
           mkdir -p "$bundle"
           gzip -dc ./*.pkg/Payload | cpio -idm --quiet -D "$bundle"
-          printf '%s\n' '#!/bin/sh' 'exec "$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld)" "$@"' > "$bundle/usr/bin/ld"
+          printf '%s\n' '#!/bin/sh' \
+            'ld=$(/usr/bin/xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find ld) || exit' \
+            'for arg; do case $arg in -lto_library|-lto_library=*) exec "$ld" "$@" ;; esac; done' \
+            'exec "$ld" -lto_library "''${ld%/*/*}/lib/libLTO.dylib" "$@"' > "$bundle/usr/bin/ld"
           chmod 555 "$bundle/usr/bin/ld"
           mv "$bundle/usr/bin/dsymutil" "$bundle/usr/bin/llvm-dsymutil"
           printf '%s\n' '#!/bin/sh' 'exec "''${0%/*}/llvm-dsymutil" --verify-dwarf=none "$@"' > "$bundle/usr/bin/dsymutil"
