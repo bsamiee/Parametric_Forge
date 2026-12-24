@@ -16,7 +16,11 @@ python3Packages.buildPythonApplication {
     rev = "311a479de1ef92d7f5547181c31fd856f8c6e7cd";
     hash = "sha256-VrD3dnTwWrRR204rJ2Ip2/hVVklw/bVXZiHKsyls8eM=";
   };
-  patches = [ ../modules/packages/patches/ctcache.patch ];
+  postPatch = ''
+    cp ${./replay.py} src/ctcache/replay.py
+    substituteInPlace src/ctcache/clang_tidy_cache.py --replace-fail \
+      'return run_clang_tidy_cached(log, opts)' 'from ctcache.replay import replay; return replay(log, opts)'
+  '';
   env.SETUPTOOLS_SCM_PRETEND_VERSION = "1.2.0";
   build-system = [ python3Packages.setuptools-scm ];
   nativeBuildInputs = [ python3Packages.pythonRelaxDepsHook ];
