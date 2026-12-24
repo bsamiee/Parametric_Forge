@@ -8,6 +8,7 @@
     }:
     let
       inherit (config.local) host;
+      inherit (pkgs.stdenv.hostPlatform) isLinux;
 
       # --- [PATHS] ----------------------------------------------------------------------
 
@@ -45,6 +46,31 @@
       table =
         cell: lib.concatMapAttrsStringSep " " (h: v: "[${h}]=${lib.escapeShellArg (cell v)}") harnesses;
       usage = "usage: zellij-agent-resume ${lib.concatStringsSep "|" (lib.attrNames harnesses)}";
+      readParent =
+        if isLinux then
+          ''
+            read_proc_stat() {
+              local raw
+              { raw=$(<"/proc/$1/stat"); } 2>/dev/null && read -ra stat_fields <<<"''${raw##*') '}"
+            }
+            read_proc_stat "$PPID" || exit 0
+            pgid=''${stat_fields[2]-}
+            [[ $pgid =~ ^[1-9][0-9]*$ && $pgid == "''${stat_fields[5]-}" ]] || exit 0
+            { mapfile -d "" -t cmdline <"/proc/$PPID/cmdline"; } 2>/dev/null || exit 0
+            args=("''${cmdline[@]:1}")
+          ''
+        else
+          ''
+            read -ra proc < <(${ps} -ww -o pgid=,tpgid=,args= -p "$PPID") || exit 0
+            [[ ''${proc[0]-} =~ ^[1-9][0-9]*$ && ''${proc[0]} == "''${proc[1]-}" ]] || exit 0
+            pgid=''${proc[0]}
+            args=("''${proc[@]:3}")
+          '';
+      checkForeground =
+        if isLinux then
+          ''read_proc_stat "$pgid" && [[ ''${stat_fields[5]-} == "$pgid" ]] || exit 0''
+        else
+          ''read -r foreground < <(${ps} -o tpgid= -p "$pgid") && [[ $foreground == "$pgid" ]] || exit 0'';
       agentResume = pkgs.writeShellApplication {
         name = "zellij-agent-resume";
         runtimeInputs = [
@@ -68,11 +94,9 @@
           ((''${#meta[@]} == 3)) || exit 0
           event=''${meta[0]} id=''${meta[1]} cwd=''${meta[2]}
           [[ -n $id && ($event == SessionEnd || -n $cwd) ]] || exit 0
-          read -ra proc < <(${ps} -o pgid=,tpgid=,args= -p "$PPID") || exit 0
-          [[ ''${proc[0]-} =~ ^[1-9][0-9]*$ && ''${proc[0]} == "''${proc[1]-}" ]] || exit 0
-          pgid=''${proc[0]}
+          ${readParent}
           one_shot_re="^(''${one_shots[$harness]})$"
-          for arg in "''${proc[@]:3}"; do
+          for arg in "''${args[@]}"; do
             [[ $arg =~ $one_shot_re ]] && exit 0
           done
           printf -v quoted_id '%q' "$id"
@@ -103,8 +127,7 @@
                 rm -f -- "$stamp"
                 ;;
               *)
-                read -r foreground < <(${ps} -o tpgid= -p "$pgid") || exit 0
-                [[ $foreground == "$pgid" ]] || exit 0
+                ${checkForeground}
                 has_ended && exit 0
                 next="$stamp.$$"
                 trap 'rm -f -- "$next"' EXIT

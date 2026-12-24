@@ -470,8 +470,8 @@ in
         zellij_granted=''${ sed ${
           lib.concatMapAttrsStringSep " " (
             node: _:
-            "-e ${lib.escapeShellArg "\\|^${
-              lib.escape [
+            let
+              pattern = lib.escape [
                 "\\"
                 "."
                 "*"
@@ -480,8 +480,9 @@ in
                 "^"
                 "$"
                 "|"
-              ] node
-            } {$|,\\|^}$|d"}"
+              ] node;
+            in
+            "-e ${lib.escapeShellArg "\\|^${pattern} {.*}$|d"} -e ${lib.escapeShellArg "\\|^${pattern} {$|,\\|^}$|d"}"
           ) grants
         } -- "$zellij_grants" 2>/dev/null; printf '%s' ${
           lib.escapeShellArg (
@@ -491,7 +492,7 @@ in
             ) grants
           )
         }; }
-        [[ ''${ cat -- "$zellij_grants" 2>/dev/null; } == "$zellij_granted" ]] ||
+        [[ -r $zellij_grants && $(<"$zellij_grants") == "$zellij_granted" ]] ||
           { run mkdir -p -- "''${zellij_grants%/*}" && run tee -- "$zellij_grants" >/dev/null; } <<<"$zellij_granted"
       '';
       config.local.initialFiles.zellij = {

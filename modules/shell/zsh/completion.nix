@@ -48,6 +48,7 @@
           autoload -Uz compinit
           compinit -u -d "$1/zcompdump"
           zcompile -R -- "$1/zcompdump.zwc" "$1/zcompdump"
+          print -r -- "''${(j:,:)''${(@)''${(@ok)_comps:#*,*}:#-*}}" > "$1/commands"
         ''} _ "$out"
       '';
       zstyles =
@@ -83,6 +84,10 @@
           };
     in
     {
+
+      # --- [MODULE_ARGUMENTS] -----------------------------------------------------------
+
+      _module.args.zshCompCommands = "${compDump}/commands";
 
       # --- [ZSH] ------------------------------------------------------------------------
 

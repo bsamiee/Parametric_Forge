@@ -7,6 +7,7 @@
       config,
       lib,
       pkgs,
+      zshCompCommands,
       zshInit,
       ...
     }:
@@ -28,7 +29,7 @@
             "    fi"
             "  fi"
           ];
-          newExec = "  local -a _cw=(\"\${(@Q)words[1,CURRENT]}\"); _cw[-1]=\${_cw[-1]#[\\'\\\"]}; lines=\"\$(${lib.escapeShellArg carapaceBin} \"\${command}\" zsh \"\${(@)_cw}\" 2>/dev/null)\"";
+          newExec = "  local -a _cw=(\"\${(@Q)words[1,CURRENT]}\"); local _q _u; [[ \$_cw[-1] == \$words[CURRENT] && \$_cw[-1] == *[\\'\\\"]* ]] && for _q in \\' \\\"; do _u=\${(Q)\${:-\$_cw[-1]\$_q}}; [[ \$_u != \$_cw[-1]\$_q ]] && { _cw[-1]=\$_u; break }; done; lines=\"\$(${lib.escapeShellArg carapaceBin} \"\${command}\" zsh \"\${(@)_cw}\" 2>/dev/null)\"";
         in
         [
           [
@@ -40,34 +41,13 @@
             ''local -a _hd=(); local _k; for _k in ''${(k)nameddirs}; do _hd+=("$_k=$nameddirs[$_k]"); done; declare -x CARAPACE_ZSH_HASH_DIRS="''${(F)_hd}"''
           ]
           [
-            ''declare -x CARAPACE_SHELL_BUILTINS="$(print -roC1 -- ''${(k)builtins})"''
-            ''declare -x CARAPACE_SHELL_BUILTINS="''${(Fok)builtins}"''
-          ]
-          [
-            ''declare -x CARAPACE_SHELL_FUNCTIONS="$(print -l ''${(ok)functions})"''
-            ''declare -x CARAPACE_SHELL_FUNCTIONS="''${(Fok)functions}"''
-          ]
-          [
-            ''declare -x CARAPACE_SHELL_JOBS="$(print -l ''${''${(k)jobtexts}/#/%%%%})"''
-            ''declare -x CARAPACE_SHELL_JOBS="''${(F)''${(@)''${(k)jobtexts}/#/%%%%}}"''
-          ]
-          [
-            ''declare -x CARAPACE_SHELL_VARIABLES="$(print -l ''${(ok)parameters})"''
-            ''declare -x CARAPACE_SHELL_VARIABLES="''${(Fok)parameters}"''
-          ]
-          [
             oldExec
             newExec
-          ]
-          [
-            "compdef _carapace_completer "
-            "() { local cmd; for cmd; do (( $+_comps[$cmd] )) || _comps[$cmd]=_carapace_completer; done } "
           ]
         ];
       carapaceInit =
         zshInit "carapace-init"
           {
-            CARAPACE_BUILTINS = "zsh";
             CARAPACE_ENV = "0";
             XDG_CONFIG_HOME =
               config.xdg.configFile
@@ -77,9 +57,9 @@
           }
           ''
             export XDG_CACHE_HOME=$TMPDIR
-            ${carapaceBin} _carapace zsh > $out/init.zsh
+            CARAPACE_EXCLUDES=$(<${zshCompCommands}) PATH="$XDG_CONFIG_HOME/carapace/bin:$PATH" \
+              ${carapaceBin} _carapace zsh > $out/init.zsh
             substituteInPlace $out/init.zsh \
-              --replace-fail "export PATH=\"$XDG_CONFIG_HOME/carapace/bin:\$PATH\"" "" \
               ${lib.concatMapStringsSep " \\\n              " (
                 pair: "--replace-fail ${lib.escapeShellArg (lib.head pair)} ${lib.escapeShellArg (lib.last pair)}"
               ) carapaceSubs}
