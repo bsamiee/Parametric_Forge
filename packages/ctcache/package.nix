@@ -1,5 +1,6 @@
 {
   fetchFromGitHub,
+  lib,
   nix-update-script,
   python3Packages,
 }:
@@ -26,6 +27,24 @@ python3Packages.buildPythonApplication {
   nativeBuildInputs = [ python3Packages.pythonRelaxDepsHook ];
   pythonRemoveDeps = [ "flask" ];
   dependencies = [ python3Packages.requests ];
+  makeWrapperArgs = [
+    "--run"
+    ''export CTCACHE_DIR="''${CTCACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/ctcache}"''
+  ]
+  ++
+    lib.concatMap
+      (name: [
+        "--set-default"
+        "CTCACHE_${name}"
+        "1"
+      ])
+      [
+        "HASH_INCLUDED_FILES"
+        "LOCAL"
+        "NO_LOCAL_STATS"
+        "SAVE_OUTPUT"
+        "STRIP_SRC"
+      ];
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   meta = {
     description = "Cache for clang-tidy static analysis results";

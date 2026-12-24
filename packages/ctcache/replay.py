@@ -168,8 +168,8 @@ def replay(log: logging.Logger, opts: ClangTidyCacheOpts) -> int:
     rest = iter(given[:split])
     words = [f"{word}={next(rest, '')}" if word.startswith("-") and word.lstrip("-") in VALUED else word for word in rest]
     tidy, sources = [words[0], *(word for word in words[1:] if word.startswith("-"))], [word for word in words[1:] if not word.startswith("-")]
-    repository = next((str(folder) for folder in Path(*sources[:1]).absolute().parents if (folder / ".git").exists()), None) if opts.strip_src() else None
-    roots = [os.path.normpath(item) for item in (os.getenv("CTCACHE_STRIP") or repository or "").split(os.pathsep) if item and Path(item).is_dir()]
+    repositories = [str(folder) for folder in Path(os.path.abspath(Path(*sources[:1]))).parents[:-1] if (folder / ".git").exists()] if opts.strip_src() else []
+    roots = [os.path.normpath(item) for item in os.getenv("CTCACHE_STRIP", "").split(os.pathsep) if item and Path(item).is_dir()] or repositories
     cache, key = ClangTidyCache(log, opts), None
     try:
         key = None if getenv_boolean_flag("CTCACHE_DISABLE") else digest(opts, tidy, sources, given[split + 1 :] if split < len(given) else None, roots)

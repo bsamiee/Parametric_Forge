@@ -43,12 +43,6 @@
           ]
         ) (_: pkgs.local.sccache.meta.mainProgram)
         // {
-          CTCACHE_DIR = "${xdg.cacheHome}/ctcache";
-          CTCACHE_LOCAL = "1";
-          CTCACHE_HASH_INCLUDED_FILES = "1";
-          CTCACHE_NO_LOCAL_STATS = "1";
-          CTCACHE_SAVE_OUTPUT = "1";
-          CTCACHE_STRIP_SRC = "1";
           SCCACHE_ALLOW_INCREMENTAL = "1";
           SCCACHE_BASEDIRS_GIT_ROOT = "1";
           SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
