@@ -18,12 +18,40 @@ from ctcache.clang_tidy_cache import ClangTidyCache, ClangTidyCacheHash, ClangTi
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-VALUED = frozenset(
-    "checks config config-file exclude-header-filter export-fixes extra-arg extra-arg-before format-style header-filter line-filter load p removed-arg store-check-profile vfsoverlay warnings-as-errors".split()
-)
-UNKEYED = frozenset("fix fix-errors fix-notes export-fixes enable-check-profile store-check-profile vfsoverlay removed-arg enable-module-headers-parsing".split())
-UNSEEN = frozenset("-fmodules -fimplicit-modules -fimplicit-module-maps -fmodules-cache-path -fprebuilt-module-path -fapinotes -fapinotes-modules -ast-merge -verify -load -plugin -add-plugin".split())
-WRITTEN = frozenset("-dependency-file -dependency-dot -serialize-diagnostic-file -header-include-file -fdeps-file -module-dependency-dir -ftime-trace -fmodule-output".split())
+VALUED = frozenset([
+    "checks",
+    "config",
+    "config-file",
+    "exclude-header-filter",
+    "export-fixes",
+    "extra-arg",
+    "extra-arg-before",
+    "format-style",
+    "header-filter",
+    "line-filter",
+    "load",
+    "p",
+    "removed-arg",
+    "store-check-profile",
+    "vfsoverlay",
+    "warnings-as-errors",
+])
+UNKEYED = frozenset(["fix", "fix-errors", "fix-notes", "export-fixes", "enable-check-profile", "store-check-profile", "vfsoverlay", "removed-arg", "enable-module-headers-parsing"])
+UNSEEN = frozenset([
+    "-fmodules",
+    "-fimplicit-modules",
+    "-fimplicit-module-maps",
+    "-fmodules-cache-path",
+    "-fprebuilt-module-path",
+    "-fapinotes",
+    "-fapinotes-modules",
+    "-ast-merge",
+    "-verify",
+    "-load",
+    "-plugin",
+    "-add-plugin",
+])
+WRITTEN = frozenset(["-dependency-file", "-dependency-dot", "-serialize-diagnostic-file", "-header-include-file", "-fdeps-file", "-module-dependency-dir", "-ftime-trace", "-fmodule-output"])
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -55,7 +83,7 @@ def content(path: str) -> str:
     return str(real) if real.is_relative_to("/nix/store") else f"{real} {hashlib.sha256(real.read_bytes()).hexdigest()}"
 
 
-def output(command: Sequence[str], directory: str | None = None) -> str:
+def output(command: Sequence[str], directory: Path | None = None) -> str:
     """Return what a tool prints, or refuse the run it fails for."""
     ran = subprocess.run(command, cwd=directory, capture_output=True, check=False)
     if ran.returncode or not ran.stdout:
@@ -63,7 +91,7 @@ def output(command: Sequence[str], directory: str | None = None) -> str:
     return os.fsdecode(ran.stdout)
 
 
-def frontend(command: Sequence[str], directory: str | None) -> list[str]:
+def frontend(command: Sequence[str], directory: Path) -> list[str]:
     """Return the one compiler invocation the driver plans, response files and defaults expanded."""
     planned = subprocess.run([*command, "-fsyntax-only", "-###"], cwd=directory, capture_output=True, check=False)
     match [shlex.split(line) for line in os.fsdecode(planned.stderr).splitlines() if line.startswith(' "')]:
@@ -88,33 +116,35 @@ def inputs(opts: ClangTidyCacheOpts, tidy: Sequence[str], sources: Sequence[str]
     yield from map(content, [invoked, *(value for name, value in options if name == "load")])
     yield from (word for word in flags if not opts.exclude_hash(os.fsencode(word)))
 
-    folders = [os.path.dirname(invoked), os.path.dirname(os.path.realpath(invoked)), os.environ.get("PATH", os.defpath)]
+    folders = [str(Path(invoked).parent), str(Path(invoked).resolve().parent), os.environ.get("PATH", os.defpath)]
+    databases = [Path(value, "compile_commands.json") if Path(value).is_dir() else Path(value) for name, value in options if name == "p"]
+    entries = [entry for database in databases for entry in json.loads(database.read_bytes())]
     before, after = ([value for name, value in options if name == position] for position in ("extra-arg-before", "extra-arg"))
     for source in sources:
         match compiler:
             case None:
                 commands = [
-                    (entry.get("arguments") or split_command(entry["command"]), entry.get("directory"))
-                    for entry in opts._compile_commands_db or ()
-                    if os.path.realpath(os.path.join(entry.get("directory", ""), entry["file"])) == os.path.realpath(source)
+                    (entry.get("arguments") or split_command(entry["command"]), entry.get("directory", "."))
+                    for entry in entries
+                    if Path(entry.get("directory", "."), entry["file"]).resolve() == Path(source).resolve()
                 ]
             case [driver, *_] if not driver.startswith("-") and shutil.which(driver):
-                commands = [([*compiler, *({source} - {*compiler})], None)]
+                commands = [([*compiler, *({source} - {*compiler})], ".")]
             case _:
-                commands = [([shutil.which("clang", path=os.pathsep.join(folders)) or "clang", *compiler, source], None)]
+                commands = [([shutil.which("clang", path=os.pathsep.join(folders)) or "clang", *compiler, source], ".")]
         if not commands:
             raise UncachedRunError(f"{source} has no compile command")
         for (driver, *args), directory in commands:
-            at = directory or os.getcwd()
+            at = Path(directory).absolute()
             command = frontend([driver, *before, *args, *after], at)
             preprocessed = output([*command, "-D__clang_analyzer__=1", *(["-C"] if opts.keep_comments() else []), "-E", "-o", "-"], at)
             included = re.findall(r'^# \d+ "((?:[^"\\]|\\.)*)"', preprocessed, re.MULTILINE) if opts.hash_included_files() else []
-            read = dict.fromkeys(os.path.join(at, name) for name in [*(word.rpartition("=")[2] for word in command), *(re.sub(r"\\(.)", r"\1", name) for name in included)])
-            yield from [at, *(word for word in command if not opts.exclude_hash(os.fsencode(word))), preprocessed]
+            read = dict.fromkeys(str(at / name) for name in [*(word.rpartition("=")[2] for word in command), *(re.sub(r"\\(.)", r"\1", name) for name in included)])
+            yield from [str(at), *(word for word in command if not opts.exclude_hash(os.fsencode(word))), preprocessed]
             yield from map(content, filter(os.path.isfile, read))
 
     stated = any(name in {"config", "config-file"} for name, _ in options)
-    for source in {"" if stated else os.path.dirname(os.path.abspath(source)): source for source in sources}.values():
+    for source in {"." if stated else str(Path(source).absolute().parent): source for source in sources}.values():
         effective = output([*tidy, "--dump-config", source, *([] if compiler is None else ["--"])])
         yield os.fsdecode(remove_matching_line(os.fsencode(effective), "User:.*$|HeaderFilterRegex:.*$")) if opts.exclude_user_config() else effective
 
@@ -139,7 +169,7 @@ def replay(log: logging.Logger, opts: ClangTidyCacheOpts) -> int:
     words = [f"{word}={next(rest, '')}" if word.startswith("-") and word.lstrip("-") in VALUED else word for word in rest]
     tidy, sources = [words[0], *(word for word in words[1:] if word.startswith("-"))], [word for word in words[1:] if not word.startswith("-")]
     repository = next((str(folder) for folder in Path(*sources[:1]).absolute().parents if (folder / ".git").exists()), None) if opts.strip_src() else None
-    roots = [os.path.normpath(item) for item in opts._strip_list or [repository] if item and os.path.isdir(item)]
+    roots = [os.path.normpath(item) for item in (os.getenv("CTCACHE_STRIP") or repository or "").split(os.pathsep) if item and Path(item).is_dir()]
     cache, key = ClangTidyCache(log, opts), None
     try:
         key = None if getenv_boolean_flag("CTCACHE_DISABLE") else digest(opts, tidy, sources, given[split + 1 :] if split < len(given) else None, roots)
@@ -152,18 +182,19 @@ def replay(log: logging.Logger, opts: ClangTidyCacheOpts) -> int:
             return 0
     except UncachedRunError as reason:
         log.debug(reason)
-    except Exception as error:
-        log.error(error)
+    except Exception:
+        log.exception("Cache lookup failed")
 
     ran = subprocess.run(given, capture_output=True, check=False)
     sys.stdout.buffer.write(ran.stdout)
     sys.stderr.buffer.write(ran.stderr)
     passed = ran.returncode == 0 and (not ran.stdout or opts.ignore_output())
+    diagnosed = ran.returncode > 0 and ran.stdout and os.getenv("CTCACHE_SAVE_ALL", "1") != "0"
     try:
-        if key and opts.save_output() and (passed or (ran.returncode > 0 and ran.stdout and os.getenv("CTCACHE_SAVE_ALL", "1") != "0")):
+        if key and opts.save_output() and (passed or diagnosed):
             cache.store_in_cache_with_data(key, json.dumps([ran.returncode, *(relocated(roots, os.fsdecode(text)) for text in (ran.stdout, ran.stderr))]).encode())
         elif key and passed:
             cache.store_in_cache(key)
-    except Exception as error:
-        log.error(error)
+    except Exception:
+        log.exception("Cache store failed")
     return ran.returncode
