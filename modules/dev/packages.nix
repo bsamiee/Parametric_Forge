@@ -136,6 +136,13 @@ in
           llmAgents.codex
         ];
 
+        # --- [BOATPARTY]
+
+        xdg.configFile."boatparty/account.toml" = lib.mkIf (config.local.host.sandboxes != null) {
+          source = (pkgs.formats.toml { }).generate "account.toml" config.local.host.sandboxes.account;
+          force = true;
+        };
+
         # --- [CARGO]
 
         home.sessionVariables = {

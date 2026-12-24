@@ -28,6 +28,9 @@ in
           shell_environment_policy.set.BASH_ENV =
             config.home-manager.users.${host.user}.home.sessionVariables.BASH_ENV;
         }
+        // lib.optionalAttrs (host.sandboxes != null) {
+          background_terminal_max_timeout = host.sandboxes.timeoutMs;
+        }
       );
 
       # --- [T3]
@@ -168,6 +171,9 @@ in
           CLAUDE_ENV_FILE = "${claudeEnv}";
           MCP_DISCOVERY_CACHE = "1";
           USE_BUILTIN_RIPGREP = "0";
+        }
+        // lib.optionalAttrs (host.sandboxes != null) {
+          BASH_DEFAULT_TIMEOUT_MS = toString host.sandboxes.timeoutMs;
         };
       };
 

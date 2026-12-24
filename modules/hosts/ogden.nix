@@ -24,6 +24,12 @@
     cores = 7;
     jobs = 4;
     builder.speedFactor = 8;
+    sandboxes.account.defaults = {
+      machine = "large";
+      lease_minutes = 5;
+      idle_minutes = 5;
+      starts_per_hour = 260;
+    };
     os = [
       {
         boot.kernelModules = [ "kvm-amd" ];

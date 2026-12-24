@@ -198,6 +198,31 @@ let
         builder = nullable (record {
           speedFactor = defaultOption types.ints.positive 1;
         });
+        sandboxes = nullable (
+          types.submodule (sandboxes: {
+            options = {
+              startSeconds = defaultOption types.ints.positive 360;
+              account = mkOption {
+                type = types.attrsOf types.anything;
+                default = { };
+                apply = lib.recursiveUpdate {
+                  version = 1;
+                  account = {
+                    machine = name;
+                    paid_starts = true;
+                  };
+                  defaults = {
+                    max_sandboxes = 200;
+                    acquire_wait_seconds = 90;
+                  };
+                };
+              };
+              timeoutMs = mkDerived types.ints.positive (
+                1000 * (sandboxes.config.account.defaults.acquire_wait_seconds + sandboxes.config.startSeconds)
+              );
+            };
+          })
+        );
         launchHost =
           nullable (types.enum (lib.attrNames hosts))
           // lib.optionalAttrs (launchers ? ${toString config.modality}) {

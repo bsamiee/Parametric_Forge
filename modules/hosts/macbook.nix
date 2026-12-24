@@ -11,6 +11,12 @@
     ];
     cores = 4;
     jobs = 1;
+    sandboxes.account.defaults = {
+      machine = "large";
+      lease_minutes = 5;
+      idle_minutes = 5;
+      starts_per_hour = 260;
+    };
     stateVersion = {
       os = 7;
       hm = "27.05";

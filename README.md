@@ -216,6 +216,27 @@ Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks 
 
 Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. LLVM follows the native channel. Each run finds the Dev Drive before it installs anything and formats the declared disk only while it is uninitialized. It copies the entries of an export's `folders` the guest lacks, points the machine environment variable of each name at its path, and offers those folders to `dotnet tool` as package sources. Desktop apps update independently. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
 
+### [02.6]-[SANDBOXES]
+
+Host rows with `sandboxes` run linked program names in Boat sandboxes, and rows without it run every program themselves:
+
+| [INDEX] | [ATTRIBUTE]    | [VALUE]                                                       |
+| :-----: | :------------- | :------------------------------------------------------------ |
+|  [01]   | `account`      | Tables of `account.toml` this host sets beyond Forge's values |
+|  [02]   | `startSeconds` | Longest start of one sandbox with its restore, `360` unset    |
+
+```nix
+local.hosts.<host>.sandboxes.account.defaults.idle_minutes = 5;
+```
+
+- Home Manager links `~/.config/boatparty/account.toml`, with the row's name as `[account] machine` and `paid_starts` on
+- `[defaults]` holds `max_sandboxes = 200` and `acquire_wait_seconds = 90` for every repository, and no table names one
+- `sandboxes = { }` gives a host Forge's values alone
+- Switches replace a file `boatparty` wrote over that link, so limits change in host rows
+- `acquire_wait_seconds` and `startSeconds` sum to one command wait per host
+- Claude Code takes that wait as `BASH_DEFAULT_TIMEOUT_MS` and Codex as `background_terminal_max_timeout`
+- Antigravity has no setting for command time
+
 ## [03]-[MAC_BOOTSTRAP]
 
 1. Install [upstream Nix for macOS](https://nix.dev/manual/nix/latest/installation/installing-binary#macos-installation)
