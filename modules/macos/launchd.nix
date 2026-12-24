@@ -13,7 +13,6 @@
       inherit (config.local.site.network) reverseDns;
       launcherDir = "/usr/local/libexec/${reverseDns}";
 
-      # A script that never reads the store runs inline, so it can run before the store volume mounts.
       launch =
         daemon:
         let
@@ -79,34 +78,17 @@
       inherit (config.local.site.network) reverseDns;
       logDir = "${config.local.host.logDir}/launchd";
       stateDir = "${config.xdg.stateHome}/launchd";
-      stateFile = "${stateDir}/session-variables";
       session = config.local.shell.literalSession // {
         PATH = config.local.shell.userPath;
       };
-      sessionNames = builtins.attrNames session;
+      names = pkgs.writeText "session-variable-names" (lib.concatLines (lib.attrNames session));
       applySession = pkgs.writeShellScript "session-variables" ''
-        set -eu
-        state=${lib.escapeShellArg stateFile}
-        [ ! -r "$state" ] || while IFS= read -r name || [ -n "$name" ]; do
-          case $name in
-            ""|${lib.concatStringsSep "|" sessionNames}) ;;
-            *) /bin/launchctl unsetenv "$name" || : ;;
-          esac
-        done <"$state"
-        ${lib.concatMapAttrsStringSep "\n" (
-          name: value:
-          "/bin/launchctl setenv ${
-            lib.escapeShellArgs [
-              name
-              value
-            ]
-          }"
-        ) session}
-        /bin/mkdir -p ${lib.escapeShellArg stateDir}
-        tmp="$state.tmp.$$"
-        trap '/bin/rm -f "$tmp"' EXIT
-        printf '%s\n' ${lib.escapeShellArgs sessionNames} >"$tmp"
-        /bin/mv -f "$tmp" "$state"
+        previous=${lib.escapeShellArg "${stateDir}/session-variables"}
+        [[ ! -r $previous ]] || LC_ALL=C /usr/bin/comm -23 "$previous" ${names} | /usr/bin/xargs /bin/launchctl unsetenv
+        /bin/launchctl setenv ${
+          lib.escapeShellArgs (lib.concatLists (lib.mapAttrsToList (name: value: [ name value ]) session))
+        }
+        /bin/cp -f ${names} "$previous"
       '';
     in
     {
@@ -123,9 +105,7 @@
                 Label = lib.mkOverride 900 "${reverseDns}.${name}";
                 StandardOutPath = lib.mkDefault "${logDir}/${name}.log";
                 StandardErrorPath = lib.mkDefault "${logDir}/${name}.log";
-                EnvironmentVariables = lib.mkIf (name != "session-variables") (
-                  lib.mapAttrs (_: lib.mkDefault) session
-                );
+                EnvironmentVariables = lib.mapAttrs (_: lib.mkDefault) session;
               };
             }
           )
