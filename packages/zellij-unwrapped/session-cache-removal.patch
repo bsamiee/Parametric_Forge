@@ -6,10 +6,10 @@ the global plugin data directory, so every ended session left an empty tree in
 the cache directory.
 
 diff --git a/zellij-server/src/plugins/mod.rs b/zellij-server/src/plugins/mod.rs
-index e8f5270..4d4ef7c 100644
+index 8cc6649..2124c66 100644
 --- a/zellij-server/src/plugins/mod.rs
 +++ b/zellij-server/src/plugins/mod.rs
-@@ -34,6 +34,7 @@ use wasm_bridge::{PipePopupRoute, WasmBridge};
+@@ -35,6 +35,7 @@ use wasm_bridge::{PipePopupRoute, WasmBridge};
  
  use crate::tab::{PopupBehavior, PopupPlacement};
  use zellij_utils::{
@@ -17,7 +17,7 @@ index e8f5270..4d4ef7c 100644
      data::{
          ClientInfo, CommandOrPlugin, Event, EventType, FloatingPaneCoordinates, InputMode,
          KeybindPresetInfo, KeybindPresetWithError, LayoutInfo, LayoutWithError, MessageToPlugin,
-@@ -1715,16 +1716,19 @@ pub(crate) fn plugin_thread_main(
+@@ -1738,16 +1739,19 @@ pub(crate) fn plugin_thread_main(
  
      wasm_bridge.cleanup();
  

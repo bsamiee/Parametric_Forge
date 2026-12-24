@@ -1,7 +1,7 @@
-diff --git i/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs w/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs
+diff --git a/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs b/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs
 index f211e3c..649af65 100644
---- i/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs	
-+++ w/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs	
+--- a/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs	
++++ b/LanguageExt.Core/Immutable Collections/Seq/DSL/SeqConcat.cs	
 @@ -157,11 +157,23 @@ internal class SeqConcat<A>(Seq<ISeqInternal<A>> ms) : ISeqInternal<A>
  
      public ISeqInternal<A> Strict()

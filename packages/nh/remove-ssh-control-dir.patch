@@ -1,6 +1,8 @@
+diff --git a/crates/nh-remote/src/remote.rs b/crates/nh-remote/src/remote.rs
+index 85f7d2f..84a2284 100644
 --- a/crates/nh-remote/src/remote.rs
 +++ b/crates/nh-remote/src/remote.rs
-@@ -203,6 +203,13 @@
+@@ -203,6 +203,13 @@ pub struct SshControlGuard {
  impl Drop for SshControlGuard {
    fn drop(&mut self) {
      cleanup_ssh_control_sockets(&self.control_dir);
@@ -13,3 +15,4 @@
 +    }
    }
  }
+ 
