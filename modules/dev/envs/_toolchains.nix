@@ -506,7 +506,7 @@ in
         setup = lib.optionalAttrs isLinux {
           cargo-home.run = ''
             store=''${XDG_DATA_HOME:-$HOME/.local/share}/cargo
-            [[ $CARGO_HOME -ef $store ]] || { mkdir -p -- "$store" && sudo ln -sfnT -- "$store" "$CARGO_HOME"; }
+            [[ -d $CARGO_HOME ]] || { mkdir -p -- "$store" && sudo ln -sT -- "$store" "$CARGO_HOME"; }
           '';
         };
         variables = {
