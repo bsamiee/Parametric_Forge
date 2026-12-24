@@ -53,9 +53,9 @@ Toolchains and the files deciding them:
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
 - `overlays.default` holds packages and wrappers
 
-Projects pin what decides a result: compilers, SDKs, libraries, checkers. Tools with state on the machine come from the machine and stay out of project shells: `flakenv`, and `sccache` with its variables. Without them builds run uncached and `nix develop` enters the shells. `nix flake update platform` moves the pin, and `redeploy switch` names each project checkout with tools behind the platform it deployed. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry. CI uses them only with a configured remote cache. Run `redeploy pins` to compare project tools with the deployed platform and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
-Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
+Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Only shells with setup steps expose these commands. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
 ### [01.1]-[FLAKENV]
 
@@ -69,21 +69,19 @@ Shells and agents under the development folder enter their folder's environment 
 |  [04]   | `flakenv source`              | Prints the flake reference `nix build` takes for recipes Git does not track |
 |  [05]   | `flakenv prune --days <days>` | Drops environments of deleted checkouts and those unused for that long      |
 
-- Evaluations read a commit of the checkout as its files are, new unignored files included. No ref names it, and the index stays as it was
-- Environments stay current while the files Nix read hold the same contents. Nix's log names each evaluated and copied file
-- Checkouts with the contents of another enter its evaluation at once
-- Submodules enter at their checked-out commit, which Nix fetches from their remote
-- Failed refreshes run again once a file they read changes or Nix's `narinfo-cache-negative-ttl` passes
-- `FLAKENV_STAMP` holds any text, and a change of it enters the environment again after a session exports its own variables
+The deepest matching folder selects a shell. A clean checkout uses its Git revision. A dirty checkout uses the working copies of tracked and unignored new files, including files in initialized submodules. The index stays untouched.
 
-Nix logs neither file reads nor existence tests. A flake states them with `builtins.traceVerbose (builtins.toJSON <fact>)`, as this module does for each manifest:
+Each shell from the environment module publishes its input paths, folder routes and entry script together. A matching checkout can reuse the immutable entry. Bash captures the destination checkout's paths, assignments and unsets. Changes to a virtual environment, editor link or selected SDK rerun the entry. A failed refresh keeps the last working profile. `flakenv exec` waits for the current result and reports the error if refresh fails. Other flakes use `nix print-dev-env`.
 
-| [INDEX] | [FACT]                          | [MEANING]                                                   |
-| :-----: | :------------------------------ | :---------------------------------------------------------- |
-|  [01]   | `{ read = [ <path> ]; }`        | File or folder with contents the evaluation depends on      |
-|  [02]   | `{ find = [ <path> ]; }`        | Path the evaluation tests for                               |
-|  [03]   | `{ watch = [ <path> ]; }`       | Path that runs the shell hook again when replaced (`.venv`) |
-|  [04]   | `{ enter.<folder> = <shell>; }` | Shell a folder enters                                       |
+Toolchains declare their own inputs. List additional project paths under `perSystem.devShellInputs`, relative to the flake root. For example, a project importing a separate shell definition declares `devShellInputs.read = [ ".config/nix/shells.nix" ];`.
+
+| [INDEX] | [INPUT] | [WHAT INVALIDATES THE SHELL] |
+| :-----: | :------ | :--------------------------- |
+|  [01]   | `read`  | A file's contents, executable bit or link target changes |
+|  [02]   | `find`  | A path appears or disappears |
+|  [03]   | `list`  | A directory entry is added, removed or changes type |
+
+The shell passes the current Home Manager generation through `FLAKENV_STAMP`. An open pane reapplies its project environment when the session generation changes.
 
 ## [02]-[HOSTS]
 
@@ -159,7 +157,13 @@ Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account>
 
 Use `nix eval --json .#lib.inventory` for host identities and each system's workers, `lib.nixosInventory` for routes and listeners, and `lib.infrastructure` for cloud inputs. `lib.inventory.workers` lists the machines taking each system's work: its agent hosts, or its one Mac workstation while no Mac has the `agent-host` role. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services come from each host's Tailscale Serve settings. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
 
-Derby exposes Atuin, Nx Cache and niks3 through public Traefik. GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby. Grafana and telemetry use tailnet Services. Grafana's Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events, spans of 10 ms or more and one in 256 of the rest. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full. Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token through the upstream automatic uploader. Each host queues fetched sources and the outputs of derivations that neither refuse substitution nor prefer a local build, which leaves out its system, units and Home Manager files. For a build another host sent, the builder queues outputs of 64 MiB or more and the sender queues the rest.
+Derby exposes Atuin, Nx Cache and niks3 through public Traefik. The Nx cache owns writes to its bucket and optional `S3_PREFIX`. It serves disk hits and joins in-progress fills before consulting the remote catalogue. Until a full listing succeeds, misses still reach the object store. A separate writer would need to notify this service of new keys.
+
+GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby.
+
+Grafana and telemetry use tailnet Services. Grafana's Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events, spans of 10 ms or more and one in 256 of the rest. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
+
+Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token through the upstream automatic uploader. Each host queues fetched sources and the outputs of derivations that neither refuse substitution nor prefer a local build, which leaves out its system, units and Home Manager files. For a build another host sent, the builder queues outputs of 64 MiB or more and the sender queues the rest.
 
 Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. LLVM follows the native channel. Each run finds the Dev Drive before it installs anything and formats the declared disk only while it is uninitialized. It copies the entries of an export's `folders` the guest lacks, points the machine environment variable of each name at its path, and offers those folders to `dotnet tool` as package sources. Desktop apps update independently. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
 
@@ -172,7 +176,7 @@ Windows guests consume the participating repositories’ `windows-toolchain` exp
 5. Check out Forge at the location declared by the [site user](modules/system/users.nix)
 6. Set the Mac's Local Hostname to match its [host record](modules/hosts/macbook.nix) and enable Remote Login
 7. Read the store UUID with `diskutil info -plist /nix | plutil -extract VolumeUUID raw -`
-8. For a new Mac, add `modules/hosts/<name>.nix` with `system = "aarch64-darwin"`, its own state versions, cores, jobs and `local.nix.storeUuid`. Give a personal Mac the `workstation` role, and a Mac that only builds both `workstation` and `agent-host`, which moves Apple work off the personal one. Leave `builder` and `activate` unset. Keep media and the proxy on their owners. Set `local.hosts.windows.launchHost` in the [guest record](modules/hosts/windows.nix) to the Mac that owns it before adding a second Mac of the same architecture
+8. For a new Mac, add `modules/hosts/<name>.nix` with `system = "aarch64-darwin"`, its own state versions, cores, jobs and `local.nix.storeUuid`. Give a personal Mac the `workstation` role, and a Mac that only builds both `workstation` and `agent-host`, which moves Apple work off the personal one. Leave `builder` and `activate` unset. Keep media and the proxy on their owners. Keep the [Windows guest](modules/hosts/windows.nix) assigned to its existing Mac
 9. Include the host file in Git, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and include [the resulting public keys](modules/hosts/identities.json) in the fleet revision. [Identity provisioning](modules/hosts/install.nix) uses 1Password and GitHub CLI
 10. Set the [opnix](https://github.com/brizzbuzz/opnix) service account token with `sudo nix run --inputs-from . opnix -- token set` and open a new shell
 
@@ -192,30 +196,38 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 
 | [INDEX] | [COMMAND]                   | [PURPOSE]                                   |
 | :-----: | :-------------------------- | :------------------------------------------ |
-|  [01]   | `redeploy switch`           | Switch this host and managed peers          |
+|  [01]   | `redeploy switch`           | Switch this host                            |
 |  [02]   | `redeploy switch HOST...`   | Switch only the named hosts                 |
-|  [03]   | `redeploy switch --upgrade` | Also upgrade every Mac app after activation |
-|  [04]   | `redeploy upgrade`          | Upgrade macOS apps and clean                |
-|  [05]   | `redeploy clean --dry`      | Preview cache and store cleanup             |
-|  [06]   | `redeploy clean`            | Clean this host's caches and store          |
-|  [07]   | `redeploy build`            | Build this host without activating it       |
-|  [08]   | `redeploy repl`             | Inspect local host configuration            |
+|  [03]   | `redeploy switch --all`     | Switch managed peers and this host last     |
+|  [04]   | `redeploy switch --force`   | Rerun local activation steps                |
+|  [05]   | `redeploy switch --upgrade` | Upgrade apps after switching this Mac       |
+|  [06]   | `redeploy pins`             | Compare project tools with the platform     |
+|  [07]   | `redeploy upgrade`          | Upgrade macOS apps and clean                |
+|  [08]   | `redeploy clean --dry`      | Preview cache and store cleanup             |
+|  [09]   | `redeploy clean`            | Clean this host's caches and store          |
+|  [10]   | `redeploy build`            | Build this host without activating it       |
+|  [11]   | `redeploy repl`             | Inspect local host configuration            |
+|  [12]   | `redeploy boot [HOST...]`   | Stage NixOS for the next boot               |
 
-`redeploy switch` runs the command the checkout holds, then builds and activates each selected host through `nh`. From the Mac it switches the Mac and every server, and from an agent host it switches the servers. Independent switches run in parallel and report failures by host. Interactive confirmations run in sequence. To switch a specific revision, set `NH_FLAKE=git+file://<checkout>?rev=<sha>`. Take an agent host's one-time move of `/tmp` from memory to disk at a reboot, as a live switch unmounts `/tmp` with every file running processes keep there.
+`redeploy switch` runs the checkout's command and selects each target through `nh`. Pass `-- --dry` to inspect a switch. Force and upgrade require the local host among the targets. Force temporarily bypasses matching stamps, leaving the stamps in place. A declined confirmation or a failed switch skips the jobs that follow activation.
 
-Each switch prints the activated system path, retires old profile generations and drops project environments unused for 14 days. A failure there leaves the activated system in place. Runs against one host wait for each other, whichever machine starts them. Compare the path with `nix eval --json .#lib.deployment` and the revision Grafana's Hosts dashboard lists for each machine.
+Runs targeting one host wait for each other, whichever machine starts them. Each run switches peers in sequence, placing remote builders after their clients and the local host last. Each successful switch prints the active system path and retires old profile generations. A later job can fail while that system stays active. Compare the path with `nix eval --json .#lib.deployment` and the revision in Grafana's Hosts dashboard.
+
+Set `NH_FLAKE=git+file://<checkout>?rev=<sha>` to select a compatible revision. Use `redeploy boot ogden` to stage a change to the agent host's live `/tmp` mount. A later reboot applies the new mount. From a Mac, name the NixOS hosts or pass `redeploy boot --all` for all managed NixOS machines.
 
 Addresses, disks, drivers and microcode belong to the machine's row in `modules/hosts/<host>.nix`. Apply the cloud policy and provision cache credentials before enrollment.
 
 Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. The `--force-wipe` option erases the disk and all Atuin records. The installer retires the previous tailnet device after installation and before reboot. Its first activation joins the tailnet with a one-time key, and the installer empties that key once the host is online.
 
+Pushes build missing public Linux outputs. On `main` the cache workflow retains the current `nix-bootstrap-<system>` closures through niks3 pins. Use `nix run .#ci-plan -- --include-recovery` to include the installer closures in the local plan. A dispatched workflow reuses a live archive only when the store path matches exactly.
+
 To recover without a builder, publish the final identity-bearing revision, run `gh workflow run build-cache.yml`, and run `nix eval --raw .#hydraJobs.<system>.recovery` from that revision. The last part of the printed path names its recovery archive, which holds the disko and system closures of every host of that system. Dispatched runs alone evaluate and export it, as each commit changes every closure, and they do so while Derby is down. Fetch it with `gh run download --name <name> --dir <store>`, or join the `<name>.zip.*` files of a release and extract them, then run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store HOST`. Use `nix run .#identity -- HOST` before publishing to provision missing identities separately.
 
 Each host sends builds of its own system to builders with a higher `speedFactor`, and builds of another system to every builder of that system. Ogden builds each x86-64 Linux system. CI builds Linux alone, and ARM64 Linux paths come from the cache its runner fills. A Mac builds and publishes its own paths, so no push starts a hosted Mac. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 
-Mac switches upgrade casks that Homebrew stops by signal alone and reopen changed apps in the background. Homebrew handles cleanup during package operations.
+On the Mac, only explicit upgrades run Homebrew upgrades, App Store updates and the Xcode installer. Changed apps that Homebrew stops by signal reopen in the background. The portable Mac stays awake on AC power. Its host row sets `local.power.batterySleep` to 15 idle minutes on battery. The Parallels guest keeps `launchHost = "macbook"` when another Mac joins.
 
-`redeploy clean` also prunes the pnpm and uv caches and .NET workloads, drops uv caches of build ABIs no project environment names, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+`redeploy clean` retires cached environments for deleted checkouts and generations unused for 14 days. It prunes the pnpm and uv caches and .NET workloads, drops uv caches of build ABIs no project environment names, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 
