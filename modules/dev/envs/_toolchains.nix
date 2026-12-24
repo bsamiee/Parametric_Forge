@@ -494,6 +494,10 @@ in
       {
         read = [ "${spec.project}/rust-toolchain.toml" ];
         launchers = [ "RUSTC_WRAPPER" ];
+        basedirs = [
+          "\${CARGO_HOME:-$HOME/.cargo}"
+          "${selected}"
+        ];
         packages = [
           pkgs.rustup
           (lib.lowPrio toolchain)

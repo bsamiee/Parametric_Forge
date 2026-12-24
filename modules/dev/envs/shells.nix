@@ -158,9 +158,9 @@ let
                 '') ordered}
                 ${lib.optionalString (launchers != [ ]) ''
                   if type -P sccache >/dev/null; then
-                    export ${
-                      lib.concatMapStringsSep " " (key: "${key}=sccache") launchers
-                    } SCCACHE_BASEDIRS="''${CARGO_HOME:-$HOME/.cargo}:$PRJ_ROOT"
+                    export ${lib.concatMapStringsSep " " (key: "${key}=sccache") launchers} SCCACHE_BASEDIRS="${
+                      lib.concatStringsSep ":" (all "basedirs" ++ [ "$PRJ_ROOT" ])
+                    }"
                   else
                     unset ${toString launchers} SCCACHE_BASEDIRS
                   fi

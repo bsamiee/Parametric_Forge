@@ -1,6 +1,6 @@
 { aspects, inputs, ... }:
 let
-  cargoHome = "/var/cache/cargo";
+  cargoHome = "/usr/local/cargo";
 in
 {
   _module.args = { inherit cargoHome; };
