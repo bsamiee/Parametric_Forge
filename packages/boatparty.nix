@@ -21,12 +21,12 @@ in
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "boatparty";
-      rev = "9bb2182426f10dfb3daa7e522d6db03cfd41ea5c";
-      hash = "sha256-gcy4r2HZVpkc9tOk6Ggvm5yY7GJARbj/MjC3si3mb9Q=";
+      rev = "8645e94c02ecc801fe8adfe66fdd2643d4827632";
+      hash = "sha256-3hvq+xs63okBxTVaX8BsxD9ZfNXh5DRG2oW8Ne3BSkI=";
     };
-    cargoHash = "sha256-qiNHcsTDdlucUs3ngdNZzMJXxrPYDSpn+wrW3KOG+lU=";
+    cargoHash = "sha256-p0/stF8D1A0sWeGKnnD7Hlg4P+qq45dUS8rEtjc07dM=";
     doCheck = false;
-    passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
+    passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch=packaged" ]; };
     meta = {
       description = "Runs commands of a Git worktree on a Boat sandbox kept for it";
       homepage = "https://github.com/bsamiee/boatparty";
