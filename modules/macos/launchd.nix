@@ -86,7 +86,14 @@
         previous=${lib.escapeShellArg "${stateDir}/session-variables"}
         [[ ! -r $previous ]] || LC_ALL=C /usr/bin/comm -23 "$previous" ${names} | /usr/bin/xargs /bin/launchctl unsetenv
         /bin/launchctl setenv ${
-          lib.escapeShellArgs (lib.concatLists (lib.mapAttrsToList (name: value: [ name value ]) session))
+          lib.escapeShellArgs (
+            lib.concatLists (
+              lib.mapAttrsToList (name: value: [
+                name
+                value
+              ]) session
+            )
+          )
         }
         /bin/cp -f ${names} "$previous"
       '';

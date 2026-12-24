@@ -1,13 +1,10 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod config;
-mod disk;
 mod error;
-mod hash;
-mod remote;
 mod server;
+mod store;
 mod telemetry;
-mod upload;
 
 use std::error::Error;
 use std::sync::Arc;
@@ -18,15 +15,13 @@ use rustix::net::sockopt;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::task::JoinSet;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
 use crate::config::Config;
-use crate::disk::{BUFFER_BYTES, DiskCache};
-use crate::remote::RemoteStore;
-use crate::server::AppState;
+use crate::server::{AppState, BUFFER_BYTES};
+use crate::store::Store;
 use crate::telemetry::Telemetry;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,34 +31,23 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
     let mut terminate = signal(SignalKind::terminate())?;
     let listener = TcpListener::bind((config.bind_address, config.port)).await?;
     sockopt::set_socket_send_buffer_size(&listener, BUFFER_BYTES)?;
-    let remote = Arc::new(RemoteStore::new(&config)?);
-    let (disk, unfinished) = DiskCache::load(config.cache_directory).await?;
-    telemetry.observe(&disk);
-    let mut background = JoinSet::new();
-    background.spawn(Arc::clone(&remote).discover());
-    background.spawn(Arc::clone(&disk).reclaim());
+    let store = Arc::new(Store::open(config.cache_directory)?);
+    telemetry.observe(&store);
     let state = Arc::new(AppState::new(
         &config.service_access_token,
-        disk,
-        remote,
+        store,
         telemetry,
     ));
-    for (object, size) in unfinished {
-        state.upload(object, size, None);
-    }
     tracing::info!(address = %listener.local_addr()?, "listening");
 
-    let served = axum::serve(listener, server::router(Arc::clone(&state)))
+    axum::serve(listener, server::router(state))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = interrupt.recv() => {}
                 _ = terminate.recv() => {}
             }
         })
-        .await;
-    state.close().await;
-    served?;
-    tracing::info!("every request and upload finished");
+        .await?;
     Ok(())
 }
 

@@ -547,34 +547,21 @@ let
         (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
           service.name:=nx nx.task.outcome:=failure | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
         '')
-        (bars "Nx cache requests, and transfers with object storage" "short" cacheLegend ''
-          (
-            sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.requests|cache.remote.duration_count"}[$__interval])),
-            label_set(sum(increase_pure({"cache.fill.coalesced"}[$__interval])) > 0, "cache.operation", "fill", "cache.outcome", "coalesced"),
-            label_set(sum(increase_pure({"cache.upload.retries"}[$__interval])) > 0, "cache.operation", "upload", "cache.outcome", "retried")
-          )
+        (bars "Nx cache requests" "short" cacheLegend ''
+          sum by ("cache.operation","cache.outcome") (increase_pure({"cache.requests"}[$__interval]))
         '')
-        (bars "Nx cache bytes delivered, stored and discarded" "bytes" cacheLegend ''
-          sum by ("cache.operation","cache.outcome") (increase_pure({__name__=~"cache.io|cache.remote.io"}[$__interval])) > 0
+        (bars "Nx cache bytes read and written" "bytes" cacheLegend ''
+          sum by ("cache.operation","cache.outcome") (increase_pure({"cache.io"}[$__interval])) > 0
         '')
         (lines "Nx cache response time through the last byte, and to the first, 95th percentile" "s"
           cacheLegend
           ''
             (histogram_quantile(0.95, sum by (le,"cache.operation","cache.outcome") (increase_pure({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
-              label_replace(histogram_quantile(0.95, sum by (le,"cache.tier") (increase_pure({"cache.first_byte.duration_bucket"}[1h]))), "cache.outcome", "first byte from $1", "cache.tier", "(.+)"))
+              label_set(histogram_quantile(0.95, sum by (le) (increase_pure({"cache.first_byte.duration_bucket"}[1h]))), "cache.operation", "get", "cache.outcome", "first byte"))
           ''
         )
-        (lines "Nx cache disk in use" "percentunit" "{{host.name}} {{share}}" ''
-          WITH (
-            limit = max by ("host.name") ({"cache.disk.limit"})
-          )
-          (
-            label_set(max by ("host.name") ({"cache.disk.usage"}) / limit, "share", "total"),
-            label_set(max by ("host.name") ({"cache.disk.unpersisted"}) / limit, "share", "unpersisted")
-          )
-        '')
-        (lines "Nx uploads waiting for object storage" "short" "{{host.name}}" ''
-          max by ("host.name") ({"cache.upload.queue.depth"})
+        (lines "Nx cache disk in use" "percentunit" "{{host.name}}" ''
+          max by ("host.name") ({"cache.disk.usage"}) / max by ("host.name") ({"cache.disk.limit"})
         '')
       ];
     };

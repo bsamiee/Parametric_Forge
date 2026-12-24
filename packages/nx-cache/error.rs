@@ -1,9 +1,5 @@
-use std::fmt::{self, Display};
-use std::io;
-use std::iter;
-use std::sync::Arc;
+use std::io::{self, ErrorKind};
 
-use aws_s3_transfer::error::ErrorKind;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use thiserror::Error;
@@ -19,51 +15,39 @@ pub(crate) enum CacheError {
     InvalidHash,
     #[error("artifact already exists")]
     Conflict,
-    #[error("artifact exceeds maximum object size")]
-    PayloadTooLarge,
     #[error("artifact not found")]
     NotFound,
-    #[error("cache capacity or concurrency limit reached")]
-    Overloaded,
-    #[error("service is shutting down")]
-    Closing,
-    #[error("request body ended early: {0}")]
-    Body(axum::Error),
+    #[error("artifact is no complete gzip archive: {0}")]
+    Archive(io::Error),
     #[error("disk operation failed: {0}")]
-    Disk(#[from] io::Error),
-    #[error("object storage failed: {}", causes(.0))]
-    Remote(#[from] aws_s3_transfer::error::Error),
+    Disk(io::Error),
     #[error("service stopped before the work finished: {0}")]
     Stopped(#[from] JoinError),
-    #[error(transparent)]
-    Fill(Arc<Self>),
 }
 
 impl CacheError {
-    pub(crate) fn status(&self) -> StatusCode {
-        match self.root() {
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::InvalidHash | Self::Body(_) => StatusCode::BAD_REQUEST,
-            Self::Conflict => StatusCode::CONFLICT,
-            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Overloaded | Self::Closing | Self::Stopped(_) => StatusCode::SERVICE_UNAVAILABLE,
-            Self::Disk(_) | Self::Remote(_) | Self::Fill(_) => StatusCode::BAD_GATEWAY,
-        }
-    }
-
-    pub(crate) fn root(&self) -> &Self {
+    pub(crate) const fn status(&self) -> StatusCode {
         match self {
-            Self::Fill(cause) => cause.root(),
-            _ => self,
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::InvalidHash | Self::Archive(_) => StatusCode::BAD_REQUEST,
+            Self::Conflict => StatusCode::CONFLICT,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Stopped(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Disk(_) => StatusCode::BAD_GATEWAY,
         }
     }
+}
 
-    pub(crate) fn is_io(&self) -> bool {
-        match self.root() {
-            Self::Disk(_) => true,
-            Self::Remote(error) => matches!(error.kind(), ErrorKind::IOError),
-            _ => false,
+impl From<io::Error> for CacheError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            ErrorKind::NotFound => Self::NotFound,
+            ErrorKind::AlreadyExists => Self::Conflict,
+            ErrorKind::ConnectionAborted
+            | ErrorKind::InvalidData
+            | ErrorKind::InvalidInput
+            | ErrorKind::UnexpectedEof => Self::Archive(error),
+            _ => Self::Disk(error),
         }
     }
 }
@@ -77,14 +61,4 @@ impl IntoResponse for CacheError {
         )
             .into_response()
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn causes(error: &impl std::error::Error) -> impl Display {
-    fmt::from_fn(move |formatter| {
-        write!(formatter, "{error}")?;
-        iter::successors(error.source(), |cause| cause.source())
-            .try_for_each(|cause| write!(formatter, ": {cause}"))
-    })
 }

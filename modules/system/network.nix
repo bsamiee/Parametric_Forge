@@ -71,7 +71,6 @@ in
       r2Endpoint = mkDerived types.str "https://${network.cloudflare.accountId}.r2.cloudflarestorage.com";
       buckets = option (types.attrsOf types.str) {
         nixCache = "nix-cache";
-        nxCache = "nx-cache";
       };
     };
     tailnet = {
