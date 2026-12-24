@@ -151,7 +151,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "siphasher",
  "tempfile",
  "thiserror",
  "toml",
@@ -326,12 +325,6 @@ checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
 ]
-
-[[package]]
-name = "siphasher"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "strsim"

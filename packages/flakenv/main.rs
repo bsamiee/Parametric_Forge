@@ -23,14 +23,10 @@ use crate::env::{Layer, Shell};
 pub(crate) enum Error {
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
-    #[error("cannot run {program}: {source}")]
-    Spawn { program: PathBuf, source: io::Error },
     #[error("{program}: {cause}")]
     Command { program: PathBuf, cause: String },
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    #[error("shell hook of {0} exited before exporting its environment")]
-    Hook(PathBuf),
     #[error(
         "environment of {root} ({attr}) is building, and `flakenv exec -- <command>` waits for it"
     )]
@@ -160,8 +156,8 @@ fn run() -> Result<(), Error> {
                 .env_clear()
                 .envs(next)
                 .exec();
-            Err(Error::Spawn {
-                program: program.into(),
+            Err(Error::Io {
+                path: program.into(),
                 source,
             })
         }

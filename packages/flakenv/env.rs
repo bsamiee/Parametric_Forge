@@ -2,11 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::hash::Hash;
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher, Hash};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use siphasher::sip128::{Hasher128, SipHasher24};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,7 +28,7 @@ pub(crate) struct Shell {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Layer {
-    id: u128,
+    id: u64,
     pub(crate) root: PathBuf,
     pub(crate) attr: String,
     #[serde(default)]
@@ -46,10 +45,8 @@ struct Change {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn digest(value: &impl Hash) -> u128 {
-    let mut hasher = SipHasher24::new();
-    value.hash(&mut hasher);
-    hasher.finish128().as_u128()
+pub(crate) fn digest(value: &impl Hash) -> u64 {
+    BuildHasherDefault::<DefaultHasher>::new().hash_one(value)
 }
 
 pub(crate) fn current() -> Env {
@@ -58,7 +55,7 @@ pub(crate) fn current() -> Env {
         .collect()
 }
 
-pub(crate) fn entries(env: &Env) -> impl Iterator<Item = &str> {
+fn entries(env: &Env) -> impl Iterator<Item = &str> {
     env.get(PATH)
         .into_iter()
         .flat_map(|path| path.split(':'))
@@ -104,7 +101,7 @@ impl Layer {
         held: Option<&Self>,
         env: &Env,
         place: (&Path, &str, bool),
-        entry: u128,
+        entry: u64,
     ) -> Option<Env> {
         let id = digest(&(place, env.get(STAMP), entry));
         let layer = held.filter(|layer| layer.id == id)?;
@@ -119,7 +116,7 @@ impl Layer {
         held: Option<&Self>,
         env: &Env,
         place @ (root, attr, chosen): (&Path, &str, bool),
-        entry: u128,
+        entry: u64,
         shell: Shell,
     ) -> Env {
         let id = digest(&(place, env.get(STAMP), entry));
