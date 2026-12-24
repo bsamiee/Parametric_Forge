@@ -9,6 +9,7 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
+      inherit (pkgs.local) flakenv;
       inherit (config) xdg;
 
       # --- [PATHS] ----------------------------------------------------------------------
@@ -29,20 +30,18 @@
 
       local.redeploy.cleaners.uv = ''
         shopt -s nullglob
-        local checkout dir cache verb
-        local -a shells=()
+        local cache verb
+        local -a held=()
         declare -A live=()
-        for checkout in ${lib.escapeShellArg xdg.cacheHome}/flakenv/*; do
-          [[ -L $checkout/root && -d $checkout/root ]] || continue
-          shells=("$checkout"/*/shell.json)
-          (( ''${#shells[@]} )) || continue
-          while IFS= read -r dir; do
-            [[ -z $dir ]] || live[$dir]=1
-          done < <(${lib.getExe pkgs.jq} -r '.shell.variables.UV_CACHE_DIR // empty' "''${shells[@]}" 2>/dev/null || :)
-        done
+        mapfile -t held < <(
+          readlink /nix/var/nix/gcroots/auto/* |
+            ${lib.getExe pkgs.jq} -Rr 'capture("^(?<root>.+)/\\.cache/${flakenv.meta.mainProgram}/(?<shell>[^/]+)/(shell|native-[0-9]+-link)$") | "\(.root)\t\(.shell)"' |
+            parallel --colsep '\t' ${lib.getExe flakenv} exec --root '{1}' --dev-shell '{2}' -- printenv UV_CACHE_DIR
+        )
+        for cache in ${lib.escapeShellArg uvCache} "''${held[@]}"; do live[$cache]=1; done
         for cache in ${lib.escapeShellArg uvCache} ${lib.escapeShellArg xdg.cacheHome}/uv-abi/*; do
           [[ -d $cache ]] || continue
-          [[ $cache == ${lib.escapeShellArg uvCache} || -v live[$cache] ]] && verb=prune || verb=clean
+          [[ -v live[$cache] ]] && verb=prune || verb=clean
           ${lib.getExe config.programs.uv.package} --directory ${lib.escapeShellArg config.home.homeDirectory} \
             --cache-dir "$cache" cache "$verb"
         done

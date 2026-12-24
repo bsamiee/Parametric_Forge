@@ -12,6 +12,47 @@ let
   inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
   toml = path: fromTOML (text path);
   json = path: lib.optionalAttrs (exists path) (builtins.fromJSON (text path));
+  keyed =
+    parse: keys: path:
+    let
+      document = parse path;
+    in
+    {
+      input = { inherit path keys; };
+      value = lib.foldl' lib.recursiveUpdate { } (
+        map (key: lib.setAttrByPath key (lib.getAttrFromPath key document)) (
+          lib.filter (key: lib.hasAttrByPath key document) keys
+        )
+      );
+    };
+  documents = {
+    dotnet = keyed json [ [ "sdk" ] ] "global.json";
+    node = keyed json [
+      [ "devEngines" ]
+      [ "engines" ]
+      [ "packageManager" ]
+    ] "package.json";
+    python =
+      project:
+      keyed toml [
+        [
+          "project"
+          "requires-python"
+        ]
+        [
+          "tool"
+          "uv"
+          "environments"
+        ]
+        [
+          "tool"
+          "uv"
+          "workspace"
+          "members"
+        ]
+      ] "${project}/pyproject.toml";
+    rust = project: keyed toml [ [ "toolchain" ] ] "${project}/rust-toolchain.toml";
+  };
   major = range: lib.mapNullable lib.head (builtins.match "[^0-9]*([0-9]+).*" range);
   first = lib.findFirst (value: value != null) null;
   family =
@@ -79,7 +120,6 @@ in
           "CMakePresets.json"
           "vcpkg.json"
         ];
-        watch = lib.optional isDarwin "/var/db/xcode_select_link/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.plist";
         variables =
           lib.optionalAttrs spec.vcpkg (
             caches
@@ -118,11 +158,11 @@ in
         lib.mapNullable (
           version:
           pkgs.dotnetCorePackages."sdk_${lib.versions.major version}_${lib.versions.minor version}-bin"
-        ) ((json "global.json").sdk.version or null)
+        ) (documents.dotnet.value.sdk.version or null)
       );
     };
     render = spec: {
-      read = [ "global.json" ];
+      read = [ documents.dotnet.input ];
       packages = [ spec.sdk ];
       drivers = [ spec.sdk ];
       variables = {
@@ -167,7 +207,7 @@ in
 
   node =
     let
-      manifest = json "package.json";
+      manifest = documents.node.value;
       engine =
         field: name:
         (lib.findFirst (row: row.name or null == name) { } (
@@ -210,7 +250,7 @@ in
         ) pnpm;
       };
       render = spec: rec {
-        read = [ "package.json" ];
+        read = [ documents.node.input ];
         find = [ "pnpm-lock.yaml" ];
         packages = [ spec.package ] ++ drivers;
         drivers = lib.optional (spec.packageManager != null) spec.packageManager;
@@ -234,7 +274,7 @@ in
             lib.head (lib.splitString "\n" (lib.trim (text "${project}/.python-version")))
           );
           constraints = lib.concatMap pep440.parseVersionConds (
-            lib.toList ((toml "${project}/pyproject.toml").project.requires-python or [ ])
+            lib.toList ((documents.python project).value.project.requires-python or [ ])
           );
           explicit = pin != [ ] || lib.any (spec: spec.version.pre != null) constraints;
           satisfies =
@@ -249,6 +289,7 @@ in
         lib.findFirst satisfies (throw "devEnvs: no Python satisfies ${project}") (family pkgs "python3");
     in
     {
+      pyproject = documents.python;
       manifests = [ "pyproject.toml" ];
       defaults = _: {
         project = ".";
@@ -345,7 +386,7 @@ in
               }
             else
               pkgs.local.uv;
-          environments = (toml "${spec.project}/pyproject.toml").tool.uv.environments or null;
+          environments = (documents.python spec.project).value.tool.uv.environments or null;
           sync =
             spec.sync
             && (
@@ -361,7 +402,7 @@ in
         {
           read =
             lib.concatMap (project: [
-              "${project}/pyproject.toml"
+              (documents.python project).input
               "${project}/.python-version"
             ]) (lib.unique ([ spec.project ] ++ locked))
             ++ lib.optionals build appleManifest;
@@ -396,7 +437,6 @@ in
           }
           // lib.optionalAttrs (sync && spec.project != ".") { UV_PROJECT = "$PRJ_ROOT/${spec.project}"; };
           path = lib.optional sync "$PRJ_ROOT/${venv}/bin";
-          watch = lib.optional sync venv;
           setup = lib.optionalAttrs sync {
             ${{ "." = "uv"; }.${spec.project} or (baseNameOf spec.project)} = {
               dir = spec.project;
@@ -425,7 +465,7 @@ in
         components = [ ];
         targets = [ ];
       }
-      // (toml "${spec.project or "."}/rust-toolchain.toml").toolchain or {
+      // (documents.rust (spec.project or ".")).value.toolchain or {
         channel = "stable";
       };
     render =
@@ -499,7 +539,7 @@ in
         };
       in
       {
-        read = [ "${spec.project}/rust-toolchain.toml" ];
+        read = [ (documents.rust spec.project).input ];
         drivers = [ selected.availableComponents.cargo ];
         basedirs = [
           "\${CARGO_HOME:-$HOME/.cargo}"

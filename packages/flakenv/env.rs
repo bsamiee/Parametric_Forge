@@ -20,7 +20,7 @@ pub(crate) type Env = BTreeMap<String, String>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Default, Hash, Deserialize, Serialize)]
+#[derive(Debug, Default, Hash)]
 pub(crate) struct Shell {
     pub(crate) variables: Env,
     pub(crate) unset: Vec<String>,

@@ -93,7 +93,7 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Declare tools, variables, folders, and explicit setup in the project flake. [Development shells](modules/dev/envs/shells.nix)
 - Keep tools with state on the machine (`flakenv`, `sccache`) in Home Manager modules, out of project shells
 - Put project-specific shell dependencies under `perSystem.devShellInputs`: `read` for contents, `find` for existence, `list` for directory membership
-- Keep toolchain inputs and entry watches with the tool that reads them
+- Keep toolchain inputs with the tool that reads them
 - Use `redeploy switch` for this host, named hosts for a subset and `--all` for the fleet
 - Use `redeploy boot HOST` to stage NixOS for a later boot
 - Keep upgrades, `redeploy pins` and maintenance explicit

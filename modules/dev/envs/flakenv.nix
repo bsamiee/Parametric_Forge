@@ -143,14 +143,6 @@ in
         [[ $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || _flakenv_sync
       '';
 
-      nix = pkgs.writeShellScriptBin "nix" ''
-        [[ ''${1-} != develop ]] || {
-          printf 'nix develop copies and evaluates the checkout on every call. Run: flakenv exec [--dev-shell <name>] -- <command>\n' >&2
-          exit 2
-        }
-        exec ${lib.getExe' osConfig.nix.package "nix"} "$@"
-      '';
-
       claudeEnv = pkgs.writeText "claude-env.sh" ''
         [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] || {
           ${dedupBashPath "$_flakenv_path:$PATH"}
@@ -200,7 +192,6 @@ in
       config.home.packages = [
         pkgs.local.flakenv
         agentEnv
-        nix
       ];
 
       # --- [SESSION_VARIABLES]

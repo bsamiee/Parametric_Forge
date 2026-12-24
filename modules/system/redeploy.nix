@@ -109,9 +109,6 @@ in
       inherit (config.local.redeploy) cleaners;
       jobs =
         cleaners
-        // {
-          environments = "${lib.getExe pkgs.local.flakenv} prune --days 14";
-        }
         // lib.optionalAttrs isDarwin {
           generations = "${nh} ${retire}";
           brew = ''
@@ -406,7 +403,7 @@ in
           }
           clean() {
             local -i status=0
-            PARALLEL=''${1:+--dry-run} Jobs.run environments ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
+            PARALLEL=''${1:+--dry-run} Jobs.run ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
 
             run_child ${nh} clean all --keep 0 --optimise "$@" || status=$?
             return "$status"

@@ -2,21 +2,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::iter;
-use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime};
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tempfile::{Builder, NamedTempFile, TempDir};
+use serde_json::Value;
+use tempfile::{NamedTempFile, TempDir};
 
 use crate::Error;
 use crate::env::{Env, Layer, PATH, Shell, digest, entries};
@@ -30,10 +29,11 @@ const SYSTEM: &str = env!("FLAKENV_SYSTEM");
 
 const DEFAULT: &str = "default";
 const FLAKE: [&str; 2] = ["flake.nix", "flake.lock"];
-const LOCK: &str = "lock";
-const NATIVE: &str = "native";
-const RECORD: &str = "shell.json";
-const ROOT: &str = "root";
+const CACHE: &str = concat!(".cache/", env!("CARGO_PKG_NAME"));
+const SHELL: &str = "shell";
+const ENTRY: &str = "entry";
+const INPUTS: &str = concat!(env!("CARGO_PKG_NAME"), ".json");
+const RECORD: &str = "record.json";
 const URL_PATH: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
@@ -41,12 +41,6 @@ const URL_PATH: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 const CAPTURE: &str = r#"source "$1" </dev/null >&2 && exec env -0"#;
-const SELECT: &str = r"let
-  first = builtins.head (builtins.attrValues shells ++ [ { } ]);
-  routes = (shells.default or first).flakenv.enter or { };
-  routed = builtins.concatMap (dir: if routes ? ${dir} then [ routes.${dir} ] else [ ]) query.dirs;
-  attr = builtins.head (routed ++ [ query.attr ]);
-in [ attr (shells.${attr}.flakenv or null) ]";
 const SNAPSHOT: &str = r#"let
   files = builtins.fromJSON (builtins.readFile (builtins.getEnv "SOURCE_FILES"));
 in builtins.path {
@@ -54,7 +48,8 @@ in builtins.path {
   name = "source";
   filter = path: _: builtins.hasAttr path files;
 }"#;
-const SHELL_OWN: [&str; 8] = [
+const SHELL_OWN: [&str; 9] = [
+    "BASH_ENV",
     "IN_NIX_SHELL",
     "OLDPWD",
     PATH,
@@ -67,16 +62,18 @@ const SHELL_OWN: [&str; 8] = [
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Default, Deserialize, Serialize)]
-struct Facts {
-    read: Vec<PathBuf>,
+#[derive(Debug, Deserialize)]
+struct Input {
+    path: PathBuf,
+    keys: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Facts {
+    read: Vec<Input>,
     list: Vec<PathBuf>,
     find: Vec<PathBuf>,
-    watch: Vec<PathBuf>,
     enter: BTreeMap<PathBuf, String>,
-    variables: Vec<String>,
-    script: Option<PathBuf>,
-    drv: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -85,19 +82,18 @@ struct Failure {
     error: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-struct Selection {
-    attr: String,
-    facts: Facts,
-    stamp: u128,
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct Record {
+    built: Option<u128>,
+    failure: Option<Failure>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct Record {
-    selection: Selection,
-    entry: u128,
-    profile: PathBuf,
-    pub(crate) shell: Shell,
+#[derive(Debug)]
+struct Held {
+    inputs: Option<Facts>,
+    script: PathBuf,
+    stamp: u128,
+    current: bool,
 }
 
 #[derive(Debug)]
@@ -106,36 +102,53 @@ pub(crate) struct Checkout<'a> {
     pub(crate) resident: Option<&'a str>,
     pub(crate) choice: Option<&'a str>,
     cwd: &'a Path,
-    cache: PathBuf,
     caller: &'a Env,
 }
 
-#[derive(PartialEq, Eq)]
-enum State {
-    Current,
-    EntryStale,
-    Stale,
+impl Input {
+    fn stamp(&self, root: &Path) -> Option<u128> {
+        let path = root.join(&self.path);
+        match &*self.keys {
+            [] => tree(&path, true),
+            keys => {
+                let text = fs::read_to_string(&path).ok()?;
+                let document = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .or_else(|| toml::from_str(&text).ok())?;
+                let chosen = keys.iter().map(|key| {
+                    key.iter()
+                        .try_fold(&document, |held, part| held.get(part))
+                        .map(ToString::to_string)
+                });
+                Some(digest(&chosen.collect::<Vec<_>>()))
+            }
+        }
+    }
 }
 
 impl Facts {
     fn native() -> Self {
         Self {
-            read: FLAKE.map(PathBuf::from).to_vec(),
+            read: FLAKE
+                .map(|file| Input {
+                    path: file.into(),
+                    keys: Vec::new(),
+                })
+                .into(),
             ..Self::default()
         }
     }
 
     fn stamp(&self, root: &Path) -> u128 {
-        let trees = |paths: &[PathBuf], bytes| {
-            (paths.iter().map(|path| tree(&root.join(path), bytes))).collect::<Vec<_>>()
-        };
-        let found = (self.find.iter()).map(|path| fs::symlink_metadata(root.join(path)).is_ok());
+        let read = self.read.iter().map(|input| input.stamp(root));
+        let list = self.list.iter().map(|path| tree(&root.join(path), false));
+        let find = (self.find.iter()).map(|path| fs::symlink_metadata(root.join(path)).is_ok());
         digest(&(
             (SYSTEM, NIX, GIT, BASH),
             std::env::current_exe().and_then(fs::canonicalize).ok(),
-            trees(&self.read, true),
-            trees(&self.list, false),
-            found.collect::<Vec<_>>(),
+            read.collect::<Vec<_>>(),
+            list.collect::<Vec<_>>(),
+            find.collect::<Vec<_>>(),
         ))
     }
 }
@@ -147,6 +160,10 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
         path: path.to_path_buf(),
         source,
     }
+}
+
+fn except(kind: io::ErrorKind) -> impl FnOnce(io::Error) -> io::Result<()> {
+    move |error| (error.kind() == kind).ok_or(error)
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
@@ -203,7 +220,6 @@ fn run(command: &mut Command) -> Result<String, Error> {
 impl<'a> Checkout<'a> {
     pub(crate) fn find(
         cwd: &'a Path,
-        cache: &Path,
         caller: &'a Env,
         held: Option<&'a Layer>,
         choice: Option<&'a str>,
@@ -211,21 +227,19 @@ impl<'a> Checkout<'a> {
         let root = (cwd.ancestors())
             .find(|dir| FLAKE.iter().all(|file| dir.join(file).is_file()))?
             .to_path_buf();
-        let name = root.file_name().unwrap_or_default().display();
         let layer = held.filter(|layer| layer.root == root);
         let chosen = layer.filter(|layer| layer.chosen);
         Some(Self {
             resident: layer.map(|layer| layer.attr.as_str()),
             choice: choice.or_else(|| chosen.map(|layer| layer.attr.as_str())),
             cwd,
-            cache: cache.join(format!("{name}-{:032x}", digest(&root))),
             root,
             caller,
         })
     }
 
     pub(crate) fn folder(&self, attr: &str) -> PathBuf {
-        self.cache.join(attr)
+        self.root.join(CACHE).join(attr)
     }
 
     fn command(&self, program: impl AsRef<OsStr>) -> Command {
@@ -250,70 +264,43 @@ impl<'a> Checkout<'a> {
         command
     }
 
-    fn open(&self) -> Result<File, Error> {
-        fs::create_dir_all(&self.cache).map_err(at(&self.cache))?;
-        let dir = File::open(&self.cache).map_err(at(&self.cache))?;
-        dir.lock_shared().map_err(at(&self.cache))?;
-        let link = self.cache.join(ROOT);
-        if fs::read_link(&link).ok().as_ref() != Some(&self.root) {
-            Builder::new()
-                .make_in(&self.cache, |draft| symlink(&self.root, draft))
-                .and_then(|draft| Ok(draft.persist(&link)?))
-                .map_err(at(&link))?;
-        }
-        Ok(dir)
-    }
-
     // --- [RECORDS]
 
-    fn input(&self) -> impl Iterator<Item = (&String, &String)> {
-        self.caller.iter().filter(|(key, _)| {
-            ["HOME", "USER"].contains(&key.as_str())
-                || key.starts_with("XDG_") && key.ends_with("_HOME")
+    fn held(&self, attr: &str) -> Option<Held> {
+        let folder = self.folder(attr);
+        let shell = folder.join(SHELL);
+        let inputs = read::<Facts>(&shell.join(INPUTS));
+        let script = inputs.as_ref().map_or(&folder, |_| &shell).join(ENTRY);
+        script.is_file().then(|| {
+            let stamp = inputs.as_ref().map_or_else(
+                || Facts::native().stamp(&self.root),
+                |facts| facts.stamp(&self.root),
+            );
+            Held {
+                current: self.record(attr).built == Some(stamp),
+                inputs,
+                script,
+                stamp,
+            }
         })
     }
 
-    fn entry(&self, facts: &Facts) -> u128 {
-        let installation = |path: &PathBuf| {
-            let target = fs::canonicalize(self.root.join(path)).ok()?;
-            let file = fs::metadata(&target).ok().filter(fs::Metadata::is_file);
-            Some((target, file.and_then(|meta| meta.modified().ok())))
-        };
-        digest(&(
-            self.input().collect::<Vec<_>>(),
-            facts.script.is_none().then(|| self.caller.get(PATH)),
-            entries(self.caller).any(|dir| Path::new(dir).join("sccache").is_file()),
-            facts.watch.iter().map(installation).collect::<Vec<_>>(),
-        ))
+    fn record(&self, attr: &str) -> Record {
+        read(&self.folder(attr).join(RECORD)).unwrap_or_default()
     }
 
-    fn held(&self, attr: &str) -> Option<(State, Record)> {
-        let record = read::<Record>(&self.folder(attr).join(RECORD))?;
-        let Selection {
-            attr: held,
-            facts,
-            stamp,
-        } = &record.selection;
-        let rooted = facts.script.is_some() || record.profile.with_file_name(NATIVE).exists();
-        (held == attr && rooted && record.profile.is_file()).then_some(())?;
-        let state = if facts.stamp(&self.root) != *stamp {
-            State::Stale
-        } else if self.entry(facts) != record.entry {
-            State::EntryStale
-        } else {
-            State::Current
-        };
-        Some((state, record))
+    fn write(&self, attr: &str, record: &Record) -> Result<(), Error> {
+        let folder = self.folder(attr);
+        let json = serde_json::to_vec(record)?;
+        (NamedTempFile::new_in(&folder))
+            .and_then(|mut file| file.write_all(&json).map(|()| file))
+            .and_then(|file| Ok(file.persist(folder.join(RECORD))?))
+            .map(drop)
+            .map_err(at(&folder))
     }
 
-    fn used(&self, record: Record) -> Record {
-        _ = File::open(self.folder(&record.selection.attr).join(RECORD))
-            .and_then(|file| file.set_modified(SystemTime::now()));
-        record
-    }
-
-    fn failure(&self, attr: &str) -> Option<Failure> {
-        read(&self.folder(attr).join(LOCK))
+    fn attempt(&self, held: Option<&Held>) -> u128 {
+        held.map_or_else(|| Facts::native().stamp(&self.root), |held| held.stamp)
     }
 
     fn failed(&self, attr: &str, error: String) -> Error {
@@ -324,20 +311,27 @@ impl<'a> Checkout<'a> {
         }
     }
 
-    fn attempt(&self, held: Option<&(State, Record)>) -> u128 {
-        let native = Facts::native();
-        let facts = held.map_or(&native, |(_, record)| &record.selection.facts);
-        digest(&(facts.stamp(&self.root), self.entry(facts)))
+    fn failure(&self, attr: &str, held: Option<&Held>) -> Option<Error> {
+        let attempt = self.attempt(held);
+        let failure = self.record(attr).failure;
+        (failure.filter(|failure| failure.stamp == attempt))
+            .map(|failure| self.failed(attr, failure.error))
     }
 
-    fn fail(&self, attr: &str, attempt: u128, cause: &Error) -> Error {
-        let moving = matches!(cause, Error::Changed(_));
-        let failure = Failure {
-            stamp: if moving { 0 } else { attempt },
-            error: cause.to_string(),
-        };
-        _ = serde_json::to_vec(&failure).map(|json| fs::write(self.folder(attr).join(LOCK), json));
-        self.failed(attr, failure.error)
+    fn fail(&self, attr: &str, stamp: u128, cause: &Error) -> Error {
+        let error = cause.to_string();
+        let failure = Some(Failure {
+            stamp,
+            error: error.clone(),
+        });
+        _ = self.write(
+            attr,
+            &Record {
+                failure,
+                ..self.record(attr)
+            },
+        );
+        self.failed(attr, error)
     }
 
     // --- [SELECTION]
@@ -346,8 +340,9 @@ impl<'a> Checkout<'a> {
         (self.cwd.ancestors()).map_while(|dir| dir.strip_prefix(&self.root).ok())
     }
 
-    fn wanted(&self, enter: &BTreeMap<PathBuf, String>) -> String {
+    fn wanted(&self, held: &Held) -> String {
         let routed = || {
+            let enter = &held.inputs.as_ref()?.enter;
             self.above()
                 .find_map(|dir| enter.get(dir))
                 .map(String::as_str)
@@ -355,31 +350,18 @@ impl<'a> Checkout<'a> {
         self.choice.or_else(routed).unwrap_or(DEFAULT).to_owned()
     }
 
-    fn resolve(&self) -> (String, Option<(State, Record)>) {
-        if let Some(attr) = self.choice {
-            return (attr.to_owned(), self.held(attr));
-        }
-        let stated = self.resident.into_iter().chain([DEFAULT]);
-        let cached = folders(&self.cache)
+    fn resolve(&self) -> (String, Option<Held>) {
+        let stated = self.choice.or(self.resident).into_iter().chain([DEFAULT]);
+        let cached = folders(&self.root.join(CACHE))
             .filter_map(|folder| Some(folder.file_name()?.to_str()?.to_owned()));
-        let mut seen = BTreeSet::new();
-        let records = (stated.map(str::to_owned).chain(cached))
-            .filter(|attr| seen.insert(attr.clone()))
-            .filter_map(|attr| self.held(&attr))
-            .try_fold(None, |stale, held| match held.0 {
-                State::Stale => ControlFlow::Continue(stale.or(Some(held))),
-                State::Current | State::EntryStale => ControlFlow::Break(held),
-            });
-        let routes = match records {
-            ControlFlow::Break(held) => Some(held),
-            ControlFlow::Continue(stale) => stale,
-        };
+        let routes = (stated.map(str::to_owned).chain(cached))
+            .find_map(|attr| self.held(&attr).map(|held| (attr, held)));
         let attr = routes.as_ref().map_or_else(
-            || self.resident.unwrap_or(DEFAULT).to_owned(),
-            |(_, record)| self.wanted(&record.selection.facts.enter),
+            || self.choice.or(self.resident).unwrap_or(DEFAULT).to_owned(),
+            |(_, held)| self.wanted(held),
         );
         let held = match routes {
-            Some(held) if held.1.selection.attr == attr => Some(held),
+            Some((found, held)) if found == attr => Some(held),
             _ => self.held(&attr),
         };
         (attr, held)
@@ -387,39 +369,34 @@ impl<'a> Checkout<'a> {
 
     pub(crate) fn status(&self) -> (String, &'static str, Option<Error>) {
         let (attr, held) = self.resolve();
-        let state = match held {
-            Some((State::Current, _)) => "current",
-            Some((State::EntryStale | State::Stale, _)) => "stale",
+        let failure = self.failure(&attr, held.as_ref());
+        let state = match held.map(|held| held.current) {
+            Some(true) => "current",
+            Some(false) => "stale",
             None => "missing",
         };
-        let failure = self
-            .failure(&attr)
-            .map(|held| self.failed(&attr, held.error));
         (attr, state, failure)
     }
 
-    pub(crate) fn serve(&self) -> (String, Result<Record, Error>) {
-        let dir = self.open();
-        let (attr, held) = self.resolve();
-        let served = dir.and_then(|_dir| {
-            if let Some((State::Current, record)) = held {
-                return Ok(self.used(record));
-            }
-            let failure = self.failure(&attr);
-            let idle = self.lock(&attr).is_ok_and(|lock| lock.try_lock().is_ok());
-            if idle && failure.as_ref().map(|held| held.stamp) != Some(self.attempt(held.as_ref()))
-            {
-                self.spawn();
-            }
-            held.map(|(_, record)| record).ok_or_else(|| match failure {
-                Some(held) => self.failed(&attr, held.error),
-                None => Error::Building {
-                    root: self.root.clone(),
-                    attr: attr.clone(),
-                },
+    // --- [SERVING]
+
+    fn lock(&self, attr: &str) -> Result<File, Error> {
+        let folder = self.folder(attr);
+        let ignore = self.root.join(CACHE).join(".gitignore");
+        fs::create_dir_all(&folder)
+            .and_then(|()| {
+                File::create_new(ignore)
+                    .and_then(|mut file| file.write_all(b"*\n"))
+                    .or_else(except(io::ErrorKind::AlreadyExists))
             })
-        });
-        (attr, served)
+            .and_then(|()| File::open(&folder))
+            .map_err(at(&folder))
+    }
+
+    fn follow(&self, attr: &str, held: Option<&Held>) {
+        let stale = held.is_none_or(|held| !held.current);
+        let idle = || self.lock(attr).is_ok_and(|lock| lock.try_lock().is_ok());
+        (stale && self.failure(attr, held).is_none() && idle()).then(|| self.spawn());
     }
 
     fn spawn(&self) {
@@ -437,298 +414,229 @@ impl<'a> Checkout<'a> {
         });
     }
 
-    fn adopt(&self) -> Option<Selection> {
-        let mut stamps = BTreeMap::new();
-        (self.cache.parent().into_iter().flat_map(folders))
-            .filter(|checkout| *checkout != self.cache && checkout.join(ROOT).is_dir())
-            .flat_map(|checkout| folders(&checkout))
-            .filter_map(|shell| read::<Record>(&shell.join(RECORD)))
-            .map(|record| record.selection)
-            .find(|held| {
-                let facts = &held.facts;
-                let inputs = digest(&(&facts.read, &facts.list, &facts.find));
-                let stamp = stamps.entry(inputs);
-                held.attr == self.wanted(&facts.enter)
-                    && facts.script.as_ref().is_some_and(|script| script.is_file())
-                    && held.stamp == *stamp.or_insert_with(|| facts.stamp(&self.root))
-            })
+    pub(crate) fn serve(&self) -> (String, Result<Shell, Error>) {
+        let (attr, held) = self.resolve();
+        self.follow(&attr, held.as_ref());
+        let building = || Error::Building {
+            root: self.root.clone(),
+            attr: attr.clone(),
+        };
+        let served = held.map_or_else(
+            || Err(self.failure(&attr, None).unwrap_or_else(building)),
+            |held| self.capture(&held.script),
+        );
+        (attr, served)
     }
 
-    fn select(&self, reference: &str) -> Result<Selection, Error> {
-        let dirs = self
-            .above()
-            .filter(|_| self.choice.is_none())
-            .collect::<Vec<_>>();
-        let query = serde_json::json!({ "dirs": dirs, "attr": self.choice.unwrap_or(DEFAULT) });
-        let text = serde_json::to_string(&query.to_string())?.replace('$', "\\$");
-        let selected = run((self.nix("eval"))
-            .args(["--json", "--apply"])
-            .arg(format!(
-                "shells: let query = builtins.fromJSON {text}; in {SELECT}"
-            ))
-            .arg(format!("{reference}#.devShells.{SYSTEM}")))?;
-        let (attr, facts) = serde_json::from_str::<(_, Option<_>)>(&selected)?;
-        let facts = facts.unwrap_or_else(Facts::native);
-        let stamp = facts.stamp(&self.root);
-        Ok(Selection { attr, facts, stamp })
+    pub(crate) fn wait(&self, force: bool) -> Result<(String, Shell), Error> {
+        let (attr, held) = self.resolve();
+        let (attr, held) = match held.filter(|_| !force) {
+            Some(held) => {
+                self.follow(&attr, Some(&held));
+                (attr, held)
+            }
+            None => self.lock(&attr).and_then(|lock| {
+                _ = lock.try_lock();
+                self.enter(&attr)
+            })?,
+        };
+        Ok((attr, self.capture(&held.script)?))
+    }
+
+    pub(crate) fn refresh(&self) -> Result<(), Error> {
+        let (attr, _) = self.resolve();
+        let lock = self.lock(&attr)?;
+        match lock.try_lock() {
+            Ok(()) => self.enter(&attr).map(drop),
+            Err(TryLockError::WouldBlock) => Ok(()),
+            Err(TryLockError::Error(source)) => Err(at(&self.folder(&attr))(source)),
+        }
     }
 
     // --- [REFRESH]
 
-    fn lock(&self, attr: &str) -> Result<File, Error> {
+    fn enter(&self, attr: &str) -> Result<(String, Held), Error> {
+        let built = self.build(attr)?;
+        match self.wanted(&built) {
+            wanted if wanted == attr => Ok((wanted, built)),
+            wanted => self.build(&wanted).map(|built| (wanted, built)),
+        }
+    }
+
+    fn build(&self, attr: &str) -> Result<Held, Error> {
+        let known = self.held(attr);
+        let attempt = self.attempt(known.as_ref());
         let folder = self.folder(attr);
-        (fs::create_dir_all(&folder))
-            .and_then(|()| {
-                File::options()
-                    .append(true)
-                    .create(true)
-                    .open(folder.join(LOCK))
+        let absent = || at(&folder)(io::ErrorKind::NotFound.into());
+        self.source(known.as_ref().and_then(|held| held.inputs.as_ref()))
+            .and_then(|source| {
+                self.produce(attr, &source)?;
+                let settled = || {
+                    let stamp = self.held(attr).ok_or_else(absent)?.stamp;
+                    Ok::<_, Error>((self.source(None)? == source).then_some(stamp))
+                };
+                let built = (known.as_ref()).map_or_else(settled, |known| Ok(Some(known.stamp)))?;
+                let record = Record {
+                    built,
+                    failure: None,
+                };
+                self.write(attr, &record)?;
+                self.held(attr).ok_or_else(absent)
             })
-            .map_err(at(&folder))
+            .map_err(|cause| self.fail(attr, attempt, &cause))
     }
 
-    fn acquire(
-        &self,
-        attr: &str,
-        held: Vec<File>,
-        force: bool,
-    ) -> Result<(Vec<File>, bool), Error> {
-        let lock = self.lock(attr)?;
-        if lock.try_lock().is_ok() {
-            return Ok((held.into_iter().chain([lock]).collect(), false));
-        }
-        drop(held);
-        lock.lock().map_err(at(&self.folder(attr)))?;
-        match self.failure(attr) {
-            Some(failure) if !force && failure.stamp == self.attempt(self.held(attr).as_ref()) => {
-                Err(self.failed(attr, failure.error))
-            }
-            _ => Ok((vec![lock], true)),
-        }
-    }
-
-    pub(crate) fn wait(&self, force: bool) -> Result<(String, Record), Error> {
-        let _dir = self.open()?;
-        let (guess, held) = self.resolve();
-        let (locks, joined) = self.acquire(&guess, Vec::new(), force)?;
-        let force = force && !joined;
-        let held = if joined { self.resolve().1 } else { held };
-        let (selection, source) = match held {
-            Some((State::Current, record)) if !force => {
-                return Ok((record.selection.attr.clone(), self.used(record)));
-            }
-            Some((State::EntryStale, record)) if !force => (record.selection, None),
-            held => {
-                let attempt = self.attempt(held.as_ref());
-                (!force)
-                    .then(|| self.adopt())
-                    .flatten()
-                    .map_or_else(
-                        || {
-                            let source = self.source()?;
-                            Ok((self.select(&source)?, Some(source)))
-                        },
-                        |selection| Ok((selection, None)),
-                    )
-                    .map_err(|cause| self.fail(&guess, attempt, &cause))?
-            }
-        };
-        let attr = selection.attr.clone();
-        let (_locks, joined) = if attr == guess {
-            (locks, false)
-        } else {
-            self.acquire(&attr, locks, force)?
-        };
-        let held = self.held(&attr);
-        let attempt = self.attempt(held.as_ref());
-        match held {
-            Some((State::Current, record)) if joined => Ok((attr, self.used(record))),
-            _ => self
-                .publish(selection, source, held.filter(|_| !force))
-                .map_err(|cause| self.fail(&attr, attempt, &cause))
-                .map(|record| (attr, record)),
-        }
-    }
-
-    fn publish(
-        &self,
-        selection: Selection,
-        source: Option<String>,
-        held: Option<(State, Record)>,
-    ) -> Result<Record, Error> {
-        let Selection { attr, facts, stamp } = &selection;
+    fn produce(&self, attr: &str, source: &str) -> Result<(), Error> {
         let folder = self.folder(attr);
-        let draft =
-            (Builder::new().prefix("generation-").tempdir_in(&folder)).map_err(at(&folder))?;
-        let reused = held.filter(|(state, record)| {
-            let link = fs::read_link(&record.profile);
-            *state != State::Stale || link.is_ok_and(|link| Some(&link) == facts.script.as_ref())
-        });
-        let reference = source.as_deref().unwrap_or(".");
-        let profile = match reused {
-            Some((_, record)) => record.profile,
-            None => self.materialize(&selection, reference, draft.path())?,
-        };
-        let shell = self.capture(&profile, facts)?;
-        let settled = facts.stamp(&self.root) == *stamp
-            && match source {
-                Some(before) => {
-                    facts.stamp(Path::new(&before)) == *stamp || self.source()? == before
-                }
-                None => true,
-            };
-        settled.ok_or_else(|| Error::Changed(self.root.clone()))?;
-        let record = Record {
-            entry: self.entry(facts),
-            selection,
-            profile,
-            shell,
-        };
-        let json = serde_json::to_vec(&record)?;
-        (NamedTempFile::new_in(&folder))
-            .and_then(|mut file| file.write_all(&json).map(|()| file))
-            .and_then(|file| Ok(file.persist(folder.join(RECORD))?))
-            .and_then(|_| fs::write(folder.join(LOCK), ""))
-            .map_err(at(&folder))?;
-        if record.profile.starts_with(draft.path()) {
-            _ = draft.keep();
-        }
-        Ok(record)
+        let link = folder.join(SHELL);
+        let shell = format!("{source}#devShells.{SYSTEM}.{attr:?}");
+        let activation = format!("{shell}.activation");
+        fs::create_dir_all(&folder).map_err(at(&folder))?;
+        run((self.nix("build").arg("--out-link").arg(&link)).arg(activation))
+            .map(drop)
+            .or_else(|_| {
+                let mut script = self.nix("print-dev-env");
+                script
+                    .arg("--profile")
+                    .arg(folder.join("native"))
+                    .arg(shell);
+                let script = run(&mut script)?;
+                fs::remove_file(&link)
+                    .or_else(except(io::ErrorKind::NotFound))
+                    .and_then(|()| fs::write(folder.join(ENTRY), script))
+                    .map_err(at(&folder))
+            })
     }
 
-    fn materialize(
-        &self,
-        Selection { attr, facts, .. }: &Selection,
-        reference: &str,
-        draft: &Path,
-    ) -> Result<PathBuf, Error> {
-        let shell = format!("{reference}#.devShells.{SYSTEM}.{attr:?}");
-        let profile = draft.join("profile");
-        if let Some(script) = &facts.script {
-            let installable = iter::once((script, ""))
-                .chain(facts.drv.iter().map(|drv| (drv, "^out")))
-                .find(|(path, _)| path.is_file())
-                .map_or(shell, |(path, output)| {
-                    format!("{}{output}", path.display())
-                });
-            run((self.nix("build").arg("--out-link").arg(&profile)).arg(installable))?;
-        } else {
-            let mut script = self.nix("print-dev-env");
-            script.arg("--profile").arg(draft.join(NATIVE)).arg(shell);
-            fs::write(&profile, run(&mut script)?).map_err(at(&profile))?;
-        }
-        Ok(profile)
-    }
-
-    fn capture(&self, hook: &Path, facts: &Facts) -> Result<Shell, Error> {
+    fn capture(&self, script: &Path) -> Result<Shell, Error> {
         let scratch = TempDir::new().map_err(at(&std::env::temp_dir()))?;
         let temporary = scratch.path().to_string_lossy();
         let search = iter::once(&*temporary).chain(entries(self.caller));
         let exported = run(Command::new(BASH)
             .current_dir(&self.root)
             .env_clear()
-            .envs(self.input())
+            .envs(self.caller.iter().filter(|(key, _)| *key != "BASH_ENV"))
             .env(PATH, search.collect::<Vec<_>>().join(":"))
             .env("TMPDIR", scratch.path())
             .args(["--noprofile", "--norc", "-c", CAPTURE, "bash"])
-            .arg(hook))?;
+            .arg(script))?;
         let exported = (exported.split('\0'))
             .filter_map(|entry| entry.split_once('='))
-            .map(|(key, value)| (key.to_owned(), value.to_owned()))
-            .collect::<Env>();
+            .collect::<BTreeMap<_, _>>();
         let path = (exported.get(PATH)).ok_or_else(|| Error::Hook(self.root.clone()))?;
         let (own, rest) = path.split_once(&*temporary).unwrap_or(("", path));
         let host = entries(self.caller).collect::<BTreeSet<_>>();
-        let path = (own.split(':'))
-            .chain(rest.split(':').filter(|entry| !host.contains(entry)))
-            .filter(|entry| !entry.is_empty() && *entry != "/path-not-set")
-            .map(str::to_owned)
-            .collect();
-        let unset = (facts.variables.iter())
-            .filter(|key| !exported.contains_key(*key))
-            .cloned()
-            .collect();
-        let variables = (exported.into_iter())
-            .filter(|(key, value)| {
-                let attribute =
-                    key.starts_with(|first: char| first.is_ascii_lowercase()) && !key.contains('_');
-                key.bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                    && !(attribute || key.starts_with("__") || SHELL_OWN.contains(&key.as_str()))
-                    && !value.starts_with(&*temporary)
-                    && self.input().all(|entry| entry != (key, value))
-            })
-            .collect();
+        let named = |key: &str| {
+            let attribute =
+                key.starts_with(|first: char| first.is_ascii_lowercase()) && !key.contains('_');
+            key.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                && !(attribute || key.starts_with("__") || SHELL_OWN.contains(&key))
+        };
         Ok(Shell {
-            variables,
-            unset,
-            path,
+            path: (own.split(':'))
+                .chain(rest.split(':').filter(|entry| !host.contains(entry)))
+                .filter(|entry| !entry.is_empty() && *entry != "/path-not-set")
+                .map(str::to_owned)
+                .collect(),
+            unset: (self.caller.keys())
+                .filter(|key| named(key) && !exported.contains_key(key.as_str()))
+                .cloned()
+                .collect(),
+            variables: (exported.iter())
+                .filter(|(key, value)| {
+                    named(key)
+                        && !value.starts_with(&*temporary)
+                        && self.caller.get(**key).map(String::as_str) != Some(**value)
+                })
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
         })
     }
 
     // --- [SOURCE]
 
-    pub(crate) fn source(&self) -> Result<String, Error> {
+    pub(crate) fn source(&self, inputs: Option<&Facts>) -> Result<String, Error> {
         let encoded =
             |path: &Path| percent_encode(path.as_os_str().as_bytes(), URL_PATH).to_string();
-        let Some(git_root) = self.root.ancestors().find(|dir| dir.join(".git").exists()) else {
-            return Ok(format!("path:{}", encoded(&self.root)));
-        };
-        let status = run(&mut self.git([
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=normal",
-        ]))?;
-        let (headers, changes) =
-            (status.split_terminator('\0')).partition::<Vec<_>, _>(|line| line.starts_with("# "));
-        let head = (headers.iter()).find_map(|line| line.strip_prefix("# branch.oid "));
-        let Some(head) = head.filter(|_| changes.is_empty()) else {
-            return self.copied();
-        };
-        let folder = self.root.strip_prefix(git_root).ok().map(encoded);
-        let query = [
-            Some(format!("rev={head}")),
-            folder
-                .filter(|dir| !dir.is_empty())
-                .map(|dir| format!("dir={dir}")),
-            (git_root.join(".gitmodules").is_file()).then(|| "submodules=1".to_owned()),
-        ];
-        let query = query.into_iter().flatten().collect::<Vec<_>>().join("&");
-        Ok(format!("git+file://{}?{query}", encoded(git_root)))
+        let git_root = self.root.ancestors().find(|dir| dir.join(".git").exists());
+        match (git_root, inputs) {
+            (None, _) => Ok(format!("path:{}", encoded(&self.root))),
+            (Some(_), Some(facts)) => {
+                let named = (facts.read.iter().map(|input| &input.path))
+                    .chain(&facts.list)
+                    .chain(&facts.find)
+                    .map(|path| self.root.join(path))
+                    .collect::<Vec<_>>();
+                self.snapshot(|file| {
+                    file.extension() == Some(OsStr::new("nix"))
+                        || named.iter().any(|path| file.starts_with(path))
+                })
+            }
+            (Some(git_root), None) => {
+                let status = run(&mut self.git([
+                    "status",
+                    "--porcelain=v2",
+                    "--branch",
+                    "-z",
+                    "--untracked-files=normal",
+                ]))?;
+                let (headers, changes) = (status.split_terminator('\0'))
+                    .partition::<Vec<_>, _>(|line| line.starts_with("# "));
+                let head = (headers.iter()).find_map(|line| line.strip_prefix("# branch.oid "));
+                head.filter(|_| changes.is_empty()).map_or_else(
+                    || self.snapshot(|_| true),
+                    |head| {
+                        let folder = self.root.strip_prefix(git_root).ok().map(encoded);
+                        let query = [
+                            Some(format!("rev={head}")),
+                            folder
+                                .filter(|dir| !dir.is_empty())
+                                .map(|dir| format!("dir={dir}")),
+                            (git_root.join(".gitmodules").is_file())
+                                .then(|| "submodules=1".to_owned()),
+                        ];
+                        let query = query.into_iter().flatten().collect::<Vec<_>>().join("&");
+                        Ok(format!("git+file://{}?{query}", encoded(git_root)))
+                    },
+                )
+            }
+        }
     }
 
-    fn copied(&self) -> Result<String, Error> {
-        let mut files = BTreeMap::new();
-        let mut roots = vec![self.root.clone()];
-        while let Some(root) = roots.pop() {
-            let visible = [
+    fn visible(&self, root: &Path) -> Result<Vec<PathBuf>, Error> {
+        let listed = run(self
+            .git([
                 "ls-files",
                 "--cached",
                 "--others",
                 "--exclude-standard",
                 "-z",
-            ];
-            let listed = run(self.git(visible).current_dir(&root))?;
-            for file in listed
-                .split_terminator('\0')
-                .filter(|file| !file.ends_with('/'))
-            {
-                let path = root.join(file);
-                let Ok(meta) = fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                if meta.is_dir() && path.join(".git").exists() {
-                    roots.push(path.clone());
-                }
-                for part in path.ancestors() {
-                    if files.insert(part.to_path_buf(), true).is_some() {
-                        break;
-                    }
-                }
-            }
-        }
+            ])
+            .current_dir(root))?;
+        let nested = (listed.split_terminator('\0'))
+            .filter(|file| !file.ends_with('/'))
+            .map(|file| root.join(file))
+            .filter_map(|path| Some((fs::symlink_metadata(&path).ok()?, path)))
+            .map(|(meta, path)| {
+                let inner = (meta.is_dir() && path.join(".git").exists())
+                    .then(|| self.visible(&path))
+                    .transpose()?;
+                Ok(iter::once(path).chain(inner.unwrap_or_default()))
+            });
+        Ok(nested
+            .collect::<Result<Vec<_>, Error>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    fn snapshot(&self, keep: impl Fn(&Path) -> bool) -> Result<String, Error> {
+        let visible = self.visible(&self.root)?;
+        let files = (visible.iter().filter(|file| keep(file)))
+            .flat_map(|file| file.ancestors().take_while(|part| *part != self.root))
+            .map(|part| (part, true))
+            .collect::<BTreeMap<_, _>>();
         let list = NamedTempFile::new().map_err(at(&std::env::temp_dir()))?;
         fs::write(list.path(), serde_json::to_vec(&files)?).map_err(at(list.path()))?;
         run((self
@@ -737,59 +645,4 @@ impl<'a> Checkout<'a> {
         .env("SOURCE_FILES", list.path())
         .env("SOURCE_ROOT", &self.root))
     }
-}
-
-// --- [RETENTION] -----------------------------------------------------------------------
-
-pub(crate) fn prune(cache: &Path, idle: Duration) -> Result<(), Error> {
-    let old = |meta: fs::Metadata| {
-        (meta.modified()).is_ok_and(|time| time.elapsed().unwrap_or_default() >= idle)
-    };
-    let remove = |path: PathBuf| {
-        let removed = if path.is_dir() {
-            fs::remove_dir_all(&path)
-        } else {
-            fs::remove_file(&path)
-        };
-        removed.map_err(at(&path)).err()
-    };
-    let retire = |shell: PathBuf, gone: bool| {
-        let lock = File::open(shell.join(LOCK)).ok();
-        if lock.as_ref().is_some_and(|file| file.try_lock().is_err()) {
-            return Vec::new();
-        }
-        let used = [shell.join(RECORD), shell.join(LOCK), shell.clone()];
-        let used = used.iter().find_map(|path| fs::metadata(path).ok());
-        let expired = if gone || used.is_some_and(old) {
-            vec![shell]
-        } else {
-            read::<Record>(&shell.join(RECORD)).map_or_default(|record| {
-                (fs::read_dir(&shell).into_iter().flatten().flatten())
-                    .filter(|entry| {
-                        ![RECORD, LOCK]
-                            .map(OsStr::new)
-                            .contains(&&*entry.file_name())
-                    })
-                    .filter(|entry| entry.metadata().is_ok_and(old))
-                    .map(|entry| entry.path())
-                    .filter(|path| !record.profile.starts_with(path))
-                    .collect()
-            })
-        };
-        expired.into_iter().filter_map(remove).collect()
-    };
-    let failures = folders(cache).filter_map(|checkout| {
-        let lock = File::open(&checkout).ok()?;
-        lock.try_lock().ok()?;
-        let gone = !checkout.join(ROOT).try_exists().ok()?;
-        let mut failures = (folders(&checkout))
-            .flat_map(|shell| retire(shell, gone))
-            .collect::<Vec<_>>();
-        if folders(&checkout).next().is_none() {
-            failures.extend(remove(checkout));
-        }
-        Some(failures)
-    });
-    let failures = failures.flatten().collect::<Vec<_>>();
-    failures.is_empty().ok_or(Error::Prune(failures))
 }

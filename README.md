@@ -59,27 +59,26 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 
 ### [01.1]-[FLAKENV]
 
-Shells and agents under the development folder enter their folder's environment without waiting on Nix. `flakenv` serves the captured environment and refreshes stale or missing entries in the background. Shells retain their own tools during the first evaluation. [CLI source](packages/flakenv/main.rs)
+Shells and agents under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Shells retain their own tools during the first build. [CLI source](packages/flakenv/main.rs)
 
-| [INDEX] | [COMMAND]                     | [EFFECT]                                                                                     |
-| :-----: | :---------------------------- | :------------------------------------------------------------------------------------------- |
-|  [01]   | `flakenv exec -- <command>`   | Waits for a current environment. Children keep a shell chosen with `--root` or `--dev-shell` |
-|  [02]   | `flakenv reload`              | Evaluates the environment again                                                              |
-|  [03]   | `flakenv status`              | Shows the environment's state and its last error                                             |
-|  [04]   | `flakenv source`              | Prints the flake reference `nix build` takes for recipes Git does not track                  |
-|  [05]   | `flakenv prune --days <days>` | Drops environments of deleted checkouts and those unused for that long                       |
+| [INDEX] | [COMMAND]                   | [EFFECT]                                                                                      |
+| :-----: | :-------------------------- | :-------------------------------------------------------------------------------------------- |
+|  [01]   | `flakenv exec -- <command>` | Builds a missing shell first and runs in a held one. `--root` and `--dev-shell` bind children |
+|  [02]   | `flakenv reload`            | Builds the environment again                                                                  |
+|  [03]   | `flakenv status`            | Shows the environment's state and its last error                                              |
+|  [04]   | `flakenv source`            | Prints the flake reference `nix build` takes for recipes Git does not track                   |
 
-`flakenv` selects the shell of the deepest matching folder. Clean checkouts use their Git revision. Dirty checkouts supply the working copies of tracked files and unignored new files, including those in initialized submodules. Both preserve the index.
+`flakenv` selects the shell of the deepest matching folder. The first build of a checkout reads its Git revision when clean, and the working copies of tracked files and unignored new files when dirty, including those in initialized submodules. Later builds read a copy of the shell's inputs and every `.nix` file Git sees. Each preserves the index.
 
-Each shell from the environment module publishes its input paths, folder routes and entry script together. A matching checkout can reuse the immutable entry. Bash captures the destination checkout's paths, assignments and unsets. Changes to a virtual environment, editor link or selected SDK rerun the entry. A failed refresh keeps the last working profile. `flakenv exec` waits for the current result and reports the error if refresh fails. Other flakes use `nix print-dev-env`.
+Each shell from the environment module holds its inputs, folder routes and entry script in one output, which `flakenv` links at `.cache/flakenv/<shell>/shell` of its checkout. That link roots the shell for Nix's garbage collector, so a deleted checkout frees its shell at the next collection. Checkouts with equal inputs share one evaluation through Nix's evaluation cache. Bash runs the entry in the caller's environment at each entry, so a value read from that environment or from the checkout is current. A failed refresh keeps the last working shell. `flakenv exec` waits only where a checkout holds no shell and reports the error if that build fails. Other flakes use `nix print-dev-env`.
 
-Toolchains declare their own inputs. List additional project paths under `perSystem.devShellInputs`, relative to the flake root. For example, a project importing a separate shell definition declares `devShellInputs.read = [ ".config/nix/shells.nix" ];`.
+Toolchains declare their own inputs, and the files defining `devEnvs` and `devSandbox` join them. List each other project path a shell's evaluation reads under `perSystem.devShellInputs`, relative to the flake root.
 
-| [INDEX] | [INPUT] | [WHAT_INVALIDATES_THE_SHELL]                              |
-| :-----: | :------ | :-------------------------------------------------------- |
-|  [01]   | `read`  | File contents, the executable bit or a link target change |
-|  [02]   | `find`  | Paths appear or disappear                                 |
-|  [03]   | `list`  | Directory entries appear, disappear or change type        |
+| [INDEX] | [INPUT] | [WHAT_INVALIDATES_THE_SHELL]                                                                  |
+| :-----: | :------ | :-------------------------------------------------------------------------------------------- |
+|  [01]   | `read`  | File contents, the executable bit or a link target change, and for a manifest the values read |
+|  [02]   | `find`  | Paths appear or disappear                                                                     |
+|  [03]   | `list`  | Directory entries appear, disappear or change type                                            |
 
 Shells pass the Home Manager generation through `FLAKENV_STAMP`. Open panes reapply their project environment when the generation changes.
 
@@ -154,7 +153,7 @@ Administer that engine from the Mac or the guest with `docker --context <host>`,
 
 NixOS agent hosts with `threads` in their row keep an eighth of their physical cores, at least one, free for system services. User sessions, the Nix daemon and Docker's containers run on the remaining cores and their sibling threads (`0-13,16-29` on Ogden), and slice `batch` holds that daemon and those containers. Containers running at a switch stay outside `batch` until they restart. A Mac runs each session that an agent host opens over SSH at utility priority through `taskpolicy`, so work at its desk keeps its speed. [Slices](modules/system/nixos.nix) · [Login keys](modules/system/ssh.nix)
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook, as agent shells refuse `nix develop`. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
 
@@ -300,7 +299,7 @@ Each host sends builds of its own system to builders with a higher `speedFactor`
 
 On the Mac, only explicit upgrades run Homebrew upgrades, App Store updates and the Xcode installer. Changed apps that Homebrew stops by signal reopen in the background. On AC power, activation keeps the Mac awake with 30-minute display sleep without changing battery display sleep. Portable hosts set `local.power.batterySleep` (15 idle minutes on `macbook`), applying battery sleep only when a battery profile exists and leaving desktops untouched. A `launchd` daemon sets the kernel parameters and `maxfiles` at activation and boot, and activation removes `/etc/sysctl.conf` only when its content matches the superseded managed file. The Parallels guest keeps `launchHost = "macbook"` when another Mac joins.
 
-`redeploy clean` retires cached environments for deleted checkouts and generations unused for 14 days. It prunes the pnpm and uv caches and .NET workloads, drops uv caches of build ABIs no project environment names, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+`redeploy clean` prunes the pnpm and uv caches and .NET workloads, drops uv caches of build ABIs no project environment names, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 
 ## [05]-[CONTRIBUTING]
 

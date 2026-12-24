@@ -262,17 +262,24 @@ let
                   builtins.toJSON {
                     inherit enter;
                     inherit (devShellInputs) list;
-                    read = map relative (
-                      lib.unique (
-                        devShellInputs.read
-                        ++ all "read"
-                        ++ routeInputs
-                        ++ [
-                          "flake.nix"
-                          "flake.lock"
-                        ]
-                      )
-                    );
+                    read =
+                      map
+                        (input: {
+                          path = relative (input.path or input);
+                          keys = input.keys or [ ];
+                        })
+                        (
+                          lib.unique (
+                            devShellInputs.read
+                            ++ definitions
+                            ++ all "read"
+                            ++ routeInputs
+                            ++ [
+                              "flake.nix"
+                              "flake.lock"
+                            ]
+                          )
+                        );
                     find = map relative (
                       lib.unique (
                         devShellInputs.find
@@ -286,7 +293,7 @@ let
                 )
               );
               passthru = {
-                inherit profile;
+                inherit activation profile;
                 editorTools = "${profile}/editor-tools";
                 setup = "${activation}/bin/${setup}";
                 versions = lib.listToAttrs (
@@ -407,18 +414,13 @@ let
               } sandbox.definition;
               pack = ''
                 install -D -m 0644 "$(nix build --impure --no-link --print-out-paths --argstr paths "$(
-                  printf '%s\n' "$(readlink -f ~/.nix-profile)" ${builtins.storeDir}/*-source
-                )" --argstr records "$(
-                  printf '%s\n' "$XDG_CACHE_HOME"/${lib.getName target.flakenv}/*/*/shell.json
+                  readlink -f ~/.nix-profile .cache/${lib.getName target.flakenv}/*/shell ${builtins.storeDir}/*-source
                 )" --expr '
-                  { paths, records }:
+                  { paths }:
                   with import ${inputs.nixpkgs} { system = "${target.system}"; config = { }; overlays = [ ]; };
                   callPackage ${inputs.nixpkgs}/nixos/lib/make-squashfs.nix {
                     comp = "zstd -Xcompression-level 3";
-                    storeContents = map builtins.storePath (
-                      lib.splitString "\n" paths
-                      ++ map (record: (lib.importJSON record).selection.facts.script) (lib.splitString "\n" records)
-                    );
+                    storeContents = map builtins.storePath (lib.splitString "\n" paths);
                   }
                 ')" "${image}.new"
                 mv "${image}.new" "${image}"
@@ -445,11 +447,21 @@ let
           # --- [FOLDERS]
 
           enter = lib.concatMapAttrs (name: environment: lib.genAttrs (foldersOf environment) (_: name)) cfg;
-          routeInputs = projects "python" |> lib.remove "." |> map (project: "${project}/pyproject.toml");
+          routeInputs =
+            projects "python" |> lib.remove "." |> map (project: (rows.python.pyproject project).input);
           members =
             project:
             map (member: lib.head (lib.splitString "/*" "${project}/${member}"))
-              (fromTOML (text "${project}/pyproject.toml")).tool.uv.workspace.members or [ ];
+              (rows.python.pyproject project).value.tool.uv.workspace.members or [ ];
+          definitions =
+            options.devEnvs.files ++ lib.concatMap (option: option.files) (lib.attrValues options.devSandbox)
+            |> map builtins.unsafeDiscardStringContext
+            |> lib.concatMap (
+              file:
+              lib.defaultTo [ ] (
+                builtins.match "${lib.escapeRegex (builtins.unsafeDiscardStringContext "${self}/")}([^,]+\\.nix).*" file
+              )
+            );
           foldersOf =
             environment:
             let
