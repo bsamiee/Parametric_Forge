@@ -80,7 +80,10 @@
         process.argv = [ (lib.getExe pkgs.local.sccache) ];
         systemd.service = {
           environment = server;
-          serviceConfig.Restart = "always";
+          serviceConfig = {
+            Restart = "always";
+            Slice = "background.slice";
+          };
         };
       };
       launchd.agents.${mainProgram}.config.EnvironmentVariables = server;
