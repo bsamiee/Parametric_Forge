@@ -100,6 +100,7 @@ in
           "-config"
           opnix.templatePaths.cliproxyapi
         ];
+        launchd.agents.cliproxyapi.config.ProcessType = "Interactive";
 
         # --- [PACKAGES]
 
