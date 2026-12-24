@@ -615,11 +615,12 @@ class Resolver:
                 yield record
 
     async def published(self, urls: Iterable[str], /) -> bool:
-        """Report whether every URL is published, reading the response headers alone."""
+        """Report whether every URL is published, reading one byte of each, as a body left unread stalls its HTTP/2 connection."""
 
         async def present(url: str) -> bool:
-            async with self.limiter, self.client.stream("GET", url) as response:
-                return response.status_code != HTTPStatus.NOT_FOUND and response.raise_for_status().is_success
+            async with self.limiter:
+                response = await self.client.get(url, headers={"Range": "bytes=0-0"})
+            return response.status_code != HTTPStatus.NOT_FOUND and response.raise_for_status().is_success
 
         return all((await gather_map(tuple((url, partial(present, url)) for url in dict.fromkeys(urls)))).values())
 
