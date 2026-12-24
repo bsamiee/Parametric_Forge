@@ -1,7 +1,6 @@
 {
   lib,
   llvmPackages_23,
-  makeShellWrapper,
   overrideCC,
   stdenv,
   symlinkJoin,
@@ -46,20 +45,38 @@ let
 
   # --- [LINKER] -------------------------------------------------------------------------
 
-  hostRuntime = ''
-    runtime=(--dynamic-linker=${stdenv.cc.bintools.dynamicLinker} --rpath=${libc_lib}/lib --rpath=${out}/lib)
-    set -f
-    link=("$@")
-    for ((at = 0; at < ''${#link[@]}; at++)); do
-      case ''${link[at]} in
-        @*)
-          responses=$(<"''${link[at]#@}")
-          link+=(''${responses//[\"\'\\]/})
-          ;;
-        -r | --relocatable | -static | --static | -shared | --shared | -no-dynamic-linker | --no-dynamic-linker | -dynamic-linker* | --dynamic-linker*) runtime=() ;;
-      esac
-    done
-  '';
+  hostMachine =
+    {
+      aarch64 = "EM_AARCH64";
+      x86_64 = "EM_X86_64";
+    }
+    .${hostPlatform.parsed.cpu.name};
+  hostRpath = lib.makeLibraryPath [
+    libc_lib
+    llvm.libcxx
+    llvm.libunwind
+    llvm.openmp
+    llvm.clang-unwrapped.lib
+  ];
+  lld =
+    if hostPlatform.isLinux then
+      llvm.lld.overrideAttrs (old: {
+        postPatch = old.postPatch or "" + ''
+          substituteInPlace ELF/Driver.cpp \
+            --replace-fail 'ctx.hasDynsym = !ctx.sharedFiles.empty() || ctx.arg.isPic;' \
+            'ctx.hasDynsym = !ctx.sharedFiles.empty() || ctx.arg.isPic;
+            if (ctx.arg.ekind == ELF64LEKind && ctx.arg.emachine == ${hostMachine} && !ctx.arg.relocatable &&
+                !ctx.arg.shared && !ctx.arg.oFormatBinary && !ctx.sharedFiles.empty() && ctx.arg.sysroot.empty() &&
+                !args.hasArg(OPT_dynamic_linker, OPT_no_dynamic_linker)) {
+              ctx.arg.dynamicLinker = "${stdenv.cc.bintools.dynamicLinker}";
+              if (!ctx.arg.rpath.empty())
+                ctx.arg.rpath += ":";
+              ctx.arg.rpath += "${hostRpath}";
+            }'
+        '';
+      })
+    else
+      llvm.lld;
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -72,7 +89,7 @@ symlinkJoin {
     llvm.clang-unwrapped
     llvm.clang-unwrapped.lib
     llvm.clang-unwrapped.dev
-    llvm.lld
+    lld
     llvm.libcxx
     llvm.libcxx.dev
     runtime
@@ -84,19 +101,12 @@ symlinkJoin {
     llvm.libunwind
     llvm.libunwind.dev
   ];
-  nativeBuildInputs = [ makeShellWrapper ];
   postBuild = ''
     ln -s "${runtime}/lib" "$out/lib/clang/${major}/lib"
     cp -a --remove-destination "${llvm.clang-unwrapped}"/bin/* "$out/bin/"
     printf '%s\n' ${lib.escapeShellArgs defaults} | tee ${
       lib.concatMapStringsSep " " (name: ''"$out/bin/${name}.cfg"'') configurations
     }
-  ''
-  + lib.optionalString hostPlatform.isLinux ''
-    rm "$out/bin/ld.lld"
-    makeShellWrapper "${lib.getExe' llvm.lld "ld.lld"}" "$out/bin/ld.lld" \
-      --run ${lib.escapeShellArg hostRuntime} \
-      --add-flags '"''${runtime[@]}"'
   '';
   passthru = {
     inherit major;
