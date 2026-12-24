@@ -832,6 +832,32 @@
         },
         "version": "1.77.0-beta.10947.8c7410122"
     },
+    "rhino-compute": {
+        "assets": {
+            "aarch64-linux": {
+                "hash": "sha256-4jYdKbV8njnFYI6BBgj2UPWTgdqDrKXxX3oXIleHXX0=",
+                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-arm64/rhino-compute_9.0.26346.9530-wip_arm64.deb"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-tRNFTUAzFVD+H9MyIdVauQD45p5pJ+xsPxmPgQLjMpc=",
+                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-amd64/rhino-compute_9.0.26346.9530-wip_amd64.deb"
+            }
+        },
+        "version": "9.0.26346.9530-wip"
+    },
+    "rhino-linux": {
+        "assets": {
+            "aarch64-linux": {
+                "hash": "sha256-/5UsydAQEokJMagKS4zfWzYAT4P6ucoohCTNbUDipYk=",
+                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-arm64/rhino3d_9.4.26358.19_arm64.deb"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-Tqwoo1Wf8n0oKvoKZkS2qBK3PzZaQz+k3t73/s3Zd9c=",
+                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-amd64/rhino3d_9.4.26358.8019_amd64.deb"
+            }
+        },
+        "version": "9.4.26358"
+    },
     "rhino-mac": {
         "hash": "sha256-b6O4kYEe/xyKaIZs0EicyHJicGLoo0m5pVlV6qkcg+w=",
         "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26356.14002.dmg",

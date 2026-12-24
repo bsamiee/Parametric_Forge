@@ -103,6 +103,7 @@ in
             p.h2
             p.httpx
             p.msgspec
+            p.python-debian
           ]);
         in
         pkgs.runCommandLocal "update-pins"

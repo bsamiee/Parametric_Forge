@@ -34,6 +34,8 @@ import anyio.to_thread
 from expression import Error, Ok, Result
 import httpx
 import msgspec
+lazy import debian.deb822
+lazy import debian.debian_support
 lazy import defusedxml.ElementTree
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -282,6 +284,17 @@ class RhinoSdkSource(SourceBase, frozen=True, rename="camel", tag="rhino-sdk", k
     platforms: tuple[str, ...]
 
 
+class AptSource(SourceBase, frozen=True, rename="camel", tag="apt", kw_only=True):
+    """Debian repository source reading one binary package from the Packages index of each architecture."""
+
+    url: str
+    suite: str
+    component: str
+    package: str
+    platforms: Mapping[str, str]
+    version_regex: str = "(.+)"
+
+
 class DuckDBSource(SourceBase, frozen=True, rename="camel", tag="duckdb", kw_only=True):
     """DuckDB CLI plus ABI-matched extension archive source."""
 
@@ -293,7 +306,7 @@ class DuckDBSource(SourceBase, frozen=True, rename="camel", tag="duckdb", kw_onl
     ext_platforms: Mapping[str, str]
 
 
-type Source = GitHubSource | JsonSource | XmlSource | GitSource | HuggingFaceSource | MarketplaceSource | PyPISource | BlenderDailySource | RhinoSdkSource | DuckDBSource
+type Source = GitHubSource | JsonSource | XmlSource | GitSource | HuggingFaceSource | MarketplaceSource | PyPISource | BlenderDailySource | RhinoSdkSource | AptSource | DuckDBSource
 
 
 class Candidate(msgspec.Struct, frozen=True):
@@ -940,6 +953,26 @@ async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> 
             return await r.pin(source, version, dict.fromkeys(source.platforms, source.download + path), old)
 
 
+async def apt(r: Resolver, source: AptSource, /) -> Pin:
+    """Pin the newest release every architecture lists, a release being the part of a version the source's regex captures."""
+    indexes = await gather_map(
+        tuple((system, partial(r.content, f"{source.url}/dists/{source.suite}/{source.component}/binary-{architecture}/Packages")) for system, architecture in source.platforms.items())
+    )
+    listed = {
+        system: {
+            hit[1]: row
+            for row in sorted(debian.deb822.Packages.iter_paragraphs(index, use_apt_pkg=False), key=lambda row: debian.debian_support.Version(row["Version"]))
+            if row["Package"] == source.package and (hit := re.fullmatch(source.version_regex, row["Version"])) is not None
+        }
+        for system, index in indexes.items()
+    }
+    match max(frozenset.intersection(*map(frozenset, listed.values())), key=debian.debian_support.Version, default=None):
+        case None:
+            raise LookupError(f"{source.url} lists no release of {source.package} on every architecture")
+        case release:
+            return Pin(version=release, assets={system: Asset(url=f"{source.url}/{rows[release]['Filename']}", hash=sri(rows[release]["SHA256"])) for system, rows in listed.items()})
+
+
 async def resolve(r: Resolver, source: Source, old: Pin | None, /) -> Pin:
     """Resolve one typed manifest source under its producer's release policy."""
     match source:
@@ -962,6 +995,8 @@ async def resolve(r: Resolver, source: Source, old: Pin | None, /) -> Pin:
             return await rhino_sdk(r, source, old)
         case BlenderDailySource():
             return await blender_daily(r, source, old)
+        case AptSource():
+            return await apt(r, source)
         case DuckDBSource():
             return await duckdb(r, source, old)
 

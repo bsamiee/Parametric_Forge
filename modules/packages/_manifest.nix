@@ -695,6 +695,26 @@ let
           platforms = targets.osx;
         };
       };
+      rhino-compute = {
+        mainProgram = null;
+        hydraPlatforms = [ ];
+        description = "Rhino Compute server as McNeel's Debian package";
+        homepage = "https://github.com/mcneel/compute.rhino3d";
+        source = rhinoRepository // {
+          package = "rhino-compute";
+        };
+      };
+      rhino-linux = {
+        mainProgram = null;
+        hydraPlatforms = [ ];
+        description = "Rhino core libraries as McNeel's Debian package, which Rhino Compute loads";
+        homepage = "https://www.rhino3d.com/";
+        source = rhinoRepository // {
+          inherit (rhinoDaily) cadence;
+          package = "rhino3d";
+          versionRegex = "([0-9]+\\.[0-9]+\\.[0-9]+)\\.[0-9]+";
+        };
+      };
       rhino-sdk-cpp = {
         mainProgram = null;
         description = "Rhino C++ SDK with matching Mac framework stubs";
@@ -965,6 +985,17 @@ let
     attribute = "{http://www.andymatuschak.org/xml-namespaces/sparkle}version";
     cadence = "nightly";
     assetUrl = "https://files.mcneel.com/dujour/dmg/rhino_{ver}.dmg";
+  };
+
+  rhinoRepository = {
+    kind = "apt";
+    url = "https://mcneel-packages.s3.amazonaws.com/deb";
+    suite = "stable";
+    component = "main";
+    platforms = {
+      aarch64-linux = "arm64";
+      x86_64-linux = "amd64";
+    };
   };
 
   rhinoProject = {
