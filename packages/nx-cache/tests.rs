@@ -11,11 +11,12 @@ use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::thread;
 
 use blake3::{Hash, Hasher};
+use bytes::Bytes;
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use reqwest::StatusCode;
-use reqwest::blocking::{Body, Client, RequestBuilder};
+use reqwest::blocking::{Body, Client};
 use rstest::rstest;
 use rustix::process::{Pid, Signal, kill_process};
 use tar::{Builder, Header};
@@ -262,22 +263,16 @@ fn result_whose_client_leaves_before_its_end_leaves_nothing() -> Outcome {
 fn result_is_read_by_anyone_and_written_with_the_token_alone() -> Outcome {
     let folder = TempDir::new()?;
     let server = Server::over(folder.path())?;
-    let whole = packed([("file", &*noise("file", 64 * LARGE))])?;
-    let put = |token: Option<&str>| {
-        token
-            .into_iter()
-            .fold(
-                server.client.put(server.url("result")).body(whole.clone()),
-                RequestBuilder::bearer_auth,
-            )
-            .send()
-            .map(|answer| answer.status())
-    };
+    let whole = Bytes::from(packed([("file", &*noise("file", 64 * LARGE))])?);
+    let put = || server.client.put(server.url("result")).body(whole.clone());
 
-    assert_eq!(put(None)?, StatusCode::FORBIDDEN);
-    assert_eq!(put(Some("another"))?, StatusCode::UNAUTHORIZED);
+    assert_eq!(put().send()?.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        put().bearer_auth("another").send()?.status(),
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(stored(folder.path())?, 0);
-    assert_eq!(put(Some(TOKEN))?, StatusCode::OK);
+    assert_eq!(server.put("result", whole.clone())?, StatusCode::OK);
     let read = server.client.get(server.url("result")).send()?;
     assert_eq!(
         content(&read.error_for_status()?.bytes()?)?,

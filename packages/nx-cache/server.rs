@@ -41,16 +41,15 @@ impl AppState {
         }
     }
 
-    fn writer(&self, headers: &HeaderMap) -> Result<(), CacheError> {
+    fn upload(&self, headers: &HeaderMap, hash: String) -> Result<CacheHash, CacheError> {
         headers
             .get(header::AUTHORIZATION)
             .ok_or(CacheError::Anonymous)?
-            .to_str()
-            .ok()
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .filter(|token| blake3::hash(token.as_bytes()) == self.token)
-            .map(drop)
-            .ok_or(CacheError::Unauthorized)
+            .as_bytes()
+            .strip_prefix(b"Bearer ")
+            .filter(|token| blake3::hash(token) == self.token)
+            .ok_or(CacheError::Unauthorized)?;
+        CacheHash::parse(hash)
     }
 }
 
@@ -110,18 +109,16 @@ async fn put_artifact(
         let received = body
             .into_data_stream()
             .map_err(|error| io::Error::new(ErrorKind::ConnectionAborted, error));
-        match state.writer(&headers) {
-            Ok(()) => {
-                let hash = CacheHash::parse(hash)?;
+        match state.upload(&headers, hash) {
+            Ok(hash) => {
                 let store = Arc::clone(&state.store);
                 let archive = SyncIoBridge::new(StreamReader::new(received));
                 task::spawn_blocking(move || store.write(&hash, archive)).await?
             }
-            refused => received
-                .try_for_each(async |_| Ok(()))
-                .await
-                .map_err(CacheError::from)
-                .and(refused),
+            Err(error) => {
+                received.try_for_each(async |_| Ok(())).await?;
+                Err(error)
+            }
         }
     }
     .await;

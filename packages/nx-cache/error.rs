@@ -11,7 +11,7 @@ use tokio::task::JoinError;
 pub(crate) enum CacheError {
     #[error("unauthorized request")]
     Unauthorized,
-    #[error("anonymous requests read alone")]
+    #[error("anonymous access is read-only")]
     Anonymous,
     #[error("invalid cache hash")]
     InvalidHash,
