@@ -37,7 +37,6 @@ jobs:
             contents: read # Check out repository for flake evaluation
         outputs:
             derivations: ${{ steps.upload.outputs.artifact-id }}
-            pins: ${{ steps.plan.outputs.pins }}
             recovery: ${{ steps.plan.outputs.recovery }}
             systems: ${{ steps.plan.outputs.systems }}
             upload-url: ${{ steps.nix.outputs.upload-url }}
@@ -160,48 +159,6 @@ jobs:
                   if-no-files-found: error
                   compression-level: 0
                   overwrite: true
-
-    # --- [PIN]
-
-    pin:
-        name: Retain cache pins
-        needs: [plan, build]
-        if: ${{ github.ref == 'refs/heads/main' && !failure() && !cancelled() && (needs.plan.outputs.pins || '[]') != '[]' }}
-        runs-on: ubuntu-slim
-        timeout-minutes: 5
-        concurrency:
-            group: ${{ github.workflow }}-pin
-            queue: max
-        environment:
-            name: cache
-            deployment: false
-        permissions:
-            contents: read # Verify downloaded niks3 archive attestation and main HEAD
-            id-token: write # Authenticate niks3 pin updates via OIDC
-        steps:
-            - name: Connect the upload service
-              id: cache
-              uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
-              timeout-minutes: 5
-              env:
-                  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=10000
-              with:
-                  server-url: ${{ needs.plan.outputs.upload-url }}
-                  skip-push: "true"
-            - name: Anchor retained closures
-              timeout-minutes: 5
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  NIKS3: ${{ steps.cache.outputs.binary-dir }}/niks3
-                  NIKS3_SERVER_URL: ${{ needs.plan.outputs.upload-url }}
-                  PINS: ${{ needs.plan.outputs.pins }}
-                  TOKEN: ${{ steps.cache.outputs.auth-token-script }}
-              run: |
-                  : "${TOKEN:?niks3 service unavailable: missing auth token script}"
-                  [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]] || exit 0
-                  jq -r '.[] | "\(.name)\t\(.path)"' <<<"$PINS" | while IFS=$'\t' read -r name path; do
-                    "$NIKS3" pins create --auth-token-script "$TOKEN" "$name" "$path"
-                  done
 
     # --- [RELEASE]
 

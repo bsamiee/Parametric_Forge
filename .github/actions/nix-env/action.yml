@@ -1,7 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
 name: Nix environment
-description: Install the pinned Nix package and attach the public read cache
+description: Install the pinned Nix release and attach the public read cache
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
@@ -31,11 +31,8 @@ runs:
           env:
               STRICT: ${{ inputs.strict-eval }}
           run: |
-              printf 'Defaults env_keep += "NIX_INSTALLER_NIX_BUILD_USER_COUNT"\n' >"$RUNNER_TEMP/nix-installer.sudoers"
-              sudo install -m 0440 "$RUNNER_TEMP/nix-installer.sudoers" /etc/sudoers.d/nix-installer
-              jq -r --arg users "$(getconf _NPROCESSORS_ONLN)" '
-                "users=\($users)",
-                "package=\(.packages["\({X64: "x86_64", ARM64: "aarch64"}[$ENV.RUNNER_ARCH])-\({Linux: "linux", macOS: "darwin"}[$ENV.RUNNER_OS])"])",
+              jq -r '
+                "version=\(.version)",
                 "upload=\(.nixConf.private.serverUrl)",
                 "cache=\(.nixConf.private.readUrl)",
                 "config<<END",
@@ -47,14 +44,6 @@ runs:
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Install Nix
           uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
-          env:
-              NIX_INSTALLER_NIX_BUILD_USER_COUNT: ${{ steps.settings.outputs.users }}
           with:
+              installer-version: ${{ steps.settings.outputs.version }}
               extra-conf: ${{ steps.settings.outputs.config }}
-        - name: Select the fleet Nix package
-          shell: bash
-          env:
-              PACKAGE: ${{ steps.settings.outputs.package }}
-          run: |
-              nix build "$PACKAGE" --out-link "$RUNNER_TEMP/nix-git"
-              echo "$RUNNER_TEMP/nix-git/bin" >>"$GITHUB_PATH"

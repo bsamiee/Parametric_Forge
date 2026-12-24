@@ -41,10 +41,6 @@ let
     "dotnet-sdk"
   ];
 
-  # --- [RETENTION] ----------------------------------------------------------------------
-
-  pinnedPackages = [ "nix-bootstrap" ];
-
   # --- [JOBS] ---------------------------------------------------------------------------
 
   strictOptions =
@@ -125,7 +121,6 @@ in
             xargs -r -I @ gh api 'repos/{owner}/{repo}/actions/artifacts?name=@&per_page=100' \
               --jq 'first(.artifacts[] | select(.expired | not).name) // empty' >"$dir/archives"
           jq -n --slurpfile derivations "$dir/derivations" --rawfile archives "$dir/archives" \
-            --argjson pinned ${lib.escapeShellArg (builtins.toJSON pinnedPackages)} \
             --argjson runners ${lib.escapeShellArg (builtins.toJSON runners)} '
               ${publishable}
               def name: . / "/" | last;
@@ -135,11 +130,8 @@ in
               | [$jobs[] | select(has("error") | not)] as $evaluated
               | [$evaluated[] | select(.attrPath[1] == "recovery")
                   | {system: .attrPath[0], drvPath, name: (.outputs.out | name)}] as $recoveries
-              | [$evaluated[] | select(.attrPath[1] == "packages" and (.attrPath[2] | IN($pinned[])))
-                  | {name: "\(.attrPath[2])-\(.attrPath[0])", path: .outputs.out}] as $pins
               | {
                   errors: [$jobs[] | select(has("error")) | "\(.attr): \(.error)"],
-                  pins: $pins,
                   recovery: [$recoveries[].name],
                   systems: (
                     $evaluated | group_by(.attrPath[0]) | map(
@@ -168,7 +160,6 @@ in
             cp "$dir/plan.json" "$destination"
             jq -r '.systems[].builds[]' "$dir/plan.json" | xargs -r nix copy --derivation --to "file://$destination/store?compression=zstd"
             jq -r '
-              "pins=\(.pins | tojson)",
               "recovery=\(.recovery | tojson)",
               "systems=\(.systems | to_entries | map({system: .key, publish: (.value.publish != [])} + (.value | del(.builds, .publish))) | tojson)"
             ' "$dir/plan.json"

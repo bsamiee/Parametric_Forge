@@ -97,7 +97,8 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Keep daemon settings and `flake.lib.ciNixConf` in the Nix module. Derive remote builders from declared capabilities. [Nix](modules/system/nix.nix)
 - Inspect the effective daemon and worker configuration when changing build behavior
 - Keep cache and GitHub credentials out of the store, source, and general session environment. [Secrets](modules/system/secrets.nix)
-- Keep CI target selection in the Nix plan. Pushes build Linux outputs. Include installer closures with `ci-plan --include-recovery` and retain the current bootstrap paths with niks3 pins. [CI plan](modules/repo/ci.nix)
+- Keep CI target selection in the Nix plan. Pushes build Linux outputs. [CI plan](modules/repo/ci.nix)
+- Include installer closures with `ci-plan --include-recovery`
 - Omit git hooks and local-equivalent CI lint, format, type, unit, or validation gates; keep CI strictly for builds, releases, and remote hosts
 - Keep runner behavior in the released action. [Action](.github/actions/nix-env/action.yml)
 - Use `nh search options --scope=nix-darwin` or `nh search options --scope=home-manager` for option discovery

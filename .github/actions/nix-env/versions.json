@@ -2,7 +2,6 @@
   "nixConf": {
     "base": {
       "builders-use-substitutes": true,
-      "download-buffer-size": 134217728,
       "experimental-features": [
         "nix-command",
         "flakes",
@@ -20,6 +19,8 @@
       "http3": true,
       "keep-build-log": false,
       "keep-going": true,
+      "lint-short-path-literals": "warn",
+      "lint-url-literals": "warn",
       "max-free": 6442450944,
       "max-jobs": "auto",
       "max-silent-time": 1800,
@@ -45,9 +46,5 @@
       "lint-url-literals": "fatal"
     }
   },
-  "packages": {
-    "aarch64-darwin": "/nix/store/zf89yxjm7yr59qivxvbmk3as4qvb3k1s-nix-2.37pre20261202_edcb7373",
-    "aarch64-linux": "/nix/store/x9dkic5r8fgjwjp58qnd2y9cpwj2mfi7-nix-2.37pre20261202_edcb7373",
-    "x86_64-linux": "/nix/store/idkqj3k7b0h3ap9c636p7zvzig5kvahw-nix-2.37pre20261202_edcb7373"
-  }
+  "version": "2.36.1"
 }

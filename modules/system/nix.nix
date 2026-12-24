@@ -23,7 +23,6 @@ let
     keep-going = true;
     fallback = true;
     keep-build-log = false;
-    download-buffer-size = 128 * 1024 * 1024;
     http-connections = 64;
     max-substitution-jobs = 32;
     narinfo-cache-negative-ttl = 60;
@@ -31,6 +30,8 @@ let
     max-silent-time = 1800;
     builders-use-substitutes = true;
     warn-dirty = false;
+    lint-url-literals = "warn";
+    lint-short-path-literals = "warn";
   };
 
   publicCaches =
@@ -62,7 +63,7 @@ in
 
   config._module.args = {
     inherit publishable;
-    nixFor = pkgs: pkgs.nixVersions.git;
+    nixFor = pkgs: pkgs.nixVersions.latest;
   };
 
   config.flake.lib.ciNixConf = {
@@ -93,22 +94,7 @@ in
       local.generatedFiles = lib.mapAttrs' (name: lib.nameValuePair ".github/actions/nix-env/${name}") {
         "versions.json" = (pkgs.formats.json { }).generate "versions.json" {
           nixConf = config.flake.lib.ciNixConf;
-          packages = lib.genAttrs config.systems (
-            system: builtins.unsafeDiscardStringContext (nixFor inputs.nixpkgs.legacyPackages.${system}).outPath
-          );
-        };
-      };
-      packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        nix-bootstrap = pkgs.callPackage "${inputs.nixpkgs}/nixos/lib/make-system-tarball.nix" {
-          fileName = "nix-bootstrap";
-          contents = [ ];
-          storeContents = [
-            {
-              object = nixFor pkgs;
-              symlink = "/nix/var/nix/gcroots/nix";
-            }
-          ];
-          extraCommands = "mv nix-path-registration nix/registration";
+          inherit (nixFor pkgs) version;
         };
       };
     };
@@ -234,8 +220,6 @@ in
           max-jobs = host.jobs;
           cores = lib.mkIf (host.cores != null) host.cores;
           warn-large-path-threshold = largePath;
-          lint-url-literals = "warn";
-          lint-short-path-literals = "warn";
           substituters = lib.catAttrs "readUrl" hostCaches;
           trusted-public-keys = lib.catAttrs "publicKey" hostCaches;
         };
