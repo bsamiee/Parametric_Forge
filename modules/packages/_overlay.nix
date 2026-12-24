@@ -195,25 +195,12 @@ let
   mkDotnetGlobalTool = final.buildDotnetGlobalTool.override { buildDotnetModule = dotnetModule; };
   mkDotnetTool =
     pname: row:
-    let
-      runtimeOnly = row.runtimeOnly or false;
-    in
     (mkDotnetGlobalTool {
       inherit pname;
       inherit (row) nugetName version;
       nugetHash = row.hash;
-      dotnet-sdk =
-        {
-          true = sdk_10_0-bin;
-          false = dotnetSdk;
-        }
-        .${lib.boolToString runtimeOnly};
-      dotnet-runtime =
-        {
-          true = runtime_10_0-bin;
-          false = dotnetSdk;
-        }
-        .${lib.boolToString runtimeOnly};
+      dotnet-sdk = if row.runtimeOnly or false then sdk_10_0-bin else dotnetSdk;
+      dotnet-runtime = if row.runtimeOnly or false then runtime_10_0-bin else dotnetSdk;
     }).overrideAttrs
       (old: {
         useDotnetFromEnv = false;
@@ -886,24 +873,17 @@ in
               ${lib.concatMapAttrsStringSep "" (
                 name: tool:
                 let
-                  wrapper =
-                    {
-                      true = "makeShellWrapper";
-                      false = "makeBinaryWrapper";
-                    }
-                    .${lib.boolToString (tool ? xdg)};
+                  wrapper = if tool ? xdg then "makeShellWrapper" else "makeBinaryWrapper";
                   options =
                     lib.optionals (tool ? xdg) [
                       "--run"
                       tool.xdg
                     ]
-                    ++ lib.concatLists (
-                      lib.mapAttrsToList (var: value: [
-                        "--set-default"
-                        var
-                        value
-                      ]) (tool.env or { })
-                    )
+                    ++ lib.concatMap (row: [
+                      "--set-default"
+                      row.name
+                      row.value
+                    ]) (lib.attrsToList (tool.env or { }))
                     ++ lib.concatMap (arg: [
                       "--add-flag"
                       arg
