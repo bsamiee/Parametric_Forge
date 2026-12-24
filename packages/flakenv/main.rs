@@ -184,7 +184,7 @@ fn run() -> Result<(), Error> {
                 .map(drop)
         }
         Action::Source => {
-            println!("{}", checkout()?.source()?.reference);
+            println!("{}", checkout()?.source()?.0);
             Ok(())
         }
         Action::Status => {

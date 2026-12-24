@@ -241,10 +241,6 @@ let
               passthru = {
                 inherit editorTools;
                 flakenv = facts;
-                flakenvFiles = {
-                  routes = pkgs.writeText "flakenv-routes.json" (builtins.toJSON enter);
-                  facts = pkgs.writeText "${name}-flakenv.json" (builtins.toJSON facts);
-                };
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
                     lib.filter (p: p ? version) packages

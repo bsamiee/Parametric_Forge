@@ -117,20 +117,6 @@ enum State {
     Stale,
 }
 
-#[derive(PartialEq, Eq)]
-enum Tree {
-    Pinned,
-    Edited,
-    Copied,
-}
-
-#[derive(PartialEq, Eq)]
-pub(crate) struct Source {
-    pub(crate) reference: String,
-    tree: Tree,
-    edits: Option<u128>,
-}
-
 impl Facts {
     fn native() -> Self {
         Self {
@@ -210,10 +196,6 @@ fn run(command: &mut Command) -> Result<String, Error> {
     };
     output.status.success().ok_or_else(failure)?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn output(reference: &str, attr: &str, path: &str) -> String {
-    format!("{reference}#.devShells.{SYSTEM}.{attr:?}{path}")
 }
 
 // --- [CHECKOUT] ------------------------------------------------------------------------
@@ -480,36 +462,7 @@ impl<'a> Checkout<'a> {
             })
     }
 
-    fn select(&self) -> Result<(Selection, Option<Source>), Error> {
-        let source = self.edited()?;
-        let cached = (source.tree == Tree::Pinned).then(|| self.cached(&source.reference));
-        let (attr, facts) = (cached.flatten()).map_or_else(|| self.evaluated(&source), Ok)?;
-        let stamp = facts.stamp(&self.root);
-        Ok((Selection { attr, facts, stamp }, Some(source)))
-    }
-
-    fn cached(&self, reference: &str) -> Option<(String, Facts)> {
-        let built = |attr: &str, file: &str| {
-            let output = output(reference, attr, &format!(".flakenvFiles.{file}"));
-            let path = run(self
-                .nix("build")
-                .args(["--no-link", "--print-out-paths"])
-                .arg(output));
-            path.ok().map(|path| PathBuf::from(path.trim()))
-        };
-        let first = match self.choice {
-            Some(attr) => attr.to_owned(),
-            None if self.cwd == self.root => DEFAULT.to_owned(),
-            None => self.wanted(&read(&built(DEFAULT, "routes")?)?),
-        };
-        let facts = read::<Facts>(&built(&first, "facts")?)?;
-        match self.wanted(&facts.enter) {
-            attr if attr == first => Some((attr, facts)),
-            attr => read(&built(&attr, "facts")?).map(|facts| (attr, facts)),
-        }
-    }
-
-    fn evaluated(&self, source: &Source) -> Result<(String, Facts), Error> {
+    fn select(&self, reference: &str) -> Result<Selection, Error> {
         let dirs = self
             .above()
             .filter(|_| self.choice.is_none())
@@ -521,9 +474,11 @@ impl<'a> Checkout<'a> {
             .arg(format!(
                 "shells: let query = builtins.fromJSON {text}; in {SELECT}"
             ))
-            .arg(format!("{}#.devShells.{SYSTEM}", source.reference)))?;
+            .arg(format!("{reference}#.devShells.{SYSTEM}")))?;
         let (attr, facts) = serde_json::from_str::<(_, Option<_>)>(&selected)?;
-        Ok((attr, facts.unwrap_or_else(Facts::native)))
+        let facts = facts.unwrap_or_else(Facts::native);
+        let stamp = facts.stamp(&self.root);
+        Ok(Selection { attr, facts, stamp })
     }
 
     // --- [REFRESH]
@@ -576,7 +531,13 @@ impl<'a> Checkout<'a> {
                 (!force)
                     .then(|| self.adopt())
                     .flatten()
-                    .map_or_else(|| self.select(), |selection| Ok((selection, None)))
+                    .map_or_else(
+                        || {
+                            let source = self.source()?;
+                            Ok((self.select(&source.0)?, Some(source)))
+                        },
+                        |selection| Ok((selection, None)),
+                    )
                     .map_err(|cause| self.fail(&guess, attempt, &cause))?
             }
         };
@@ -600,7 +561,7 @@ impl<'a> Checkout<'a> {
     fn publish(
         &self,
         selection: Selection,
-        source: Option<Source>,
+        source: Option<(String, Option<u128>)>,
         held: Option<(State, Record)>,
     ) -> Result<Record, Error> {
         let Selection { attr, facts, stamp } = &selection;
@@ -613,17 +574,17 @@ impl<'a> Checkout<'a> {
         });
         let profile = match reused {
             Some((_, record)) => record.profile,
-            None => self.materialize(&selection, source.as_ref(), draft.path())?,
+            None => {
+                let reference = source.as_ref().map_or(".", |(reference, _)| reference);
+                self.materialize(&selection, reference, draft.path())?
+            }
         };
         let shell = self.capture(&profile, facts)?;
         let settled = facts.stamp(&self.root) == *stamp
             && match source {
-                Some(Source {
-                    reference,
-                    tree: Tree::Copied,
-                    ..
-                }) if facts.stamp(Path::new(&reference)) == *stamp => true,
-                Some(before) => self.edited()? == before,
+                Some(before) => {
+                    facts.stamp(Path::new(&before.0)) == *stamp || self.source()? == before
+                }
                 None => true,
             };
         settled.ok_or_else(|| Error::Changed(self.root.clone()))?;
@@ -648,10 +609,10 @@ impl<'a> Checkout<'a> {
     fn materialize(
         &self,
         Selection { attr, facts, .. }: &Selection,
-        source: Option<&Source>,
+        reference: &str,
         draft: &Path,
     ) -> Result<PathBuf, Error> {
-        let shell = output(source.map_or(".", |source| &source.reference), attr, "");
+        let shell = format!("{reference}#.devShells.{SYSTEM}.{attr:?}");
         let profile = draft.join("profile");
         if let Some(script) = &facts.script {
             let installable = iter::once((script, ""))
@@ -717,19 +678,11 @@ impl<'a> Checkout<'a> {
 
     // --- [SOURCE]
 
-    pub(crate) fn source(&self) -> Result<Source, Error> {
+    pub(crate) fn source(&self) -> Result<(String, Option<u128>), Error> {
         let encoded =
             |path: &Path| percent_encode(path.as_os_str().as_bytes(), URL_PATH).to_string();
-        let source = |tree, reference| Source {
-            reference,
-            tree,
-            edits: None,
-        };
         let Some(git_root) = self.root.ancestors().find(|dir| dir.join(".git").exists()) else {
-            return Ok(source(
-                Tree::Pinned,
-                format!("path:{}", encoded(&self.root)),
-            ));
+            return Ok((format!("path:{}", encoded(&self.root)), None));
         };
         let status = run(&mut self.git([
             "status",
@@ -760,22 +713,13 @@ impl<'a> Checkout<'a> {
             format!("git+file://{}?{query}", encoded(git_root))
         };
         match head {
-            Some(head) if changes.is_empty() => Ok(source(Tree::Pinned, url(Some(head)))),
-            Some(_) if !hidden => Ok(source(Tree::Edited, url(None))),
-            _ => self.copied().map(|store| source(Tree::Copied, store)),
+            Some(head) if changes.is_empty() => Ok((url(Some(head)), None)),
+            Some(_) if !hidden => {
+                let diff = ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv"];
+                Ok((url(None), Some(digest(&run(&mut self.git(diff))?))))
+            }
+            _ => Ok((self.copied()?, None)),
         }
-    }
-
-    fn edited(&self) -> Result<Source, Error> {
-        let source = self.source()?;
-        let diff = ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv"];
-        let edits = (source.tree == Tree::Edited)
-            .then(|| run(&mut self.git(diff)))
-            .transpose()?;
-        Ok(Source {
-            edits: edits.as_ref().map(digest),
-            ..source
-        })
     }
 
     fn copied(&self) -> Result<String, Error> {
