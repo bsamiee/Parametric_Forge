@@ -81,7 +81,7 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Delete a recipe or override once nixpkgs-unstable ships its version, and keep only the patches and features nixpkgs lacks
 - Keep `version` and `src` literal in `nix-update` recipes, flags in `passthru.updateScript = nix-update-script { extraArgs = [ ... ]; }`
 - Give every pin an update path: a manifest row for release assets, `passthru.updateScript` for recipes, a lock file for tool bundles
-- The weekly pin update runs on Linux, Homebrew casks included. Run `nix run .#update-pins` on a Mac to move recipes macOS alone builds
+- Weekly pin updates run on Linux, Homebrew casks included. Run `nix run .#update-pins` on a Mac to move recipes macOS alone builds
 - Read the Node major through `pkgs.local.nodejs` and `pkgs.local.nodejs-slim`, which take the highest `nodejs_N` in nixpkgs
 - Use `meta.hydraPlatforms = [ ]` to keep a build out of the cache plan when it matches nixpkgs or copies one fetched file
 - Use `makeBinaryWrapper` for static wrappers and `makeShellWrapper` for wrappers with `--run`
@@ -92,8 +92,11 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 
 - Declare tools, variables, folders, and explicit setup in the project flake. [Development shells](modules/dev/envs/shells.nix)
 - Keep tools with state on the machine (`flakenv`, `sccache`) in Home Manager modules, out of project shells
-- Put project-specific shell dependencies under `perSystem.devShellInputs`. Use `read` for contents, `find` for existence and `list` for directory membership. Keep toolchain inputs and entry watches with the tool that reads them
-- Use `redeploy switch` for this host, named hosts for a subset and `--all` for the fleet. Use `redeploy boot HOST` to stage NixOS for a later boot. Keep upgrades, `redeploy pins` and maintenance explicit
+- Put project-specific shell dependencies under `perSystem.devShellInputs`: `read` for contents, `find` for existence, `list` for directory membership
+- Keep toolchain inputs and entry watches with the tool that reads them
+- Use `redeploy switch` for this host, named hosts for a subset and `--all` for the fleet
+- Use `redeploy boot HOST` to stage NixOS for a later boot
+- Keep upgrades, `redeploy pins` and maintenance explicit
 - Keep daemon settings and `flake.lib.ciNixConf` in the Nix module. Derive remote builders from declared capabilities. [Nix](modules/system/nix.nix)
 - Inspect the effective daemon and worker configuration when changing build behavior
 - Keep cache and GitHub credentials out of the store, source, and general session environment. [Secrets](modules/system/secrets.nix)
