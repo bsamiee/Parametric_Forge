@@ -1,11 +1,15 @@
 {
   cargoHome,
+  config,
   inputs,
   lib,
+  nixFor,
   ...
 }:
 let
   inherit (lib) mkOption types;
+  inherit (config.flake.lib.ciNixConf) base;
+  inherit (config.local) sandboxServices sandboxVariables;
   option = type: default: mkOption { inherit type default; };
 
   # --- [MERGE] --------------------------------------------------------------------------
@@ -27,7 +31,12 @@ let
   # --- [FLAKE_MODULE] -------------------------------------------------------------------
 
   envs =
-    { flake-parts-lib, self, ... }:
+    {
+      flake-parts-lib,
+      self,
+      withSystem,
+      ...
+    }:
     let
       relative = path: lib.removePrefix "/" (toString (/. + "/${path}"));
       exists = path: builtins.pathExists "${self}/${path}";
@@ -54,6 +63,14 @@ let
             |> map (spec: spec.project or ".")
             |> lib.unique;
           bash = lib.getExe pkgs.bashInteractive;
+          toml = pkgs.formats.toml { };
+          program = package: package.meta.mainProgram;
+          without = directory: ''
+            PATH=:$PATH:
+            until [[ $PATH != *:${directory}:* ]]; do PATH=''${PATH//:${directory}:/:}; done
+            PATH=''${PATH#:}
+            PATH=''${PATH%:}
+          '';
           rows = import ./_toolchains.nix {
             inherit
               cargoHome
@@ -91,7 +108,7 @@ let
           # --- [ENVIRONMENT]
 
           mkShell =
-            name: _:
+            definition: name: _:
             let
               closure = member: lib.concatMap closure cfg.${member}.requires ++ [ member ];
               members = map (member: cfg.${member}) (lib.unique (closure name));
@@ -109,9 +126,28 @@ let
               every = field: lib.mergeAttrsList (map (part: part.${field} or { }) parts);
               packages = lib.unique (all "packages");
               variables = every "variables";
-              links = every "links";
-              steps = every "setup";
+              links = every "links" // definition;
+              steps =
+                every "setup"
+                // lib.optionalAttrs (definition != { }) {
+                  sandbox.run = "${lib.getExe pkgs.local.boatparty} start";
+                };
               launchers = all "launchers";
+              programs = lib.optionals (definition != { }) (
+                lib.subtractLists unrouted (
+                  lib.unique (
+                    sandbox.programs
+                    ++ lib.optionals sandbox.drivers (map program (all "drivers") ++ [ setup.meta.mainProgram ])
+                  )
+                )
+              );
+              routed =
+                lib.optional (programs != [ ])
+                  "${
+                    pkgs.linkFarm "${name}-sandbox" (
+                      lib.genAttrs' programs (called: lib.nameValuePair "bin/${called}" (lib.getExe pkgs.local.boatparty))
+                    )
+                  }/bin";
               profile = pkgs.buildEnv {
                 name = "${name}-env";
                 paths = lib.imap0 (
@@ -194,10 +230,12 @@ let
                 pkgs.runCommandLocal "${name}-editor-tools"
                   {
                     tool = pkgs.writeShellScript "dev-exec" ''
-                      root=$(CDPATH="" cd -- "''${0%/*}" && pwd) PATH=:$PATH: tool=(env -u VIRTUAL_ENV "''${0##*/}" "$@")
-                      until [[ $PATH != *:"$root":* ]]; do PATH=''${PATH//:"$root":/:}; done
-                      PATH=''${PATH#:}
-                      PATH=''${PATH%:}
+                      root=$(CDPATH="" cd -- "''${0%/*}" && pwd) tool=(${pkgs.writeShellScript "dev-unrouted" ''
+                        unset VIRTUAL_ENV
+                        ${lib.concatMapStrings (directory: without ''"${directory}"'') routed}
+                        exec "$@"
+                      ''} "''${0##*/}" "$@")
+                      ${without ''"$root"''}
                       until [[ -f $root/flake.lock || -z $root ]]; do root=''${root%/*}; done
                       type -P flakenv >/dev/null && exec flakenv exec --root "$root" --dev-shell ${name} -- "''${tool[@]}"
                       exec nix develop "$root#${name}" --command "''${tool[@]}"
@@ -238,6 +276,7 @@ let
               };
               passthru = {
                 inherit editorTools;
+                bare = bare.${name};
                 flakenv = facts;
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
@@ -248,7 +287,9 @@ let
               };
               entry = pkgs.writeText "${name}-env" ''
                 source ${activate}
-                ${lib.optionalString (steps != { }) ''export PATH="${setup}/bin:$PATH"''}
+                export PATH="${
+                  lib.concatMapStrings (path: "${path}:") (routed ++ lib.optional (steps != { }) "${setup}/bin")
+                }$PATH"
               '';
             in
             builtins.derivation {
@@ -271,6 +312,129 @@ let
             // {
               inherit passthru;
               meta = { };
+            };
+
+          # --- [SANDBOX]
+
+          sandbox = config.devSandbox;
+          bare = lib.mapAttrs (mkShell { }) cfg;
+          unrouted = [
+            "bash"
+            "git"
+            "nix"
+            "sh"
+            "ssh"
+          ];
+          definition =
+            let
+              target = withSystem "x86_64-linux" (
+                { config, pkgs, ... }:
+                {
+                  inherit (pkgs.local) flakenv sccache;
+                  inherit (pkgs.stdenv.hostPlatform) system;
+                  inherit (nixFor pkgs) version;
+                  shell = config.devShells.default.bare;
+                }
+              );
+              stored =
+                if pkgs.stdenv.hostPlatform.system == target.system then
+                  toString
+                else
+                  package: builtins.unsafeDiscardStringContext "${package}";
+              shell = stored target.shell;
+              flakenv = stored target.flakenv;
+              sccache = stored target.sccache;
+              image = "$HOME/.local/nix/store.sqsh";
+              settings =
+                lib.generators.toKeyValue
+                  {
+                    mkKeyValue = lib.generators.mkKeyValueDefault {
+                      mkValueString =
+                        value: lib.concatMapStringsSep " " (lib.generators.mkValueStringDefault { }) (lib.toList value);
+                    } " = ";
+                  }
+                  (
+                    removeAttrs base [
+                      "max-free"
+                      "min-free"
+                    ]
+                  );
+              store = {
+                name = "store";
+                check = ''test ! -e "${image}" || mountpoint -q /nix/store'';
+                run = ''
+                  sudo rm -rf /nix/.rw-store /nix/var
+                  mkdir -p /nix/.ro-store /nix/.rw-store/store /nix/.rw-store/work /nix/store /nix/var/nix
+                  sudo mount -t squashfs -o loop,ro "${image}" /nix/.ro-store
+                  sudo mount -t overlay overlay -o lowerdir=/nix/.ro-store,upperdir=/nix/.rw-store/store,workdir=/nix/.rw-store/work /nix/store
+                  nix-store --load-db < /nix/store/nix-path-registration
+                '';
+              };
+              nix = {
+                name = "nix";
+                check = ''test "$(nix --version 2>/dev/null)" = "nix (Nix) ${target.version}"'';
+                run = ''
+                  sudo install -d -o "$(id -u)" -g "$(id -g)" /nix /nix/var /nix/var/nix
+                  printf '%s\n' '*' '!.boatignore' > /nix/.boatignore
+                  curl -fsSL https://releases.nixos.org/nix/nix-${target.version}/nix-static-${target.system} |
+                    install -D -m 0755 /dev/stdin ~/.local/bin/nix
+                  ln -sf nix ~/.local/bin/nix-store
+                  install -D -m 0644 /dev/stdin ~/.config/nix/nix.conf <<'END'
+                  ${settings}
+                  END
+                '';
+              };
+              tools = {
+                name = "tools";
+                check = "test -e ${flakenv} -a -e ${sccache}";
+                run = ''
+                  nix build --no-link ${flakenv} ${sccache}
+                  nix profile remove ${lib.getName target.flakenv} ${lib.getName target.sccache}
+                  nix profile add ${flakenv} ${sccache}
+                  nix-store --realise --ignore-unknown ${shell}
+                '';
+              };
+              pack = ''
+                install -D -m 0644 "$(nix build --impure --no-link --print-out-paths --argstr paths "$(
+                  printf '%s\n' "$(readlink -f ~/.nix-profile)" ${builtins.storeDir}/*-source
+                )" --argstr records "$(
+                  printf '%s\n' "$XDG_CACHE_HOME"/${lib.getName target.flakenv}/*/*/shell.json
+                )" --expr '
+                  { paths, records }:
+                  with import ${inputs.nixpkgs} { system = "${target.system}"; config = { }; overlays = [ ]; };
+                  callPackage ${inputs.nixpkgs}/nixos/lib/make-squashfs.nix {
+                    comp = "zstd -Xcompression-level 3";
+                    storeContents = map builtins.storePath (
+                      lib.splitString "\n" paths
+                      ++ map (record: (lib.importJSON record).selection.facts.script) (lib.splitString "\n" records)
+                    );
+                  }
+                ')" "${image}.new"
+                mv "${image}.new" "${image}"
+              '';
+            in
+            lib.optionalAttrs (sandbox.definition != { }) {
+              "boatparty.toml" = "${toml.generate "boatparty.toml" (
+                lib.recursiveUpdate {
+                  version = 1;
+                  run.env = sandboxVariables pkgs // {
+                    PATH = "$HOME/.nix-profile/bin:$PATH";
+                    XDG_CACHE_HOME = "$HOME/.local/cache";
+                  };
+                } sandbox.definition
+                // {
+                  setup = [ store ] ++ sandbox.definition.setup or [ ];
+                  ensure = [
+                    nix
+                    tools
+                  ]
+                  ++ sandbox.definition.ensure or [ ];
+                  service = sandboxServices pkgs ++ sandbox.definition.service or [ ];
+                  base = sandbox.definition.base or { } // {
+                    warm = "${sandbox.definition.base.warm or ""}\n${pack}";
+                  };
+                }
+              )}";
             };
 
           # --- [FOLDERS]
@@ -300,6 +464,11 @@ let
           options.devShellInputs = lib.genAttrs [ "read" "list" "find" ] (
             _: option (types.listOf types.str) [ ]
           );
+          options.devSandbox = {
+            definition = option toml.type { };
+            programs = option (types.listOf (types.coercedTo types.package program types.str)) [ ];
+            drivers = option types.bool true;
+          };
           options.devEnvs = option (types.lazyAttrsOf environment) {
             default = lib.concatMapAttrs (
               tool: row: lib.optionalAttrs (lib.any exists row.manifests) { ${tool} = { }; }
@@ -307,7 +476,7 @@ let
           };
           config =
             let
-              shells = lib.mapAttrs mkShell cfg;
+              shells = lib.mapAttrs (mkShell definition) cfg;
               setups = lib.filterAttrs (_: setup: setup != null) (lib.mapAttrs (_: shell: shell.setup) shells);
             in
             {
@@ -327,7 +496,14 @@ in
 {
   imports = [ envs ];
 
+  # --- [OPTIONS] ------------------------------------------------------------------------
+
+  options.local = {
+    sandboxVariables = option (types.functionTo (types.attrsOf types.str)) (_: { });
+    sandboxServices = option (types.functionTo (types.listOf (types.attrsOf types.anything))) (_: [ ]);
+  };
+
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  flake.flakeModules = { inherit envs; };
+  config.flake.flakeModules = { inherit envs; };
 }

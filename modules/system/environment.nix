@@ -261,7 +261,6 @@ in
             HOSTINGER_NO_INPUT = "true";
             NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
             NO_UPDATE_NOTIFIER = "1";
-            NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.site.network.services.nx-cache.url;
             OFFICECLI_NO_AUTO_INSTALL = "1";
             OFFICECLI_RESIDENT_FLUSH = "each";
             OFFICECLI_SKIP_UPDATE = "1";

@@ -53,7 +53,7 @@ Toolchains and the files deciding them:
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
 - `overlays.default` holds packages and wrappers
 
-Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. The `sccache` package strips Git roots from cache keys and preserves manifest paths a Rust crate reads with `env!`. Each compiling shell names Cargo's home, its Rust toolchain and the checkout root in `SCCACHE_BASEDIRS`, as Cargo's `trim-paths` writes all three into every compile. Linux builders hold Cargo's home at `/usr/local/cargo`, a directory hosts declare and `dev-setup cargo-home` makes where none exists, as a crate reading `CARGO_MANIFEST_DIR` keys on that path and a compile's working directory resolves every link in it. Hosts run the server as a user service and consult Derby on local misses. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. The `sccache` package strips Git roots from cache keys and preserves manifest paths a Rust crate reads with `env!`. Each compiling shell names Cargo's home, its Rust toolchain and the checkout root in `SCCACHE_BASEDIRS`, as Cargo's `trim-paths` writes each into every compile. Linux builders hold Cargo's home at `/usr/local/cargo`, a directory hosts declare and `dev-setup cargo-home` makes where none exists, as a crate reading `CARGO_MANIFEST_DIR` keys on that path and a compile's working directory resolves every link in it. Hosts run the server as a user service and consult Derby on local misses. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
 Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Only shells with setup steps expose these commands. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
@@ -82,6 +82,49 @@ Toolchains declare their own inputs. List additional project paths under `perSys
 |  [03]   | `list`  | Directory entries appear, disappear or change type        |
 
 Shells pass the Home Manager generation through `FLAKENV_STAMP`. Open panes reapply their project environment when the generation changes.
+
+### [01.2]-[SANDBOXES]
+
+Repositories state their Boat sandbox once as `perSystem.devSandbox`, and each shell derives the project file and program links of `boatparty` from it:
+
+| [INDEX] | [ATTRIBUTE]  | [VALUE]                                                                        |
+| :-----: | :----------- | :----------------------------------------------------------------------------- |
+|  [01]   | `definition` | Content of `boatparty.toml`, any key that file holds, empty for no sandbox     |
+|  [02]   | `programs`   | Programs of dependency folders and tools needing them, as names or packages    |
+|  [03]   | `drivers`    | Whether compile and test drivers of each shell's toolchains link, `true` unset |
+
+```nix
+devSandbox = {
+  programs = [
+    "<program>"
+    pkgs.<package>
+  ];
+  definition = {
+    project.name = "<project>";
+    run.script = "flakenv exec --";
+  };
+};
+```
+
+- Shell entry links `boatparty.toml` at the checkout root, a path each repository lists in `.gitignore`
+- Linked names point to `boatparty` ahead of every other `PATH` entry, `node_modules/.bin` and `.venv/bin` included
+- Drivers are `cmake`, `dotnet`, `pnpm`, `uv` and `cargo`, each linked in shells holding its toolchain, and `dev-setup`
+- Packages in `programs` link their main program, so `pkgs.local.docker-client` links `docker`
+- `bash`, `git`, `nix`, `sh` and `ssh` never link
+- Values are per system, so `drivers = isLinux` links no driver on macOS
+- Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
+- `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
+- `dev-setup` gains step `sandbox`, which runs `boatparty start`, and its other steps resolve real programs
+- Forge states `version` of the file its packaged `boatparty` reads
+- `[run.env]` receives the cache and telemetry settings hosts use, and keys a repository states replace them
+- Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
+- `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
+- `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
+- `tools` fetches `flakenv`, `sccache` and the `default` shell by store path, and `flakenv` builds a shell no cache holds
+- Those paths are x86-64 Linux ones on every caller, so files written on a Mac and on Linux name one base
+- Shell entry on x86-64 Linux builds those paths, so a host's upload puts them in the cache a sandbox reads
+- `[[service]]` `sccache` starts one compiler server after the ensure steps
+- `[base] warm` ends with the store image: shells `flakenv` entered, the Nix profile and flake inputs, as one squashfs file
 
 ## [02]-[HOSTS]
 
@@ -139,7 +182,7 @@ Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connec
 
 Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token`. For a terminal login on that host, run `cli-proxy-api -config ~/.cli-proxy-api/config.yaml` with `-claude-login` or `-codex-login`. Keep WebSockets and HTTP-to-WebSockets off on every Codex account. Both legs use streaming HTTP.
 
-The proxy module adds its endpoint to [T3's policy](#022-t3) on every machine: launch arguments of the Codex instance, environment of the Claude instance, and the [usage hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with a 1Password reference to its management key. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers at the proxy. The picker selects the model and effort. The proxy selects the account.
+Proxy module adds its endpoint to [T3's policy](#022-t3) on every machine: launch arguments of the Codex instance, environment of the Claude instance, and the [usage hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with a 1Password reference to its management key. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers at the proxy. The picker selects the model and effort. The proxy selects the account.
 
 After changing the transport, let active turns finish and reopen the provider. The running Codex app server keeps its previous configuration.
 

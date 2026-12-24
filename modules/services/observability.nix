@@ -1102,6 +1102,12 @@ in
 
   _module.args = { inherit telemetry; };
 
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  local.sandboxVariables = _: {
+    OTEL_EXPORTER_OTLP_ENDPOINT = config.local.network.services.${ingress}.url;
+  };
+
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.modules = {

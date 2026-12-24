@@ -6,14 +6,18 @@
 }:
 let
   inherit (config.local.secrets) refs;
+  client.NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.network.services.nx-cache.url;
 in
 {
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   local.secrets.refs.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = true;
+  local.sandboxVariables = _: client;
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
+
+  flake.modules.homeManager.base.home.sessionVariables = client;
 
   flake.modules.nixos.nx-cache =
     {

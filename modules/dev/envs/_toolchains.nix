@@ -61,6 +61,7 @@ in
       in
       {
         inherit packages;
+        drivers = [ pkgs.local.cmake ];
         read = appleManifest;
         find = [
           "CMakePresets.json"
@@ -121,6 +122,7 @@ in
     render = spec: {
       read = [ "global.json" ];
       packages = [ spec.sdk ];
+      drivers = [ spec.sdk ];
       variables = {
         DOTNET_ROOT = "${spec.sdk}/share/dotnet";
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
@@ -203,10 +205,11 @@ in
           )
         ) pnpm;
       };
-      render = spec: {
+      render = spec: rec {
         read = [ "package.json" ];
         find = [ "pnpm-lock.yaml" ];
-        packages = [ spec.package ] ++ lib.optional (spec.packageManager != null) spec.packageManager;
+        packages = [ spec.package ] ++ drivers;
+        drivers = lib.optional (spec.packageManager != null) spec.packageManager;
         path = lib.optional (exists "package.json") "$PRJ_ROOT/node_modules/.bin";
         variables = lib.optionalAttrs (spec.packageManager != null) {
           PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
@@ -362,6 +365,7 @@ in
             ]) (lib.unique ([ spec.project ] ++ locked))
             ++ lib.optionals build appleManifest;
           find = map (project: "${project}/uv.lock") siblings;
+          drivers = [ pkgs.local.uv ];
           packages = [
             python
             (lib.hiPrio uv)
@@ -495,6 +499,7 @@ in
       {
         read = [ "${spec.project}/rust-toolchain.toml" ];
         launchers = [ "RUSTC_WRAPPER" ];
+        drivers = [ selected.availableComponents.cargo ];
         basedirs = [
           "\${CARGO_HOME:-$HOME/.cargo}"
           "${selected}"
