@@ -105,6 +105,13 @@ in
             "popd"
           ]
         }
+        nix() {
+          [[ ''${1-} != develop ]] || {
+            printf 'nix develop copies and evaluates the checkout on every call. Run: flakenv exec [--dev-shell <name>] -- <command>\n' >&2
+            return 2
+          }
+          command nix "$@"
+        }
         [[ $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || _flakenv_sync
       '';
 
