@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, BufRead, Read, Seek, Write};
+use std::io::{self, BufRead, ErrorKind, Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,14 +47,14 @@ struct Parts<'store> {
     folder: TempDir,
     count: usize,
     run: Vec<u8>,
+    fresh: Vec<(PathBuf, PathBuf)>,
     written: u64,
 }
 
 impl Parts<'_> {
-    fn create(&mut self) -> io::Result<(PathBuf, File)> {
+    fn next(&mut self) -> PathBuf {
         self.count += 1;
-        let path = self.folder.path().join(format!("{:08}", self.count));
-        File::create_new(&path).map(|file| (path, file))
+        self.folder.path().join(format!("{:08}", self.count))
     }
 
     fn entry(&mut self, archive: &mut impl Read) -> io::Result<Option<u64>> {
@@ -73,7 +73,7 @@ impl Parts<'_> {
     }
 
     fn inline(&mut self, trailer: &[u8]) -> io::Result<()> {
-        let (_, mut file) = self.create()?;
+        let mut file = File::create_new(self.next())?;
         deflate(self.run.as_slice(), &file)?;
         file.write_all(trailer)?;
         self.run.clear();
@@ -88,18 +88,29 @@ impl Parts<'_> {
         spool.rewind()?;
         let digest = Hasher::new().update_reader(&mut spool)?.finalize();
         let object = sharded(&self.store.objects, &digest.to_hex());
-        let (part, file) = self.create()?;
-        let held = self.folder.path().join("held");
-        if fs::hard_link(&object, &held).is_ok() {
-            fs::rename(held, part)
-        } else {
+        let part = self.next();
+        if fs::hard_link(&object, &part).is_err() {
             spool.rewind()?;
+            let file = File::create_new(&part)?;
             deflate(spool, &file)?;
             self.written += file.metadata()?.len();
-            object.parent().map_or(Ok(()), fs::create_dir_all)?;
-            fs::hard_link(part, &held)?;
-            fs::rename(held, object)
+            self.fresh.push((part, object));
         }
+        Ok(())
+    }
+
+    fn admit(&mut self) -> io::Result<()> {
+        self.fresh.drain(..).try_for_each(|(part, object)| {
+            object.parent().map_or(Ok(()), fs::create_dir_all)?;
+            let held = part.with_extension("held");
+            match fs::hard_link(&part, &object) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    fs::hard_link(object, &held)?;
+                    fs::rename(held, part)
+                }
+                linked => linked,
+            }
+        })
     }
 }
 
@@ -176,6 +187,7 @@ impl Store {
             folder: TempDir::new_in(&self.staging)?,
             count: 0,
             run: Vec::new(),
+            fresh: Vec::new(),
             written: 0,
         };
         while let Some(size) = parts.entry(&mut archive)? {
@@ -196,6 +208,7 @@ impl Store {
         let crc = archive.crc();
         let checks = [crc.sum(), crc.amount()].map(u32::to_le_bytes);
         parts.inline(&[&LAST_BLOCK, checks.as_flattened()].concat())?;
+        parts.admit()?;
         rustix::fs::syncfs(File::open(parts.folder.path())?).map_err(io::Error::from)?;
         result.parent().map_or(Ok(()), fs::create_dir_all)?;
         rustix::fs::renameat_with(

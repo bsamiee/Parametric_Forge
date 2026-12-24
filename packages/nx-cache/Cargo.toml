@@ -11,6 +11,11 @@ publish = false
 [[bin]]
 name = "nx-cache"
 path = "main.rs"
+test = false
+
+[[test]]
+name = "server"
+path = "tests.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -36,6 +41,10 @@ tokio-util = { version = "0.7", default-features = false, features = ["io", "io-
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 walkdir = "2"
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["blocking"] }
+rstest = { version = "0.26", default-features = false }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 
@@ -75,6 +84,9 @@ unused_lifetimes = "deny"
 unused_qualifications = "deny"
 
 # --- [PROFILE] --------------------------------------------------------------------------
+
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 opt-level = 3
