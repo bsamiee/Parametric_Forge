@@ -504,10 +504,7 @@ in
         ]
         ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc);
         setup = lib.optionalAttrs isLinux {
-          cargo-home.run = ''
-            store=''${XDG_DATA_HOME:-$HOME/.local/share}/cargo
-            [[ -d $CARGO_HOME ]] || { mkdir -p -- "$store" && sudo ln -sT -- "$store" "$CARGO_HOME"; }
-          '';
+          cargo-home.run = ''[[ -d $CARGO_HOME ]] || sudo install -d -o "$UID" -g "$GROUPS" -- "$CARGO_HOME"'';
         };
         variables = {
           RUSTUP_HOME = "${pkgs.linkFarm "rustup-home" {

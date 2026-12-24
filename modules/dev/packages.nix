@@ -8,13 +8,20 @@ in
   flake.modules.nixos.base =
     { config, lib, ... }:
     let
-      home = config.home-manager.users.${config.local.user.username};
+      user = config.local.user.username;
     in
     {
       systemd.tmpfiles.settings.cargo =
-        lib.mkIf (config.local.host.homeManager && home.programs.cargo.enable)
+        lib.mkIf
+          (
+            config.local.host.homeManager
+            && config.home-manager.users.${user}.home.sessionVariables ? CARGO_HOME
+          )
           {
-            ${cargoHome}.L.argument = "${home.home.homeDirectory}/${home.programs.cargo.cargoHome}";
+            ${cargoHome}.d = {
+              inherit user;
+              inherit (config.users.users.${user}) group;
+            };
           };
     };
 
@@ -131,14 +138,9 @@ in
 
         # --- [CARGO]
 
-        programs.cargo = {
-          enable = true;
-          package = null;
-          cargoHome = "${config.xdg.dataHome}/cargo";
-          settings.install.root = dirOf config.xdg.binHome;
-        };
         home.sessionVariables = {
-          CARGO_HOME = lib.mkIf isLinux (lib.mkForce cargoHome);
+          CARGO_HOME = if isLinux then cargoHome else "${config.xdg.dataHome}/cargo";
+          CARGO_INSTALL_ROOT = dirOf config.xdg.binHome;
           RUSTUP_HOME = "${config.xdg.dataHome}/rustup";
           RUSTUP_AUTO_INSTALL = "0";
         };
