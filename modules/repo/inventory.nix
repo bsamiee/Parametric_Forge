@@ -121,7 +121,6 @@ in
         lib.genAttrs
           [
             "NIX_CACHE_R2_ACCESS_KEY"
-            "NX_CACHE_S3_ACCESS_KEY"
             "CLOUDFLARE_DNS_TOKEN"
             "NIKS3_TOKEN"
             "PREVIEW_CA"

@@ -15,30 +15,27 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-aws-credential-types = "1"
-aws-s3-transfer = { version = "1", default-features = false, features = ["sdk-v1"] }
-aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio"] }
-aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"] }
+blake3 = "1"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-hex = { version = "0.4", default-features = false, features = ["alloc"] }
-lru = "0.19"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-appender-tracing = { version = "0.33", default-features = false }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "logs", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "metrics"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
-rustix = { version = "1.1", default-features = false, features = ["fs", "net", "process", "std"] }
-sha2 = "0.11"
+rustix = { version = "1.1", default-features = false, features = ["fs", "net", "std"] }
 strum = { version = "0.28", features = ["derive"] }
-subtle = "2"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal"] }
+tokio-util = { version = "0.7", default-features = false, features = ["io", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+walkdir = "2"
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

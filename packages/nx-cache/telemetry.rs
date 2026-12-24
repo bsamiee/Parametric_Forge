@@ -5,7 +5,7 @@ use std::time::Instant;
 use axum::http::StatusCode;
 use bytes::Bytes;
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Histogram, Meter, MeterProvider, UpDownCounter};
+use opentelemetry::metrics::{Counter, Histogram, Meter, MeterProvider};
 use opentelemetry_otlp::{ExporterBuildError, LogExporter, MetricExporter};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::logs::SdkLoggerProvider;
@@ -16,9 +16,9 @@ use opentelemetry_semantic_conventions::attribute::{
 };
 use opentelemetry_semantic_conventions::metric::HTTP_SERVER_REQUEST_DURATION;
 
-use crate::disk::DiskCache;
 use crate::error::CacheError;
 use crate::server::CACHE_ROUTE;
+use crate::store::Store;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,8 +34,6 @@ const DURATION_BUCKETS: [f64; 18] = [
 pub(crate) enum Operation {
     Get,
     Put,
-    Fill,
-    Upload,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
@@ -45,16 +43,8 @@ pub(crate) enum Outcome {
     Miss,
     Stored,
     Present,
-    Rejected,
     Failed,
     Interrupted,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
-#[strum(serialize_all = "snake_case", const_into_str)]
-pub(crate) enum CacheTier {
-    Disk,
-    R2,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -64,24 +54,17 @@ pub(crate) struct Transfer {
     telemetry: Arc<Telemetry>,
     operation: Operation,
     started: Instant,
-    tier: Option<CacheTier>,
     status: Option<StatusCode>,
     outcome: Outcome,
-    pub(crate) bytes: u64,
+    bytes: u64,
 }
 
 impl Transfer {
-    pub(crate) fn respond(&mut self, tier: CacheTier, size: u64) {
-        self.tier = Some(tier);
+    pub(crate) fn respond(&mut self) {
         self.status = Some(StatusCode::OK);
-        self.outcome = match size {
-            0 => Outcome::Hit,
-            _ => Outcome::Interrupted,
-        };
-        self.telemetry.first_byte.record(
-            self.started.elapsed().as_secs_f64(),
-            &[KeyValue::new("cache.tier", tier.into_str())],
-        );
+        self.telemetry
+            .first_byte
+            .record(self.started.elapsed().as_secs_f64(), &[]);
     }
 
     pub(crate) fn deliver(&mut self, chunk: &io::Result<Bytes>, size: u64) {
@@ -100,27 +83,20 @@ impl Transfer {
         };
     }
 
-    pub(crate) fn retry(&self) {
-        self.telemetry.upload_retries.add(1, &[]);
-    }
-
     pub(crate) fn settle(&mut self, result: Result<(Outcome, u64), &CacheError>) {
         self.status = Some(result.map_or_else(CacheError::status, |_| StatusCode::OK));
         (self.outcome, self.bytes) = result.unwrap_or_else(|error| {
-            let outcome = match error.root() {
+            let outcome = match error {
                 CacheError::Conflict => Outcome::Present,
-                CacheError::Overloaded => Outcome::Rejected,
-                CacheError::Body(_) | CacheError::Closing | CacheError::Stopped(_) => {
-                    Outcome::Interrupted
-                }
                 CacheError::NotFound => Outcome::Miss,
-                _ => Outcome::Failed,
+                CacheError::Archive(_) | CacheError::Stopped(_) => Outcome::Interrupted,
+                CacheError::Unauthorized | CacheError::InvalidHash | CacheError::Disk(_) => {
+                    Outcome::Failed
+                }
             };
             (outcome, self.bytes)
         });
-        if let Err(error @ (CacheError::Disk(_) | CacheError::Remote(_) | CacheError::Stopped(_))) =
-            result
-        {
+        if let Err(error @ (CacheError::Disk(_) | CacheError::Stopped(_))) = result {
             tracing::error!(operation = self.operation.into_str(), %error, "transfer failed");
         }
     }
@@ -130,40 +106,27 @@ impl Drop for Transfer {
     fn drop(&mut self) {
         let telemetry = &self.telemetry;
         let (direction, method) = match self.operation {
-            Operation::Get => ("transmit", Some("GET")),
-            Operation::Put => ("receive", Some("PUT")),
-            Operation::Fill => ("receive", None),
-            Operation::Upload => ("transmit", None),
+            Operation::Get => ("transmit", "GET"),
+            Operation::Put => ("receive", "PUT"),
         };
-        let request =
-            method.into_iter().flat_map(|method| {
-                [
-                    KeyValue::new(HTTP_REQUEST_METHOD, method),
-                    KeyValue::new(HTTP_ROUTE, CACHE_ROUTE),
-                ]
-                .into_iter()
-                .chain(self.status.map(|status| {
-                    KeyValue::new(HTTP_RESPONSE_STATUS_CODE, i64::from(status.as_u16()))
-                }))
-            });
         let attributes = [
             KeyValue::new("cache.operation", self.operation.into_str()),
             KeyValue::new("cache.outcome", self.outcome.into_str()),
             KeyValue::new(NETWORK_IO_DIRECTION, direction),
+            KeyValue::new(HTTP_REQUEST_METHOD, method),
+            KeyValue::new(HTTP_ROUTE, CACHE_ROUTE),
         ]
         .into_iter()
         .chain(
-            self.tier
-                .map(|tier| KeyValue::new("cache.tier", tier.into_str())),
+            self.status
+                .map(|status| KeyValue::new(HTTP_RESPONSE_STATUS_CODE, i64::from(status.as_u16()))),
         )
-        .chain(request)
         .collect::<Vec<_>>();
-
-        let (io, duration) = method.map_or(&telemetry.remote, |_| &telemetry.served);
-        io.add(self.bytes, &attributes);
-        duration.record(self.started.elapsed().as_secs_f64(), &attributes);
-        _ = method.map(|_| telemetry.requests.add(1, &attributes));
-        _ = (self.operation == Operation::Upload).then(|| telemetry.upload_depth.add(-1, &[]));
+        telemetry.requests.add(1, &attributes);
+        telemetry.io.add(self.bytes, &attributes);
+        telemetry
+            .duration
+            .record(self.started.elapsed().as_secs_f64(), &attributes);
     }
 }
 
@@ -171,11 +134,8 @@ impl Drop for Transfer {
 pub(crate) struct Telemetry {
     requests: Counter<u64>,
     first_byte: Histogram<f64>,
-    served: (Counter<u64>, Histogram<f64>),
-    remote: (Counter<u64>, Histogram<f64>),
-    coalesced: Counter<u64>,
-    upload_depth: UpDownCounter<i64>,
-    upload_retries: Counter<u64>,
+    io: Counter<u64>,
+    duration: Histogram<f64>,
     meter: Meter,
 }
 
@@ -195,13 +155,6 @@ impl Telemetry {
             .with_resource(resource)
             .build();
         let meter = provider.meter(env!("CARGO_PKG_NAME"));
-        let bytes = |name: &'static str, description: &'static str| {
-            meter
-                .u64_counter(name)
-                .with_unit("By")
-                .with_description(description)
-                .build()
-        };
         let seconds = |name: &'static str, description: &'static str| {
             meter
                 .f64_histogram(name)
@@ -220,90 +173,54 @@ impl Telemetry {
                 "cache.first_byte.duration",
                 "Time from an artifact request to its first byte",
             ),
-            served: (
-                bytes("cache.io", "Artifact bytes exchanged with clients"),
-                seconds(
-                    HTTP_SERVER_REQUEST_DURATION,
-                    "Duration of HTTP server requests through the last byte or disconnect",
-                ),
+            io: meter
+                .u64_counter("cache.io")
+                .with_unit("By")
+                .with_description("Artifact bytes exchanged with clients")
+                .build(),
+            duration: seconds(
+                HTTP_SERVER_REQUEST_DURATION,
+                "Duration of HTTP server requests through the last byte or disconnect",
             ),
-            remote: (
-                bytes(
-                    "cache.remote.io",
-                    "Artifact bytes exchanged with object storage",
-                ),
-                seconds(
-                    "cache.remote.duration",
-                    "Time from the start of a fill or the acceptance of an upload to its end",
-                ),
-            ),
-            coalesced: meter
-                .u64_counter("cache.fill.coalesced")
-                .with_unit("{request}")
-                .with_description("Artifact requests that joined a running fill")
-                .build(),
-            upload_depth: meter
-                .i64_up_down_counter("cache.upload.queue.depth")
-                .with_unit("{job}")
-                .with_description("Accepted artifacts awaiting object storage")
-                .build(),
-            upload_retries: meter
-                .u64_counter("cache.upload.retries")
-                .with_unit("{retry}")
-                .with_description("Upload attempts retried after transient failures")
-                .build(),
             meter,
         };
-        telemetry.upload_depth.add(0, &[]);
         Ok((logs, provider, Arc::new(telemetry)))
     }
 
     pub(crate) fn begin(self: &Arc<Self>, operation: Operation) -> Transfer {
-        _ = (operation == Operation::Upload).then(|| self.upload_depth.add(1, &[]));
         Transfer {
             telemetry: Arc::clone(self),
             operation,
             started: Instant::now(),
-            tier: None,
             status: None,
             outcome: Outcome::Interrupted,
             bytes: 0,
         }
     }
 
-    pub(crate) fn coalesced(&self) {
-        self.coalesced.add(1, &[]);
-    }
-
-    pub(crate) fn observe(&self, disk: &Arc<DiskCache>) {
-        let gauge = |name: &'static str,
-                     description: &'static str,
-                     read: fn(&DiskCache) -> io::Result<u64>| {
-            let disk = Arc::clone(disk);
-            _ = self
-                .meter
-                .u64_observable_gauge(name)
-                .with_unit("By")
-                .with_description(description)
-                .with_callback(move |observer| {
-                    _ = read(&disk).map(|bytes| observer.observe(bytes, &[]));
-                })
-                .build();
-        };
+    pub(crate) fn observe(&self, store: &Arc<Store>) {
+        let gauge =
+            |name: &'static str, description: &'static str, read: fn(&Store) -> io::Result<u64>| {
+                let store = Arc::clone(store);
+                _ = self
+                    .meter
+                    .u64_observable_gauge(name)
+                    .with_unit("By")
+                    .with_description(description)
+                    .with_callback(move |observer| {
+                        _ = read(&store).map(|bytes| observer.observe(bytes, &[]));
+                    })
+                    .build();
+            };
         gauge(
             "cache.disk.usage",
-            "Bytes stored in the local disk cache",
-            |disk| Ok(disk.usage()),
-        );
-        gauge(
-            "cache.disk.unpersisted",
-            "Bytes stored locally awaiting remote confirmation",
-            |disk| Ok(disk.unpersisted()),
+            "Bytes the distinct files of every result take on disk",
+            |store| Ok(store.usage()),
         );
         gauge(
             "cache.disk.limit",
-            "Bytes the local disk cache may hold",
-            DiskCache::capacity,
+            "Bytes the results may take before the least recently read ones go",
+            Store::capacity,
         );
     }
 }
