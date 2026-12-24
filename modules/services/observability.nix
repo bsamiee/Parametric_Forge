@@ -1,13 +1,11 @@
 {
   config,
   lib,
-  secretName,
   webPorts,
   ...
 }:
 let
-  inherit (config.local) network theme;
-  inherit (config.local.secrets) refs;
+  inherit (config.local) theme;
   loopback = "127.0.0.1";
 
   # --- [SIGNALS] ------------------------------------------------------------------------
@@ -65,102 +63,63 @@ let
     OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf";
   };
 
-  # --- [COLLECTORS] ---------------------------------------------------------------------
+  # --- [HOST_COLLECTOR] -----------------------------------------------------------------
 
   collectorListener.opentelemetry-collector = [ { port = 14318; } ];
   ingress = "otlp";
-  ingressToken = "OTLP_TOKEN";
   ignoredServices = "^(buildx|core:.*)$";
-  compilations = "compiler.cache.requests";
   readMetrics =
-    lib.concatMap (view: view.panels) (lib.attrValues views)
-    |> lib.concatMap (panel: lib.catAttrs "expr" panel.targets)
+    lib.concatMap (view: lib.concatMap (panel: panel.targets) view.panels) (lib.attrValues views)
+    ++ lib.concatMap (rule: lib.catAttrs "model" rule.data) alerts
+    |> lib.catAttrs "expr"
     |> lib.concatLines;
   niks3Severity = {
     parse_from = "attributes.level";
     overwrite_text = true;
     drop_field = true;
   };
-  delivery = {
-    retry_on_failure.max_elapsed_time = 0;
-    sending_queue = {
-      queue_size = lib.fromHexString "7fffffffffffffff";
-      storage = "file_storage";
-      batch = { };
-    };
-  };
   sinks = {
     logs = "otlp_http/logs";
     metrics = "otlp_http";
     traces = "otlp_http";
   };
-  from = receiver: lib.mapAttrs (_: _: [ receiver ]) sinks;
-  queue = directory: {
-    file_storage = {
-      inherit directory;
-      create_directory = true;
-      compaction = {
-        inherit directory;
-        on_rebound = true;
-      };
-    };
-  };
-  processors = host: {
-    filter = {
-      log_conditions = [ ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")'' ];
-      metric_conditions = [
-        "metric.name != \"system.cpu.logical.count\" and Index(${builtins.toJSON readMetrics}, metric.name) < 0"
-      ];
-      trace_conditions = [
-        ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")''
-        "span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000"
-      ];
-    };
-    transform.metric_statements = [
-      ''convert_gauge_to_sum("cumulative", true) where metric.name == "${compilations}"''
-    ];
-    cumulative_to_delta = {
-      include = {
-        metrics = [ compilations ];
-        match_type = "strict";
-      };
-      max_staleness = 0;
-    };
-    resource.attributes = [
-      {
-        key = "host.name";
-        value = host;
-        action = "upsert";
-      }
-      {
-        key = "signal_to_metrics.service.instance.id";
-        action = "delete";
-      }
-    ];
-  };
   pipelines =
-    receivers: named: exporters:
-    lib.mapAttrs
-      (signal: counted: {
-        receivers = receivers.${signal};
-        processors = [ "filter" ] ++ counted ++ named;
-        exporters = [ exporters.${signal} ];
-      })
-      {
-        logs = [ ];
-        traces = [ ];
-        metrics = [
-          "transform"
-          "cumulative_to_delta"
-        ];
-      };
+    processors:
+    lib.mapAttrs (
+      signal: receivers: {
+        inherit receivers processors;
+        exporters = [ sinks.${signal} ];
+      }
+    );
+  derive = lib.mapAttrsToList (
+    name: expression: {
+      type = "add";
+      field = ''attributes["${name}"]'';
+      value = "EXPR(${expression})";
+    }
+  );
   hostCollector =
     local:
     let
       inherit (endpoints local) logs metrics traces;
+      delivery = {
+        retry_on_failure.max_elapsed_time = 0;
+        sending_queue = {
+          queue_size = lib.fromHexString "7fffffffffffffff";
+          storage = "file_storage";
+          batch = { };
+        };
+      };
     in
     {
-      extensions = queue "/var/lib/opentelemetry-collector";
+      extensions.file_storage = rec {
+        directory = "/var/lib/opentelemetry-collector";
+        create_directory = true;
+        compaction = {
+          inherit directory;
+          on_rebound = true;
+        };
+      };
       receivers = {
         file_stats.include = "/etc/configuration-revision/*";
         otlp.protocols.http.endpoint = socket local "opentelemetry-collector";
@@ -187,7 +146,29 @@ let
             };
           };
       };
-      processors = processors local.host.name;
+      processors = {
+        filter = {
+          log_conditions = [ ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")'' ];
+          metric_conditions = [
+            "metric.name != \"system.cpu.logical.count\" and Index(${builtins.toJSON readMetrics}, metric.name) < 0"
+          ];
+          trace_conditions = [
+            ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")''
+            "span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000"
+          ];
+        };
+        resource.attributes = [
+          {
+            key = "host.name";
+            value = local.host.name;
+            action = "upsert";
+          }
+          {
+            key = "signal_to_metrics.service.instance.id";
+            action = "delete";
+          }
+        ];
+      };
       exporters = {
         "otlp_http/logs" = delivery // {
           logs_endpoint = logs;
@@ -217,57 +198,98 @@ let
             }
           ];
         };
-        pipelines = pipelines {
-          logs = [ "otlp" ];
-          metrics = [
-            "file_stats"
-            "host_metrics"
-            "otlp"
-          ];
-          traces = [ "otlp" ];
-        } [ "resource" ] sinks;
+        pipelines =
+          pipelines
+            [
+              "filter"
+              "resource"
+            ]
+            {
+              logs = [ "otlp" ];
+              metrics = [
+                "file_stats"
+                "host_metrics"
+                "otlp"
+              ];
+              traces = [ "otlp" ];
+            };
       };
     };
-  sandboxCollector = {
-    extensions = queue "\${env:HOME}/.local/state/opentelemetry-collector";
-    receivers.otlp.protocols.http.endpoint =
-      "${loopback}:${toString (lib.head collectorListener.opentelemetry-collector).port}";
-    processors = lib.recursiveUpdate (processors "boat") {
-      cumulative_to_delta.initial_value = "keep";
-    };
-    exporters.otlp_http = delivery // {
-      endpoint = network.services.${ingress}.url;
-      headers.Authorization = "Bearer \${env:${ingressToken}}";
-    };
-    service = {
-      extensions = [ "file_storage" ];
-      telemetry.metrics.level = "none";
-      pipelines = pipelines (from "otlp") [ "resource" ] (lib.mapAttrs (_: _: "otlp_http") sinks);
-    };
+
+  # --- [RUN_RECORDS] --------------------------------------------------------------------
+
+  runs = "boatparty.runs";
+  runFields = {
+    duration = ''["seconds"]'';
+    preparation = ''["prep_seconds"]'';
+    snapshot = ''["snapshot_seconds"]'';
+    transfer = ''["transfer_seconds"]'';
+    apply = ''["apply_seconds"]'';
+    steps = ''["steps_seconds"]'';
+    queue = ''["queued_seconds"]'';
+    steal = ''["cpu_steal_percent"]'';
+    sync = ''["pack_bytes"]'';
+    kills = ''["resources"]["oom_kills_since_last_run"]'';
+    repeats = ''["repeats"]'';
   };
+  measured = lib.mapAttrs (measure: _: "boatparty.run.${measure}") runFields;
   runRecords = stateHome: {
     receivers."file_log/runs" = {
       include = [ "${stateHome}/boatparty/runs.jsonl" ];
       storage = "file_storage";
       operators = [
-        {
-          type = "add";
-          field = ''resource["service.name"]'';
-          value = "boatparty";
-        }
-        {
-          type = "regex_parser";
-          regex = ''"at":"(?P<at>[^"]+)"'';
-          timestamp = {
-            parse_from = "attributes.at";
-            layout_type = "gotime";
-            layout = "2006-01-02T15:04:05Z07:00";
-            drop_field = true;
-          };
-        }
-      ];
+        { type = "json_parser"; }
+      ]
+      ++ derive {
+        start = ''attributes["started_member"] != true ? "running" : attributes["resumed"] != true ? "created" : attributes["reclaimed"] == true ? "kept machine" : "new machine"'';
+        outcome = ''attributes["error"] != nil ? "engine failed" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
+      };
     };
-    service.pipelines.logs.receivers = [ "file_log/runs" ];
+    connectors."signal_to_metrics/runs".logs = [
+      {
+        name = runs;
+        attributes =
+          map
+            (key: {
+              inherit key;
+              optional = true;
+            })
+            [
+              "start"
+              "outcome"
+              "acquired"
+              "project"
+            ];
+        sum.value = "1";
+      }
+    ]
+    ++ lib.mapAttrsToList (measure: field: {
+      name = measured.${measure};
+      attributes = [ { key = "start"; } ];
+      conditions = [ "log.attributes${field} != nil" ];
+      histogram = {
+        value = "Double(log.attributes${field})";
+        buckets = [
+          0
+          0.125
+          0.25
+          0.5
+        ]
+        ++ lib.genList (power: lib.foldl' (bound: _: 2 * bound) 1 (lib.range 1 power)) 35;
+      };
+    }) runFields;
+    service.pipelines = {
+      "logs/runs" = {
+        receivers = [ "file_log/runs" ];
+        exporters = [ "signal_to_metrics/runs" ];
+      };
+    }
+    // lib.mapAttrs' (signal: lib.nameValuePair "${signal}/runs") (
+      pipelines [
+        "filter"
+        "resource"
+      ] { metrics = [ "signal_to_metrics/runs" ]; }
+    );
   };
 
   # --- [LINUX_COLLECTOR] ----------------------------------------------------------------
@@ -326,20 +348,17 @@ let
           "/sys/fs/cgroup/**/*.service/cpu.stat"
           "/sys/fs/cgroup/**/app.slice/*.slice/cpu.stat"
         ];
-        exclude = [ "/sys/fs/cgroup/**/user@*.service/cpu.stat" ];
+        exclude = [
+          "/sys/fs/cgroup/**/user@*.service/cpu.stat"
+          "/sys/fs/cgroup/**/*.scope/**/cpu.stat"
+        ];
         include_file_path = true;
         operators =
-          lib.mapAttrsToList
-            (name: expression: {
-              type = "add";
-              "if" = ''attributes["log.file.name"] == "cpu.stat"'';
-              field = ''attributes["${name}"]'';
-              value = "EXPR(${expression})";
-            })
-            {
+          map (operator: operator // { "if" = ''attributes["log.file.name"] == "cpu.stat"''; })
+            (derive {
               "systemd.unit.name" = ''split(attributes["log.file.path"], "/")[-2]'';
               "cpu.mode" = ''split(body, "_")[0]'';
-            };
+            });
         start_at = "beginning";
         on_truncate = "read_whole_file";
         poll_interval = "1m";
@@ -465,12 +484,31 @@ let
         showTime = true;
       };
     };
+    recorded = lib.recursiveUpdate shapes.lines {
+      fieldConfig.overrides = [
+        {
+          matcher = {
+            id = "byRegexp";
+            options = "/ ${unstated}$/";
+          };
+          properties = [
+            {
+              id = "unit";
+              value = "short";
+            }
+            {
+              id = "custom.axisPlacement";
+              value = "right";
+            }
+          ];
+        }
+      ];
+    };
   };
   lines = panel "metrics" { } shapes.lines;
   bars = panel "metrics" { } shapes.bars;
   ranks = panel "metrics" { instant = true; } shapes.ranks;
   logBars = panel "logs" { queryType = "statsRange"; } shapes.bars;
-  logLines = panel "logs" { queryType = "statsRange"; } shapes.lines;
   logRanks = panel "logs" { queryType = "stats"; } shapes.ranks;
   records = title: panel "logs" { queryType = "instant"; } shapes.records title "short" "";
   spanLines = panel "spans" { queryType = "statsRange"; } shapes.lines;
@@ -543,45 +581,48 @@ let
       ];
     }
   );
-  measures = {
-    load = lines "Load per logical CPU" "short" "{{host.name}}" ''
-      max by ("host.name") ({"system.cpu.load_average.1m"})
-    '';
-    stalled =
-      lines "Time work stalled for CPU, memory or I/O on Linux" "percentunit" "{{host.name}} {{resource}}"
-        ''
-          max by ("host.name",resource) (label_replace(rate({__name__=~"${lib.concatStringsSep "|" pressureNames}"}) keep_metric_names, "resource", "$1 $2", "__name__", "system.(.+).linux.pressure.(.+)_time"))
-        '';
-    busy = lines "CPU in use" "percentunit" "{{host.name}}" ''
-      sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"})) / sum by ("host.name") (rate({"system.cpu.time"}))
-    '';
-    units =
-      lines "CPU cores in use by systemd unit, or by program where it reports itself" "short"
-        "{{host.name}} {{unit}}"
-        ''
-          topk_max(10, sum by ("host.name",unit) (label_replace(rate({"systemd.service.cpu.time"}) / 1e6, "unit", "$1", "systemd.unit.name", "(.+)[.](?:service|slice)")
-            or label_replace(rate({"process.cpu.time"}), "unit", "$1", "service.name", "(.+)")))
-        '';
-    lookups = lines "Lookups each cache answers, by hour" "percentunit" "{{host.name}} {{cache}}" ''
-      WITH (
-        tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
-        compiles(outcomes) = sum_over_time({"${compilations}","compiler.cache.outcome"=~outcomes}[1h]),
-        share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
-      )
-      (
-        share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
-        share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
-        share("compiler", compiles("hit"), compiles("hit|miss"))
-      )
-    '';
+  unstated = "records without a value";
+  hourly = selector: "sum(sum_over_time({${selector}}[1h]))";
+  spread =
+    measure: selector: range:
+    ''sum by (le) (sum_over_time({"${measured.${measure}}_bucket"${selector}}${range}))'';
+  quantile = phi: buckets: "histogram_quantile(${phi}, ${buckets})";
+  typical = {
+    median = quantile "0.5";
+    "95th percentile" = quantile "0.95";
   };
-  runs = pipes: ''
-    service.name:=boatparty | uniq by (_time, _msg, host.name) | unpack_json | ${pipes}
-  '';
-  projects = usage: ''
-    ${usage} by (project) (label_replace({"boat.sandbox.cpu.utilization"}, "project", "$1", "boat.sandbox.label.boatparty.project", "(.*)"))
-  '';
-  alert = signal: query: from: title: expr: {
+  distributed = lib.mapAttrs (
+    measure: figures: {
+      valued = ''"${measured.${measure}}_count"'';
+      figures = lib.mapAttrs (_: figure: figure (spread measure "" "[1h]")) figures;
+    }
+  );
+  recorded =
+    title: unit: subjects:
+    panel "metrics" { } shapes.recorded title unit "{{figure}}" ''
+      (
+        ${lib.concatStringsSep ",\n" (
+          lib.concatLists (
+            lib.mapAttrsToList (
+              subject:
+              { valued, figures }:
+              lib.mapAttrsToList (figure: expr: ''label_set(${expr}, "figure", "${subject} ${figure}")'') (
+                figures
+                // {
+                  ${unstated} = "${hourly ''"${runs}"''} - (${hourly valued} or 0 * ${hourly ''"${runs}"''})";
+                }
+              )
+            ) subjects
+          )
+        )}
+      )
+    '';
+  unusual =
+    measure: selector: today: before:
+    "${quantile today (spread measure selector "[1d]")} > ${
+      quantile before (spread measure selector "[7d] offset 1d")
+    }";
+  alert = signal: query: title: expr: {
     inherit title;
     uid = builtins.hashString "md5" title;
     condition = "C";
@@ -591,7 +632,7 @@ let
         refId = "A";
         datasourceUid = datasources.${signal}.uid;
         relativeTimeRange = {
-          inherit from;
+          from = 3600;
           to = 0;
         };
         model = query // {
@@ -629,60 +670,129 @@ let
           };
         };
   };
-  hours = count: count * 3600;
+  metricAlert = alert "metrics" { instant = true; };
   alerts = [
-    (alert "metrics" { instant = true; } (hours 1) "A sandbox ran an hour with nothing to do" ''
-      count_over_time(({"boat.sandbox.cpu.utilization"} < 0.05)[1h:1m]) >= 55
+    (
+      metricAlert "A sandbox ran an hour with nothing to do" ''
+        {"boat.sandbox.cpu.utilization"} < 0.05
+      ''
+      // {
+        for = "1h";
+      }
+    )
+    (metricAlert "Boat machine time ends before the plan renews" ''
+      {"boat.account.credit.balance"} / (-deriv({"boat.account.credit.balance"}[1d]) > 0) < tmax_over_time({"boat.account.credit.balance"}[31d]) + 31 * 86400 - time()
     '')
-    (alert "metrics" { instant = true; } (hours 1) "Boat machine time ends before the plan renews" ''
-      {"boat.account.credit.balance"} / -deriv({"boat.account.credit.balance"}[1d]) < tmax_over_time({"boat.account.credit.balance"}[31d]) + 31 * 86400 - time()
+    (alert "logs" { queryType = "stats"; } "Boat reports a sandbox in error or out of reach" ''
+      service.name:=boat event.name:in(sandbox.error,sandbox.degraded) | stats by (boat.sandbox.name,event.name) count_uniq(boat.event.id) events
     '')
-    (alert "logs" { queryType = "stats"; } (hours 6) "A run waited for a sandbox start" (
-      runs "filter queued_seconds:>0 | stats count() runs | filter runs:>0"
-    ))
-    (alert "logs" { queryType = "stats"; } (hours 168)
-      "Sandbox starts take half again as long as this week's"
+    (metricAlert "A sandbox step or the engine failed, or a run ended with processes killed for memory" ''
       (
-        runs "filter started_member:=true reclaimed:!=true | stats quantile(0.5, prep_seconds) if (_time:1d) today, quantile(0.5, prep_seconds) week | math today / week as growth | filter growth:>1.5"
-      )
+        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",outcome=~"step failed|engine failed"}[1h])),
+        label_set(${hourly ''"${measured.kills}_sum"''}, "outcome", "killed for memory")
+      ) > 0
+    '')
+    (metricAlert "A run waited for a sandbox start" ''
+      ${hourly ''"${measured.queue}_sum"''} > 0
+    '')
+    (metricAlert "Sandbox starts today take longer than 19 in 20 of the week before" (
+      unusual "preparation" '',start=~"created|new machine"'' "0.5" "0.95"
+    ))
+    (metricAlert
+      "Other machines take more CPU from sandbox runs today than in 19 of 20 runs of the week before"
+      (unusual "steal" "" "0.5" "0.95")
     )
-    (alert "logs" { queryType = "stats"; } (hours 6) "A sandbox failed, degraded or ran out of memory"
-      ''
-        service.name:in(boat,boatparty) | uniq by (_time, _msg) | unpack_json | filter event.name:in(sandbox.error,sandbox.degraded) or failed_step:* or resources.oom_kills_since_last_run:>0 | stats count() failures | filter failures:>0
-      ''
-    )
+    (metricAlert "A sync today is larger than every sync of the week before" (
+      unusual "sync" "" "1" "1"
+    ))
+    (metricAlert "A machine or the sandboxes read a compiler cache level they never write and find nothing in" ''
+      sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="miss"}[1d])) > 0
+        unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
+    '')
   ];
   views = {
     Compute = {
       title = "Hosts against sandboxes";
       panels = [
-        measures.load
-        measures.stalled
-        measures.busy
-        measures.units
-        (spanLines "Nx run time, 95th percentile" "s" "{{host}}" ''
-          "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name") quantile(0.95, duration) p95
-            | math p95 / 1e9 as seconds | delete p95 | rename "resource_attr:host.name" as host
+        (lines "Load per logical CPU" "short" "{{host.name}}" ''
+          max by ("host.name") ({"system.cpu.load_average.1m"})
         '')
-        measures.lookups
-        (spanLines "Wait from a thread's launch to its agent" "s" "{{host}} {{__name__}}" ''
-          name:="ThreadLaunchService.prepareInBackground" | stats by ("resource_attr:host.name") quantile(0.5, duration) p50, quantile(0.9, duration) p90
-            | math p50 / 1e9 as median, p90 / 1e9 as "90th percentile" | delete p50, p90 | rename "resource_attr:host.name" as host
-        '')
-        (logLines "Time before a sandbox runs its command, median by how it started" "s"
-          "{{host.name}} {{__name__}}"
-          (
-            runs ''stats by (host.name) quantile(0.5, prep_seconds) if (started_member:=true resumed:!=true) created, quantile(0.5, prep_seconds) if (resumed:=true reclaimed:!=true) "new machine", quantile(0.5, prep_seconds) if (reclaimed:=true) "kept machine", quantile(0.5, prep_seconds) if (started_member:!=true) running''
-          )
+        (lines "Time work stalled for CPU, memory or I/O on Linux" "percentunit"
+          "{{host.name}} {{resource}}"
+          ''
+            max by ("host.name",resource) (label_replace(rate({__name__=~"${lib.concatStringsSep "|" pressureNames}"}) keep_metric_names, "resource", "$1 $2", "__name__", "system.(.+).linux.pressure.(.+)_time"))
+          ''
         )
-        (lines "Sandboxes running, by project" "short" "{{project}}" (projects "count"))
-        (lines "CPU in use across sandboxes, by project" "percentunit" "{{project}}" (projects "avg"))
+        (lines "CPU in use" "percentunit" "{{host.name}}" ''
+          sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"})) / sum by ("host.name") (rate({"system.cpu.time"}))
+        '')
+        (lines "CPU cores in use by systemd unit, or by program where it reports itself" "short"
+          "{{host.name}} {{unit}}"
+          ''
+            topk_max(10, sum by ("host.name",unit) (label_replace(rate({"systemd.service.cpu.time"}) / 1e6, "unit", "$1", "systemd.unit.name", "(.+)[.](?:service|slice)")
+              or label_replace(rate({"process.cpu.time"}), "unit", "$1", "service.name", "(.+)")))
+          ''
+        )
+        (lines "Sandboxes running, and CPU in use counted in whole sandboxes, by project" "short"
+          "{{boat.sandbox.label.boatparty.project}} {{state}}"
+          ''
+            (
+              label_set(count by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "running"),
+              label_set(sum by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "busy")
+            )
+          ''
+        )
+        (lines "Fullest memory and disk, and most time stalled on disk I/O, among sandboxes of each project"
+          "percentunit"
+          "{{boat.sandbox.label.boatparty.project}} {{__name__}}"
+          ''
+            max by ("boat.sandbox.label.boatparty.project",__name__) ({__name__=~"boat.sandbox.memory.utilization|boat.sandbox.filesystem.utilization|boat.sandbox.io.pressure"})
+          ''
+        )
         (lines "Boat machine time left" "s" "included and bought" ''
           {"boat.account.credit.balance"}
         '')
         (logBars "Sandbox events" "short" "{{event.name}}" ''
-          service.name:=boat event.name:* | stats by (event.name) count() events
+          service.name:=boat event.name:* | stats by (event.name) count_uniq(boat.event.id) events
         '')
+        (lines "Sandbox starts per 100 routed commands, by hour" "short" "{{host.name}} {{start}}" ''
+          100 * sum by ("host.name",start) (sum_over_time({"${runs}",start!="running"}[1h]))
+            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}"}[1h]))
+        '')
+        (recorded "Seconds of a sandbox run, before its command and in each phase before it, by hour" "s" (
+          distributed (
+            lib.genAttrs
+              [
+                "duration"
+                "preparation"
+                "snapshot"
+                "transfer"
+                "apply"
+                "steps"
+              ]
+              (_: {
+                inherit (typical) median;
+              })
+          )
+        ))
+        (recorded "CPU other machines took from sandbox runs, by hour" "percent" (distributed {
+          steal = typical;
+        }))
+        (recorded "Bytes sent to a sandbox before its command, by hour" "bytes" (distributed {
+          sync = typical;
+        }))
+        (recorded "Commands that repeat an earlier one on an unchanged tree, by hour" "percentunit"
+          (distributed {
+            repeats."share of commands" = buckets: "1 - histogram_share(0, ${buckets})";
+          })
+        )
+        (recorded "First commands of a checkout that a ready spare served, by hour" "percentunit" {
+          acquired = {
+            valued = ''"${runs}",acquired!=""'';
+            figures."by a spare" =
+              "${hourly ''"${runs}",acquired="spare"''} / ${hourly ''"${runs}",acquired!~"|own"''}";
+          };
+        })
       ];
     };
     Build = {
@@ -691,7 +801,28 @@ let
         (bars "Tasks by outcome" "short" "{{nx.task.outcome}}" ''
           sum by ("nx.task.outcome") (sum_over_time({"nx.tasks"}[$__interval]))
         '')
-        measures.lookups
+        (lines "Lookups each cache answers, by hour" "percentunit" "{{host.name}} {{cache}}" ''
+          WITH (
+            tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
+            compiles(outcomes) = increase({"compiler.cache.requests","compiler.cache.outcome"=~outcomes}[1h]),
+            share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
+          )
+          (
+            share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
+            share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
+            share("compiler", compiles("hit"), compiles("hit|miss"))
+          )
+        '')
+        (lines "Results another machine computed, by hour" "short" "{{host.name}} {{cache}}" ''
+          (
+            label_set(sum by ("host.name") (sum_over_time({"nx.tasks","nx.task.outcome"="remote_hit"}[1h])), "cache", "Nx remote"),
+            label_move(sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="hit"}[1h])), "compiler.cache.level", "cache")
+          )
+        '')
+        (spanLines "Nx run time, 95th percentile" "s" "{{host}}" ''
+          "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name") quantile(0.95, duration) p95
+            | math p95 / 1e9 as seconds | delete p95 | rename "resource_attr:host.name" as host
+        '')
         (spanRanks "Tasks that ran for a new value of each kind of input" "short" "{{__name__}}" ''
           "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":*
             | stats by ("span_attr:nx.task.project","span_attr:nx.task.target","span_attr:nx.task.configuration") count() runs, count_uniq("span_attr:nx.task.hash") keys, ${
@@ -708,10 +839,10 @@ let
               )
             }
         '')
-        (ranks "Compiler cache misses and refusals" "short"
+        (ranks "Compiler cache misses, refusals and errors" "short"
           "{{compiler.cache.outcome}} {{compiler.cache.subject}}"
           ''
-            topk(10, sum by ("compiler.cache.outcome","compiler.cache.subject") (sum_over_time({"${compilations}","compiler.cache.outcome"!="hit"}[$__range])))
+            topk(10, sum by ("compiler.cache.outcome","compiler.cache.subject") (increase({"compiler.cache.requests","compiler.cache.outcome"!="hit"}[$__range])))
           ''
         )
         (logRanks "Tasks that failed again with nothing changed" "short"
@@ -771,9 +902,6 @@ let
             service.name:in(kernel,systemd-oomd) ("Killed process" or "for killing") | stats by (host.name,service.name) count() kills
           ''
         )
-        measures.busy
-        measures.stalled
-        measures.load
         (lines "Memory free to start more work" "bytes" "{{host.name}}" ''
           max by ("host.name") ({"system.linux.memory.available"}) or sum by ("host.name") ({"system.memory.usage",state=~"free|inactive"})
         '')
@@ -818,7 +946,10 @@ let
         (lines "Memory by service" "bytes" "{{host.name}} {{service.name}}" ''
           max by ("host.name","service.name") ({"process.memory.usage"})
         '')
-        measures.units
+        (spanLines "Wait from a thread's launch to its agent" "s" "{{host}} {{__name__}}" ''
+          name:="ThreadLaunchService.prepareInBackground" | stats by ("resource_attr:host.name") quantile(0.5, duration) p50, quantile(0.9, duration) p90
+            | math p50 / 1e9 as median, p90 / 1e9 as "90th percentile" | delete p50, p90 | rename "resource_attr:host.name" as host
+        '')
         (ranks "MCP response time, 95th percentile" "s"
           "{{service.name}} {{mcp.method.name}} {{gen_ai.tool.name}}"
           ''
@@ -838,19 +969,6 @@ in
 {
 
   _module.args = { inherit telemetry; };
-
-  local.secrets.refs.${ingressToken} = { };
-
-  # --- [WRAPPERS] -----------------------------------------------------------------------
-
-  local.wrappers.opentelemetry-collector-contrib =
-    { lib, pkgs, ... }:
-    {
-      package = lib.mkDefault pkgs.local.opentelemetry-collector-contrib;
-      flags."--config" = "file:${
-        (pkgs.formats.yaml { }).generate "otelcol-sandbox.yaml" sandboxCollector
-      }";
-    };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
@@ -953,22 +1071,11 @@ in
 
             # --- [OPENTELEMETRY_COLLECTOR]
 
-            onepassword-secrets.secrets.${secretName ingressToken} = {
-              reference = refs.${ingressToken}.ref;
-              services = [ "opentelemetry-collector" ];
-            };
             opentelemetry-collector.settings = {
-              extensions.bearertokenauth.filename = "\${env:CREDENTIALS_DIRECTORY}/${ingress}";
-              receivers."otlp/${ingress}".protocols.http = {
-                endpoint = socket config.local ingress;
-                auth.authenticator = "bearertokenauth";
-              };
-              service = {
-                extensions = [ "bearertokenauth" ];
-                pipelines = lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
-                  pipelines (from "otlp/${ingress}") [ ] sinks
-                );
-              };
+              receivers."otlp/${ingress}".protocols.http.endpoint = socket config.local ingress;
+              service.pipelines = lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
+                pipelines [ "filter" ] (lib.mapAttrs (_: _: [ "otlp/${ingress}" ]) sinks)
+              );
             };
 
             # --- [VICTORIAMETRICS]
@@ -1094,12 +1201,7 @@ in
         systemd.services.grafana.serviceConfig.ExecStartPre = lib.mkBefore [
           (lib.getExe ensureGrafanaKey)
         ];
-        systemd.services.opentelemetry-collector = {
-          after = map (name: "${name}.service") stores;
-          serviceConfig.LoadCredential = [
-            "${ingress}:${config.services.onepassword-secrets.secretPaths.${secretName ingressToken}}"
-          ];
-        };
+        systemd.services.opentelemetry-collector.after = map (name: "${name}.service") stores;
       };
 
     # --- [DARWIN]
@@ -1114,7 +1216,6 @@ in
       let
         log = "/var/log/otelcol.log";
         host = hostCollector config.local;
-        runs = runRecords config.home-manager.users.${config.local.user.username}.xdg.stateHome;
         inherit (config.launchd.daemons.niks3-auto-upload) serviceConfig;
         uploads = {
           receivers."file_log/uploads" = {
@@ -1145,14 +1246,13 @@ in
               }
             ];
           };
-          service.pipelines.logs.receivers =
-            host.service.pipelines.logs.receivers
-            ++ runs.service.pipelines.logs.receivers
-            ++ [ "file_log/uploads" ];
+          service.pipelines.logs.receivers = host.service.pipelines.logs.receivers ++ [
+            "file_log/uploads"
+          ];
         };
         settings = (pkgs.formats.yaml { }).generate "otelcol-host.yaml" (
           lib.foldl' lib.recursiveUpdate host [
-            runs
+            (runRecords config.home-manager.users.${config.local.user.username}.xdg.stateHome)
             uploads
           ]
         );
