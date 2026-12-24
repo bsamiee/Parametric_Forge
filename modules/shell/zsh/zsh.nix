@@ -177,24 +177,20 @@ in
             typeset -U PATH path
           '')
           (lib.mkOrder zshOrder.env.session ''
-            _session_env_load() {
-              local _target=$1
-              [[ -r $_target && ''${__HM_SESS_VARS_SOURCED-} != "$_target" ]] || return 0
-              unset __HM_SESS_VARS_SOURCED
-              source "$_target" && {
-                export __HM_SESS_VARS_SOURCED=$_target
-                unset _hm_sess_vars_ran _flakenv_fresh
-              }
-            }
+            _session_env=${hmVarsStore}
             _session_env_refresh() {
-              [[ -z ''${IN_NIX_SHELL-} ]] || return 0
               local _target=${lib.escapeShellArg hmVarsLink}
               _target=''${_target:A}
-              [[ -r $_target && $_target != "''${__HM_SESS_VARS_SOURCED-}" ]] || return 0
-              _session_env_load "$_target"
+              [[ -z ''${IN_NIX_SHELL-} && -r $_target && $_target != "$_session_env" ]] || return 0
+              _session_env=$_target
+              unset __HM_SESS_VARS_SOURCED _flakenv_fresh
+              source "$_target"
               [[ ! -r ${lib.escapeShellArg config.local.secrets.sessionFile} ]] || source ${lib.escapeShellArg config.local.secrets.sessionFile}
             }
-            [[ -n ''${IN_NIX_SHELL-} ]] || _session_env_load ${lib.escapeShellArg hmVarsStore}
+            [[ -n ''${IN_NIX_SHELL-} || ''${__HM_SESS_VARS_SOURCED-} == ${config.local.shell.sessionStamp} ]] || {
+              unset __HM_SESS_VARS_SOURCED
+              source "$_session_env"
+            }
           '')
         ];
 

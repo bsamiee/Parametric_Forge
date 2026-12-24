@@ -107,7 +107,7 @@ in
             config.home.sessionVariables |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: renderValue);
           sessionVarNames = builtins.attrNames sessionVars;
           literalSession = lib.filterAttrs (_: v: v != "" && !lib.hasInfix "$" v) sessionVars;
-          hmVarsStore = "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh";
+          inherit (config.local.shell) sessionStamp;
           linuxUserPath = lib.unique (
             [ xdg.binHome ] ++ lib.filter (p: !lib.hasInfix "$" p) config.home.sessionPath
           );
@@ -144,6 +144,14 @@ in
                 description = "Environment variables indicating a non-interactive or agent-driven shell.";
               };
               literalSession = mkInternal (lib.types.attrsOf lib.types.str) literalSession;
+              sessionStamp = mkInternal lib.types.str (
+                builtins.hashString "sha256" (
+                  builtins.toJSON [
+                    sessionVars
+                    config.home.sessionSearchVariables
+                  ]
+                )
+              );
               userPath = mkInternal lib.types.str (
                 lib.concatStringsSep ":" (
                   lib.unique (
@@ -199,20 +207,11 @@ in
             enableCompletion = false;
             package = null;
             historyFile = "${xdg.stateHome}/bash/history";
-            profileExtra = ''
-              [[ -z ''${_hm_sess_vars_ran-} ]] || {
-                export __HM_SESS_VARS_SOURCED=${lib.escapeShellArg hmVarsStore}
-                unset _hm_sess_vars_ran
-              }
-            '';
             initExtra = lib.mkOrder 100 ''
-              [[ -n ''${IN_NIX_SHELL-} || ''${__HM_SESS_VARS_SOURCED-} == ${lib.escapeShellArg hmVarsStore} ]] || {
+              [[ -n ''${IN_NIX_SHELL-} || ''${__HM_SESS_VARS_SOURCED-} == ${sessionStamp} ]] || {
                 unset __HM_SESS_VARS_SOURCED
-                source ${lib.escapeShellArg hmVarsStore} && {
-                  export __HM_SESS_VARS_SOURCED=${lib.escapeShellArg hmVarsStore}
-                  unset _hm_sess_vars_ran
-                  ${dedupBashPath "$PATH"}
-                }
+                source ${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh
+                ${dedupBashPath "$PATH"}
               }
             '';
           };
@@ -325,8 +324,7 @@ in
               esac
             done
             unset _hm_prev _hm_k
-            export __HM_SESS_VARS_NAMES=${lib.escapeShellArg (toString sessionVarNames)}
-            _hm_sess_vars_ran=1
+            export __HM_SESS_VARS_NAMES=${lib.escapeShellArg (toString sessionVarNames)} __HM_SESS_VARS_SOURCED=${sessionStamp}
           '';
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
             lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) literalSession

@@ -50,7 +50,6 @@ in
       sysEnvGuard =
         if isDarwin then "__NIX_DARWIN_SET_ENVIRONMENT_DONE" else "__NIXOS_SET_ENVIRONMENT_DONE";
       sysEnvFile = if isDarwin then "${osConfig.system.build.setEnvironment}" else "/etc/set-environment";
-      hmVarsStore = "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh";
       claudeState = "${homeDir}/.claude.json";
       antigravitySettings = "${homeDir}/.gemini/antigravity-cli/settings.json";
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
@@ -61,7 +60,6 @@ in
         _flakenv_sync() {
           [[ -z ''${IN_NIX_SHELL-}''${CLAUDE_PLUGIN_ROOT-}''${PLUGIN_ROOT-} && -x ${flakenv} ]] || return 0
           [[ $PWD == ${lib.escapeShellArg host.devRoot} || $PWD == ${lib.escapeShellArg host.devRoot}/* || -n ''${_FLAKENV_STATE-} ]] || return 0
-          [[ -z ''${ZSH_VERSION-} ]] || _session_env_refresh
           export FLAKENV_STAMP=''${__HM_SESS_VARS_SOURCED-}
           eval "$(command ${flakenv} sync --within ${lib.escapeShellArg host.devRoot})"
           _flakenv_path=$PATH _flakenv_fresh=1
@@ -83,15 +81,12 @@ in
           unset __HM_SESS_VARS_SOURCED
           _agent_refresh=1
         }
-        [[ ''${__HM_SESS_VARS_SOURCED-} == ${lib.escapeShellArg hmVarsStore} ]] ||
+        [[ ''${__HM_SESS_VARS_SOURCED-} == ${config.local.shell.sessionStamp} ]] ||
           [[ -n ''${_FLAKENV_STATE-} && $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || {
           unset __HM_SESS_VARS_SOURCED
           # shellcheck source=/dev/null
-          source ${lib.escapeShellArg hmVarsStore} && {
-            export __HM_SESS_VARS_SOURCED=${lib.escapeShellArg hmVarsStore}
-            unset _hm_sess_vars_ran
-            _agent_refresh=1
-          }
+          source ${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh
+          _agent_refresh=1
         }
         (( ! _agent_refresh )) || {
           ${dedupBashPath "\${PATH-}$_agent_extra"}
