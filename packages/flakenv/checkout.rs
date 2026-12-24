@@ -89,7 +89,7 @@ struct Record {
 }
 
 #[derive(Debug)]
-struct Held {
+pub(crate) struct Held {
     inputs: Option<Facts>,
     script: PathBuf,
     stamp: u128,
@@ -103,6 +103,13 @@ pub(crate) struct Checkout<'a> {
     pub(crate) choice: Option<&'a str>,
     cwd: &'a Path,
     caller: &'a Env,
+}
+
+impl Held {
+    pub(crate) fn entry(&self) -> u128 {
+        let written = fs::metadata(&self.script).and_then(|meta| meta.modified());
+        digest(&(fs::canonicalize(&self.script).ok(), written.ok()))
+    }
 }
 
 impl Input {
@@ -414,33 +421,29 @@ impl<'a> Checkout<'a> {
         });
     }
 
-    pub(crate) fn serve(&self) -> (String, Result<Shell, Error>) {
+    pub(crate) fn serve(&self) -> (String, Result<Held, Error>) {
         let (attr, held) = self.resolve();
         self.follow(&attr, held.as_ref());
         let building = || Error::Building {
             root: self.root.clone(),
             attr: attr.clone(),
         };
-        let served = held.map_or_else(
-            || Err(self.failure(&attr, None).unwrap_or_else(building)),
-            |held| self.capture(&held.script),
-        );
+        let served = held.ok_or_else(|| self.failure(&attr, None).unwrap_or_else(building));
         (attr, served)
     }
 
-    pub(crate) fn wait(&self, force: bool) -> Result<(String, Shell), Error> {
+    pub(crate) fn wait(&self, force: bool) -> Result<(String, Held), Error> {
         let (attr, held) = self.resolve();
-        let (attr, held) = match held.filter(|_| !force) {
+        match held.filter(|_| !force) {
             Some(held) => {
                 self.follow(&attr, Some(&held));
-                (attr, held)
+                Ok((attr, held))
             }
             None => self.lock(&attr).and_then(|lock| {
                 _ = lock.try_lock();
                 self.enter(&attr)
-            })?,
-        };
-        Ok((attr, self.capture(&held.script)?))
+            }),
+        }
     }
 
     pub(crate) fn refresh(&self) -> Result<(), Error> {
@@ -508,7 +511,7 @@ impl<'a> Checkout<'a> {
             })
     }
 
-    fn capture(&self, script: &Path) -> Result<Shell, Error> {
+    pub(crate) fn capture(&self, held: &Held) -> Result<Shell, Error> {
         let scratch = TempDir::new().map_err(at(&std::env::temp_dir()))?;
         let temporary = scratch.path().to_string_lossy();
         let search = iter::once(&*temporary).chain(entries(self.caller));
@@ -519,7 +522,7 @@ impl<'a> Checkout<'a> {
             .env(PATH, search.collect::<Vec<_>>().join(":"))
             .env("TMPDIR", scratch.path())
             .args(["--noprofile", "--norc", "-c", CAPTURE, "bash"])
-            .arg(script))?;
+            .arg(&held.script))?;
         let exported = (exported.split('\0'))
             .filter_map(|entry| entry.split_once('='))
             .collect::<BTreeMap<_, _>>();

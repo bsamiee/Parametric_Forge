@@ -20,7 +20,7 @@ pub(crate) type Env = BTreeMap<String, String>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Default, Hash)]
+#[derive(Debug, Default)]
 pub(crate) struct Shell {
     pub(crate) variables: Env,
     pub(crate) unset: Vec<String>,
@@ -100,18 +100,29 @@ impl Layer {
             .collect()
     }
 
+    pub(crate) fn kept(
+        held: Option<&Self>,
+        env: &Env,
+        place: (&Path, &str, bool),
+        entry: u128,
+    ) -> Option<Env> {
+        let id = digest(&(place, env.get(STAMP), entry));
+        let layer = held.filter(|layer| layer.id == id)?;
+        Some(
+            (env.clone().into_iter())
+                .chain(fronted(env, &layer.path))
+                .collect(),
+        )
+    }
+
     pub(crate) fn enter(
         held: Option<&Self>,
         env: &Env,
-        (root, attr, chosen): (&Path, &str, bool),
+        place @ (root, attr, chosen): (&Path, &str, bool),
+        entry: u128,
         shell: Shell,
     ) -> Env {
-        let id = digest(&(root, attr, chosen, env.get(STAMP), &shell));
-        if let Some(layer) = held.filter(|layer| layer.id == id) {
-            let mut next = env.clone();
-            next.extend(fronted(env, &layer.path));
-            return next;
-        }
+        let id = digest(&(place, env.get(STAMP), entry));
         let base = Self::leave(held, env);
         let changes = shell.variables.keys().chain(&shell.unset).map(|key| {
             let before = base.get(key).cloned();

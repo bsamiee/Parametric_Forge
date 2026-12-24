@@ -8,13 +8,13 @@ mod env;
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::Parser;
 use thiserror::Error;
 
-use crate::checkout::Checkout;
+use crate::checkout::{Checkout, Held};
 use crate::env::{Layer, Shell};
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -95,6 +95,16 @@ fn run() -> Result<(), Error> {
     let base = Layer::leave(held, &env);
     let checkout =
         || Checkout::find(&cwd, &base, held, None).ok_or_else(|| Error::NoFlake(cwd.clone()));
+    let entered = |checkout: &Checkout<'_>, place: (&Path, &str, bool), shell: &Held| {
+        let entry = shell.entry();
+        Layer::kept(held, &env, place, entry).map_or_else(
+            || {
+                let shell = checkout.capture(shell)?;
+                Ok(Layer::enter(held, &env, place, entry, shell))
+            },
+            Ok,
+        )
+    };
     match action {
         Action::Sync { within } => {
             let within = within.canonicalize().unwrap_or(within);
@@ -104,16 +114,16 @@ fn run() -> Result<(), Error> {
                 })
                 .map(|checkout| {
                     let (attr, served) = checkout.serve();
-                    let shell = match served {
-                        Ok(shell) => shell,
-                        Err(_) if checkout.resident == Some(attr.as_str()) => return env.clone(),
-                        Err(error) => {
-                            eprintln!("flakenv: {error}");
-                            Shell::default()
-                        }
-                    };
                     let place = (&*checkout.root, &*attr, checkout.choice.is_some());
-                    Layer::enter(held, &env, place, shell)
+                    served
+                        .and_then(|shell| entered(&checkout, place, &shell))
+                        .unwrap_or_else(|error| match checkout.resident {
+                            Some(resident) if resident == attr => env.clone(),
+                            _ => {
+                                eprintln!("flakenv: {error}");
+                                Layer::enter(held, &env, place, 0, Shell::default())
+                            }
+                        })
                 });
             print!("{}", env::render(&env, next.as_ref().unwrap_or(&base)));
             Ok(())
@@ -132,7 +142,7 @@ fn run() -> Result<(), Error> {
             } else if let Some(checkout) = Checkout::find(&folder, &base, held, choice) {
                 let (attr, shell) = checkout.wait(false)?;
                 let place = (&*checkout.root, &*attr, stated || checkout.choice.is_some());
-                Layer::enter(held, &env, place, shell)
+                entered(&checkout, place, &shell)?
             } else if choice.is_some() {
                 return Err(Error::NoFlake(folder));
             } else {
