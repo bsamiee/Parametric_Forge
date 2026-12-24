@@ -1,3 +1,37 @@
+--- a/src/compiler/c.rs
++++ b/src/compiler/c.rs
+@@ -510,6 +510,31 @@ where
+             Cow::Borrowed(&*direct_basedirs)
+         };
+ 
++        let use_preprocessor_cache_mode = use_preprocessor_cache_mode
++            && env_vars
++                .iter()
++                .find(|(key, _)| key == "OUT_DIR")
++                .is_none_or(|(_, out_dir)| {
++                    let input = fs::canonicalize(&*absolute_input_path)
++                        .unwrap_or_else(|_| absolute_input_path.to_path_buf());
++                    let out_dir = Path::new(out_dir);
++                    let spellings = [Some(out_dir.to_path_buf()), fs::canonicalize(out_dir).ok()];
++                    let generated = |text: &OsStr| {
++                        spellings.iter().flatten().any(|dir| {
++                            memchr::memmem::find(
++                                text.as_encoded_bytes(),
++                                dir.as_os_str().as_encoded_bytes(),
++                            )
++                            .is_some()
++                        })
++                    };
++                    [&*absolute_input_path, &input].iter().any(|path| {
++                        let path = path.as_os_str().as_encoded_bytes();
++                        crate::util::basedir_prefix_len(path, &basedirs).is_some()
++                    }) && !generated(input.as_os_str())
++                        && !preprocessor_and_arch_args.iter().any(|arg| generated(arg))
++                });
++
+         let mut preprocessor_key = if use_preprocessor_cache_mode {
+             preprocessor_cache_entry_hash_key(
+                 &self.executable_digest,
 --- a/src/compiler/compiler.rs
 +++ b/src/compiler/compiler.rs
 @@ -1552,8 +1552,8 @@ fn is_rustc_like<P: AsRef<Path>>(p: P) -> bool {
@@ -11,85 +45,6 @@
  }
  
  /// Returns true if the given path looks like cudafe++
---- a/src/compiler/c.rs
-+++ b/src/compiler/c.rs
-@@ -510,6 +510,76 @@ where
-             Cow::Borrowed(&*direct_basedirs)
-         };
- 
-+        let use_preprocessor_cache_mode = use_preprocessor_cache_mode
-+            && env_vars
-+                .iter()
-+                .find(|(key, _)| crate::util::env_var_name_matches(key, "OUT_DIR"))
-+                .is_none_or(|(_, value)| {
-+                    let canonical = |path: &Path| {
-+                        let resolved =
-+                            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-+                        #[cfg(windows)]
-+                        if let Some(stripped) =
-+                            resolved.to_str().and_then(|p| p.strip_prefix(r"\\?\"))
-+                            && stripped.as_bytes().get(1) == Some(&b':')
-+                        {
-+                            return PathBuf::from(stripped);
-+                        }
-+                        resolved
-+                    };
-+                    let normalize = |path: &Path| {
-+                        let raw = path.as_os_str().as_encoded_bytes();
-+                        #[cfg(windows)]
-+                        let bytes = crate::util::normalize_win_path(raw);
-+                        #[cfg(not(windows))]
-+                        let bytes = raw.to_vec();
-+                        let len = bytes
-+                            .iter()
-+                            .rposition(|&b| b != b'/' && b != b'\\')
-+                            .map_or(0, |i| i + 1);
-+                        bytes[..len].to_vec()
-+                    };
-+                    let input_canon = canonical(&absolute_input_path);
-+                    let out_dir_raw = cwd.join(value);
-+                    let out_dir_canon = canonical(&out_dir_raw);
-+                    let in_basedirs = [&absolute_input_path, &input_canon].into_iter().any(|path| {
-+                        crate::util::basedir_prefix_len(
-+                            path.as_os_str().as_encoded_bytes(),
-+                            &basedirs,
-+                        )
-+                        .is_some()
-+                    });
-+                    let out_needles: Vec<Vec<u8>> = [
-+                        Some(out_dir_raw.as_path()),
-+                        Some(out_dir_canon.as_path()),
-+                        out_dir_raw.strip_prefix(&cwd).ok(),
-+                        out_dir_canon.strip_prefix(&cwd).ok(),
-+                    ]
-+                    .into_iter()
-+                    .flatten()
-+                    .map(normalize)
-+                    .filter(|needle| !needle.is_empty())
-+                    .collect();
-+                    let args_mention_out_dir = preprocessor_and_arch_args.iter().any(|arg| {
-+                        let raw = arg.as_encoded_bytes();
-+                        #[cfg(windows)]
-+                        let hay = crate::util::normalize_win_path(raw);
-+                        #[cfg(not(windows))]
-+                        let hay = raw;
-+                        out_needles.iter().any(|needle| {
-+                            hay.windows(needle.len()).enumerate().any(|(pos, win)| {
-+                                win == needle.as_slice()
-+                                    && matches!(
-+                                        hay.get(pos + needle.len()),
-+                                        None | Some(b'/' | b'\\')
-+                                    )
-+                            })
-+                        })
-+                    });
-+                    in_basedirs
-+                        && !input_canon.starts_with(&out_dir_canon)
-+                        && !args_mention_out_dir
-+                });
-         let mut preprocessor_key = if use_preprocessor_cache_mode {
-             preprocessor_cache_entry_hash_key(
-                 &self.executable_digest,
 --- a/src/compiler/rust.rs
 +++ b/src/compiler/rust.rs
 @@ -335,6 +335,7 @@ pub struct RustHasher {
@@ -129,7 +84,7 @@
              libs.sort();
              Result::Ok((sysroot, target_libdir, libs))
          };
-@@ -1019,6 +1028,33 @@ where
+@@ -1019,6 +1028,17 @@ where
          cwd: &Path,
          env_vars: &[(OsString, OsString)],
      ) -> CompilerArguments<Box<dyn CompilerHasher<T> + 'static>> {
@@ -144,26 +99,10 @@
 +            }
 +            _ => arguments,
 +        };
-+        if Self::is_lint_driver(&self.executable)
-+            && let Some((_, value)) = env_vars
-+                .iter()
-+                .find(|(k, _)| env_var_name_matches(k, "DYLINT_LIBS"))
-+        {
-+            let Ok(paths) = value
-+                .to_str()
-+                .ok_or(())
-+                .and_then(|s| serde_json::from_str::<Vec<PathBuf>>(s).map_err(|_| ()))
-+            else {
-+                cannot_cache!("invalid DYLINT_LIBS")
-+            };
-+            if paths.iter().any(|path| !cwd.join(path).is_file()) {
-+                cannot_cache!("missing dylint library")
-+            }
-+        }
          match parse_arguments(arguments, cwd, env_vars, &self.host) {
              CompilerArguments::Ok(args) => CompilerArguments::Ok(Box::new(RustHasher {
                  executable: self.executable.clone(), // if rustup exists, this must already contain the true resolved compiler path
-@@ -1056,7 +1092,9 @@ where
+@@ -1056,7 +1076,9 @@ where
          env: &[(OsString, OsString)],
      ) -> Pin<Box<dyn Future<Output = Result<(PathBuf, FileTime)>> + Send>> {
          let mut child = creator.new_command_with_env(&self.proxy_executable, env.iter().cloned());
@@ -174,7 +113,7 @@
  
          Box::pin(async move {
              let output = run_input_output(child, None)
-@@ -1089,12 +1127,15 @@ where
+@@ -1089,12 +1111,15 @@ where
  }
  
  impl RustupProxy {
@@ -192,7 +131,7 @@
      }
  
      pub async fn find_proxy_executable<T>(
-@@ -1206,7 +1247,11 @@ impl RustupProxy {
+@@ -1206,7 +1231,11 @@ impl RustupProxy {
                      .map_err(|_e| anyhow!("Response of `rustup --version` is not valid UTF-8"))?;
                  Ok(if stdout.trim().starts_with("rustup ") {
                      trace!("PROXY rustup --version produced: {}", stdout);
@@ -205,7 +144,7 @@
                  } else {
                      Err(anyhow!("Unexpected output or `rustup --version`"))
                  })
-@@ -1763,6 +1808,7 @@ fn parse_arguments(
+@@ -1763,6 +1792,7 @@ fn parse_arguments(
      let mut input = None;
      let mut output_dir = None;
      let mut crate_name = None;
@@ -213,7 +152,7 @@
      let mut crate_types = CrateTypes {
          rlib: false,
          staticlib: false,
-@@ -1839,10 +1885,7 @@ fn parse_arguments(
+@@ -1839,10 +1869,7 @@ fn parse_arguments(
                  {
                      crate_types.proc_macro = true;
                  } else if !others.is_empty() {
@@ -225,7 +164,7 @@
                  }
                  crate_types.rlib |= rlib;
                  crate_types.staticlib |= staticlib;
-@@ -1951,15 +1994,24 @@ fn parse_arguments(
+@@ -1951,15 +1978,24 @@ fn parse_arguments(
      // If it's not an rlib and not a staticlib then crate-type wasn't passed,
      // so it will usually be inferred as a binary, though the `#![crate_type`
      // annotation may dictate otherwise - either way, we don't know what to do.
@@ -258,55 +197,7 @@
          // The linker finds a native library itself, so its contents aren't hashed.
          if let Some(name) = unbundled_library {
              cannot_cache!("proc-macro native library", name)
-@@ -2080,6 +2132,47 @@ fn strip_basedirs_os<'a>(value: &'a OsStr, basedirs: &[Vec<u8>]) -> Cow<'a, OsSt
-     }
- }
- 
-+fn strip_basedirs_json(value: &mut serde_json::Value, basedirs: &[Vec<u8>]) {
-+    match value {
-+        serde_json::Value::String(text) => {
-+            let prefix = if cfg!(windows) {
-+                "path+file:///"
-+            } else {
-+                "path+file://"
-+            };
-+            let stripped = match text.strip_prefix(prefix) {
-+                Some(rest) => {
-+                    let (path, frag) = rest.split_once('#').map_or((rest, ""), |(p, f)| (p, f));
-+                    match strip_basedirs_os(OsStr::new(path), basedirs) {
-+                        Cow::Owned(p) => p.into_string().ok().map(|p| {
-+                            if frag.is_empty() {
-+                                format!("{prefix}{p}")
-+                            } else {
-+                                format!("{prefix}{p}#{frag}")
-+                            }
-+                        }),
-+                        Cow::Borrowed(_) => None,
-+                    }
-+                }
-+                None => match strip_basedirs_os(OsStr::new(text.as_str()), basedirs) {
-+                    Cow::Owned(stripped) => stripped.into_string().ok(),
-+                    Cow::Borrowed(_) => None,
-+                },
-+            };
-+            if let Some(stripped) = stripped {
-+                *text = stripped;
-+            }
-+        }
-+        serde_json::Value::Array(items) => items
-+            .iter_mut()
-+            .for_each(|v| strip_basedirs_json(v, basedirs)),
-+        serde_json::Value::Object(entries) => entries
-+            .values_mut()
-+            .for_each(|v| strip_basedirs_json(v, basedirs)),
-+        _ => {}
-+    }
-+}
-+
- /// The Cargo build directory holding `output_dir`, as a basedir: its nearest ancestor with
- /// `.rustc_info.json` or `CACHEDIR.TAG`. Cargo writes both there, but either can be missing.
- fn cargo_build_root_basedir(output_dir: &Path) -> Option<Vec<u8>> {
-@@ -2183,13 +2276,41 @@ where
+@@ -2183,13 +2219,41 @@ where
              .flat_map(|(arg, val)| iter::once(arg).chain(val))
              .collect();
          let dep_info_key_arguments = flat_os_string_arguments.clone();
@@ -355,7 +246,7 @@
  
          // Hash the contents of the externs listed on the commandline.
          trace!(
-@@ -2243,8 +2364,9 @@ where
+@@ -2243,8 +2307,9 @@ where
              &cwd,
              &env_vars,
          );
@@ -366,7 +257,7 @@
                  creator,
                  &self.parsed_args.crate_name,
                  &self.executable,
-@@ -2254,12 +2376,35 @@ where
+@@ -2254,12 +2319,38 @@ where
                  pool,
              )
              .await?;
@@ -376,10 +267,13 @@
 +                    "missing driver dependency information"
 +                );
 +                for (key, value) in &env_vars {
-+                    if env_var_name_matches(key, "DYLINT_LIBS") {
-+                        let paths: Vec<PathBuf> =
-+                            serde_json::from_str(value.to_str().context("invalid DYLINT_LIBS")?)?;
-+                        source_files.extend(paths.into_iter().map(|path| cwd.join(path)));
++                    if key == "DYLINT_LIBS" {
++                        let libraries: Vec<PathBuf> =
++                            serde_json::from_slice(value.as_encoded_bytes()).unwrap_or_default();
++                        source_files.extend(
++                            (libraries.iter().map(|path| cwd.join(path)))
++                                .filter(|path| path.is_file()),
++                        );
 +                    }
 +                    if key.starts_with("DYLINT_") || key.starts_with("CLIPPY_") {
 +                        env_deps.push((key.clone(), Some(value.clone())));
@@ -403,7 +297,7 @@
                  Some(remembered) => {
                      let inputs = inputs.await?;
                      if remembered.is_current(&inputs, pool).await {
-@@ -2295,7 +2440,9 @@ where
+@@ -2295,7 +2386,9 @@ where
                      // hashing operations on the files at once.
                      let (inputs, sources, outputs) =
                          futures::try_join!(inputs, source_files_and_hashes_and_env_deps, outputs)?;
@@ -414,7 +308,7 @@
                      (inputs, sources, outputs)
                  }
              };
-@@ -2381,7 +2528,7 @@ where
+@@ -2381,7 +2474,7 @@ where
          env_deps.sort();
          let env_dep_basedirs: Cow<'_, [Vec<u8>]> = match &*basedirs {
              // No env-deps, nothing to strip: skip the stat calls.
@@ -423,21 +317,24 @@
              all => match cargo_build_root_basedir(&output_dir) {
                  Some(root) => Cow::Owned(all.iter().cloned().chain([root]).collect()),
                  None => Cow::Borrowed(all),
-@@ -2399,6 +2546,13 @@ where
+@@ -2399,6 +2492,16 @@ where
              m.update(b"=");
              if verbatim(var) {
                  val.hash(&mut HashToDigest { digest: &mut m });
 +            } else if var.starts_with("DYLINT_")
-+                && let Some(mut json) = val
-+                    .to_str()
-+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
++                && let Some(text) = val.to_str()
 +            {
-+                strip_basedirs_json(&mut json, &env_dep_basedirs);
-+                OsStr::new(&json.to_string()).hash(&mut HashToDigest { digest: &mut m });
++                env_dep_basedirs
++                    .iter()
++                    .filter_map(|dir| std::str::from_utf8(dir).ok())
++                    .fold(text.to_owned(), |held, dir| {
++                        held.replace(dir.trim_end_matches('/'), "\0")
++                    })
++                    .hash(&mut HashToDigest { digest: &mut m });
              } else {
                  strip_basedirs_os(val, &env_dep_basedirs)
                      .hash(&mut HashToDigest { digest: &mut m });
-@@ -2413,33 +2567,26 @@ where
+@@ -2413,33 +2516,26 @@ where
              .collect();
          env_vars.sort();
          for (var, val) in env_vars.iter() {
@@ -485,7 +382,7 @@
          }
          // 9. The cwd of the compile. This will wind up in the rlib.
          Path::new(&strip_basedirs_os(cwd.as_os_str(), &basedirs))
-@@ -2463,13 +2610,6 @@ where
+@@ -2463,13 +2559,6 @@ where
          // rmeta.
          //
          // This can go away once the above rustc PR makes it in.
@@ -499,7 +396,7 @@
          if emit_generates_only_metadata {
              outputs.retain(|o| o.ends_with(".rlib") || o.ends_with(".rmeta"));
          }
-@@ -2708,6 +2848,6 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
+@@ -2708,7 +2797,7 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
                  return None;
              }
              // The linker is local.
@@ -507,3 +404,4 @@
 +            if crate_types.proc_macro || Rust::is_lint_driver(executable) {
                  return None;
              }
+ 
