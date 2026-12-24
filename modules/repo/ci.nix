@@ -32,31 +32,13 @@ let
 
   # --- [CACHED_TOOLS] -------------------------------------------------------------------
 
-  extraPackages = [
-    "app-store-connect"
-    "blender-daily-linux"
-    "blender-ext"
-    "cargo-dylint"
-    "cargo-nextest"
-    "codelldb"
-    "dncdbg"
+  cached =
+    system: pkg:
+    (pkg.meta.available or true) && lib.elem system (pkg.meta.hydraPlatforms or [ system ]);
+
+  extraPackages = lib.attrNames config.local.manifest.packages ++ [
     "docker-client"
     "dotnet-sdk"
-    "extendscript-debug"
-    "fontspector"
-    "jscpd"
-    "mq"
-    "pkl"
-    "pnpm"
-    "pulumi"
-    "rclone"
-    "rhino-sdk-cpp"
-    "rhino-sdk-dotnet"
-    "ruff"
-    "sparkle-tools"
-    "ty"
-    "uv"
-    "yak"
   ];
 
   # --- [RETENTION] ----------------------------------------------------------------------
@@ -94,13 +76,8 @@ in
           inherit (self.legacyPackages.${system}) ci-plan;
           shells = self.devShells.${system};
           tools = self.legacyPackages.${system}.ci-tools;
-          packages = lib.filterAttrs (
-            _: pkg: (pkg.meta.available or true) && lib.elem system (pkg.meta.hydraPlatforms or [ system ])
-          ) self.packages.${system};
-          apps = withSystem system (
-            { config, ... }:
-            lib.filterAttrs (_: app: lib.elem system (app.meta.hydraPlatforms or [ system ])) config.local.apps
-          );
+          packages = lib.filterAttrs (_: cached system) self.packages.${system};
+          apps = withSystem system ({ config, ... }: lib.filterAttrs (_: cached system) config.local.apps);
         }
         // lib.optionalAttrs (enrolled != { }) {
           recovery = withSystem system (
@@ -118,7 +95,7 @@ in
   config.flake.lib.ciPlan = { inherit runners; };
 
   config.perSystem =
-    { pkgs, ... }:
+    { pkgs, system, ... }:
     let
       ci-plan = pkgs.writeShellApplication {
         name = "ci-plan";
@@ -207,9 +184,9 @@ in
           |> lib.concatMap (
             name:
             let
-              pkg = pkgs.local.${name} or pkgs.${name};
+              pkg = pkgs.local.${name};
             in
-            lib.optional (lib.meta.availableOn pkgs.stdenv.hostPlatform pkg) (
+            lib.optional (cached system pkg) (
               lib.nameValuePair name (lib.genAttrs (pkg.outputs or [ "out" ]) (output: pkg.${output}))
             )
           )

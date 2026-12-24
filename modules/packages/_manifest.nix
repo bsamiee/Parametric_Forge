@@ -832,6 +832,7 @@ let
       };
       swift-toolchain = {
         mainProgram = "swift";
+        hydraPlatforms = [ ];
         description = "Swift ${swiftBranch} development snapshot toolchain, a bundle xcrun and xcodebuild select by identifier on macOS";
         homepage = "https://www.swift.org/install/";
         source = swiftSnapshot // {
