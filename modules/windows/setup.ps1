@@ -36,6 +36,18 @@ function Resolve-Target {
     $target
 }
 
+function Write-ChangedText {
+    param([string] $Path, [string] $Content)
+
+    $existing = Get-Content -Raw -LiteralPath $Path -ErrorAction Ignore
+    $null = @($Content).Where({
+        -not (Test-Path -LiteralPath $Path) -or
+            ($existing ?? '').Replace("`r`n", "`n").TrimEnd("`n") -cne $_.Replace("`r`n", "`n").TrimEnd("`n")
+    }).ForEach({
+        Set-Content -LiteralPath $Path -Value $_
+    })
+}
+
 # --- [COMPOSITION] -----------------------------------------------------------------------
 
 Set-StrictMode -Version Latest
@@ -68,13 +80,18 @@ public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, Int
     @{ Path = $path; Service = $_.Value; Hash = (Get-FileHash -LiteralPath $path -ErrorAction Ignore)?.Hash }
 }
 $applied.files.Where({ $_ -notin $setup.files.Keys }).ForEach({ Remove-Item -LiteralPath ([Environment]::ExpandEnvironmentVariables($_)) -Force -ErrorAction Ignore })
-$setup.files.GetEnumerator().ForEach({ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "files\$($_.Value)") -Destination (Resolve-Target $_.Key) -Force })
+$setup.files.GetEnumerator() | ForEach-Object {
+    $source = Join-Path $PSScriptRoot "files\$($_.Value)"
+    Resolve-Target $_.Key | Where-Object { (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $_ -ErrorAction Ignore)?.Hash } | ForEach-Object {
+        Copy-Item -LiteralPath $source -Destination $_ -Force
+    }
+}
 $setup.merge.GetEnumerator() | ForEach-Object {
     $target = Resolve-Target $_.Key
     $base = (Get-Content -Raw -LiteralPath $target -ErrorAction Ignore | ConvertFrom-Json -AsHashtable) ?? @{}
-    Merge-Tree $base $_.Value | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $target
+    Write-ChangedText $target (Merge-Tree $base $_.Value | ConvertTo-Json -Depth 32)
 }
-$setup.acl.GetEnumerator().ForEach({ $null = icacls.exe ([Environment]::ExpandEnvironmentVariables($_.Key)) ($_.Value -split ' ') })
+$setup.acl.GetEnumerator().ForEach({ $null = icacls.exe ([Environment]::ExpandEnvironmentVariables($_.Key)) ([string[]] $_.Value) })
 $watched.Where({ (Get-FileHash -LiteralPath $_.Path).Hash -ne $_.Hash }).ForEach({ $_.Service }) |
     Sort-Object -Unique | ForEach-Object { Restart-Service -Name $_ }
 
@@ -110,8 +127,12 @@ $explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Exp
 
 Get-ChildItem -LiteralPath $setup.folders.path | Where-Object Name -NotIn $setup.folders.names | Remove-Item -Recurse -Force
 
-$setup.inits.ForEach({ ((& $_.program $_.args) -join "`n") -replace ($_.omit -join '|') }) -join "`n" |
-    Set-Content -LiteralPath (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1')
+Write-ChangedText (Join-Path (Split-Path $PROFILE.CurrentUserAllHosts) 'init.ps1') (
+    $setup.inits.ForEach({
+        $rendered = (& $_.program $_.args) -join "`n"
+        @($_.omit).Count ? ($rendered -replace ($_.omit -join '|')) : $rendered
+    }) -join "`n"
+)
 
 $names = 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName'
 @($setup.hostname).Where({ $_ -ne (Get-ItemProperty $names).ComputerName }).ForEach({ Rename-Computer -NewName $_ -Force -WarningAction SilentlyContinue })
@@ -124,5 +145,5 @@ $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEac
 
 $setup.clean.Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
 
-@{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $ledger
+Write-ChangedText $ledger (@{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16)
 exit ($Configured -ne [ExitCode]::Success ? $Configured : [int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success))

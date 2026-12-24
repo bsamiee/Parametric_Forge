@@ -47,7 +47,7 @@ in
               aarch64 = "arm64";
               x86_64 = "64bit";
             }
-            .${lib.head (lib.splitString "-" row.system)};
+            .${(lib.systems.elaborate row.system).parsed.cpu.name};
           share = "${row.name}-setup";
           state = "C:\\ProgramData\\${share}";
           paths = lib.mapAttrs (_: file: "${state}\\${file}") {
@@ -161,35 +161,40 @@ in
               svg_to_ico.cargo = "svg_to_ico";
             };
             tools =
-              lib.mapAttrs
-                (manager: body: script "${manager}/{id}" [ "msvc" "Rustlang.Rustup" ] body.test body.set)
+              lib.mapAttrs (manager: body: script "${manager}/{id}" (body.dependsOn or [ ]) body.test body.set)
                 {
                   dotnet = {
-                    test = "[bool]((dotnet tool list --global) -match '^{id}\\s+{version}\\s')";
+                    test = "[bool](Get-Command dotnet -ErrorAction Ignore) -and [bool]((dotnet tool list --global --format json | ConvertFrom-Json).data.Where({ $_.packageId -eq '{id}' -and $_.version -eq '{version}' }))";
                     set = "dotnet tool update --global {id} --version {version} --allow-downgrade {sources}";
                   };
                   nightly = {
-                    test = "[bool]((dotnet --list-sdks) -match '^{version}\\s')";
-                    set = "$setup = Join-Path $env:TEMP '{id}.exe'; Invoke-WebRequest \"https://ci.dot.net/public/Sdk/{version}/{id}-{version}-$([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier).exe\" -OutFile $setup; $run = Start-Process $setup -Wait -PassThru -ArgumentList '/install /quiet /norestart'; $null = $run.ExitCode -in 0, 3010 -or $(throw \"{id} {version} installer exited $($run.ExitCode)\")";
+                    test = "[bool](Get-Command dotnet -ErrorAction Ignore) -and [bool](@(dotnet --list-sdks).Where({ $_.StartsWith('{version} ') }))";
+                    set = "$setup = Join-Path $env:TEMP '{id}-{version}.exe'; try { Invoke-WebRequest \"https://ci.dot.net/public/Sdk/{version}/{id}-{version}-$([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier).exe\" -OutFile $setup; $run = Start-Process $setup -Wait -PassThru -ArgumentList '/install /quiet /norestart'; $null = $run.ExitCode -in 0, 3010 -or $(throw \"{id} {version} installer exited $($run.ExitCode)\") } finally { Remove-Item -LiteralPath $setup -Force -ErrorAction Ignore }";
                   };
                   cargo = {
-                    test = "[bool]((cargo install --list) -match '^{id} v{version}:')";
+                    dependsOn = [
+                      "msvc"
+                      "Rustlang.Rustup"
+                    ];
+                    test = "[bool](Get-Command cargo -ErrorAction Ignore) -and [bool](@(cargo install --list).Where({ $_.StartsWith('{id} v{version}:') }))";
                     set = "cargo install {id} --version {version} --locked";
                   };
                 };
             scoop =
               let
+                bypass = "$null = (Get-ExecutionPolicy) -in 'Bypass', 'Unrestricted' -or (Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force)";
                 inbox = "powershell -NoProfile -ExecutionPolicy Bypass -File (Get-Command scoop.ps1).Source";
               in
               {
                 config.scoop_branch = "develop";
+                present = [ "main/sccache" ];
                 units = [
                   (unit "WindowsPowerShellScript" "scoop" [ "Git.Git" ]
                     "[bool](Get-Command scoop.cmd -ErrorAction Ignore)"
                     "powershell -NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\scoop-install.ps1 -RunAsAdmin; $null = $LASTEXITCODE -eq 0 -or $(throw \"Scoop installer exited $LASTEXITCODE\")"
                   )
                   (unit "WindowsPowerShellScript" pwsh.name [ "scoop" ]
-                    "(Test-Path -LiteralPath '${pwsh.exe}') -and -not ((${inbox} status) -match '^${pwsh.name}\\s')"
+                    "${bypass}; (Test-Path -LiteralPath '${pwsh.exe}') -and ('${pwsh.name}' -notin @(& (Get-Command scoop.ps1).Source status).Name)"
                     "${inbox} @(if (Test-Path -LiteralPath '${pwsh.exe}') { 'update', '${pwsh.name}' } else { 'install', '${pwsh.app}' }); $null = $LASTEXITCODE -eq 0 -or $(throw \"Scoop exited $LASTEXITCODE\")"
                   )
                 ];
@@ -197,12 +202,14 @@ in
                   script "scoop-apps" [ "scoop" ]
                     ''
                       $apps = (Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps
-                      $installed = (scoop list).Where({ $_.Name -in $apps.Name }) | Group-Object -AsHashTable -AsString Name
-                      -not $apps.Where({ -not $installed[$_.Name] -or ($_.Version -and $_.Version -ne $installed[$_.Name][0].Version) }) -and -not ((scoop status) -match ('^(' + ($apps.Where({ -not $_.Version }).Name -join '|') + ')\s'))
+                      $installed = (@(scoop list).Where({ $_.Name -in $apps.Name }) | Group-Object -AsHashTable -AsString Name) ?? @{}
+                      $unpinned = $apps.Where({ -not $_.Version }).Name
+                      -not $apps.Where({ -not $installed[$_.Name] -or ($_.Version -and $_.Version -ne $installed[$_.Name][0].Version) }) -and (-not $unpinned -or -not @(scoop status).Where({ $_.Name -in $unpinned }))
                     ''
                     ''
                       scoop import '${scoopfile}'
-                      (Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Where({ -not $_.Version }).ForEach({ scoop update $_.Name })
+                      $unpinned = (Get-Content -Raw -LiteralPath '${scoopfile}' | ConvertFrom-Json).apps.Where({ -not $_.Version }).Name
+                      @(scoop status).Where({ $_.Name -in $unpinned }).ForEach({ scoop update $_.Name })
                     '';
               };
           };
@@ -211,7 +218,12 @@ in
             "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
           ];
           openSshClient = "OpenSSH.Client~~~~0.0.1.0";
-          adminAcl = "/inheritance:r /grant:r Administrators:F SYSTEM:F";
+          adminAcl = [
+            "/inheritance:r"
+            "/grant:r"
+            "Administrators:F"
+            "SYSTEM:F"
+          ];
           sshKeys = {
             host = {
               path = "%ProgramData%\\ssh\\ssh_host_ed25519_key";
@@ -219,7 +231,11 @@ in
             };
             user = {
               path = "%USERPROFILE%\\.ssh\\${baseNameOf row.keys.identityFile}";
-              acl = "/inheritance:r /grant:r ${row.user}:F";
+              acl = [
+                "/inheritance:r"
+                "/grant:r"
+                "${row.user}:F"
+              ];
             };
           };
 
@@ -320,12 +336,14 @@ in
               (script "cua-driver" [ ]
                 "[bool](Get-Command cua-driver.exe -ErrorAction Ignore) -and [bool](Get-ScheduledTask -TaskName cua-driver-serve -ErrorAction Ignore)"
                 ''
-                  $directory = New-Item -Force -ItemType Directory -Path (Join-Path $env:TEMP 'cua-driver')
-                  'install.ps1', '_install-common.psm1' | ForEach-Object {
-                    Invoke-WebRequest "https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/$_" -OutFile (Join-Path $directory.FullName $_)
-                  }
-                  & '${pwsh.exe}' -NoProfile -File (Join-Path $directory.FullName 'install.ps1') -Channel nightly -AutoStart -NoConnect -NoTest
-                  $null = $LASTEXITCODE -eq 0 -or $(throw "Cua Driver installer exited $LASTEXITCODE")
+                  $directory = [IO.Directory]::CreateDirectory((Join-Path $env:TEMP ([IO.Path]::GetRandomFileName())))
+                  try {
+                    'install.ps1', '_install-common.psm1' | ForEach-Object {
+                      Invoke-WebRequest "https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/$_" -OutFile (Join-Path $directory.FullName $_)
+                    }
+                    & '${pwsh.exe}' -NoProfile -File (Join-Path $directory.FullName 'install.ps1') -Channel nightly -AutoStart -NoConnect -NoTest
+                    $null = $LASTEXITCODE -eq 0 -or $(throw "Cua Driver installer exited $LASTEXITCODE")
+                  } finally { $directory.Delete($true) }
                 ''
               )
               (script "experimental-features" [ ]
@@ -393,33 +411,10 @@ in
                 ];
               }
               {
-                program = "uv";
-                args = [
-                  "cache"
-                  "prune"
-                ];
-              }
-              {
-                program = "pnpm";
-                args = [
-                  "store"
-                  "prune"
-                ];
-              }
-              {
                 program = "atuin";
                 args = [
                   "store"
                   "compact"
-                ];
-              }
-              {
-                program = "Dism.exe";
-                args = [
-                  "/Online"
-                  "/Cleanup-Image"
-                  "/StartComponentCleanup"
-                  "/Quiet"
                 ];
               }
             ];
@@ -456,6 +451,7 @@ in
                 "> ${state}\\exit echo %errorlevel%"
                 "exit /b"
                 ":publish"
+                "if exist %folders%\\%1 exit /b 0"
                 "robocopy %here%folders\\%1 %folders%\\%1.pending /mir /mt /r:3 /w:5 /np /nfl /ndl /njh /njs"
                 "if errorlevel 8 exit /b 1"
                 "move %folders%\\%1.pending %folders%\\%1 || exit /b 1"
@@ -486,7 +482,7 @@ in
               | .key as $row
               | ($managers[$row] // error("${share}: no manager for toolchain row \($row)")) as $choices
               | (.value | arrays[], strings, nulls) as $version
-              | (($choices.prerelease | select(. != null and ($version | contains("-")))) // ($choices | del(.prerelease)) | to_entries[0]) as {key: $manager, value: $pattern}
+              | (($choices.prerelease | select(. != null and (($version // "") | contains("-")))) // ($choices | del(.prerelease)) | to_entries[0]) as {key: $manager, value: $pattern}
               | {$manager, id: ($pattern | sub("\\{major\\}"; ($version // "") | split(".")[0])), $version}]
           '';
           shares = pkgs.writeText "shares.jq" ''
@@ -500,19 +496,24 @@ in
                         | ["--shf-host-set", $name, "--path", $path, "--mode", "rw", "--enable"]))
                 | @sh)
           '';
+          storePrefix = "${builtins.storeDir}/";
           document = pkgs.writeText "document.jq" ''
             def package($id; $settings): {
               type: "Microsoft.WinGet/Package", name: $id, dependsOn: ["winget"],
               properties: ({id: $id, source: "winget", acceptAgreements: true} + $settings),
             };
             def identity: .properties | [.keyPath, .valueName, .id];
-            def placed: [${builtins.toJSON folders}] + split("/")[3:] | join("\\");
+            def store: ltrimstr(${builtins.toJSON storePrefix}) | split("/");
+            def placed: [${builtins.toJSON folders}] + store | join("\\");
+            def scoopApp:
+              .version as $version | .id | split("/")
+              | {Name: .[1], Bucket: .[0], Version: $version, Source: (if $version then "<auto-generated>" else .[0] end),
+                  Info: (["${architecture}", ($version | select(.) | "Held package")] | join(", "))};
             ${builtins.toJSON packages} as $packages | $rows[0] as $rows | ($ledger[0] // {}) as $ledger
             | ([$folders[0][] | "--add-source \u0027\(placed)\u0027"] | unique | join(" ")) as $sources
             | [$rows[] | select(.manager == "winget")] as $winget
-            | [$rows[] | select(.manager == "scoop") | .version as $version | .id | split("/")
-                | {Name: .[1], Bucket: .[0], Version: $version, Source: (if $version then "<auto-generated>" else .[0] end),
-                    Info: (["${architecture}", ($version | select(.) | "Held package")] | join(", "))}] as $apps
+            | ((([$packages.scoop.present[] | {id: ., version: null} | scoopApp] | INDEX(.Name))
+                + ([$rows[] | select(.manager == "scoop") | scoopApp] | INDEX(.Name))) | [.[]]) as $apps
             | ${builtins.toJSON configuration}
             | .resources += [($packages.present[] | package(.; {useLatest: true})), ($packages.absent | to_entries[] | .value as $after | package(.key; {_exist: false}) | .dependsOn += $after), ($winget[] | package(.id; {version}))]
             | .resources += [$folders[0] | to_entries[] | {type: "Microsoft.Windows/Registry", name: "folder: \(.key)",
@@ -587,7 +588,7 @@ in
               lib.concatMapStrings (
                 row: "nix build --no-link --print-out-paths ${lib.escapeShellArg "${row}.folders"}; "
               ) toolchains
-            }} | xargs -r -I {} find {} -type l -printf '%f\t%l\n' |
+            }} | xargs -r -I {} find {} -maxdepth 1 -type l -printf '%f\t%l\n' |
               jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}' >"$stage/folders.json"
 
             # --- [HOST]
@@ -646,7 +647,8 @@ in
                 \$null = \$disk | Where-Object PartitionStyle -EQ RAW | Initialize-Disk -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -AssignDriveLetter | Format-Volume -DevDrive -NewFileSystemLabel '${vm.devDrive.label}' -Confirm:\$false
                 \$volume = \$disk | Get-Partition | Where-Object DriveLetter | Get-Volume | Select-Object -First 1
               }
-              \$null = fsutil.exe devdrv trust \"\$(\$volume.DriveLetter):\"
+              if (-not \$volume) { throw \"Disk \$(\$disk.Number) has no volume with a drive letter for the Dev Drive\" }
+              if (\$volume.FileSystem -eq 'ReFS') { \$null = fsutil.exe devdrv trust \"\$(\$volume.DriveLetter):\" }
               Set-MpPreference -PerformanceModeStatus Enabled
               \$folders = [IO.Directory]::CreateDirectory(\"${
                 lib.replaceStrings [ "{drive}" ] [ "\\$(\\$volume.DriveLetter)" ] folders
@@ -654,11 +656,14 @@ in
               ConvertTo-Json -Compress @{ drive = [string] \$volume.DriveLetter; folders = @(\$folders.GetDirectories() | ForEach-Object Name) }
             "; }"; }
             mkdir "$stage/folders"
-            jq --raw-output0 --argjson guest "$held" '[.[] | split("/")[:4] | join("/")] | unique[] | select(IN(split("/")[3]; $guest.folders[]) | not)' "$stage/folders.json" |
+            jq --raw-output0 --argjson guest "$held" '
+              def entry: ltrimstr(${builtins.toJSON storePrefix}) | split("/")[0];
+              [.[] | entry] | unique[] | select(IN(.; $guest.folders[]) | not) | ${builtins.toJSON storePrefix} + .
+            ' "$stage/folders.json" |
               xargs -0 -r cp -RL --no-preserve=mode -t "$stage/folders"
             jq --argjson guest "$held" --slurpfile folders "$stage/folders.json" '
               (.. | strings) |= gsub("\\{drive\\}"; $guest.drive)
-              | .folders.names = [$folders[0][] | split("/")[3]]
+              | .folders.names = ([$folders[0][] | ltrimstr(${builtins.toJSON storePrefix}) | split("/")[0]] | unique)
               | .pins = [$ARGS.positional[] | "\\\\Mac\\" + split("/")[-1]]
             ' ${payload}/setup.json --args "''${folders[@]}" >"$stage/setup.json"
             mapfile -t -d "" documents < <(jq -n --raw-output0 --argjson guest "$held" --slurpfile rows "$stage/rows.json" --slurpfile folders "$stage/folders.json" --slurpfile ledger "$stage/applied.json" -f ${document})
@@ -684,7 +689,9 @@ in
                   \$pending = Join-Path \$directory.FullName ([IO.Path]::GetRandomFileName())
                   try {
                     \$null = New-Item -ItemType File -Path \$pending
-                    \$null = icacls.exe \$pending ${acl}
+                    \$null = icacls.exe \$pending ${
+                      lib.concatMapStringsSep " " (arg: "'${lib.replaceStrings [ "'" ] [ "''" ] arg}'") acl
+                    }
                     if (\$LASTEXITCODE) { exit \$LASTEXITCODE }
                     [IO.File]::WriteAllText(\$pending, ''${ ps_quote "''${secrets[${toString (index + 1)}]}"; } + [char]10)
                     Move-Item -LiteralPath \$pending -Destination \$path -Force

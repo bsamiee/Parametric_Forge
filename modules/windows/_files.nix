@@ -27,7 +27,7 @@ let
         && (
           value == "osxkeychain"
           || lib.any (prefix: lib.hasPrefix prefix value) [
-            "/nix/"
+            "${builtins.storeDir}/"
             "/Applications/"
             config.home.homeDirectory
           ]

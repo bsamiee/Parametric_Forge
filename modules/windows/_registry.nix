@@ -42,14 +42,30 @@
     |> lib.mapAttrs (_: toString)
     |> lib.mergeAttrs (
       {
+        CMAKE_C_COMPILER_LAUNCHER = "sccache";
+        CMAKE_CXX_COMPILER_LAUNCHER = "sccache";
+        DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+        DOTNET_CLI_USE_MSBUILD_SERVER = "0";
+        DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = "true";
+        DOTNET_NOLOGO = "1";
+        DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
+        PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
         POWERSHELL_TELEMETRY_OPTOUT = "1";
         POWERSHELL_UPDATECHECK = "Off";
+        RUSTC_WRAPPER = "sccache";
+        SCCACHE_ALLOW_INCREMENTAL = "1";
+        SCCACHE_BASEDIRS_GIT_ROOT = "1";
+        SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
+        SCCACHE_CACHE_PROC_MACROS = "1";
+        SCCACHE_IGNORE_SERVER_IO_ERROR = "1";
+        SCCACHE_MAX_FRAME_LENGTH = "4294967295";
       }
       // lib.optionalAttrs (row.dockerUrl != null) { DOCKER_HOST = row.dockerUrl; }
       // lib.mapAttrs (_: dir: "${packageRoot}\\${dir}") {
         NUGET_PACKAGES = "nuget";
         PNPM_CONFIG_STORE_DIR = "pnpm-store";
         npm_config_cache = "npm";
+        SCCACHE_DIR = "sccache";
         SCOOP_CACHE = "scoop";
         UV_CACHE_DIR = "uv";
       }

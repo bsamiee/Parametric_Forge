@@ -2,7 +2,7 @@
   dotnetCorePackages,
   fetchFromGitHub,
   lib,
-  llvmPackages_23,
+  llvm-sysroot,
   mkDotnetModule,
   ninja,
   nix-update-script,
@@ -13,7 +13,8 @@
   zstd,
 }:
 let
-  llvm = llvmPackages_23;
+  inherit (llvm-sysroot) major;
+  llvm = llvm-sysroot.llvmPackages;
   dotnet-sdk = dotnetCorePackages.sdk_11_0-bin;
   shlib = stdenv.hostPlatform.extensions.sharedLibrary;
 
@@ -71,8 +72,9 @@ let
       "-p:TargetFrameworks=net11.0"
     ];
     meta = {
-      description = "ClangSharp P/Invoke binding generator and native libClangSharp against LLVM 23";
+      description = "ClangSharp P/Invoke binding generator and native libClangSharp against LLVM ${major}";
       homepage = "https://github.com/dotnet/ClangSharp";
+      license = lib.licenses.mit;
       mainProgram = "ClangSharpPInvokeGenerator";
       platforms = lib.platforms.unix;
     };
@@ -80,45 +82,50 @@ let
 
   # --- [WINDOWS_FEED] -------------------------------------------------------------------
 
-  feed =
-    let
-      flags = lib.escapeShellArgs (
-        generator.dotnetFlags
-        ++ [
-          "-p:EnableAppHostPackDownload=false"
-          "-p:EnableRuntimePackDownload=false"
-          "-p:EnableTrimAnalyzer=false"
-          "-p:IsTrimmable=false"
-          "-p:UseAppHost=false"
-        ]
-      );
-    in
-    mkDotnetModule (
-      generator
-      // {
-        pname = "clangsharp-feed";
-        nativeBuildInputs = [ nuget ];
-        env.SKIP_USE_CURRENT_RUNTIME = "1";
-        configurePhase = ''
-          runHook preConfigure
-          dotnet restore "$dotnetProjectFiles" ${flags} -p:NuGetAudit=false \
-            "-p:RuntimeIdentifiers=\"$(dotnet msbuild "$dotnetProjectFiles" -getProperty:RuntimeIdentifiers)\""
-          runHook postConfigure
-        '';
-        buildPhase = ''
-          runHook preBuild
-          dotnet pack "$dotnetProjectFiles" --no-restore --output packed ${flags} \
-            -p:Version=${release} -p:DeterministicTimestamp="$SOURCE_DATE_EPOCH" '-p:RuntimeIdentifiers="win-arm64;win-x64"'
-          runHook postBuild
-        '';
-        installPhase = ''
-          runHook preInstall
-          HOME="$TMPDIR" nuget init packed "$out"
-          runHook postInstall
-        '';
-        dontFixup = true;
-      }
-    );
+  feed = mkDotnetModule (
+    generator
+    // {
+      pname = "clangsharp-feed";
+      nativeBuildInputs = [ nuget ];
+      useAppHost = false;
+      dotnetFlags = generator.dotnetFlags ++ [
+        "-p:EnableAppHostPackDownload=false"
+        "-p:EnableRuntimePackDownload=false"
+        "-p:EnableTrimAnalyzer=false"
+        "-p:IsTrimmable=false"
+        "-p:UseAppHost=false"
+      ];
+      env.SKIP_USE_CURRENT_RUNTIME = "1";
+      configurePhase = ''
+        runHook preConfigure
+        local -a flags
+        concatTo flags dotnetFlags dotnetRestoreFlags
+        rids=$(dotnet msbuild "$dotnetProjectFiles" -getProperty:RuntimeIdentifiers)
+        dotnet restore "$dotnetProjectFiles" \
+          -p:ContinuousIntegrationBuild=true -p:Deterministic=true -p:NuGetAudit=false \
+          "-p:RuntimeIdentifiers=\"$rids\"" "''${flags[@]}"
+        runHook postConfigure
+      '';
+      buildPhase = ''
+        runHook preBuild
+        local -a flags
+        concatTo flags dotnetFlags dotnetPackFlags
+        rids=''${rids:-$(dotnet msbuild "$dotnetProjectFiles" -getProperty:RuntimeIdentifiers)}
+        windows=$(tr ';' '\n' <<<"$rids" | grep '^win-' | paste -sd ';' -)
+        dotnet pack "$dotnetProjectFiles" --no-restore --output packed \
+          -p:ContinuousIntegrationBuild=true -p:Deterministic=true \
+          -p:Version=${release} -p:DeterministicTimestamp="$SOURCE_DATE_EPOCH" \
+          "-p:RuntimeIdentifiers=\"$windows\"" "''${flags[@]}"
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        HOME="$TMPDIR" nuget init packed "$out"
+        runHook postInstall
+      '';
+      dontFixup = true;
+    }
+  );
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -134,14 +141,14 @@ in
       llvm.libclang.lib
       zstd
     ];
-    postFixup = lib.optionalString stdenv.hostPlatform.isDarwin ''
+    postFixup = ''
       ln -sf "${libClangSharp}/lib/libClangSharp${shlib}" "$out/lib/clangsharp/libClangSharp${shlib}"
       ln -sf "${llvm.libclang.lib}/lib/libclang${shlib}" "$out/lib/clangsharp/libclang${shlib}"
     '';
     passthru = {
       inherit feed libClangSharp;
       versions = release;
-      updateScript = nix-update-script { extraArgs = [ "--version-regex=^v(23\\.[0-9.]+)$" ]; };
+      updateScript = nix-update-script { extraArgs = [ "--version-regex=^v(${major}\\.[0-9.]+)$" ]; };
     };
   }
 )).overrideAttrs
