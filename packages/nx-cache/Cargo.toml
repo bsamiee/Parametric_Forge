@@ -23,7 +23,9 @@ axum = { version = "0.8", default-features = false, features = ["http1", "http2"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["channel", "std"] }
+hex = { version = "0.4", default-features = false, features = ["alloc"] }
 lru = "0.19"
+md-5 = "0.11"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-appender-tracing = { version = "0.33", default-features = false }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "logs", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
@@ -35,6 +37,7 @@ strum = { version = "0.28", features = ["derive"] }
 subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 

@@ -5,6 +5,7 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use md5::Md5;
 use sha2::{Digest, Sha256};
 
 use crate::disk::BUFFER_BYTES;
@@ -52,32 +53,11 @@ pub(crate) struct ContentDigest([u8; 32]);
 
 impl ContentDigest {
     pub(crate) fn file(path: &Path, expected_size: u64) -> io::Result<Self> {
-        let mut reader = BufReader::with_capacity(BUFFER_BYTES, File::open(path)?);
-        let mut hasher = Sha256::new();
-        let total = iter::from_fn(|| match reader.fill_buf() {
-            Ok([]) => None,
-            Ok(chunk) => {
-                let len = chunk.len();
-                hasher.update(chunk);
-                reader.consume(len);
-                Some(Ok(len as u64))
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => Some(Ok(0)),
-            Err(error) => Some(Err(error)),
-        })
-        .try_fold(0_u64, |total, chunk| chunk.map(|len| total + len))?;
-        (total == expected_size)
-            .then(|| Self(hasher.finalize().into()))
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+        hash_file::<Sha256>(path, expected_size).map(|hasher| Self(hasher.finalize().into()))
     }
 
     pub(crate) fn matches_hex(self, raw: &str) -> bool {
-        let (pairs, tail) = raw.as_bytes().as_chunks::<2>();
-        tail.is_empty()
-            && pairs.len() == self.0.len()
-            && pairs.iter().zip(self.0).all(|(&[hi, lo], byte)| {
-                hex_nibble(hi).zip(hex_nibble(lo)) == Some((byte >> 4, byte & 0x0f))
-            })
+        parse_hex::<32>(raw) == Some(self.0)
     }
 }
 
@@ -89,19 +69,51 @@ impl From<[u8; 32]> for ContentDigest {
 
 impl fmt::Display for ContentDigest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0
-            .iter()
-            .try_for_each(|byte| write!(formatter, "{byte:02x}"))
+        formatter.write_str(&hex::encode(self.0))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+pub(crate) fn md5_file(path: &Path, expected_size: u64) -> io::Result<[u8; 16]> {
+    hash_file::<Md5>(path, expected_size).map(|hasher| hasher.finalize().into())
+}
+
+pub(crate) fn parse_md5_etag(raw: &str) -> Option<[u8; 16]> {
+    let trimmed = raw
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or(raw);
+    parse_hex(trimmed)
+}
+
+fn hash_file<D: Digest>(path: &Path, expected_size: u64) -> io::Result<D> {
+    let file = File::open(path)?;
+    (file.metadata()?.len() == expected_size)
+        .then_some(())
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let capacity =
+        usize::try_from(expected_size).map_or(BUFFER_BYTES, |len| len.clamp(1, BUFFER_BYTES));
+    let mut reader = BufReader::with_capacity(capacity, file);
+    let mut hasher = D::new();
+    let total = iter::from_fn(|| match reader.fill_buf() {
+        Ok([]) => None,
+        Ok(chunk) => {
+            let len = chunk.len();
+            hasher.update(chunk);
+            reader.consume(len);
+            Some(Ok(len as u64))
+        }
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => Some(Ok(0)),
+        Err(error) => Some(Err(error)),
+    })
+    .try_fold(0_u64, |total, chunk| chunk.map(|len| total + len))?;
+    (total == expected_size)
+        .then_some(hasher)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+}
+
+fn parse_hex<const N: usize>(raw: &str) -> Option<[u8; N]> {
+    let mut out = [0_u8; N];
+    hex::decode_to_slice(raw, &mut out).ok().map(|()| out)
 }

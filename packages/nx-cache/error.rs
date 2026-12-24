@@ -68,16 +68,7 @@ impl CacheError {
     }
 
     pub(crate) fn is_local_corrupt(&self) -> bool {
-        matches!(
-            self.root(),
-            Self::Disk(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound
-                        | io::ErrorKind::InvalidData
-                        | io::ErrorKind::UnexpectedEof
-                )
-        )
+        matches!(self.root(), Self::Disk(error) if is_corrupt_io(error))
     }
 
     pub(crate) fn is_retryable(&self) -> bool {
@@ -119,6 +110,13 @@ impl IntoResponse for CacheError {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn is_corrupt_io(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+    )
+}
 
 fn causes(error: &impl std::error::Error) -> impl Display {
     fmt::from_fn(move |formatter| {

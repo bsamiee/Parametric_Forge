@@ -10,6 +10,7 @@ mod server;
 mod telemetry;
 mod upload;
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task;
+use tokio_util::task::TaskTracker;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
@@ -29,9 +31,19 @@ use crate::auth::Authorizer;
 use crate::config::Config;
 use crate::disk::{BUFFER_BYTES, DiskCache};
 use crate::remote::RemoteStore;
-use crate::server::{AppState, Tasks};
+use crate::server::AppState;
 use crate::telemetry::Telemetry;
 use crate::upload::UploadQueue;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Shutdown {
+    Running,
+    Draining,
+    Closing,
+    Stopping,
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,19 +53,22 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
     let listener = TcpListener::bind((config.bind_address, config.port)).await?;
     sockopt::set_socket_send_buffer_size(&listener, BUFFER_BYTES)?;
     let remote = Arc::new(RemoteStore::new(&config.s3)?);
-    let (stop_service, shutdown) = watch::channel(false);
-    let (stop_reclaim, reclaim_shutdown) = watch::channel(false);
+    let (stop, shutdown) = watch::channel(Shutdown::Running);
     let (disk, unfinished, reclaim) =
-        DiskCache::load(config.cache_directory, reclaim_shutdown).await?;
+        DiskCache::load(config.cache_directory, shutdown.clone()).await?;
     telemetry.observe(&disk);
+    let pending: HashSet<_> = unfinished
+        .iter()
+        .map(|(object, _)| object.hash().clone())
+        .collect();
     let (uploads, worker) = UploadQueue::spawn(
         Arc::clone(&remote),
         Arc::clone(&telemetry),
         unfinished,
         shutdown.clone(),
     );
-    let discovery = Arc::clone(&remote).spawn_index(shutdown);
-    let (tasks, mut tasks_done) = Tasks::new();
+    let discovery = Arc::clone(&remote).spawn_index(pending, shutdown.clone());
+    let tasks = TaskTracker::new();
     tracing::info!(address = %listener.local_addr()?, "listening");
     let router = server::router(AppState::new(
         Authorizer::new(&config.service_access_token),
@@ -61,23 +76,25 @@ async fn serve(config: Config, telemetry: Arc<Telemetry>) -> Result<(), Box<dyn 
         remote,
         uploads,
         telemetry,
-        tasks,
+        tasks.clone(),
+        shutdown,
     ));
 
-    let signal_stop = stop_service.clone();
+    let signal_stop = stop.clone();
     let served = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = interrupt.recv() => {}
                 _ = terminate.recv() => {}
             }
-            _ = signal_stop.send(true);
+            _ = signal_stop.send_replace(Shutdown::Draining);
         })
         .await;
-    _ = stop_service.send(true);
-    _ = tasks_done.recv().await;
+    _ = stop.send_replace(Shutdown::Closing);
+    tasks.close();
+    tasks.wait().await;
     let uploaded = worker.await;
-    _ = stop_reclaim.send(true);
+    _ = stop.send_replace(Shutdown::Stopping);
     let reclaimed = reclaim.await;
     let discovered = discovery.await;
     served?;

@@ -5,13 +5,14 @@ use std::io;
 use std::iter;
 use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use futures_util::future::{self, OptionFuture};
-use futures_util::stream::{self, Stream, StreamExt, TryStreamExt};
+use futures_util::stream::{self, Stream, StreamExt};
 use lru::LruCache;
 use rustix::fs::{AtFlags, CWD, Mode, OFlags};
 use rustix::process::{self, Resource};
@@ -19,7 +20,8 @@ use rustix::system;
 use tokio::sync::{Notify, watch};
 use tokio::task::{self, JoinHandle};
 
-use crate::error::CacheError;
+use crate::Shutdown;
+use crate::error::{CacheError, is_corrupt_io};
 use crate::hash::CacheHash;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -53,10 +55,10 @@ struct Entry {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    FillStaging,
-    WriteStaging(u64),
+enum Slot {
+    Staging(Option<u64>),
     Writer(Entry),
+    Unpersisted(Identity),
     Evictor(Option<Entry>),
 }
 
@@ -66,6 +68,32 @@ struct CapacityLimits {
     object: u64,
     dirty_bytes: u64,
     dirty_entries: usize,
+}
+
+impl CapacityLimits {
+    fn from_space(space: Option<(u64, u64)>, usage: u64) -> Self {
+        space.map_or(
+            Self {
+                capacity: u64::MAX,
+                object: u64::MAX / 20,
+                dirty_bytes: u64::MAX / 20 * 16,
+                dirty_entries: MAX_PENDING_UPLOADS,
+            },
+            |(available_bytes, available_inodes)| {
+                let capacity = usage.midpoint(available_bytes);
+                Self {
+                    capacity,
+                    object: capacity / 20,
+                    dirty_bytes: capacity / 20 * 16,
+                    dirty_entries: usize::try_from(available_inodes / 2)
+                        .map_or(MAX_PENDING_UPLOADS, |inodes| {
+                            inodes.min(MAX_PENDING_UPLOADS)
+                        })
+                        .max(1),
+                }
+            },
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -89,9 +117,10 @@ impl Object {
         let identity = Identity::from(&metadata);
         let head = read_chunk(&file, 0, identity.size)?;
         _ = metadata
-            .modified()?
-            .elapsed()
-            .is_ok_and(|age| age >= MTIME_TOUCH_INTERVAL)
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= MTIME_TOUCH_INTERVAL)
             .then(|| file.set_modified(SystemTime::now()));
         Ok(Self {
             file,
@@ -108,8 +137,7 @@ impl Object {
 #[derive(Debug)]
 struct Index {
     idle: LruCache<CacheHash, Identity>,
-    retained: HashMap<CacheHash, Identity>,
-    owned: HashMap<CacheHash, Owner>,
+    owned: HashMap<CacheHash, Slot>,
     damaged: VecDeque<CacheHash>,
     total_bytes: u64,
     unpersisted_bytes: u64,
@@ -119,63 +147,46 @@ struct Index {
 impl Index {
     fn find(&mut self, hash: &CacheHash) -> Option<Identity> {
         match self.owned.get(hash) {
-            Some(Owner::Writer(entry)) => Some(entry.identity),
-            Some(Owner::FillStaging | Owner::WriteStaging(_) | Owner::Evictor(_)) => None,
-            None => self
-                .idle
-                .get(hash)
-                .or_else(|| self.retained.get(hash))
-                .copied(),
+            Some(Slot::Writer(entry)) => Some(entry.identity),
+            Some(Slot::Unpersisted(identity)) => Some(*identity),
+            Some(Slot::Staging(_) | Slot::Evictor(_)) => None,
+            None => self.idle.get(hash).copied(),
         }
     }
 
-    fn reserve_write(
+    fn reserve(
         &mut self,
         hash: &CacheHash,
-        min_size: u64,
-        limits: impl FnOnce(u64) -> CapacityLimits,
+        incoming: Option<u64>,
+        space: Option<(u64, u64)>,
     ) -> Poll<Result<(), CacheError>> {
         match self.owned.get(hash) {
-            Some(Owner::Evictor(_)) => Poll::Pending,
-            None if self.idle.contains(hash) || self.retained.contains_key(hash) => {
-                Poll::Ready(Err(CacheError::Conflict))
-            }
-            None => match limits(self.total_bytes) {
-                limits if min_size > limits.object => Poll::Ready(Err(CacheError::PayloadTooLarge)),
-                limits
-                    if self.unpersisted_entries >= limits.dirty_entries
-                        || self.unpersisted_bytes.saturating_add(min_size) > limits.dirty_bytes =>
-                {
-                    Poll::Ready(Err(CacheError::Overloaded))
-                }
-                _ => {
-                    self.owned
-                        .insert(hash.clone(), Owner::WriteStaging(min_size));
+            Some(Slot::Evictor(_)) => Poll::Pending,
+            Some(_) => Poll::Ready(Err(CacheError::Conflict)),
+            None if self.idle.contains(hash) => Poll::Ready(Err(CacheError::Conflict)),
+            None => {
+                if let Some(size) = incoming {
+                    let limits = CapacityLimits::from_space(space, self.total_bytes);
+                    (size <= limits.object)
+                        .then_some(())
+                        .ok_or(CacheError::PayloadTooLarge)?;
+                    let bytes = self.unpersisted_bytes.saturating_add(size);
+                    (self.unpersisted_entries < limits.dirty_entries
+                        && bytes <= limits.dirty_bytes)
+                        .then_some(())
+                        .ok_or(CacheError::Overloaded)?;
                     self.unpersisted_entries += 1;
-                    self.unpersisted_bytes += min_size;
-                    Poll::Ready(Ok(()))
+                    self.unpersisted_bytes = bytes;
                 }
-            },
-            Some(Owner::FillStaging | Owner::WriteStaging(_) | Owner::Writer(_)) => {
-                Poll::Ready(Err(CacheError::Conflict))
-            }
-        }
-    }
-
-    fn reserve_persisted(&mut self, hash: &CacheHash) -> Poll<Result<(), CacheError>> {
-        match self.owned.get(hash) {
-            Some(Owner::Evictor(_)) => Poll::Pending,
-            None if !self.idle.contains(hash) && !self.retained.contains_key(hash) => {
-                self.owned.insert(hash.clone(), Owner::FillStaging);
+                self.owned.insert(hash.clone(), Slot::Staging(incoming));
                 Poll::Ready(Ok(()))
             }
-            _ => Poll::Ready(Err(CacheError::Conflict)),
         }
     }
 
     fn reserved_bytes(&self, hash: &CacheHash) -> u64 {
         match self.owned.get(hash) {
-            Some(Owner::WriteStaging(reserved)) => *reserved,
+            Some(Slot::Staging(Some(reserved))) => *reserved,
             _ => 0,
         }
     }
@@ -187,7 +198,7 @@ impl Index {
         dirty_bytes: u64,
     ) -> Result<(), CacheError> {
         match self.owned.get_mut(hash) {
-            Some(Owner::WriteStaging(reserved)) => {
+            Some(Slot::Staging(Some(reserved))) => {
                 let next = (self.unpersisted_bytes - *reserved).saturating_add(size);
                 (next <= dirty_bytes)
                     .then(|| {
@@ -200,18 +211,19 @@ impl Index {
         }
     }
 
-    fn commit(&mut self, hash: &CacheHash, entry: Entry) {
-        if let Some(owner) = self.owned.get_mut(hash) {
-            if let Owner::WriteStaging(reserved) = *owner {
+    fn commit(&mut self, hash: &CacheHash, entry: Entry) -> Option<u64> {
+        if let Some(slot) = self.owned.get_mut(hash) {
+            if let Slot::Staging(Some(reserved)) = *slot {
                 self.unpersisted_bytes = self.unpersisted_bytes - reserved + entry.identity.size;
             }
-            *owner = Owner::Writer(entry);
+            *slot = Slot::Writer(entry);
             self.total_bytes += entry.identity.size;
         }
+        (!entry.persisted && !self.idle.is_empty()).then_some(self.total_bytes)
     }
 
     fn mark_persisted(&mut self, hash: &CacheHash) {
-        if let Some(Owner::Writer(entry)) = self.owned.get_mut(hash)
+        if let Some(Slot::Writer(entry)) = self.owned.get_mut(hash)
             && !entry.persisted
         {
             entry.persisted = true;
@@ -221,17 +233,17 @@ impl Index {
     }
 
     fn settle_removed(&mut self, hash: &CacheHash) {
-        if let Some(owner) = self.owned.get_mut(hash) {
-            let removed = match *owner {
-                Owner::Writer(entry) => {
-                    *owner = Owner::Evictor(None);
+        if let Some(slot) = self.owned.get_mut(hash) {
+            let removed = match *slot {
+                Slot::Writer(entry) => {
+                    *slot = Slot::Evictor(None);
                     Some(entry)
                 }
-                Owner::Evictor(entry) => {
-                    *owner = Owner::Evictor(None);
+                Slot::Evictor(entry) => {
+                    *slot = Slot::Evictor(None);
                     entry
                 }
-                Owner::FillStaging | Owner::WriteStaging(_) => None,
+                Slot::Staging(_) | Slot::Unpersisted(_) => None,
             };
             if let Some(entry) = removed {
                 self.total_bytes -= entry.identity.size;
@@ -243,23 +255,29 @@ impl Index {
         }
     }
 
-    fn release(&mut self, hash: &CacheHash) -> Option<Owner> {
-        let owner = self.owned.remove(hash)?;
-        match owner {
-            Owner::WriteStaging(reserved) => {
+    fn release(&mut self, hash: &CacheHash) -> Option<u64> {
+        match self.owned.remove(hash)? {
+            Slot::Staging(Some(reserved)) => {
                 self.unpersisted_bytes -= reserved;
                 self.unpersisted_entries -= 1;
+                None
             }
-            Owner::FillStaging | Owner::Evictor(None) => {}
-            Owner::Writer(entry) | Owner::Evictor(Some(entry)) => {
-                if entry.persisted {
-                    self.idle.put(hash.clone(), entry.identity);
-                } else {
-                    self.retained.insert(hash.clone(), entry.identity);
-                }
+            Slot::Staging(None) | Slot::Evictor(None) => None,
+            Slot::Writer(entry) if entry.persisted => {
+                self.idle.put(hash.clone(), entry.identity);
+                Some(self.total_bytes)
+            }
+            Slot::Evictor(Some(entry)) if entry.persisted => {
+                self.idle.put(hash.clone(), entry.identity);
+                None
+            }
+            Slot::Writer(Entry { identity, .. })
+            | Slot::Evictor(Some(Entry { identity, .. }))
+            | Slot::Unpersisted(identity) => {
+                self.owned.insert(hash.clone(), Slot::Unpersisted(identity));
+                None
             }
         }
-        Some(owner)
     }
 
     fn withdraw_capacity(&mut self, target: u64) -> Option<CacheHash> {
@@ -269,7 +287,7 @@ impl Index {
             .map(|(hash, identity)| {
                 self.owned.insert(
                     hash.clone(),
-                    Owner::Evictor(Some(Entry {
+                    Slot::Evictor(Some(Entry {
                         identity,
                         persisted: true,
                     })),
@@ -279,26 +297,29 @@ impl Index {
     }
 
     fn withdraw_damaged(&mut self, hash: &CacheHash, damaged: Identity) -> bool {
-        let entry = match (self.idle.peek(hash), self.retained.get(hash)) {
-            (Some(found), _) if *found == damaged => {
-                self.idle.pop_entry(hash).map(|(_, identity)| Entry {
-                    identity,
-                    persisted: true,
-                })
-            }
-            (_, Some(found)) if *found == damaged => {
-                self.retained.remove(hash).map(|identity| Entry {
-                    identity,
+        let withdrawn = match self.owned.get_mut(hash) {
+            Some(slot @ Slot::Unpersisted(_)) if *slot == Slot::Unpersisted(damaged) => {
+                *slot = Slot::Evictor(Some(Entry {
+                    identity: damaged,
                     persisted: false,
-                })
+                }));
+                true
             }
-            _ => None,
+            None if self.idle.peek(hash) == Some(&damaged) => {
+                _ = self.idle.pop_entry(hash);
+                self.owned.insert(
+                    hash.clone(),
+                    Slot::Evictor(Some(Entry {
+                        identity: damaged,
+                        persisted: true,
+                    })),
+                );
+                true
+            }
+            Some(_) | None => false,
         };
-        entry.is_some_and(|entry| {
-            self.owned.insert(hash.clone(), Owner::Evictor(Some(entry)));
-            self.damaged.push_back(hash.clone());
-            true
-        })
+        _ = withdrawn.then(|| self.damaged.push_back(hash.clone()));
+        withdrawn
     }
 }
 
@@ -319,10 +340,11 @@ impl Reservation {
         self.hash.object_path(&self.cache.root)
     }
 
-    pub(crate) async fn intact(&self, expected_size: u64) -> bool {
+    pub(crate) async fn is_corrupt(&self, expected_size: u64) -> bool {
         let path = self.path();
-        task::spawn_blocking(move || {
-            fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == expected_size)
+        task::spawn_blocking(move || match fs::metadata(path) {
+            Ok(meta) => !meta.is_file() || meta.len() != expected_size,
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
         })
         .await
         .unwrap_or(false)
@@ -337,23 +359,24 @@ impl Reservation {
             file.sync_all()?;
             path.parent().map_or(Ok(()), fs::create_dir_all)?;
             let object = Identity::from(&file.metadata()?);
-            if !persisted {
-                let mut index = self.cache.index();
-                let limits = self.cache.limits(index.total_bytes);
-                index.claim_unpersisted(&self.hash, object.size, limits.dirty_bytes)?;
-            }
+            let space = available_space(&self.cache.root);
+            (!persisted)
+                .then(|| {
+                    let mut index = self.cache.index();
+                    let limits = CapacityLimits::from_space(space, index.total_bytes);
+                    index.claim_unpersisted(&self.hash, object.size, limits.dirty_bytes)
+                })
+                .transpose()?;
             rustix::fs::linkat(&*file, "", CWD, &path, AtFlags::EMPTY_PATH)
                 .map_err(io::Error::from)?;
-            let mut index = self.cache.index();
-            index.commit(
+            let pressure = self.cache.index().commit(
                 &self.hash,
                 Entry {
                     identity: object,
                     persisted,
                 },
             );
-            self.cache.relieve(&index);
-            drop(index);
+            _ = pressure.map(|usage| self.cache.relieve(space, usage));
             Ok(self)
         })
         .await?
@@ -389,11 +412,8 @@ impl Reservation {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        let mut index = self.cache.index();
-        if let Some(Owner::Writer(_)) = index.release(&self.hash) {
-            self.cache.relieve(&index);
-        }
-        drop(index);
+        let became_idle = self.cache.index().release(&self.hash);
+        _ = became_idle.map(|usage| self.cache.relieve(available_space(&self.cache.root), usage));
         self.cache.released.notify_waiters();
     }
 }
@@ -413,16 +433,14 @@ impl DiskCache {
             .map_or(1024, |limit| usize::try_from(limit).unwrap_or(usize::MAX))
             .saturating_sub(128)
             / 2;
-        let info = system::sysinfo();
-        let total_ram = u64::from(info.mem_unit).saturating_mul(info.totalram);
         let per_body = (BUFFER_BYTES as u64).saturating_mul(2);
-        let mem_budget = usize::try_from(total_ram / 8 / per_body).unwrap_or(usize::MAX);
+        let mem_budget = usize::try_from(effective_memory() / 8 / per_body).unwrap_or(usize::MAX);
         fd_budget.min(mem_budget).max(16)
     }
 
     pub(crate) async fn load(
         root: PathBuf,
-        shutdown: watch::Receiver<bool>,
+        shutdown: watch::Receiver<Shutdown>,
     ) -> Result<(Arc<Self>, Vec<(Reservation, u64)>, JoinHandle<()>), CacheError> {
         let (root, objects) = task::spawn_blocking(move || {
             fs::create_dir_all(&root)?;
@@ -444,6 +462,7 @@ impl DiskCache {
             total_bytes,
             "loaded local cache index"
         );
+        let has_idle = !persisted.is_empty();
         let mut idle = LruCache::unbounded();
         for (_, hash, object, _) in persisted {
             idle.put(hash, object);
@@ -453,7 +472,7 @@ impl DiskCache {
             .map(|(_, hash, object, _)| {
                 (
                     hash.clone(),
-                    Owner::Writer(Entry {
+                    Slot::Writer(Entry {
                         identity: *object,
                         persisted: false,
                     }),
@@ -465,7 +484,6 @@ impl DiskCache {
             root,
             index: Mutex::new(Index {
                 idle,
-                retained: HashMap::new(),
                 owned,
                 damaged: VecDeque::new(),
                 total_bytes,
@@ -475,7 +493,7 @@ impl DiskCache {
             pressure: Notify::new(),
             released: Notify::new(),
         });
-        cache.relieve(&cache.index());
+        _ = has_idle.then(|| cache.relieve(available_space(&cache.root), total_bytes));
         let worker = tokio::spawn(Arc::clone(&cache).reclaim(shutdown));
         let unfinished = unfinished
             .into_iter()
@@ -496,10 +514,11 @@ impl DiskCache {
     }
 
     pub(crate) fn capacity(&self, usage: u64) -> u64 {
-        self.limits(usage).capacity
+        CapacityLimits::from_space(available_space(&self.root), usage).capacity
     }
 
     pub(crate) fn write_limits(&self, reservation: &Reservation) -> WriteLimits {
+        let space = available_space(&self.root);
         let (total_bytes, others) = {
             let index = self.index();
             (
@@ -509,7 +528,7 @@ impl DiskCache {
                     .saturating_sub(index.reserved_bytes(&reservation.hash)),
             )
         };
-        let limits = self.limits(total_bytes);
+        let limits = CapacityLimits::from_space(space, total_bytes);
         WriteLimits {
             object: limits.object,
             dirty: limits.dirty_bytes.saturating_sub(others),
@@ -518,23 +537,36 @@ impl DiskCache {
 
     // --- [READS]
 
-    pub(crate) async fn open(self: &Arc<Self>, hash: &CacheHash) -> Option<Object> {
-        let indexed = self.index().find(hash)?;
-        let path = hash.object_path(&self.root);
-        let opened = task::spawn_blocking(move || {
-            File::open(path).and_then(|file| Object::read(Arc::new(file)))
-        })
-        .await
-        .map_err(io::Error::from)
-        .flatten()
-        .and_then(|object| {
-            (object.identity == indexed)
-                .then_some(object)
-                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
-        });
-        opened
-            .inspect_err(|error| self.discard(hash, indexed, error))
-            .ok()
+    pub(crate) async fn open<T>(
+        self: &Arc<Self>,
+        hash: &CacheHash,
+        acquire: impl FnOnce() -> Result<T, CacheError>,
+    ) -> Result<Option<(T, Object)>, CacheError> {
+        let indexed = self.index().find(hash);
+        match indexed {
+            None => Ok(None),
+            Some(indexed) => {
+                let guard = acquire()?;
+                let path = hash.object_path(&self.root);
+                let opened = task::spawn_blocking(move || {
+                    File::open(path).and_then(|file| Object::read(Arc::new(file)))
+                })
+                .await?
+                .and_then(|object| {
+                    (object.identity == indexed)
+                        .then_some(object)
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+                });
+                match opened {
+                    Ok(object) => Ok(Some((guard, object))),
+                    Err(error) if is_corrupt_io(&error) => {
+                        self.discard(hash, indexed, &error);
+                        Ok(None)
+                    }
+                    Err(error) => Err(CacheError::Disk(error)),
+                }
+            }
+        }
     }
 
     pub(crate) fn chunks(
@@ -549,20 +581,26 @@ impl DiskCache {
             head,
         } = object;
         let rest = stream::try_unfold(head.len() as u64, move |offset| {
+            let cache = Arc::clone(&cache);
+            let hash = hash.clone();
             let file = Arc::clone(&file);
             let read = (offset < identity.size)
                 .then(|| task::spawn_blocking(move || read_chunk(&file, offset, identity.size)));
             async move {
-                let chunk = OptionFuture::from(read).await.transpose()?.transpose()?;
+                let chunk = OptionFuture::from(read)
+                    .await
+                    .transpose()?
+                    .transpose()
+                    .inspect_err(|error| {
+                        _ = is_corrupt_io(error).then(|| cache.discard(&hash, identity, error));
+                    })?;
                 Ok(chunk.map(|chunk| {
                     let next = offset + chunk.len() as u64;
                     (chunk, next)
                 }))
             }
         });
-        stream::once(future::ready(Ok(head)))
-            .chain(rest)
-            .inspect_err(move |error| cache.discard(&hash, identity, error))
+        stream::once(future::ready(Ok(head))).chain(rest)
     }
 
     // --- [WRITES]
@@ -581,26 +619,13 @@ impl DiskCache {
         .map_err(|error| CacheError::Disk(error.into()))
     }
 
-    pub(crate) async fn reserve_write(
-        self: &Arc<Self>,
-        hash: &CacheHash,
-        min_size: u64,
-    ) -> Result<Reservation, CacheError> {
-        self.reserve(hash, |index| {
-            index.reserve_write(hash, min_size, |usage| self.limits(usage))
-        })
-        .await
-    }
-
     pub(crate) async fn keep(
         self: &Arc<Self>,
         hash: &CacheHash,
         filled: File,
     ) -> Result<Object, CacheError> {
         let object = task::spawn_blocking(move || Object::read(Arc::new(filled))).await??;
-        if let Ok(reservation) = self
-            .reserve(hash, |index| index.reserve_persisted(hash))
-            .await
+        if let Ok(reservation) = self.reserve(hash, None).await
             && let Err(error) = reservation.commit(Arc::clone(&object.file), true).await
         {
             tracing::warn!(%error, "serving a remote artifact without keeping it on disk");
@@ -610,15 +635,17 @@ impl DiskCache {
 
     // --- [EVICTION]
 
-    async fn reserve(
+    pub(crate) async fn reserve(
         self: &Arc<Self>,
         hash: &CacheHash,
-        mut attempt: impl FnMut(&mut Index) -> Poll<Result<(), CacheError>>,
+        incoming: Option<u64>,
     ) -> Result<Reservation, CacheError> {
         loop {
-            let released = self.released.notified();
-            let reserved = attempt(&mut self.index());
-            match reserved {
+            let mut released = pin!(self.released.notified());
+            released.as_mut().enable();
+            let space = incoming.and_then(|_| available_space(&self.root));
+            let claim = self.index().reserve(hash, incoming, space);
+            match claim {
                 Poll::Pending => released.await,
                 Poll::Ready(reserved) => {
                     break reserved.map(|()| Reservation {
@@ -630,10 +657,10 @@ impl DiskCache {
         }
     }
 
-    async fn reclaim(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+    async fn reclaim(self: Arc<Self>, mut shutdown: watch::Receiver<Shutdown>) {
         while tokio::select! {
             biased;
-            _ = shutdown.wait_for(|stopped| *stopped) => false,
+            _ = shutdown.wait_for(|state| *state >= Shutdown::Stopping) => false,
             () = self.pressure.notified() => true,
         } {
             self.reclaim_once(true).await;
@@ -644,22 +671,20 @@ impl DiskCache {
     async fn reclaim_once(self: &Arc<Self>, evict_capacity: bool) {
         let cache = Arc::clone(self);
         _ = task::spawn_blocking(move || {
-            iter::from_fn(|| cache.index().damaged.pop_front())
-                .map(|hash| Reservation {
+            let evict = |hash| {
+                Reservation {
                     cache: Arc::clone(&cache),
                     hash,
-                })
-                .for_each(|reservation| {
-                    _ = reservation.evict();
-                });
+                }
+                .evict()
+            };
+            iter::from_fn(|| cache.index().damaged.pop_front()).for_each(|hash| {
+                _ = evict(hash);
+            });
             _ = evict_capacity.then(|| {
                 let target = cache.capacity(cache.usage()) / 20 * 17;
                 let evicted = iter::from_fn(|| cache.index().withdraw_capacity(target))
-                    .map(|hash| Reservation {
-                        cache: Arc::clone(&cache),
-                        hash,
-                    })
-                    .map(Reservation::evict)
+                    .map(evict)
                     .take_while(|evicted| *evicted)
                     .count();
                 _ = (evicted > 0).then(|| {
@@ -682,33 +707,8 @@ impl DiskCache {
         });
     }
 
-    fn limits(&self, usage: u64) -> CapacityLimits {
-        rustix::fs::statvfs(&self.root).map_or(
-            CapacityLimits {
-                capacity: u64::MAX,
-                object: u64::MAX / 20,
-                dirty_bytes: u64::MAX / 20 * 16,
-                dirty_entries: MAX_PENDING_UPLOADS,
-            },
-            |disk| {
-                let capacity = usage.midpoint(disk.f_bavail.saturating_mul(disk.f_frsize));
-                CapacityLimits {
-                    capacity,
-                    object: capacity / 20,
-                    dirty_bytes: capacity / 20 * 16,
-                    dirty_entries: usize::try_from(disk.f_favail / 2)
-                        .map_or(MAX_PENDING_UPLOADS, |inodes| {
-                            inodes.min(MAX_PENDING_UPLOADS)
-                        })
-                        .max(1),
-                }
-            },
-        )
-    }
-
-    fn relieve(&self, index: &Index) {
-        _ = (!index.idle.is_empty()
-            && index.total_bytes > self.capacity(index.total_bytes) / 20 * 19)
+    fn relieve(&self, space: Option<(u64, u64)>, usage: u64) {
+        _ = (usage > CapacityLimits::from_space(space, usage).capacity / 20 * 19)
             .then(|| self.pressure.notify_one());
     }
 
@@ -718,6 +718,34 @@ impl DiskCache {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn effective_memory() -> u64 {
+    let info = system::sysinfo();
+    let total = u64::from(info.mem_unit).saturating_mul(info.totalram);
+    let cgroup = fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|raw| {
+            let rel = raw
+                .lines()
+                .find_map(|line| line.strip_prefix("0::"))?
+                .trim_start_matches('/');
+            let mount = Path::new("/sys/fs/cgroup");
+            mount
+                .join(rel)
+                .ancestors()
+                .take_while(|dir| dir.starts_with(mount))
+                .filter_map(|dir| fs::read_to_string(dir.join("memory.max")).ok())
+                .filter_map(|value| value.trim().parse::<u64>().ok())
+                .min()
+        });
+    cgroup.map_or(total, |limit| total.min(limit))
+}
+
+fn available_space(root: &Path) -> Option<(u64, u64)> {
+    rustix::fs::statvfs(root)
+        .ok()
+        .map(|disk| (disk.f_bavail.saturating_mul(disk.f_frsize), disk.f_favail))
+}
 
 fn read_chunk(file: &File, offset: u64, size: u64) -> io::Result<Bytes> {
     let length = usize::try_from(size - offset).map_or(BUFFER_BYTES, |left| left.min(BUFFER_BYTES));

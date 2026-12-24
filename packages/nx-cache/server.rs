@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs::File;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
 use axum::body::{Body, HttpBody};
@@ -11,19 +11,20 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bytes::Bytes;
-use futures_util::future::{FutureExt, RemoteHandle, Shared};
+use futures_util::future::{FutureExt, Shared};
 use futures_util::stream::{BoxStream, StreamExt, TryStreamExt};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncWriteExt, BufWriter};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
-use tokio::task::JoinHandle;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
+use tokio_util::task::TaskTracker;
 use tracing::Instrument;
 
+use crate::Shutdown;
 use crate::auth::Authorizer;
 use crate::disk::{BUFFER_BYTES, DiskCache, Object, Reservation};
 use crate::error::CacheError;
 use crate::hash::{CacheHash, ContentDigest};
-use crate::remote::RemoteStore;
+use crate::remote::{Origin, RemoteStore};
 use crate::telemetry::{CacheTier, Operation, Outcome, Telemetry};
 use crate::upload::UploadQueue;
 
@@ -34,60 +35,33 @@ pub(crate) const CACHE_ROUTE: &str = "/v1/cache/{hash}";
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-pub(crate) struct Tasks(mpsc::UnboundedSender<()>);
-
-impl Tasks {
-    pub(crate) fn new() -> (Self, mpsc::UnboundedReceiver<()>) {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        (Self(sender), receiver)
-    }
-
-    pub(crate) fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>
-    where
-        F: Future + Send + 'static,
-        F::Output: Send + 'static,
-    {
-        let guard = self.0.clone();
-        tokio::spawn(async move {
-            let output = future.await;
-            drop(guard);
-            output
-        })
-    }
+enum FillOutcome {
+    Ready(CacheTier, Object),
+    Failed(Arc<CacheError>),
 }
 
 #[derive(Debug, Clone)]
-struct Filled {
-    tier: CacheTier,
-    object: Object,
-}
-
-#[derive(Debug, Clone)]
-struct Fill(Shared<RemoteHandle<Result<Filled, Arc<CacheError>>>>);
+struct Fill(Shared<oneshot::Receiver<FillOutcome>>);
 
 impl Fill {
-    async fn wait(self) -> Result<Filled, Arc<CacheError>> {
-        self.0.await
-    }
-}
-
-#[derive(Debug, Default)]
-struct Fills(Mutex<HashMap<CacheHash, Fill>>);
-
-impl Fills {
-    fn lock(&self) -> MutexGuard<'_, HashMap<CacheHash, Fill>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    async fn wait(self) -> FillOutcome {
+        self.0
+            .await
+            .unwrap_or_else(|_| FillOutcome::Failed(Arc::new(CacheError::Closing)))
     }
 }
 
 struct FillGuard {
-    fills: Arc<Fills>,
+    fills: Arc<Mutex<HashMap<CacheHash, Fill>>>,
     hash: CacheHash,
 }
 
 impl Drop for FillGuard {
     fn drop(&mut self) {
-        self.fills.lock().remove(&self.hash);
+        self.fills
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.hash);
     }
 }
 
@@ -98,9 +72,10 @@ pub(crate) struct AppState {
     remote: Arc<RemoteStore>,
     uploads: UploadQueue,
     telemetry: Arc<Telemetry>,
-    fills: Arc<Fills>,
+    fills: Arc<Mutex<HashMap<CacheHash, Fill>>>,
     bodies: Arc<Semaphore>,
-    tasks: Tasks,
+    tasks: TaskTracker,
+    shutdown: watch::Receiver<Shutdown>,
 }
 
 impl AppState {
@@ -110,7 +85,8 @@ impl AppState {
         remote: Arc<RemoteStore>,
         uploads: UploadQueue,
         telemetry: Arc<Telemetry>,
-        tasks: Tasks,
+        tasks: TaskTracker,
+        shutdown: watch::Receiver<Shutdown>,
     ) -> Self {
         Self {
             auth,
@@ -121,6 +97,7 @@ impl AppState {
             fills: Arc::default(),
             bodies: Arc::new(Semaphore::new(DiskCache::body_limit())),
             tasks,
+            shutdown,
         }
     }
 
@@ -140,27 +117,42 @@ impl AppState {
     async fn read(
         &self,
         hash: &CacheHash,
-    ) -> Result<(CacheTier, u64, BoxStream<'static, io::Result<Bytes>>), CacheError> {
-        let stored = |tier, object: Object| {
-            let size = object.size();
-            (tier, size, self.disk.chunks(hash.clone(), object).boxed())
+    ) -> Result<
+        (
+            OwnedSemaphorePermit,
+            CacheTier,
+            u64,
+            BoxStream<'static, io::Result<Bytes>>,
+        ),
+        CacheError,
+    > {
+        let stored = |permit, tier, object: Object| {
+            (
+                permit,
+                tier,
+                object.size(),
+                self.disk.chunks(hash.clone(), object).boxed(),
+            )
         };
-        if let Some(object) = self.disk.open(hash).await {
-            Ok(stored(CacheTier::Disk, object))
+        let opened = self.disk.open(hash, || self.acquire_body()).await?;
+        if let Some((permit, object)) = opened {
+            Ok(stored(permit, CacheTier::Disk, object))
         } else {
             match self.join_fill(hash)?.wait().await {
-                Ok(Filled { tier, object }) => Ok(stored(tier, object)),
-                Err(cause) if cause.is_io() => {
+                FillOutcome::Ready(tier, object) => Ok(stored(self.acquire_body()?, tier, object)),
+                FillOutcome::Failed(cause) if cause.is_io() => {
+                    let permit = self.acquire_body()?;
                     let (size, chunks) = self.remote.stream(hash).await?;
-                    Ok((CacheTier::R2, size, chunks.boxed()))
+                    Ok((permit, CacheTier::R2, size, chunks.boxed()))
                 }
-                Err(cause) => Err(CacheError::Fill(cause)),
+                FillOutcome::Failed(cause) => Err(CacheError::Fill(cause)),
             }
         }
     }
 
     fn join_fill(&self, hash: &CacheHash) -> Result<Fill, CacheError> {
-        match self.fills.lock().entry(hash.clone()) {
+        let mut fills = self.fills.lock().unwrap_or_else(PoisonError::into_inner);
+        match fills.entry(hash.clone()) {
             Entry::Occupied(running) => {
                 self.telemetry.coalesced();
                 Ok(running.get().clone())
@@ -170,23 +162,29 @@ impl AppState {
                     .may_hold(hash)
                     .then_some(())
                     .ok_or(CacheError::NotFound)?;
+                let permit = self.acquire_body()?;
+                let (done, wait) = oneshot::channel();
                 let disk = Arc::clone(&self.disk);
                 let remote = Arc::clone(&self.remote);
                 let telemetry = Arc::clone(&self.telemetry);
                 let fills = Arc::clone(&self.fills);
+                let shutdown = self.shutdown.clone();
                 let hash = hash.clone();
-                let (task, fill) = async move {
-                    let _guard = FillGuard {
+                _ = self.tasks.spawn(async move {
+                    let guard = FillGuard {
                         fills,
                         hash: hash.clone(),
                     };
-                    fill_artifact(disk, remote, telemetry, &hash)
-                        .await
-                        .map_err(Arc::new)
-                }
-                .remote_handle();
-                _ = self.tasks.spawn(task);
-                Ok(slot.insert(Fill(fill.shared())).clone())
+                    let outcome =
+                        match fill_artifact(disk, remote, telemetry, &hash, shutdown).await {
+                            Ok((tier, object)) => FillOutcome::Ready(tier, object),
+                            Err(error) => FillOutcome::Failed(Arc::new(error)),
+                        };
+                    drop(permit);
+                    drop(guard);
+                    _ = done.send(outcome);
+                });
+                Ok(slot.insert(Fill(wait.shared())).clone())
             }
         }
     }
@@ -200,6 +198,11 @@ impl AppState {
         received: &mut u64,
     ) -> Result<(File, ContentDigest), CacheError> {
         let limits = self.disk.write_limits(reservation);
+        let capacity = body
+            .size_hint()
+            .upper()
+            .and_then(|max| usize::try_from(max).ok())
+            .map_or(BUFFER_BYTES, |max| max.min(BUFFER_BYTES));
         let staged = tokio::fs::File::from_std(self.disk.stage().await?);
         let (mut writer, hasher) = body
             .into_data_stream()
@@ -213,10 +216,7 @@ impl AppState {
                 }
             })
             .try_fold(
-                (
-                    BufWriter::with_capacity(BUFFER_BYTES, staged),
-                    Sha256::new(),
-                ),
+                (BufWriter::with_capacity(capacity, staged), Sha256::new()),
                 |(mut writer, mut hasher), chunk| async move {
                     hasher.update(&chunk);
                     writer.write_all(&chunk).await?;
@@ -242,23 +242,23 @@ pub(crate) fn router(state: AppState) -> Router {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[tracing::instrument(skip(disk, remote, telemetry), fields(%hash))]
+#[tracing::instrument(skip(disk, remote, telemetry, shutdown), fields(%hash))]
 async fn fill_artifact(
     disk: Arc<DiskCache>,
     remote: Arc<RemoteStore>,
     telemetry: Arc<Telemetry>,
     hash: &CacheHash,
-) -> Result<Filled, CacheError> {
-    if let Some(object) = disk.open(hash).await {
-        Ok(Filled {
-            tier: CacheTier::Disk,
-            object,
-        })
+    mut shutdown: watch::Receiver<Shutdown>,
+) -> Result<(CacheTier, Object), CacheError> {
+    if let Some(((), object)) = disk.open(hash, || Ok(())).await? {
+        Ok((CacheTier::Disk, object))
     } else {
         let mut transfer = telemetry.begin(Operation::Fill);
         let filled = async {
             let staged = disk.stage().await?;
-            remote.download(hash, staged.try_clone()?).await?;
+            remote
+                .download(hash, staged.try_clone()?, &mut shutdown)
+                .await?;
             disk.keep(hash, staged).await
         }
         .await;
@@ -266,10 +266,7 @@ async fn fill_artifact(
             Ok(object) => transfer.complete(Outcome::Stored, object.size()),
             Err(error) => transfer.fail(error),
         }
-        filled.map(|object| Filled {
-            tier: CacheTier::R2,
-            object,
-        })
+        filled.map(|object| (CacheTier::R2, object))
     }
 }
 
@@ -282,9 +279,7 @@ async fn get_artifact(
     let mut transfer = state.telemetry.begin(Operation::Get);
     let (permit, tier, size, chunks) = async {
         let hash = state.requested(&headers, &hash)?;
-        let permit = state.acquire_body()?;
-        let (tier, size, chunks) = state.read(&hash).await?;
-        Ok((permit, tier, size, chunks))
+        state.read(&hash).await
     }
     .await
     .inspect_err(|error| transfer.fail(error))?;
@@ -314,11 +309,11 @@ async fn put_artifact(
     let mut transfer = state.telemetry.begin(Operation::Put);
     let stored = async {
         let hash = state.requested(&headers, &hash)?;
-        let permit = state.acquire_body()?;
         let reservation = state
             .disk
-            .reserve_write(&hash, body.size_hint().lower())
+            .reserve(&hash, Some(body.size_hint().lower()))
             .await?;
+        let permit = state.acquire_body()?;
         let (received, digest) = state
             .receive(body, &reservation, &mut transfer.bytes)
             .await?;
@@ -331,7 +326,7 @@ async fn put_artifact(
             .spawn(
                 async move {
                     let object = reservation.commit(received, false).await?;
-                    uploads.enqueue(object, size, Some(digest))?;
+                    uploads.enqueue(object, size, Origin::Accepted(digest))?;
                     Ok::<_, CacheError>(size)
                 }
                 .in_current_span(),

@@ -60,17 +60,6 @@ pub(crate) enum CacheTier {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(crate) struct ActiveUpload {
-    telemetry: Arc<Telemetry>,
-}
-
-impl Drop for ActiveUpload {
-    fn drop(&mut self) {
-        self.telemetry.upload_active.add(-1, &[]);
-    }
-}
-
-#[derive(Debug)]
 pub(crate) struct Transfer {
     telemetry: Arc<Telemetry>,
     operation: Operation,
@@ -100,7 +89,14 @@ impl Transfer {
         self.outcome = match chunk {
             Ok(_) if self.bytes == size => Outcome::Hit,
             Ok(_) => Outcome::Interrupted,
-            Err(_) => Outcome::Failed,
+            Err(error) => {
+                tracing::error!(
+                    operation = self.operation.into_str(),
+                    %error,
+                    "response stream failed"
+                );
+                Outcome::Failed
+            }
         };
     }
 
@@ -108,13 +104,6 @@ impl Transfer {
         self.status = Some(StatusCode::OK);
         self.outcome = outcome;
         self.bytes = bytes;
-    }
-
-    pub(crate) fn activate(&self) -> ActiveUpload {
-        self.telemetry.upload_active.add(1, &[]);
-        ActiveUpload {
-            telemetry: Arc::clone(&self.telemetry),
-        }
     }
 
     pub(crate) fn retry(&self) {
@@ -132,9 +121,13 @@ impl Transfer {
             CacheError::NotFound => Outcome::Miss,
             _ => Outcome::Failed,
         };
-        if let CacheError::Disk(_) | CacheError::Remote(_) = error {
+        _ = matches!(
+            error,
+            CacheError::Disk(_) | CacheError::Remote(_) | CacheError::Stopped(_)
+        )
+        .then(|| {
             tracing::error!(operation = self.operation.into_str(), %error, "transfer failed");
-        }
+        });
     }
 }
 
@@ -187,7 +180,6 @@ pub(crate) struct Telemetry {
     remote: (Counter<u64>, Histogram<f64>),
     coalesced: Counter<u64>,
     upload_depth: UpDownCounter<i64>,
-    upload_active: UpDownCounter<i64>,
     upload_retries: Counter<u64>,
     meter: Meter,
 }
@@ -260,11 +252,6 @@ impl Telemetry {
                 .with_unit("{job}")
                 .with_description("Accepted artifacts awaiting object storage")
                 .build(),
-            upload_active: meter
-                .i64_up_down_counter("cache.upload.active")
-                .with_unit("{job}")
-                .with_description("Artifacts actively transferring to object storage")
-                .build(),
             upload_retries: meter
                 .u64_counter("cache.upload.retries")
                 .with_unit("{retry}")
@@ -273,7 +260,6 @@ impl Telemetry {
             meter,
         };
         telemetry.upload_depth.add(0, &[]);
-        telemetry.upload_active.add(0, &[]);
         Ok((logs, provider, Arc::new(telemetry)))
     }
 
