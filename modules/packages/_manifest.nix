@@ -69,9 +69,9 @@ let
       sourceProvenance = [ "binaryBytecode" ];
       inherit homepage description;
       source = {
-        kind = "index";
+        kind = "xml";
         url = "${mavenBase}/${path}/maven-metadata.xml";
-        regex = "<release>([^<]+)</release>";
+        xpath = "versioning/release";
         assetUrl = "${mavenBase}/${path}/{ver}/${artifact}";
       };
     };
@@ -181,9 +181,12 @@ let
         description = "AWS Command Line Interface v2, the official bundled installer build";
         homepage = "https://aws.amazon.com/cli/";
         source = {
-          kind = "index";
-          url = "https://raw.githubusercontent.com/aws/aws-cli/v2/CHANGELOG.rst";
-          regex = "\n(2\\.[0-9]+\\.[0-9]+)\n=";
+          kind = "git";
+          url = "https://github.com/aws/aws-cli.git";
+          ref = "refs/tags/2.*";
+          tagPrefix = "";
+          versionRegex = "2\\.[0-9]+\\.[0-9]+";
+          semverSort = true;
           verifyAssets = true;
           assetUrl = "https://awscli.amazonaws.com/AWSCLIV2-{ver}.pkg";
           platforms.aarch64-darwin = "";
@@ -226,7 +229,8 @@ let
           kind = "git";
           url = "https://github.com/blender/blender.git";
           ref = "refs/tags/v*";
-          regex = "refs/tags/v([0-9]+\\.[0-9]+\\.[0-9]+)$";
+          tagPrefix = "v";
+          versionRegex = "[0-9]+\\.[0-9]+\\.[0-9]+";
           semverSort = true;
           assetUrl = "https://raw.githubusercontent.com/blender/blender/v{ver}/scripts/addons_core/bl_pkg/cli/blender_ext.py";
         };
@@ -240,7 +244,8 @@ let
           kind = "git";
           url = "https://github.com/ariana-dot-dev/agent-server.git";
           ref = "refs/tags/boat-cli-v*";
-          regex = "refs/tags/boat-cli-v([0-9]+\\.[0-9]+\\.[0-9]+)$";
+          tagPrefix = "boat-cli-v";
+          versionRegex = "[0-9]+\\.[0-9]+\\.[0-9]+";
           semverSort = true;
           verifyAssets = true;
           assetUrl = "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v{ver}/boat-{plat}";
@@ -285,10 +290,14 @@ let
         description = "MCP server and CLI for Chrome DevTools";
         homepage = "https://github.com/ChromeDevTools/chrome-devtools-mcp";
         source = {
-          kind = "index";
-          url = "https://registry.npmjs.org/-/package/chrome-devtools-mcp/dist-tags";
-          regex = ''"latest":"([^"]+)"'';
-          assetUrl = "https://registry.npmjs.org/chrome-devtools-mcp/-/chrome-devtools-mcp-{ver}.tgz";
+          kind = "json";
+          url = "https://registry.npmjs.org/chrome-devtools-mcp/latest";
+          version = [ "version" ];
+          asset = {
+            path = [ "dist" ];
+            url = "tarball";
+            digest = "integrity";
+          };
         };
       };
       codelldb = {
@@ -424,11 +433,8 @@ let
         description = "Adobe ExtendScript Debugger VS Code extension bundle";
         homepage = "https://marketplace.visualstudio.com/items?itemName=adobe.extendscript-debug";
         source = {
-          kind = "index";
-          url = "https://marketplace.visualstudio.com/items?itemName=adobe.extendscript-debug";
-          regex = "\"version\":\"([0-9]+\\.[0-9]+\\.[0-9]+)\"";
-          semverSort = true;
-          assetUrl = "https://adobe.gallery.vsassets.io/_apis/public/gallery/publisher/adobe/extension/extendscript-debug/{ver}/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage";
+          kind = "vs-marketplace";
+          extension = "adobe.extendscript-debug";
         };
       };
       fontc = {
@@ -562,8 +568,15 @@ let
         bin.node = "bin/node";
         description = "Node.js release build linking system libraries alone, which single executable applications embed";
         homepage = "https://nodejs.org/";
-        source = nodeRelease // {
-          regex = ''"version":"v([^"]+)"'';
+        source = {
+          kind = "json";
+          url = "https://nodejs.org/dist/index.json";
+          version = [ "version" ];
+          prefix = "v";
+          semverSort = true;
+          verifyAssets = true;
+          unpack = true;
+          assetUrl = "https://nodejs.org/dist/v{ver}/node-v{ver}-{plat}.tar.xz";
           platforms = { inherit (targets.node) aarch64-darwin; };
         };
       };
@@ -667,9 +680,13 @@ let
         description = "Cloud storage, object store and SFTP transfers from the rclone beta channel";
         homepage = "https://rclone.org/downloads/#beta";
         source = {
-          kind = "index";
+          kind = "json";
           url = "https://beta.rclone.org/";
-          regex = ''href="\./v([0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+\.[a-f0-9]+)/"'';
+          match.is_dir = true;
+          version = [ "name" ];
+          prefix = "v";
+          suffix = "/";
+          versionRegex = "[0-9]+\\.[0-9]+\\.[0-9]+-beta\\.[0-9]+\\.[a-f0-9]+";
           semverSort = true;
           verifyAssets = true;
           unpack = true;
@@ -684,7 +701,12 @@ let
         homepage = "https://developer.rhino3d.com/guides/cpp/installing-tools-mac/";
         source = {
           kind = "rhino-sdk";
-          inherit (rhinoDaily) url cadence regex;
+          inherit (rhinoDaily)
+            url
+            cadence
+            xpath
+            attribute
+            ;
           index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/{month}/rh{series}sdk_";
           download = "https://files.mcneel.com/";
           platforms = [ "aarch64-darwin" ];
@@ -697,7 +719,12 @@ let
         homepage = "https://developer.rhino3d.com/guides/rhinocommon/";
         source = {
           kind = "rhino-sdk";
-          inherit (rhinoDaily) url cadence regex;
+          inherit (rhinoDaily)
+            url
+            cadence
+            xpath
+            attribute
+            ;
           index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/{day}/rhino_{line}.";
           download = "https://files.mcneel.com/";
           platforms = [
@@ -712,13 +739,17 @@ let
         description = "Rive scene build, verify, and capture command line";
         homepage = "https://rive.app/";
         source = {
-          kind = "index";
+          kind = "json";
           url = "https://releases.rive.app/cli/latest/manifest.json";
-          regex = ''"version":\s*"([^"]+)"'';
-          assetUrl = "https://releases.rive.app/cli/v{ver}/rive-{plat}.tar.gz";
+          version = [ "version" ];
+          asset = {
+            path = [ "artifacts" ];
+            url = "path";
+            digest = "sha256";
+            base = "https://releases.rive.app/cli/";
+          };
           platforms = {
-            aarch64-darwin = "macos-arm64";
-            x86_64-linux = "linux-x64";
+            inherit (targets.node) aarch64-darwin x86_64-linux;
           };
         };
       };
@@ -817,9 +848,10 @@ let
         description = "PDF conformance inspection with veraPDF on Temurin";
         homepage = "https://verapdf.org/";
         source = {
-          kind = "index";
+          kind = "xml";
           url = "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/maven-metadata.xml";
-          regex = "<latest>([0-9]+\\.[0-9]+\\.[0-9]+)</latest>";
+          xpath = "versioning/latest";
+          versionRegex = "[0-9]+\\.[0-9]+\\.[0-9]+";
           assetUrl = "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/{ver}/cli-{ver}.jar";
         };
       };
@@ -858,9 +890,12 @@ let
         description = "Rhino package manager CLI";
         homepage = "https://developer.rhino3d.com/guides/yak/";
         source = {
-          kind = "index";
+          kind = "xml";
           url = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=yak/tools/&delimiter=/";
-          regex = "<Prefix>yak/tools/([0-9]+\\.[0-9]+\\.[0-9]+)/</Prefix>";
+          xpath = "{http://s3.amazonaws.com/doc/2006-03-01/}CommonPrefixes/{http://s3.amazonaws.com/doc/2006-03-01/}Prefix";
+          prefix = "yak/tools/";
+          suffix = "/";
+          versionRegex = "[0-9]+\\.[0-9]+\\.[0-9]+";
           semverSort = true;
           verifyAssets = true;
           assetUrl = "https://files.mcneel.com/yak/tools/{ver}/{plat}";
@@ -904,32 +939,26 @@ let
   # --- [DOTNET_SDK] ---------------------------------------------------------------------
 
   dotnetSdk = {
-    kind = "index";
+    kind = "json";
     url = "https://aka.ms/dotnet/${lib.versions.major pins.dotnet-sdk.version}.0/daily/productCommit-${targets.dotnet.aarch64-darwin}.json";
-    regex = ''"sdk": \{[^}]*"version": "([^"]+)"'';
+    version = [
+      "sdk"
+      "version"
+    ];
     followPointer = true;
     verifyAssets = true;
     assetUrl = "https://ci.dot.net/public/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz";
+    digestUrl = "https://ci.dot.net/public-checksums/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz.sha512";
     platforms = targets.dotnet;
-  };
-
-  # --- [NODE_RELEASES] ------------------------------------------------------------------
-
-  nodeRelease = {
-    kind = "index";
-    url = "https://nodejs.org/dist/index.json";
-    semverSort = true;
-    verifyAssets = true;
-    unpack = true;
-    assetUrl = "https://nodejs.org/dist/v{ver}/node-v{ver}-{plat}.tar.xz";
   };
 
   # --- [RHINO] --------------------------------------------------------------------------
 
   rhinoDaily = {
-    kind = "index";
+    kind = "xml";
     url = "https://files.mcneel.com/rhino/9/mac/updates/commercialBleedingEdgeUpdates.xml";
-    regex = ''sparkle:version="([0-9.]+)"'';
+    xpath = "channel/item/enclosure";
+    attribute = "{http://www.andymatuschak.org/xml-namespaces/sparkle}version";
     cadence = "nightly";
     assetUrl = "https://files.mcneel.com/dujour/dmg/rhino_{ver}.dmg";
   };
@@ -938,7 +967,8 @@ let
     kind = "git";
     url = "https://github.com/mcneel/rhino_sdk_cpp.git";
     ref = "refs/tags/v*";
-    regex = "refs/tags/v([0-9]+(?:\\.[0-9]+){3})$";
+    tagPrefix = "v";
+    versionRegex = "[0-9]+(?:\\.[0-9]+){3}";
     semverSort = true;
     unpack = true;
     assetUrl = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{ver}.tar.gz";
@@ -986,7 +1016,6 @@ let
       kind = "git";
       url = "https://github.com/ScoopInstaller/Install.git";
       ref = "refs/heads/master";
-      regex = "^([0-9a-f]{40})\t";
       followPointer = true;
       assetUrl = "https://raw.githubusercontent.com/ScoopInstaller/Install/{ver}/install.ps1";
     };
@@ -996,18 +1025,15 @@ let
 
   modelSources = {
     whisper-large-v3-turbo = {
-      kind = "index";
-      url = "https://huggingface.co/api/models/ggerganov/whisper.cpp";
-      regex = ''"sha":"([0-9a-f]{40})"'';
+      kind = "huggingface";
+      repo = "ggerganov/whisper.cpp";
+      file = "ggml-large-v3-turbo-q5_0.bin";
       followPointer = true;
-      assetUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/{ver}/ggml-large-v3-turbo-q5_0.bin";
     };
     whisper-vad = {
-      kind = "index";
-      url = "https://huggingface.co/api/models/ggml-org/whisper-vad";
-      regex = ''"rfilename":"ggml-silero-v([0-9.]+)\.bin"'';
-      semverSort = true;
-      assetUrl = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v{ver}.bin";
+      kind = "huggingface";
+      repo = "ggml-org/whisper-vad";
+      fileRegex = "ggml-silero-v([0-9.]+)\\.bin";
     };
   };
 
@@ -1015,10 +1041,13 @@ let
 
   swiftBranch = "6.5.x";
   swiftSnapshot = {
-    kind = "index";
+    kind = "json";
     cadence = "nightly";
     url = "https://www.swift.org/api/v1/install/dev/${swiftBranch}/macos.json";
-    regex = ''"dir":"swift-(${lib.escapeRegex swiftBranch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z])"'';
+    items = [ "universal" ];
+    version = [ "dir" ];
+    prefix = "swift-";
+    versionRegex = "${lib.escapeRegex swiftBranch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z]";
   };
   swiftHostSources = swiftSnapshot // {
     pairedWith = "swift-toolchain";
@@ -1035,19 +1064,21 @@ let
 
   # --- [GRAFANA_PLUGINS] ----------------------------------------------------------------
 
-  grafanaPluginPlatforms = lib.mapAttrs (_: { go, ... }: "?os=${go.GOOS}&arch=${go.GOARCH}") (
-    removeAttrs platforms [ "aarch64-darwin" ]
-  );
-  grafanaPluginSource =
-    id: platformSpecific:
-    {
-      kind = "index";
-      url = "https://grafana.com/api/plugins/${id}/versions";
-      regex = ''"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"'';
-      semverSort = true;
-      assetUrl = "https://grafana.com/api/plugins/${id}/versions/{ver}/download{plat}";
-    }
-    // lib.optionalAttrs platformSpecific { platforms = grafanaPluginPlatforms; };
+  grafanaPluginSource = id: platformSpecific: {
+    kind = "json";
+    url = "https://grafana.com/api/plugins/${id}/versions";
+    items = [ "items" ];
+    match.status = "active";
+    version = [ "version" ];
+    semverSort = true;
+    asset = {
+      path = [ "packages" ];
+      url = "downloadUrl";
+      digest = "sha256";
+    };
+    platforms =
+      if platformSpecific then removeAttrs targets.goDash [ "aarch64-darwin" ] else { "" = "any"; };
+  };
   grafanaPlugins = {
     jaeger = true;
     victoriametrics-logs-datasource = false;
@@ -1060,9 +1091,9 @@ let
   # --- [SOURCES] ------------------------------------------------------------------------
 
   nugetSource = id: {
-    kind = "index";
+    kind = "json";
     url = "https://api.nuget.org/v3-flatcontainer/${id}/index.json";
-    regex = ''"([0-9][^"]*)"'';
+    items = [ "versions" ];
     semverSort = true;
     assetUrl = "https://api.nuget.org/v3-flatcontainer/${id}/{ver}/${id}.{ver}.nupkg";
   };
@@ -1070,10 +1101,16 @@ let
     lib.mapAttrs (_: def: def.source) packageDefs
     // lib.mapAttrs' (
       id: pin:
+      let
+        odata = "http://schemas.microsoft.com/ado/2007/08/dataservices";
+      in
       lib.nameValuePair pin {
-        kind = "index";
+        kind = "xml";
         url = "https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27${id}%27%20and%20IsAbsoluteLatestVersion";
-        regex = "<d:Version>([^<]+)</d:Version>";
+        xpath = "{http://www.w3.org/2005/Atom}entry/{${odata}/metadata}properties";
+        versionXpath = "{${odata}}Version";
+        digestXpath = "{${odata}}PackageHash";
+        algorithmXpath = "{${odata}}PackageHashAlgorithm";
         assetUrl = "https://www.powershellgallery.com/api/v2/package/${id}/{ver}";
       }
     ) psModules
@@ -1135,7 +1172,9 @@ in
     {
       mainProgram = name;
     }
-    // lib.optionalAttrs (def.source ? repo) { homepage = "https://github.com/${def.source.repo}"; }
+    // lib.optionalAttrs (def.source ? repo && (def.source.kind or "github") == "github") {
+      homepage = "https://github.com/${def.source.repo}";
+    }
     // pins.${name}
     // def
     // {

@@ -71,7 +71,6 @@ in
           inherit (pkgs.stdenv.hostPlatform) system;
           nixpkgs = inputs.nixpkgs.outPath;
           inherit pins;
-          generated = lib.attrNames generatedFiles;
           casks = repoPath ../macos/Casks;
           locks = lib.filter (row: row.kind != "pnpm-lock.yaml" || localPackages ? ${row.recipe}) recipeLocks;
           actions_lock = repoPath ../../.github/workflows/actions.lock;
@@ -99,6 +98,7 @@ in
         let
           python = pkgs.local.python.withPackages (p: [
             p.anyio
+            p.defusedxml
             p.expression
             p.h2
             p.httpx
@@ -116,6 +116,7 @@ in
           ''
             makeBinaryWrapper ${lib.getExe python} "$out/bin/update-pins" \
               --add-flag ${./update-pins.py} --add-flag --config --add-flag ${configFile} \
+              --set PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS false \
               --prefix PATH : ${
                 lib.makeBinPath [
                   pkgs.cargo
