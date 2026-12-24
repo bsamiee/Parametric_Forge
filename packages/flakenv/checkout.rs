@@ -410,8 +410,7 @@ impl<'a> Checkout<'a> {
             .join(" ");
         let attr = match choice {
             Some(attr) => serde_json::to_string(attr)?,
-            None => format!(r#"let entries = builtins.filter (shell: shell ? flakenv.enter) (builtins.attrValues shells);
-            routes = if entries == [] then {{}} else (builtins.head entries).flakenv.enter;
+            None => format!(r#"let routes = shells.default.flakenv.enter or (builtins.head (builtins.attrValues shells)).flakenv.enter or {{}};
             matches = builtins.filter (dir: builtins.hasAttr dir routes) [ {ancestors} ];
             in if matches == [] then "default" else builtins.getAttr (builtins.head matches) routes"#),
         }.replace("$", "\\$");
@@ -540,14 +539,16 @@ impl<'a> Checkout<'a> {
             let shell = self.capture(&profile, facts.as_ref())?;
             let changed = match source.as_deref() {
                 Some(source) if source.contains("?rev=") => self.source()? != source,
-                Some(source) if source.starts_with('/') => facts.as_ref().is_some_and(|facts| {
-                    let snapshot = Self {
-                        root: PathBuf::from(source),
-                        cache: self.cache.clone(),
-                        caller: self.caller,
-                    };
-                    snapshot.stamp(facts) != stamp
-                }),
+                Some(source) if source.starts_with('/') => {
+                    facts.as_ref().is_some_and(|facts| {
+                        let snapshot = Self {
+                            root: PathBuf::from(source),
+                            cache: self.cache.clone(),
+                            caller: self.caller,
+                        };
+                        snapshot.stamp(facts) != stamp
+                    }) && self.source()? != source
+                }
                 _ => false,
             };
             if changed

@@ -63,7 +63,7 @@ Shells and agents under the development folder enter their folder's environment 
 
 | [INDEX] | [COMMAND]                     | [EFFECT]                                                                    |
 | :-----: | :---------------------------- | :-------------------------------------------------------------------------- |
-|  [01]   | `flakenv exec -- <command>`   | Waits for a current environment, `--dev-shell <shell>` holding for children |
+|  [01]   | `flakenv exec -- <command>`   | Waits for a current environment. Children keep a shell chosen with `--root` or `--dev-shell` |
 |  [02]   | `flakenv reload`              | Evaluates the environment again                                             |
 |  [03]   | `flakenv status`              | Shows the environment's state and its last error                            |
 |  [04]   | `flakenv source`              | Prints the flake reference `nix build` takes for recipes Git does not track |

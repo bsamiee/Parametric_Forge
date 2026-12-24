@@ -156,11 +156,6 @@ fn run() -> Result<(), Error> {
             let root_is_implicit = root.is_none();
             let folder =
                 root.map_or_else(|| cwd.clone(), |root| root.canonicalize().unwrap_or(root));
-            let dev_shell = dev_shell.or_else(|| {
-                held.as_ref()
-                    .filter(|layer| layer.chosen && folder.starts_with(&layer.root))
-                    .map(|layer| layer.attr.clone())
-            });
             let next = match Checkout::find(&folder, None, &cache, &base) {
                 _ if dev_shell.is_none()
                     && root_is_implicit
@@ -169,12 +164,19 @@ fn run() -> Result<(), Error> {
                     Ok(env)
                 }
                 Some(checkout) => {
-                    checkout
-                        .wait(&folder, dev_shell.as_deref(), false)
-                        .map(|(attr, record)| {
-                            let place = (&*checkout.root, &*attr, dev_shell.is_some());
-                            Layer::enter(held.as_ref(), &env, place, record.shell)
-                        })
+                    let chosen = dev_shell.as_deref().or_else(|| {
+                        held.as_ref()
+                            .filter(|layer| layer.chosen && checkout.root == layer.root)
+                            .map(|layer| layer.attr.as_str())
+                    });
+                    checkout.wait(&folder, chosen, false).map(|(attr, record)| {
+                        let place = (
+                            &*checkout.root,
+                            &*attr,
+                            !root_is_implicit || chosen.is_some(),
+                        );
+                        Layer::enter(held.as_ref(), &env, place, record.shell)
+                    })
                 }
                 None if dev_shell.is_some() => Err(Error::NoFlake(folder)),
                 None => Ok(base.clone()),
