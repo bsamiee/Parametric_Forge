@@ -26,7 +26,7 @@ mkPackageOverride (pkgs.swiftlint.override { stdenvNoCC = pkgs.stdenv; }) (
     dontConfigure = false;
     dontBuild = false;
     patches = [
-      ./compiler-log-unescape.patch
+      ./compiler-log-records.patch
       ./unused-declaration-implicit-reads.patch
       ./unused-import-uses.patch
     ];
@@ -39,7 +39,16 @@ mkPackageOverride (pkgs.swiftlint.override { stdenvNoCC = pkgs.stdenv; }) (
     ];
     configurePhase = generated.configure;
     preBuild = ''
-      swiftpmFlags=$(sed -E 's#-Xswiftc -I -Xswiftc [^ ]+/lib/swift/host( |$)##g' <<<"$swiftpmFlags")
+      local -a raw filtered=()
+      read -ra raw <<<"''${swiftpmFlags-}"
+      local i=0
+      while ((i < ''${#raw[@]})); do
+        case "''${raw[i]}:''${raw[i + 1]-}:''${raw[i + 2]-}:''${raw[i + 3]-}" in
+          -Xswiftc:-I:-Xswiftc:*/lib/swift/host) i=$((i + 4)) ;;
+          *) filtered+=("''${raw[i]}"); i=$((i + 1)) ;;
+        esac
+      done
+      swiftpmFlags="''${filtered[*]}"
     '';
     swiftpmFlags = [
       "--product"

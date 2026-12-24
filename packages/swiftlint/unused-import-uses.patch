@@ -1,47 +1,313 @@
-diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
-index 64bfca0..6bccdcb 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedImportRule.swift
-@@ -90,7 +90,9 @@ struct UnusedImportRule: CorrectableRule, AnalyzerRule {
+@@ -1,4 +1,6 @@
+ import Foundation
+ import SourceKittenFramework
++import SwiftLintCore
++import SwiftSyntax
  
+ private let moduleToLog = ProcessInfo.processInfo.environment["SWIFTLINT_LOG_MODULE_USAGE"]
+@@ -61,5 +63,5 @@
+ 
+         var insertionLocation = 0
+-        if let firstImportRange = file.match(pattern: "import\\s+\\w+", with: [.keyword, .identifier]).first {
++        if let firstImportRange = file.imports().first?.removalRange {
+             contents.getLineStart(&insertionLocation, end: nil, contentsEnd: nil, for: firstImportRange)
+         }
+@@ -89,36 +91,221 @@
+ }
+ 
++private struct ParsedImport {
++    let writtenRootModule: String
++    let pathStartOffset: ByteCount
++    let syntaxByteRange: Range<ByteCount>
++    let removalRange: NSRange
++    let isCheckable: Bool
++}
++
++private struct IndexedUsage {
++    var activeImports = [(parsed: ParsedImport, module: String)]()
++    var modules = Set<String>()
++    var references = [(offset: ByteCount, usr: String?)]()
++    var types = Set<String>()
++    var implicit = Set<String>()
++    var clang = Set<String>()
++}
++
++private final class ImportVisitor: SyntaxVisitor {
++    private(set) var imports = [ImportDeclSyntax]()
++    private(set) var requiresFoundation = false
++
++    override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
++        imports.append(node)
++        return .skipChildren
++    }
++
++    override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
++        if ["objc", "objcMembers", "objc_non_lazy_realization"].contains(node.attributeNameText) {
++            requiresFoundation = true
++        }
++        return .skipChildren
++    }
++}
++
++private extension SourceKittenDictionary {
++    var dependencies: [Self] {
++        let values = value["key.dependencies"] as? [any SourceKitRepresentable] ?? []
++        return values.compactMap { $0 as? [String: any SourceKitRepresentable] }.map(Self.init)
++    }
++
++    var importsClang: Bool {
++        kind == "source.lang.swift.import.module.clang" || dependencies.contains(where: \.importsClang)
++    }
++}
++
++private let swiftTypeRefKinds: Set<String> = [
++    "source.lang.swift.ref.struct",
++    "source.lang.swift.ref.class",
++    "source.lang.swift.ref.enum",
++    "source.lang.swift.ref.protocol",
++    "source.lang.swift.ref.typealias",
++]
++
++private let callAsFunctionUTF8 = Array("callAsFunction".utf8)
++
  private extension SwiftLintFile {
      func getImportUsage(compilerArguments: [String], configuration: UnusedImportConfiguration) -> [ImportUsage] {
 -        var (imports, usrFragments) = getImportsAndUSRFragments(compilerArguments: compilerArguments)
-+        var (imports, usrFragments) = getImportsAndUSRFragments(
-+            compilerArguments: compilerArguments, configuration: configuration
-+        )
++        guard let filePath = path?.filepath else {
++            return []
++        }
  
-         // Always disallow 'Swift' and 'SwiftShims' because they're always available without importing.
-         usrFragments.remove("Swift")
-@@ -155,10 +157,12 @@ private extension SwiftLintFile {
-             : unusedImportUsages
+-        // Always disallow 'Swift' and 'SwiftShims' because they're always available without importing.
+-        usrFragments.remove("Swift")
+-        usrFragments.remove("SwiftShims")
+-        if SwiftVersion.current >= .fiveDotSix {
+-            usrFragments.remove("main")
++        let visitor = ImportVisitor(viewMode: .sourceAccurate)
++        let parsed = imports(visitor)
++        let alwaysKeepImports = Set(configuration.alwaysKeepImports)
++        let hasModuleAlias = compilerArguments.contains("-module-alias")
++        let hasObjCFoundationAttribute = visitor.requiresFoundation
++
++        if !configuration.requireExplicitImports,
++           !parsed.contains(where: { imp in
++               imp.isCheckable
++                   && (hasModuleAlias || !alwaysKeepImports.contains(imp.writtenRootModule))
++                   && !(imp.writtenRootModule == "Foundation" && hasObjCFoundationAttribute)
++           }) {
++            return []
+         }
+ 
+-        var unusedImports = imports.subtracting(usrFragments).subtracting(configuration.alwaysKeepImports)
+-        // Certain Swift attributes requires importing Foundation.
+-        if unusedImports.contains("Foundation"), containsAttributesRequiringFoundation() {
+-            unusedImports.remove("Foundation")
++        guard let index = (try? Request.index(file: filePath, arguments: compilerArguments).sendIfNotDisabled())
++                .map(SourceKittenDictionary.init) else {
++            Issue.indexingError(path: path, ruleID: UnusedImportRule.identifier).print()
++            return []
+         }
+ 
+-        if unusedImports.isNotEmpty {
+-            unusedImports.subtract(
+-                operatorImports(
+-                    arguments: compilerArguments,
+-                    processedTokenOffsets: Set(syntaxMap.tokens.map(\.offset))
++        let indexed = collectIndexedUsage(index: index, parsedImports: parsed)
++        let alwaysAvailableModules: Set<String> = SwiftVersion.current >= .fiveDotSix
++            ? ["Swift", "SwiftShims", "main"]
++            : ["Swift", "SwiftShims"]
++        let allImportedModules = Set(indexed.activeImports.map(\.module))
++        let checkableActiveImports = indexed.activeImports.filter(\.parsed.isCheckable)
++        let currentModule = compilerArguments.drop(while: { $0 != "-module-name" }).dropFirst().first
++        let foundationProtected = hasObjCFoundationAttribute
++            && checkableActiveImports.contains { $0.module == "Foundation" }
++
++        let uniqueUmbrellaByTransitive = uniqueUmbrellas(for: allImportedModules, configuration: configuration)
++        let transitivesByUmbrella = Dictionary(grouping: uniqueUmbrellaByTransitive, by: \.value)
++            .mapValues { $0.map(\.key) }
++        let umbrellasInConfig = Set(configuration.allowedTransitiveImports.map(\.importedModule))
++
++        var usedModules = Set<String>()
++        var searchableImports = Set(checkableActiveImports.map(\.module))
++            .subtracting(alwaysKeepImports)
++            .subtracting(alwaysAvailableModules.subtracting(umbrellasInConfig))
++        if foundationProtected {
++            searchableImports.remove("Foundation")
++        }
++
++        func recordModule(_ rootModule: String, usr: String?) {
++            if rootModule == moduleToLog, let filePath = path, let usr {
++                queuedPrintError(
++                    "[SWIFTLINT_LOG_MODULE_USAGE] \(rootModule) referenced by USR '\(usr)' in file '\(filePath)'"
+                 )
+-            )
++            }
++            guard !alwaysAvailableModules.contains(rootModule) else {
++                return
++            }
++            usedModules.insert(rootModule)
++            searchableImports.remove(rootModule)
++            if !allImportedModules.contains(rootModule),
++               rootModule != currentModule,
++               let umbrella = uniqueUmbrellaByTransitive[rootModule] {
++                searchableImports.remove(umbrella)
++            }
++        }
++
++        func recordCursorInfo(_ cursorInfo: SourceKittenDictionary) {
++            appendUsedImports(cursorInfo: cursorInfo, record: recordModule)
++            for secondaryInfo in cursorInfo.secondarySymbols {
++                appendUsedImports(cursorInfo: secondaryInfo, record: recordModule)
++            }
++        }
++
++        for module in indexed.modules {
++            recordModule(module, usr: "c:@M@\(module)")
++        }
++
++        var queriedOffsets = Set<ByteCount>()
++        var resolved = Set<String>()
++        var opaqueClang = indexed.clang
++        var searching: Bool { configuration.requireExplicitImports || searchableImports.isNotEmpty }
++
++        func query(_ request: Request, usr: String?) {
++            guard let cursor = (try? request.sendIfNotDisabled()).map(SourceKittenDictionary.init) else {
++                if let usr, isClangOrUnknownUSR(usr) { opaqueClang.insert(usr) }
++                Issue.missingCursorInfo(path: path, ruleID: UnusedImportRule.identifier).print()
++                return
++            }
++            recordCursorInfo(cursor)
++            for symbol in [cursor] + cursor.secondarySymbols where symbol.moduleName != nil {
++                if let value = symbol.value["key.usr"] as? String { resolved.insert(value) }
++            }
++            if let usr, isClangOrUnknownUSR(usr), cursor.moduleName == nil, cursor.secondarySymbols.isEmpty {
++                opaqueClang.insert(usr)
++            }
++        }
++
++        func queryRemaining(_ predicate: (String?) -> Bool) {
++            for ref in indexed.references {
++                guard searching else { return }
++                guard predicate(ref.usr), queriedOffsets.insert(ref.offset).inserted else { continue }
++                query(Request.cursorInfoWithoutSymbolGraph(
++                    file: filePath, offset: ref.offset, arguments: compilerArguments
++                ), usr: ref.usr)
++            }
++        }
++
++        if !configuration.requireExplicitImports {
++            let targets = searchableImports.union(searchableImports.flatMap { transitivesByUmbrella[$0] ?? [] })
++            let hints = targets.map { "\($0.utf8.count)\($0)" }
++            queryRemaining { usr in usr.map { name in hints.contains { name.contains($0) } } ?? false }
++            var seen = Set<String>()
++            queryRemaining { usr in
++                guard let module = usr.flatMap(leadingModule(ofSwiftUSR:)), module != currentModule else {
++                    return false
++                }
++                return seen.insert(module).inserted
++            }
++            queryRemaining(isClangOrUnknownUSR)
++        }
++        queryRemaining { _ in true }
++
++        for usr in indexed.types.subtracting(resolved) {
++            guard searching else { break }
++            query(Request.cursorInfoUSR(
++                file: filePath, usr: usr, arguments: compilerArguments, cancelOnSubsequentRequest: false
++            ), usr: usr)
++        }
++
++        let known = allImportedModules.union(currentModule.map { [$0] } ?? [])
++        for usr in indexed.implicit.union(indexed.types).subtracting(resolved) {
++            guard searching else { break }
++            let leading = leadingModule(ofSwiftUSR: usr)
++            let extensions = known.filter { $0 != leading && usr.contains("\($0.utf8.count)\($0)E") }
++            if extensions.isNotEmpty {
++                extensions.forEach { recordModule($0, usr: usr) }
++            } else if let leading {
++                recordModule(leading, usr: usr)
++            }
+         }
+ 
+-        // Find the missing imports, which should be imported, but are not.
+-        let currentModule = (compilerArguments.firstIndex(of: "-module-name")?.advanced(by: 1))
+-            .map { compilerArguments[$0] }
++        var unusedImports = Set(checkableActiveImports.map(\.module))
++            .subtracting(usedModules)
++            .subtracting(alwaysKeepImports)
++        if unusedImports.contains("Foundation"), foundationProtected {
++            unusedImports.remove("Foundation")
++        }
++
++        if unusedImports.isNotEmpty, !opaqueClang.isSubset(of: resolved) {
++            let dependencies = Dictionary(grouping: index.dependencies, by: {
++                $0.name?.split(separator: ".").first.map(String.init) ?? ""
++            })
++            unusedImports = unusedImports.filter { module in
++                guard let providers = dependencies[module] else { return false }
++                return !providers.contains(where: \.importsClang)
++            }
++        }
+ 
+-        var missingImports = usrFragments
+-            .subtracting(imports + [currentModule].compactMap(\.self))
++        var missingImports = usedModules
++            .subtracting(allImportedModules.union(currentModule.map { [$0] } ?? []))
+             .filter { module in
+                 let modulesAllowedToImportCurrentModule = configuration.allowedTransitiveImports
+@@ -128,8 +315,7 @@
+ 
+                 return modulesAllowedToImportCurrentModule.isEmpty ||
+-                    imports.isDisjoint(with: modulesAllowedToImportCurrentModule)
++                    allImportedModules.isDisjoint(with: modulesAllowedToImportCurrentModule)
+             }
+ 
+-        // Check if unused imports were used for transitive imports
+         var foundUmbrellaModules = Set<String>()
+         var foundMissingImports = Set<String>()
+@@ -148,6 +334,8 @@
+         missingImports.subtract(foundMissingImports)
+ 
+-        let unusedImportUsages = rangedAndSortedUnusedImports(of: Array(unusedImports))
+-            .map { ImportUsage.unused(module: $0, range: $1) }
++        let unusedImportUsages = checkableActiveImports
++            .filter { unusedImports.contains($0.module) }
++            .sorted { $0.parsed.removalRange.location < $1.parsed.removalRange.location }
++            .map { ImportUsage.unused(module: $0.module, range: $0.parsed.removalRange) }
+ 
+         return configuration.requireExplicitImports
+@@ -156,153 +344,226 @@
      }
  
 -    func getImportsAndUSRFragments(compilerArguments: [String]) -> (imports: Set<String>, usrFragments: Set<String>) {
-+    func getImportsAndUSRFragments(compilerArguments: [String], configuration: UnusedImportConfiguration)
-+        -> (imports: Set<String>, usrFragments: Set<String>) {
-         var imports = Set<String>()
-         var usrFragments = Set<String>()
-         var nextIsModuleImport = false
-+        var usageTokens = [SwiftLintSyntaxToken]()
-         for token in syntaxMap.tokens {
-             guard let tokenKind = token.kind else {
-                 continue
-@@ -170,6 +174,11 @@ private extension SwiftLintFile {
-             if SyntaxKind.kindsWithoutModuleInfo.contains(tokenKind) {
-                 continue
-             }
-+            guard nextIsModuleImport else {
-+                usageTokens.append(token)
-+                continue
-+            }
-+            nextIsModuleImport = false
-             let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
-                 file: path!.filepath, offset: token.offset, arguments: compilerArguments
-             )
-@@ -177,13 +186,26 @@ private extension SwiftLintFile {
-                 Issue.missingCursorInfo(path: path, ruleID: UnusedImportRule.identifier).print()
-                 continue
+-        var imports = Set<String>()
+-        var usrFragments = Set<String>()
+-        var nextIsModuleImport = false
+-        for token in syntaxMap.tokens {
+-            guard let tokenKind = token.kind else {
+-                continue
+-            }
+-            if tokenKind == .keyword, contents(for: token) == "import" {
+-                nextIsModuleImport = true
+-                continue
+-            }
+-            if SyntaxKind.kindsWithoutModuleInfo.contains(tokenKind) {
+-                continue
+-            }
+-            let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
+-                file: path!.filepath, offset: token.offset, arguments: compilerArguments
+-            )
+-            guard let cursorInfo = (try? cursorInfoRequest.sendIfNotDisabled()).map(SourceKittenDictionary.init) else {
+-                Issue.missingCursorInfo(path: path, ruleID: UnusedImportRule.identifier).print()
+-                continue
++    func imports(_ visitor: ImportVisitor = ImportVisitor(viewMode: .sourceAccurate)) -> [ParsedImport] {
++        visitor.walk(syntaxTree)
++        return visitor.imports.compactMap { node -> ParsedImport? in
++            guard let firstComponent = node.path.first,
++                  let removalRange = removalRange(for: node) else {
++                return nil
              }
 -            if nextIsModuleImport {
 -                nextIsModuleImport = false
@@ -49,100 +315,312 @@ index 64bfca0..6bccdcb 100644
 -                   cursorInfo.kind == "source.lang.swift.ref.module" {
 -                    imports.insert(importedModule)
 -                    continue
--                }
-+            if let importedModule = cursorInfo.moduleName,
-+               cursorInfo.kind == "source.lang.swift.ref.module" {
-+                imports.insert(importedModule)
-+            } else {
-+                usageTokens.append(token)
-+            }
-+        }
-+
-+        // Further tokens change no finding once each import has a use, unless missing imports are findings too
-+        for token in usageTokens {
-+            guard configuration.requireExplicitImports
-+                    || !imports.subtracting(usrFragments).isSubset(of: configuration.alwaysKeepImports) else {
-+                break
-+            }
-+            let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
-+                file: path!.filepath, offset: token.offset, arguments: compilerArguments
-+            )
-+            guard let cursorInfo = (try? cursorInfoRequest.sendIfNotDisabled()).map(SourceKittenDictionary.init) else {
-+                Issue.missingCursorInfo(path: path, ruleID: UnusedImportRule.identifier).print()
-+                continue
++            let rawRoot = firstComponent.name.text
++            let writtenRootModule = rawRoot.hasPrefix("`") && rawRoot.hasSuffix("`") && rawRoot.count >= 2
++                ? String(rawRoot.dropFirst().dropLast())
++                : rawRoot
++            let hasExported = node.attributes.contains(attributeNamed: "_exported")
++            let hasExternalVisibility = node.modifiers.contains { modifier in
++                switch modifier.name.tokenKind {
++                case .keyword(.open), .keyword(.public), .keyword(.package): true
++                default: false
+                 }
              }
- 
-             appendUsedImports(cursorInfo: cursorInfo, usrFragments: &usrFragments)
-@@ -197,19 +219,21 @@ private extension SwiftLintFile {
-         return (imports: imports, usrFragments: usrFragments)
+-
+-            appendUsedImports(cursorInfo: cursorInfo, usrFragments: &usrFragments)
+-
+-            // also collect modules from secondary symbol usage if available
+-            for secondaryInfo in cursorInfo.secondarySymbols {
+-                appendUsedImports(cursorInfo: secondaryInfo, usrFragments: &usrFragments)
+-            }
++            return ParsedImport(
++                writtenRootModule: writtenRootModule,
++                pathStartOffset: ByteCount(firstComponent.positionAfterSkippingLeadingTrivia),
++                syntaxByteRange: ByteCount(node.positionAfterSkippingLeadingTrivia)
++                    ..< ByteCount(node.endPositionBeforeTrailingTrivia),
++                removalRange: removalRange,
++                isCheckable: !hasExported && !hasExternalVisibility
++            )
+         }
+-
+-        return (imports: imports, usrFragments: usrFragments)
      }
  
-+    // The compiler reports a public or package import no declaration of that access uses
-     func rangedAndSortedUnusedImports(of unusedImports: [String]) -> [(String, NSRange)] {
-         unusedImports
-             .compactMap { module in
-                 match(
-                     pattern:
+-    func rangedAndSortedUnusedImports(of unusedImports: [String]) -> [(String, NSRange)] {
+-        unusedImports
+-            .compactMap { module in
+-                match(
+-                    pattern:
 -                          "^((?:open|public|package|internal|fileprivate|private) +)?"
-+                          "^((?:internal|fileprivate|private) +)?"
-                         + "(@(?!_exported)\\w+ +)?import +\(module)\\b.*?\n"
-                 ).first.map { (module, $0.0) }
+-                        + "(@(?!_exported)\\w+ +)?import +\(module)\\b.*?\n"
+-                ).first.map { (module, $0.0) }
++    func removalRange(for node: ImportDeclSyntax) -> NSRange? {
++        guard let nodeRange = stringView.NSRange(
++            start: node.positionAfterSkippingLeadingTrivia,
++            end: node.endPositionBeforeTrailingTrivia
++        ) else {
++            return nil
++        }
++
++        var lineStart = 0
++        var lineEnd = 0
++        stringView.nsString.getLineStart(&lineStart, end: &lineEnd, contentsEnd: nil, for: nodeRange)
++
++        let lastNodeToken = node.lastToken(viewMode: .sourceAccurate)
++        let immediateNext = lastNodeToken?.nextToken(viewMode: .sourceAccurate)
++        let trailingSemicolon: TokenSyntax? = switch immediateNext {
++        case let token? where token.tokenKind == .semicolon
++            && stringView.location(fromByteOffset: ByteCount(token.positionAfterSkippingLeadingTrivia)) < lineEnd:
++            token
++        default:
++            nil
++        }
++        let endToken = trailingSemicolon ?? lastNodeToken
++        let nextToken = endToken?.nextToken(viewMode: .sourceAccurate)
++
++        let onlyWhitespaceBefore = stringView.substring(
++            with: NSRange(location: lineStart, length: nodeRange.location - lineStart)
++        ).allSatisfy { $0 == " " || $0 == "\t" }
++        let noCodeAfterOnLine: Bool = switch nextToken {
++        case nil: true
++        case let token? where token.tokenKind == .endOfFile: true
++        case let token?:
++            stringView.location(fromByteOffset: ByteCount(token.positionAfterSkippingLeadingTrivia)) >= lineEnd
++        }
++
++        if onlyWhitespaceBefore,
++           noCodeAfterOnLine,
++           !crossesLineWithBlockComment(trailing: endToken?.trailingTrivia, leading: nextToken?.leadingTrivia) {
++            return NSRange(location: lineStart, length: lineEnd - lineStart)
++        }
++
++        guard let trailingSemicolon else {
++            return nodeRange
++        }
++
++        let endPosition = if !noCodeAfterOnLine,
++                             let nextToken,
++                             trailingSemicolon.trailingTrivia.allSatisfy(\.isHorizontalWhitespace),
++                             nextToken.leadingTrivia.isEmpty {
++            nextToken.positionAfterSkippingLeadingTrivia
++        } else {
++            trailingSemicolon.endPositionBeforeTrailingTrivia
++        }
++        return stringView.NSRange(start: node.positionAfterSkippingLeadingTrivia, end: endPosition)
++    }
++
++    func crossesLineWithBlockComment(trailing: Trivia?, leading: Trivia?) -> Bool {
++        ((trailing?.pieces ?? []) + (leading?.pieces ?? []))
++            .prefix { !$0.isNewline }
++            .contains { piece in
++                switch piece {
++                case .blockComment(let text), .docBlockComment(let text):
++                    text.contains("\n") || text.contains("\r")
++                default:
++                    false
++                }
              }
-             .sorted(by: { $0.1.location < $1.1.location })
+-            .sorted(by: { $0.1.location < $1.1.location })
      }
  
 -    // Operators are omitted in the editor.open request and thus have to be looked up by the indexsource request
-+    // Operators and subscripts are omitted in the editor.open request and thus have to be looked up by the
-+    // indexsource request
-     func operatorImports(arguments: [String], processedTokenOffsets: Set<ByteCount>) -> Set<String> {
-         guard let index = (try? Request.index(file: path!.filepath, arguments: arguments).sendIfNotDisabled())
-                 .map(SourceKittenDictionary.init) else {
-@@ -227,8 +251,16 @@ private extension SwiftLintFile {
-                let lineOffset = offsetPerLine[Int(line) - 1] {
-                 let offset = lineOffset + column - 1
+-    func operatorImports(arguments: [String], processedTokenOffsets: Set<ByteCount>) -> Set<String> {
+-        guard let index = (try? Request.index(file: path!.filepath, arguments: arguments).sendIfNotDisabled())
+-                .map(SourceKittenDictionary.init) else {
+-            Issue.indexingError(path: path, ruleID: UnusedImportRule.identifier).print()
+-            return []
+-        }
++    func collectIndexedUsage(index: SourceKittenDictionary, parsedImports: [ParsedImport]) -> IndexedUsage {
++        let importByPathOffset = Dictionary(
++            parsedImports.map { ($0.pathStartOffset, $0) },
++            uniquingKeysWith: { first, _ in first }
++        )
++        let importRanges = parsedImports.map(\.syntaxByteRange)
++        let utf8Bytes = Array(contents.utf8)
+ 
+-        let operatorEntities = flatEntities(entity: index).filter { mightBeOperator(kind: $0.kind) }
+-        let offsetPerLine = offsetPerLine()
+-        var imports = Set<String>()
+-
+-        for entity in operatorEntities {
+-            if let line = entity.line,
+-               let column = entity.column,
+-               let lineOffset = offsetPerLine[Int(line) - 1] {
+-                let offset = lineOffset + column - 1
++        var usage = IndexedUsage()
++        var active = Set<ByteCount>()
++        var explicit = Set<String>()
++
++        _ = index.traverseEntitiesDepthFirst { _, entity -> Void? in
++            guard let kind = entity.kind, kind.hasPrefix("source.lang.swift.ref.") else { return nil }
++            let usr = entity.value["key.usr"] as? String
++            let implicit = entity.value["key.is_implicit"] as? Bool == true
++            let module = kind == "source.lang.swift.ref.module"
++                ? entity.name?.split(separator: ".").first.map(String.init) ?? usr.flatMap(rootModule(fromModuleUSR:))
++                : nil
  
 -                // Filter already processed tokens such as static methods that are not operators
 -                guard !processedTokenOffsets.contains(ByteCount(offset)) else { continue }
-+                // Filter already processed tokens such as static methods that are not operators. A dynamic member
-+                // shares its token with the subscript it reads through.
-+                guard entity.kind?.hasPrefix("source.lang.swift.ref.function.subscript") == true
-+                        || !processedTokenOffsets.contains(ByteCount(offset)) else { continue }
-+
-+                // Cursor info at a dynamic member names the member it reaches, and the subscript's USR opens with
-+                // the module declaring it
-+                if let module = (entity.value["key.usr"] as? String).flatMap(leadingModule(ofSwiftUSR:)) {
-+                    imports.insert(module)
-+                }
++            if implicit, let module {
++                usage.modules.insert(module)
++                return nil
++            }
++            if implicit, isClangOrUnknownUSR(usr) {
++                usage.clang.insert(usr ?? "")
++                return nil
++            }
++            guard let line = entity.line, let column = entity.column,
++                  let offset = stringView.byteOffset(forLine: line, bytePosition: column),
++                  utf8Bytes.indices.contains(offset.value) else {
++                if let usr, isClangOrUnknownUSR(usr) { usage.clang.insert(usr) }
++                return nil
++            }
++            if let parsed = importByPathOffset[offset], let module, active.insert(offset).inserted {
++                usage.activeImports.append((parsed: parsed, module: module))
++            }
++            guard !importRanges.contains(where: { $0.contains(offset) }) else { return nil }
++            if let module {
++                usage.modules.insert(module)
++                return nil
++            }
  
-                 let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
-                     file: path!.filepath, offset: ByteCount(offset), arguments: arguments
-@@ -246,6 +278,13 @@ private extension SwiftLintFile {
-         return imports
+-                let cursorInfoRequest = Request.cursorInfoWithoutSymbolGraph(
+-                    file: path!.filepath, offset: ByteCount(offset), arguments: arguments
+-                )
+-                guard let cursorInfo = (try? cursorInfoRequest.sendIfNotDisabled())
+-                        .map(SourceKittenDictionary.init) else {
+-                    Issue.missingCursorInfo(path: path, ruleID: UnusedImportRule.identifier).print()
+-                    continue
++            let bytes = utf8Bytes[offset.value...]
++            let macro = bytes.first == 0x40 || bytes.first == 0x23
++            let subscriptRef = kind.hasPrefix("source.lang.swift.ref.function.subscript")
++            let shorthand = kind == "source.lang.swift.ref.function.constructor" && bytes.first == 0x5B
++            let call = entity.name?.hasPrefix("callAsFunction(") == true && !bytes.starts(with: callAsFunctionUTF8)
++            if implicit || shorthand || call {
++                if let usr, usr.hasPrefix("s:") {
++                    if macro && swiftTypeRefKinds.contains(kind) {
++                        usage.types.insert(usr)
++                    } else if macro || subscriptRef || shorthand || call {
++                        usage.implicit.insert(usr)
++                    }
+                 }
++                return nil
++            }
+ 
+-                appendUsedImports(cursorInfo: cursorInfo, usrFragments: &imports)
++            if kind.hasPrefix("source.lang.swift.ref.var."), offset.value > 0,
++               [0x24, 0x5F].contains(utf8Bytes[offset.value - 1]) {
++                return nil
+             }
++            if let usr, usr.isNotEmpty, !explicit.insert(usr).inserted { return nil }
++            usage.references.append((offset, usr))
++            return nil
+         }
+-
+-        return imports
++        return usage
      }
  
-+    func leadingModule(ofSwiftUSR usr: String) -> String? {
-+        guard usr.hasPrefix("s:") else { return nil }
-+        let mangled = usr.dropFirst(2)
-+        let digits = mangled.prefix(while: \.isWholeNumber)
-+        return Int(digits).map { String(mangled.dropFirst(digits.count).prefix($0)) }
-+    }
-+
-     func flatEntities(entity: SourceKittenDictionary) -> [SourceKittenDictionary] {
-         let entities = entity.entities
-         if entities.isEmpty {
-@@ -275,10 +314,15 @@ private extension SwiftLintFile {
-         return [
-             "source.lang.swift.ref.function.operator",
-             "source.lang.swift.ref.function.method.static",
-+            "source.lang.swift.ref.function.subscript",
-         ].contains { kind.hasPrefix($0) }
+-    func flatEntities(entity: SourceKittenDictionary) -> [SourceKittenDictionary] {
+-        let entities = entity.entities
+-        if entities.isEmpty {
+-            return [entity]
++    func uniqueUmbrellas(
++        for importedModules: Set<String>,
++        configuration: UnusedImportConfiguration
++    ) -> [String: String] {
++        var umbrellasByTransitive = [String: Set<String>]()
++        for entry in configuration.allowedTransitiveImports where importedModules.contains(entry.importedModule) {
++            for transitive in entry.transitivelyImportedModules where !importedModules.contains(transitive) {
++                umbrellasByTransitive[transitive, default: []].insert(entry.importedModule)
++            }
+         }
+-        return [entity] + entities.flatMap { flatEntities(entity: $0) }
++        return umbrellasByTransitive.compactMapValues(\.onlyElement)
      }
  
-     func appendUsedImports(cursorInfo: SourceKittenDictionary, usrFragments: inout Set<String>) {
-+        // Each C header of the SDK's include folder is a module of its own, which `Darwin` reexports
-+        if (cursorInfo.value["key.filepath"] as? String)?.contains("/usr/include/") == true {
-+            usrFragments.insert("Darwin")
+-    func offsetPerLine() -> [Int: Int64] {
+-        Dictionary(
+-            uniqueKeysWithValues: contents.bridge()
+-                .components(separatedBy: "\n")
+-                .map { Int64($0.bridge().lengthOfBytes(using: .utf8)) }
+-                .reduce(into: [0]) { result, length in
+-                    let newLineCharacterLength = Int64(1)
+-                    let lineLength = length + newLineCharacterLength
+-                    result.append(contentsOf: [(result.last ?? 0) + lineLength])
+-                }
+-                .enumerated()
+-                .map { ($0.offset, $0.element) }
+-        )
++    func isClangOrUnknownUSR(_ usr: String?) -> Bool {
++        guard let usr, usr.isNotEmpty else {
++            return true
 +        }
-         if let rootModuleName = cursorInfo.moduleName?.split(separator: ".").first.map(String.init) {
-             usrFragments.insert(rootModuleName)
-             if rootModuleName == moduleToLog, let filePath = path, let usr = cursorInfo.value["key.usr"] as? String {
++        return usr.hasPrefix("c:") || usr.hasPrefix("s:So") || usr.hasPrefix("s:SC")
+     }
+ 
+-    // Operators that are a part of some body are reported as method.static
+-    func mightBeOperator(kind: String?) -> Bool {
+-        guard let kind else { return false }
+-        return [
+-            "source.lang.swift.ref.function.operator",
+-            "source.lang.swift.ref.function.method.static",
+-        ].contains { kind.hasPrefix($0) }
++    func rootModule(fromModuleUSR usr: String) -> String? {
++        guard usr.hasPrefix("c:@M@") else {
++            return nil
++        }
++        let root = usr.dropFirst(5).prefix { $0 != "@" }
++        return root.isEmpty ? nil : String(root)
+     }
+ 
+-    func appendUsedImports(cursorInfo: SourceKittenDictionary, usrFragments: inout Set<String>) {
+-        if let rootModuleName = cursorInfo.moduleName?.split(separator: ".").first.map(String.init) {
+-            usrFragments.insert(rootModuleName)
+-            if rootModuleName == moduleToLog, let filePath = path, let usr = cursorInfo.value["key.usr"] as? String {
+-                queuedPrintError(
+-                    "[SWIFTLINT_LOG_MODULE_USAGE] \(rootModuleName) referenced by USR '\(usr)' in file '\(filePath)'"
+-                )
+-            }
++    func leadingModule(ofSwiftUSR usr: String) -> String? {
++        guard usr.hasPrefix("s:") else {
++            return nil
+         }
++        let bytes = usr.utf8.dropFirst(2)
++        guard let first = bytes.first, first >= 0x31, first <= 0x39 else {
++            return nil
++        }
++        let digits = bytes.prefix { $0 >= 0x30 && $0 <= 0x39 }
++        guard let length = Int(String(decoding: digits, as: UTF8.self)) else {
++            return nil
++        }
++        let remainder = bytes.dropFirst(digits.count)
++        guard remainder.count >= length else {
++            return nil
++        }
++        return String(decoding: remainder.prefix(length), as: UTF8.self)
+     }
+ 
+-    /// Returns whether or not the file contains any attributes that require the Foundation module.
+-    func containsAttributesRequiringFoundation() -> Bool {
+-        guard contents.contains("@objc") else {
+-            return false
++    func appendUsedImports(cursorInfo: SourceKittenDictionary, record: (String, String?) -> Void) {
++        let usr = cursorInfo.value["key.usr"] as? String
++        if (cursorInfo.value["key.filepath"] as? String)?.contains("/usr/include/") == true {
++            record("Darwin", usr)
+         }
+-
+-        func containsAttributesRequiringFoundation(dict: SourceKittenDictionary) -> Bool {
+-            let attributesRequiringFoundation = SwiftDeclarationAttributeKind.attributesRequiringFoundation
+-            if !attributesRequiringFoundation.isDisjoint(with: dict.enclosedSwiftAttributes) {
+-                return true
+-            }
+-            return dict.substructure.contains(where: containsAttributesRequiringFoundation)
++        if let rootModuleName = cursorInfo.moduleName?.split(separator: ".").first.map(String.init) {
++            record(rootModuleName, usr)
+         }
+-
+-        return containsAttributesRequiringFoundation(dict: structureDictionary)
+     }
+ }
