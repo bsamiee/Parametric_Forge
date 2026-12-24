@@ -38,7 +38,7 @@ let
     "--rtlib=compiler-rt"
     "--unwindlib=libunwind"
     "-fuse-ld=lld"
-    "-idirafter ${libc_dev}/include"
+    "--sysroot=${libc_dev}"
     "-B${libc_lib}/lib"
     "$-Wl,-L${out}/lib,-L${libc_lib}/lib"
   ];
@@ -66,7 +66,8 @@ let
             --replace-fail 'ctx.hasDynsym = !ctx.sharedFiles.empty() || ctx.arg.isPic;' \
             'ctx.hasDynsym = !ctx.sharedFiles.empty() || ctx.arg.isPic;
             if (ctx.arg.ekind == ELF64LEKind && ctx.arg.emachine == ${hostMachine} && !ctx.arg.relocatable &&
-                !ctx.arg.shared && !ctx.arg.oFormatBinary && !ctx.sharedFiles.empty() && ctx.arg.sysroot.empty() &&
+                !ctx.arg.shared && !ctx.arg.oFormatBinary && !ctx.sharedFiles.empty() &&
+                (ctx.arg.sysroot.empty() || ctx.arg.sysroot == "${libc_dev}") &&
                 !args.hasArg(OPT_dynamic_linker, OPT_no_dynamic_linker)) {
               ctx.arg.dynamicLinker = "${stdenv.cc.bintools.dynamicLinker}";
               if (!ctx.arg.rpath.empty())
