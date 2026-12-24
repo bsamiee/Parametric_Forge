@@ -29,7 +29,6 @@
       ];
     };
     jobs = 4;
-    builder.speedFactor = 2;
     os = [
       {
         nix.settings = {
