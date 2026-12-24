@@ -242,6 +242,7 @@ let
         homepage = "https://boat.dev/";
         source = {
           kind = "git";
+          cadence = "nightly";
           url = "https://github.com/ariana-dot-dev/agent-server.git";
           ref = "refs/tags/boat-cli-v*";
           tagPrefix = "boat-cli-v";
