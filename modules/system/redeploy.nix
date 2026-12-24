@@ -40,8 +40,6 @@ in
 
       targets = lib.filterAttrs (name: peer: name == host.name || peer.activate) hosts;
       linux = lib.attrNames (lib.filterAttrs (_: peer: peer.class == "nixos") targets);
-      hasPeers = lib.length (lib.attrNames targets) > 1;
-      hasLinuxPeers = lib.length linux > 1;
       builders =
         lib.attrValues hosts
         |> lib.filter (peer: peer.builder != null)
@@ -127,39 +125,32 @@ in
 
       # --- [COMMANDS]
 
-      commands =
-        lib.optionalAttrs (linux != [ ]) {
-          boot = {
-            description = "Stage NixOS hosts for their next boot";
-            flags = lib.optionalAttrs hasLinuxPeers {
-              "--all" = "Stage all managed NixOS hosts";
-            };
-            completion.positionalany = linux;
-          };
-        }
-        // {
-          switch = {
-            description = "Switch this host${lib.optionalString hasPeers ", named hosts, or --all managed hosts"}";
-            flags = {
-              "--force" = "Run the local activation steps even when their inputs match";
-            }
-            // lib.optionalAttrs hasPeers {
-              "--all" = "Switch this host and all managed peers";
-            }
-            // lib.optionalAttrs isDarwin {
-              "--upgrade" = "Upgrade Homebrew packages, App Store apps and Xcode after switching this Mac";
-            };
-            completion.positionalany = lib.attrNames targets;
-          };
-          clean = {
-            description = "Clean tool caches, then collect and deduplicate the store";
-            flags."-n, --dry" = "Print the plan without changing anything";
-          };
-          pins.description = "Compare project shell tools with the platform checkout";
-        }
-        // lib.optionalAttrs isDarwin {
-          upgrade.description = "Upgrade Homebrew packages, App Store apps, and Xcode, then clean";
+      commands = {
+        boot = {
+          description = "Stage NixOS hosts for their next boot";
+          flags."--all" = "Stage all managed NixOS hosts";
+          completion.positionalany = linux;
         };
+        switch = {
+          description = "Switch this host, named hosts, or --all managed hosts";
+          flags = {
+            "--all" = "Switch this host and all managed peers";
+            "--force" = "Run the local activation steps even when their inputs match";
+          }
+          // lib.optionalAttrs isDarwin {
+            "--upgrade" = "Upgrade Homebrew packages, App Store apps and Xcode after switching this Mac";
+          };
+          completion.positionalany = lib.attrNames targets;
+        };
+        clean = {
+          description = "Clean tool caches, then collect and deduplicate the store";
+          flags."-n, --dry" = "Print the plan without changing anything";
+        };
+        pins.description = "Compare project shell tools with the platform checkout";
+      }
+      // lib.optionalAttrs isDarwin {
+        upgrade.description = "Upgrade Homebrew packages, App Store apps, and Xcode, then clean";
+      };
 
       redeploy = pkgs.writeShellApplication {
         name = "redeploy";
@@ -172,8 +163,8 @@ in
           pkgs.flock
           pkgs.jq
           config.programs.parallel.package
+          pkgs.openssh
         ]
-        ++ lib.optional hasPeers pkgs.openssh
         ++ lib.optional isDarwin pkgs.findutils;
         text = ''
           shopt -s array_expand_once extglob inherit_errexit
@@ -186,33 +177,31 @@ in
           child_pid=""
           child_target=""
           active_bypass=""
-          ${lib.optionalString hasPeers ''
+          remote_pid=""
+          remote_in=""
+          remote_out=""
+          Lock.release() {
+            [[ -z $remote_out ]] || exec {remote_out}>&-
+            [[ -z $remote_in ]] || exec {remote_in}<&-
+            [[ -z $remote_pid ]] || {
+              kill "$remote_pid" 2>/dev/null || :
+              wait "$remote_pid" 2>/dev/null || :
+            }
             remote_pid=""
             remote_in=""
             remote_out=""
-            Lock.release() {
-              [[ -z $remote_out ]] || exec {remote_out}>&-
-              [[ -z $remote_in ]] || exec {remote_in}<&-
-              [[ -z $remote_pid ]] || {
-                kill "$remote_pid" 2>/dev/null || :
-                wait "$remote_pid" 2>/dev/null || :
-              }
-              remote_pid=""
-              remote_in=""
-              remote_out=""
-            }
-            Lock.remote() {
-              coproc Held { exec ssh -T -oControlMaster=no -oControlPath=none "$1" ${lib.escapeShellArg "${claim} && echo && exec cat"} 9<&-; }
-              remote_pid=$!
-              remote_in=''${Held[0]-}
-              remote_out=''${Held[1]-}
-              [[ -n $remote_in ]] && read -r -u "$remote_in"
-            }
-          ''}
+          }
+          Lock.remote() {
+            coproc Held { exec ssh -T -oControlMaster=no -oControlPath=none "$1" ${lib.escapeShellArg "${claim} && echo && exec cat"} 9<&-; }
+            remote_pid=$!
+            remote_in=''${Held[0]-}
+            remote_out=''${Held[1]-}
+            [[ -n $remote_in ]] && read -r -u "$remote_in"
+          }
           cleanup() {
             [[ -z $active_bypass ]] || rm -f -- "$active_bypass"
             active_bypass=""
-            ${lib.optionalString hasPeers "Lock.release"}
+            Lock.release
           }
           on_signal() {
             local -i sig=$BASH_TRAPSIG
@@ -337,10 +326,8 @@ in
             printf '%s\n' "$usage" ${
               lib.escapeShellArgs (lib.mapAttrsToList (name: c: "  ${name}  ${c.description}") commands)
             }
-            printf '  switch [HOST...${lib.optionalString hasPeers "|--all"}] [--force]${lib.optionalString isDarwin " [--upgrade]"} [-- NH_ARGS...]\n'
-            ${lib.optionalString (
-              linux != [ ]
-            ) "printf '  boot [HOST...${lib.optionalString hasLinuxPeers "|--all"}] [-- NH_ARGS...]\\n'"}
+            printf '  switch [HOST...|--all] [--force]${lib.optionalString isDarwin " [--upgrade]"} [-- NH_ARGS...]\n'
+            printf '  boot [HOST...|--all] [-- NH_ARGS...]\n'
           }
           switch_host() {
             local name=$1
@@ -350,7 +337,7 @@ in
             esac
           }
           Cmd.switch() { deploy switch "$@"; }
-          ${lib.optionalString (linux != [ ]) ''Cmd.boot() { deploy boot "$@"; }''}
+          Cmd.boot() { deploy boot "$@"; }
           deploy() {
             exec ${nix} run "$NH_FLAKE#"${lib.escapeShellArg "${host.class}Configurations.${host.name}.config.home-manager.users.${host.user}.local.redeploy.package"} -- activate --default ${lib.escapeShellArg host.name} "$@"
           }
