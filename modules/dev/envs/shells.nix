@@ -155,17 +155,11 @@ let
                   ${variable.name}="${variable.value}"; [[ -n ''$${variable.name} ]] && export ${variable.name} || unset ${variable.name}
                 '') ordered}
                 ${lib.optionalString (launchers != [ ]) ''
-                  case ''${CI-} in
-                    ""|0|[Ff][Aa][Ll][Ss][Ee]) _cache=1 ;;
-                    *) _cache=''${SCCACHE_BUCKET-}''${SCCACHE_AZURE_BLOB_CONTAINER-}''${SCCACHE_GCS_BUCKET-}''${SCCACHE_REDIS_ENDPOINT-}''${SCCACHE_REDIS_CLUSTER_ENDPOINTS-}''${SCCACHE_MEMCACHED_ENDPOINT-}''${SCCACHE_WEBDAV_ENDPOINT-}''${SCCACHE_OSS_BUCKET-}''${SCCACHE_COS_BUCKET-}
-                       [[ ''${SCCACHE_GHA_ENABLED-} =~ ^([Tt][Rr][Uu][Ee]|[Oo][Nn]|1)$ && -n ''${ACTIONS_RESULTS_URL-} && -n ''${ACTIONS_RUNTIME_TOKEN-} ]] && _cache=1 ;;
-                  esac
-                  if [[ -n $_cache ]] && type -P sccache >/dev/null; then
+                  if type -P sccache >/dev/null; then
                     export ${lib.concatMapStringsSep " " (key: "${key}=sccache") launchers}
                   else
                     unset ${toString launchers}
                   fi
-                  unset _cache
                 ''}
                 ${lib.concatMapAttrsStringSep "\n" (link: target: ''
                   [[ "$PRJ_ROOT/${link}" -ef ${lib.escapeShellArg target} ]] || { mkdir -p -- "$PRJ_ROOT/${dirOf link}" && ln -sfn -- ${lib.escapeShellArg target} "$PRJ_ROOT/${link}"; }
