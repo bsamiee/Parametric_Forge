@@ -23,28 +23,13 @@ mkPackageOverride pkgs.sccache (
     patches = [ ../modules/packages/patches/sccache-lint-drivers.patch ];
     nativeBuildInputs = old.nativeBuildInputs ++ [ makeBinaryWrapper ];
     postInstall = old.postInstall or "" + ''
-      wrapProgram "$out/bin/${finalAttrs.meta.mainProgram}" ${
-        lib.escapeShellArgs (
-          lib.concatLists (
-            lib.mapAttrsToList
-              (name: value: [
-                "--set-default"
-                "SCCACHE_${name}"
-                value
-              ])
-              (
-                {
-                  ALLOW_INCREMENTAL = "1";
-                  BASEDIRS_GIT_ROOT = "1";
-                  BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH";
-                  CACHE_PROC_MACROS = "1";
-                  MAX_FRAME_LENGTH = "4294967295";
-                }
-                // lib.optionalAttrs stdenv.hostPlatform.isDarwin { CACHE_MULTIARCH = "1"; }
-              )
-          )
-        )
-      }
+      wrapProgram "$out/bin/${finalAttrs.meta.mainProgram}" \
+        --set-default SCCACHE_ALLOW_INCREMENTAL 1 \
+        --set-default SCCACHE_BASEDIRS_GIT_ROOT 1 \
+        --set-default SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH \
+        --set-default SCCACHE_CACHE_PROC_MACROS 1 \
+        --set-default SCCACHE_MAX_FRAME_LENGTH 4294967295 \
+        ${lib.optionalString stdenv.hostPlatform.isDarwin "--set-default SCCACHE_CACHE_MULTIARCH 1"}
     '';
     passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
     meta = old.meta // {

@@ -12,7 +12,7 @@ in
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   local.secrets.refs.SCCACHE_WEBDAV_PASSWORD = {
-    item = "NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN";
+    inherit (refs.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) item field;
     session = true;
   };
 
@@ -55,14 +55,12 @@ in
             }
           ];
           inherit root;
-          extraConfig = ''
+          locations."/".extraConfig = ''
             client_max_body_size 0;
             client_body_temp_path ${dirOf root}/client_body;
-          '';
-          locations."/".extraConfig = ''
             dav_methods PUT;
             create_full_put_path on;
-            limit_except GET HEAD {
+            limit_except GET {
               auth_basic ${store};
               auth_basic_user_file ${opnix.templatePaths.${store}};
             }
@@ -72,7 +70,7 @@ in
       systemd.tmpfiles.settings.${store}.${root}.d = {
         inherit (nginx) user group;
         mode = "0750";
-        age = "14d";
+        age = "mM:14d";
       };
     };
 }
