@@ -1128,6 +1128,7 @@ in
                 };
                 auth.disable_login_form = true;
                 users.default_theme = theme.polarity;
+                database.path = "${dirOf config.services.grafana.settings.server.socket}/grafana.db";
                 security.secret_key = "$__file{${grafanaKeyPath}}";
               };
               provision = {
