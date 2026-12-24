@@ -30,7 +30,7 @@ jobs:
 
     plan:
         name: Plan
-        runs-on: ubuntu-26.04-arm
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['aarch64-linux'].runner }}
         timeout-minutes: 15
         permissions:
             actions: read # Check existing recovery archives on dispatch
@@ -209,7 +209,7 @@ jobs:
         name: Release
         needs: [plan, build]
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main' && !failure() && !cancelled() }}
-        runs-on: ubuntu-26.04
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 60
         concurrency:
             group: ${{ github.workflow }}-publish

@@ -42,7 +42,7 @@ jobs:
 
     update:
         name: Update pins
-        runs-on: ubuntu-26.04
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 60
         environment:
             name: pins

@@ -119,4 +119,4 @@ Name a checkout `git+file://$PWD` in `builtins.getFlake`. A bare path (`toString
 
 `nix run .#blender-sdk-reference -- <directory>` replaces the Blender reference on macOS and x86-64 Linux. It runs `make python_stubs` with the pinned daily and its Git LFS checkout. `nix run .#rhino-sdk-reference -- <directory>` replaces the Rhino reference on macOS with the managed assemblies from the pinned disk image and the pinned C++ SDK.
 
-[Cache workflow](.github/workflows/build-cache.yml) selects the runners for each system.
+`runners` of the [CI plan](modules/repo/ci.nix) names each system's runner. Job `build` takes its row from that plan. Jobs `plan`, `release` and `update` read repository variable `CI_RUNNERS`, which the cloud stack writes from `lib.infrastructure` at its own pin of this flake.
