@@ -159,7 +159,18 @@ stdenvNoCC.mkDerivation {
     ''}
     runHook postInstall
   '';
-  passthru.colabEnv = mkEnv ./colab [ ];
+  passthru.colabEnv = mkEnv ./colab [
+    (final: prev: {
+      google-colab-cli = prev.google-colab-cli.overrideAttrs (old: {
+        postInstall = (old.postInstall or "") + ''
+          substituteInPlace "$out/${final.python.sitePackages}/colab_cli/client.py" \
+            --replace-fail 'def _issue_request(' 'def _issue_request[T: BaseModel = BaseModel](' \
+            --replace-fail 'schema: Optional[BaseModel] = None' 'schema: type[T] | None = None' \
+            --replace-fail $'    ):\n        parsed_endpoint =' $'    ) -> T | None:\n        parsed_endpoint ='
+        '';
+      });
+    })
+  ];
   meta = {
     description = "Pure-Nix Python CLI bundle built from uv.lock via uv2nix";
     outputsToInstall = [ "headless" ] ++ lib.optional isDarwin "out";

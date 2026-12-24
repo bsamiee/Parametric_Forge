@@ -13,7 +13,7 @@ const json = { "content-type": "application/json" };
 
 // --- [LEASE] ---------------------------------------------------------------------------
 
-type LeaseEvent = { status?: string; ready?: string; error?: string; ping?: boolean };
+type LeaseEvent = { progress: string } | { log: string } | { ready: string } | { error: string } | { ping: true };
 
 const progress = (context: ExtensionContext | undefined, message?: string) =>
     context?.mode === "rpc" ? context.ui.setStatus(provider, message) : context?.ui.setWorkingMessage(message);
@@ -32,7 +32,15 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 async function refusal(response: Response): Promise<Error> {
     const body = await response.text();
-    return failure(body.startsWith("{") ? ((JSON.parse(body) as LeaseEvent).error ?? body) : body);
+    if (!response.headers.get("content-type")?.toLowerCase().includes("json")) return failure(body);
+    try {
+        const payload: { error?: string | { message?: string } } | null = JSON.parse(body);
+        const error = payload?.error;
+        const message = typeof error === "string" ? error : error?.message;
+        return failure(typeof message === "string" ? message : body);
+    } catch {
+        return failure(body);
+    }
 }
 
 async function waitFor<T>(result: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -54,11 +62,10 @@ function lease(model: string, context: ExtensionContext | undefined) {
         const response = await request(`/colab/leases/${key}`);
         if (!response.ok || !response.body) throw await refusal(response);
         for await (const line of createInterface({ input: Readable.fromWeb(response.body) })) {
-            const event = JSON.parse(line) as LeaseEvent;
-            if (event.ping) continue;
-            if (event.ready) return `${service}${event.ready}`;
-            if (event.error) throw failure(event.error);
-            if (event.status && /^(Requesting |Downloading |Loading |Ready |\[colab\])/.test(event.status)) progress(context, event.status);
+            const event: LeaseEvent = JSON.parse(line);
+            if ("ready" in event) return `${service}${event.ready}`;
+            if ("error" in event) throw failure(event.error);
+            if ("progress" in event) progress(context, event.progress);
         }
         throw failure("The service closed the lease before it was ready.");
     });
@@ -114,11 +121,9 @@ async function* relay(
 
 export default function colab(pi: ExtensionAPI) {
     const transport = openAICompletionsApi();
-    const interactive =
-        !process.env.T3_PI_CACHE_SESSION_ID &&
-        !process.argv.some(
-            (arg) => arg === "--no-extensions" || /\/t3-pi-(?:compaction-[^/]+\/compaction|suggestion-[^/]+\/suggestion-guard)\.ts$/.test(arg),
-        );
+    const args = process.argv.slice(2);
+    const background = Boolean(process.env.T3_PI_CACHE_SESSION_ID) || args.includes("--no-extensions") || args.includes("-ne");
+    const forkedRpc = args.includes("--no-session") || args.some((arg) => arg === "--fork" || arg.startsWith("--fork="));
     let context: ExtensionContext | undefined;
     let inTurn = false;
     let runtime: ReturnType<typeof lease> | undefined;
@@ -155,7 +160,7 @@ export default function colab(pi: ExtensionAPI) {
             return lazyStream(
                 model,
                 async () => {
-                    if (!interactive) throw new Error("Colab opens for interactive turns only.");
+                    if (background || (context?.mode === "rpc" && forkedRpc)) throw new Error("Colab opens for interactive turns only.");
                     const active = acquire(model.id);
                     const baseUrl = await waitFor(active.ready, signal);
                     const events = transport.streamSimple({ ...model, baseUrl }, transcript, {

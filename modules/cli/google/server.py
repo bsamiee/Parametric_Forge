@@ -1,10 +1,10 @@
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, redirect_stdout, suppress
+import ctypes
 import hashlib
 from http.client import HTTPException
 import json
 import os
 from pathlib import Path
-import re
 import signal
 import subprocess
 import sys
@@ -26,16 +26,24 @@ PID = ROOT / "llama.pid"
 SETUP_SECONDS = 45 * 60
 PROGRESS_SECONDS = 10
 
+# --- [EVENTS] ---------------------------------------------------------------------------
+
+
+def emit(**event: Any) -> None:
+    print(json.dumps(event), file=sys.__stdout__, flush=True)
+
+
 # --- [ENGINE] ---------------------------------------------------------------------------
 
 
 def cuda_build(builds: dict[str, list[str]], /) -> str:
-    driver = subprocess.check_output(["nvidia-smi"], text=True)
+    version = ctypes.c_int()
+    if code := ctypes.CDLL("libcuda.so.1").cuDriverGetVersion(ctypes.byref(version)):
+        raise RuntimeError(f"cuDriverGetVersion failed ({code})")
+    installed = divmod(version.value // 10, 100)
     parsed = {tuple(map(int, key.split("."))): key for key in builds}
-    if match := re.search(r"CUDA Version: (\d+)\.(\d+)", driver):
-        installed = tuple(map(int, match.groups()))
-        if best := max((ver for ver in parsed if ver <= installed), default=None):
-            return parsed[best]
+    if (best := max((ver for ver in parsed if ver <= installed), default=None)) is not None:
+        return parsed[best]
     raise RuntimeError(f"NVIDIA driver supports none of {', '.join(sorted(builds))}")
 
 
@@ -62,7 +70,7 @@ def ensure_engine(engine: dict[str, Any], /) -> Path:
         staged = Path(scratch) / target.name
         staged.mkdir()
         names = [extract(staged, prefix, digest) for prefix, digest in zip(("cudart-llama", "llama"), engine["cuda"][cuda], strict=True)]
-        print("Installed", *names, flush=True)
+        emit(progress=f"Installed {' '.join(names)}")
         staged.rename(target)
     return target
 
@@ -92,7 +100,7 @@ def ensure_weights(model: dict[str, Any], /) -> None:
     placement = {WEIGHTS: missing_disk, SHARED: missing_shm}
     active = {directory: paths for directory, paths in placement.items() if paths}
     if active:
-        print(f"Downloading {model['id']}…", flush=True)
+        emit(progress=f"Downloading {model['id']}…")
         env = os.environ | {
             "HF_XET_CHUNK_CACHE_SIZE_BYTES": "0",
             "HF_XET_HIGH_PERFORMANCE": "1",
@@ -107,7 +115,7 @@ def ensure_weights(model: dict[str, Any], /) -> None:
             while not done.wait(PROGRESS_SECONDS):
                 total = (dir_bytes(WEIGHTS) + dir_bytes(SHARED)) / 1024**3
                 elapsed = int(time.monotonic() - started)
-                print(f"Downloading {model['id']} · {total:.1f} GiB ({elapsed // 60}m{elapsed % 60:02d}s)", flush=True)
+                emit(progress=f"Downloading {model['id']} · {total:.1f} GiB ({elapsed // 60}m{elapsed % 60:02d}s)")
 
         reporter = threading.Thread(target=heartbeat, daemon=True)
         reporter.start()
@@ -153,6 +161,8 @@ def healthy(http: urllib.request.OpenerDirector, port: int, model_id: str, /) ->
         match probe(http, port, "v1/models"):
             case {"data": [{"id": active, "meta": {"n_ctx": int(ctx)}}]} if active == model_id:
                 return ctx
+            case _:
+                return None
     return None
 
 
@@ -204,7 +214,7 @@ def launch(bundle: Path, model: dict[str, Any], port: int, /) -> None:
 
 def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, deadline: float, /) -> int:
     while time.monotonic() < deadline:
-        if ctx := healthy(http, port, model_id):
+        if (ctx := healthy(http, port, model_id)) is not None:
             return ctx
         if not alive(PID):
             tail = LOG.read_bytes()[-2400:].decode(errors="replace") if LOG.is_file() else ""
@@ -222,17 +232,17 @@ def main() -> None:
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + SETUP_SECONDS
 
-    if not (ctx := healthy(http, port, model["id"])):
+    if (ctx := healthy(http, port, model["id"])) is None:
         ROOT.mkdir(parents=True, exist_ok=True)
         bundle = ensure_engine(model["engine"])
         ensure_weights(model)
         if not alive(PID):
-            print(f"Loading {model['id']}…", flush=True)
+            emit(progress=f"Loading {model['id']}…")
             launch(bundle, model, port)
         ctx = wait_ready(http, port, model["id"], deadline)
 
-    print(f"Ready · {model['id']} · {ctx:,} tokens", flush=True)
-    print(json.dumps({"ready": True, "model": model["id"], "port": port, "n_ctx": ctx}), file=sys.__stdout__, flush=True)
+    emit(progress=f"Ready · {model['id']} · {ctx:,} tokens")
+    emit(ready=True, model=model["id"], port=port, n_ctx=ctx)
 
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: sys.exit(0))
@@ -241,9 +251,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    old_stdout = sys.stdout
-    sys.stdout = sys.stderr
-    try:
+    with redirect_stdout(sys.stderr):
         main()
-    finally:
-        sys.stdout = old_stdout

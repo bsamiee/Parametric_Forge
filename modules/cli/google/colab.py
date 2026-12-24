@@ -11,7 +11,7 @@ import shlex
 import socket
 import sys
 import tempfile
-from typing import Any
+from typing import Any, override
 from urllib.parse import urljoin
 from uuid import uuid4
 
@@ -58,6 +58,7 @@ class Account(common.State):
         self.use_public_api = True
 
     @property
+    @override
     def client(self) -> Client:
         self._client = self._client or Client(Prod(), AuthorizedSession(Credentials.from_authorized_user_file(self.adc)), use_public_api=True, settings_store=self.settings_store)
         return self._client
@@ -82,15 +83,19 @@ def list_matching(account: Account, spec: dict[str, str], /) -> Runtime | None:
     except (ColabRequestError, GoogleAuthError, OSError, RequestException) as error:
         print(f"[colab] {account.name} could not list runtimes: {error}", flush=True)
         return None
-    runtimes = listed.runtimes if listed and listed.runtimes else ()
+    runtimes = listed.runtimes if listed is not None and listed.runtimes is not None else ()
     matching = [rt for rt in runtimes if rt.runtime_spec.model_dump(mode="json") == spec]
     return next((rt for rt in matching if rt.name.startswith(f"runtimes/{PREFIX}")), matching[0] if matching else None)
 
 
 def adc_email(path: Path, /) -> str | None:
     with suppress(OSError, ValueError):
-        account = json.loads(path.read_bytes()).get("account")
-        return account.strip().lower() if isinstance(account, str) and account.strip() else None
+        payload: object = json.loads(path.read_bytes())
+        match payload:
+            case {"account": str(account)} if account.strip():
+                return account.strip().lower()
+            case _:
+                return None
     return None
 
 
@@ -109,12 +114,12 @@ def allocate(account: Account, name: str, spec: dict[str, str], report: Callable
     if created is None:
         return None, "EMPTY_RESPONSE"
     waits = (call(account, f"/v1/{created.name}:wait", Operation, params={"timeout": "30s"}) for _ in range(WAITS))
-    final = created if created.done else next((wait for wait in waits if wait and wait.done), created)
+    final = created if created.done is True else next((wait for wait in waits if wait is not None and wait.done is True), created)
     match final:
         case Operation(done=True, error=None, response=granted) if granted is not None:
             return Runtime.model_validate(granted), ""
         case Operation(done=True, error=Status(details=details, message=message)):
-            reason = next((detail["reason"] for detail in details or () if "reason" in detail), message or "REFUSED")
+            reason = next((str(detail["reason"]) for detail in details or () if "reason" in detail), message or "REFUSED")
             report(f"[colab] {account.name} refused {spec['accelerator']}: {reason}")
             return None, reason
         case _:
@@ -236,7 +241,7 @@ class Lease:
             try:
                 await asyncio.wait_for(self.stirred.wait(), None if self.active or self.busy else self.idle_seconds)
             except TimeoutError:
-                await self.emit(status="[colab] Idle limit reached")
+                await self.emit(progress="[colab] Idle limit reached")
                 self.expired.set()
                 return
 
@@ -285,7 +290,7 @@ class Broker:
 
     def active_account(self) -> str | None:
         email = adc_email(self.active)
-        return next((name for name, directory in self.directories.items() if email and adc_email(directory / "adc.json") == email), None)
+        return next((name for name, directory in self.directories.items() if email is not None and adc_email(directory / "adc.json") == email), None)
 
     def status(self) -> dict[str, Any]:
         return {
@@ -355,7 +360,7 @@ class Broker:
         loop = asyncio.get_running_loop()
 
         def report(text: str, /) -> None:
-            asyncio.run_coroutine_threadsafe(lease.emit(status=text), loop)
+            asyncio.run_coroutine_threadsafe(lease.emit(progress=text), loop)
 
         reason = "The Colab runtime was released"
         release_on_exit = False
@@ -394,19 +399,21 @@ class Broker:
                         server = await asyncio.create_subprocess_exec(
                             *bridge(account, session, identity, port, self.model_json), stdin=source, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
                         )
-                    relay = asyncio.create_task(self.relay(lease, server.stderr))
+                    stdout, stderr = server.stdout, server.stderr
+                    if stdout is None or stderr is None:
+                        raise RuntimeError("Colab SSH streams unavailable")
+                    relay = asyncio.create_task(self.relay(lease, stderr))
                     try:
-                        match await race(server.stdout.readline(), lease.closing.wait(), lease.expired.wait(), timeout=SETUP_SECONDS):
+                        match await race(self.read_ready(lease, stdout), lease.closing.wait(), lease.expired.wait(), timeout=SETUP_SECONDS):
                             case None:
                                 raise RuntimeError(f"Colab did not finish loading {lease.model} within {SETUP_SECONDS // 60} minutes")
-                            case (0, b""):
+                            case (0, False):
                                 code = await server.wait()
                                 failures += 1
                                 if not announced and failures >= 3:
                                     raise RuntimeError(f"Colab SSH ended during setup (exit {code})")
-                                await lease.emit(status=f"[colab] SSH disconnected (exit {code}); reconnecting…")
-                            case (0, line):
-                                json.loads(line)
+                                await lease.emit(progress=f"[colab] SSH disconnected (exit {code}); reconnecting…")
+                            case (0, True):
                                 failures = 0
                                 await lease.set_port(port)
                                 announced = True
@@ -414,7 +421,7 @@ class Broker:
                                 match await race(server.wait(), lease.closing.wait(), lease.expired.wait()):
                                     case (0, code):
                                         await lease.set_port(None)
-                                        await lease.emit(status=f"[colab] SSH tunnel closed (exit {code}); reconnecting…")
+                                        await lease.emit(progress=f"[colab] SSH tunnel closed (exit {code}); reconnecting…")
                                     case (2, _):
                                         return True
                                     case _:
@@ -425,6 +432,8 @@ class Broker:
                                 return False
                     finally:
                         relay.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await relay
                         with suppress(ProcessLookupError):
                             server.terminate()
                         await server.wait()
@@ -435,11 +444,27 @@ class Broker:
             idle_task.cancel()
 
     @staticmethod
+    async def read_ready(lease: Lease, stdout: asyncio.StreamReader, /) -> bool:
+        async for line in stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                event = None
+            match event:
+                case {"progress": str(text)}:
+                    await lease.emit(progress=text)
+                case {"ready": True}:
+                    return True
+                case _:
+                    if text := line.decode(errors="replace").rstrip():
+                        await lease.emit(log=text)
+        return False
+
+    @staticmethod
     async def relay(lease: Lease, stream: asyncio.StreamReader, /) -> None:
         async for line in stream:
-            text = line.decode(errors="replace").rstrip()
-            if text:
-                await lease.emit(status=text)
+            if text := line.decode(errors="replace").rstrip():
+                await lease.emit(log=text)
 
     # --- [ROUTES]
 
@@ -482,7 +507,7 @@ class Broker:
                     case _:
                         return JSONResponse({"error": "Send busy as true or false"}, status_code=400)
             case _, Lease() as lease:
-                if request.query_params.get("release") == "true" and lease.account and lease.runtime_name:
+                if request.query_params.get("release") == "true" and lease.account is not None and lease.runtime_name is not None:
                     account, runtime_name = lease.account, lease.runtime_name
                     lease.closing.set()
                     await to_thread(release_runtime, account, runtime_name)
@@ -537,7 +562,7 @@ def command(directory: Path, identity: str, args: list[str], /) -> None:
     except Exit as error:
         sys.exit(error.exit_code)
     except ColabRequestError as error:
-        sys.exit(f"Colab refused the operation (HTTP {status})" if (status := get_status_code(error)) else "Colab refused the operation")
+        sys.exit(f"Colab refused the operation (HTTP {status})" if (status := get_status_code(error)) is not None else "Colab refused the operation")
     except RequestException:
         sys.exit("The Colab service did not return a complete response")
     except (ValidationError, PydanticUserError):
