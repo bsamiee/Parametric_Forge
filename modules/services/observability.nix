@@ -259,13 +259,21 @@ let
               "outcome"
               "acquired"
               "project"
+              "paid_start"
+              "cpu_model"
             ];
         sum.value = "1";
       }
     ]
     ++ lib.mapAttrsToList (measure: field: {
       name = measured.${measure};
-      attributes = [ { key = "start"; } ];
+      attributes = [
+        { key = "start"; }
+        {
+          key = "cpu_model";
+          optional = true;
+        }
+      ];
       conditions = [ "log.attributes${field} != nil" ];
       histogram = {
         value = "Double(log.attributes${field})";
@@ -295,6 +303,59 @@ let
         "resource"
       ] { metrics = [ "signal_to_metrics/runs" ]; }
     );
+  };
+
+  # --- [NIX_COUNTS] ---------------------------------------------------------------------
+
+  nixCounts =
+    pkgs:
+    pkgs.writeShellApplication {
+      name = "nix-counts";
+      runtimeInputs = [
+        pkgs.coreutils
+        pkgs.curl
+        pkgs.jq
+        pkgs.sqlite
+      ];
+      text = ''
+        now=$(date +%s)
+        since=$(date -r "$1" +%s 2>/dev/null || echo $((now - 300)))
+        window="between $since and $((now - 1))"
+        {
+          printf '%s\0' ~root/.cache/nix/binary-cache-v*.sqlite | xargs -0 -I{} sqlite3 -readonly -json {} \
+            "select 'nix.cache.lookups' name, c.url [nix.cache.url], iif(n.present, 'hit', 'miss') [nix.cache.outcome], count(*) value
+              from NARs n join BinaryCaches c on c.id = n.cache where n.timestamp $window group by 2, 3"
+          sqlite3 -readonly -json /nix/var/nix/db/db.sqlite \
+            "select 'nix.store.paths' name, iif(ifnull(ultimate, 0), 'built', 'substituted') [nix.store.path.source],
+                iif(ifnull(ultimate, 0), ''', substr(sigs, 1, instr(sigs, ':') - 1)) [nix.cache.key], count(*) value
+              from ValidPaths where registrationTime $window and path not like '%.drv' and (ifnull(ultimate, 0) or ifnull(sigs, ''') != ''') group by 2, 3"
+        } | jq --slurp --compact-output --arg since "$since" --arg now "$now" '
+          add // [] | group_by(.name) | map({
+            name: .[0].name,
+            sum: {
+              aggregationTemporality: 1,
+              isMonotonic: true,
+              dataPoints: map({
+                asInt: (.value | tostring),
+                startTimeUnixNano: ($since + "000000000"),
+                timeUnixNano: ($now + "000000000"),
+                attributes: (del(.name, .value) | to_entries | map({key, value: {stringValue: .value}}))
+              })
+            }
+          }) | {resourceMetrics: [{resource: {attributes: [{key: "service.name", value: {stringValue: "nix"}}]}, scopeMetrics: [{metrics: .}]}]}' |
+          curl --fail --silent --show-error --header 'content-type: application/json' --data-binary @- "$2/v1/metrics" >/dev/null
+        touch --date "@$now" "$1"
+      '';
+    };
+
+  # --- [STORE_REQUESTS] -----------------------------------------------------------------
+
+  storeRequests = "cache.store.requests";
+  storeRequestTag = lib.replaceStrings [ "." ] [ "_" ] storeRequests;
+  storeRequestFields = {
+    "cache.store" = "$cache_store";
+    "http.request.method" = "$request_method";
+    "http.response.status_code" = "$status";
   };
 
   # --- [LINUX_COLLECTOR] ----------------------------------------------------------------
@@ -713,6 +774,7 @@ let
     (metricAlert "A machine or the sandboxes read a compiler cache level they never write and find nothing in" ''
       sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="miss"}[1d])) > 0
         unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
+        and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
     '')
   ];
   views = {
@@ -800,6 +862,22 @@ let
               "${hourly ''"${runs}",acquired="spare"''} / ${hourly ''"${runs}",acquired!~"|own"''}";
           };
         })
+        (recorded "Sandbox starts billed past the count the plan includes, by hour" "short" {
+          starts = {
+            valued = ''"${runs}",paid_start!=""'';
+            figures.billed = hourly ''"${runs}",paid_start="true"'';
+          };
+        })
+        (panel "metrics" { } shapes.recorded "Seconds a sandbox command ran, median by processor, by hour"
+          "s"
+          "{{figure}}"
+          ''
+            (
+              label_move(${typical.median ''sum by (le,cpu_model) (sum_over_time({"${measured.duration}_bucket",cpu_model!=""}[1h]))''}, "cpu_model", "figure"),
+              label_set(${hourly ''"${runs}"''} - (${hourly ''"${runs}",cpu_model!=""''} or 0 * ${hourly ''"${runs}"''}), "figure", "processor ${unstated}")
+            )
+          ''
+        )
       ];
     };
     Build = {
@@ -812,12 +890,14 @@ let
           WITH (
             tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
             compiles(outcomes) = increase({"compiler.cache.requests","compiler.cache.outcome"=~outcomes}[1h]),
+            lints(levels, outcomes) = increase({"compiler.cache.level.requests","compiler.cache.tool"="clang-tidy-cache","compiler.cache.level"=~levels,"compiler.cache.outcome"=~outcomes}[1h]),
             share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
           )
           (
             share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
             share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
-            share("compiler", compiles("hit"), compiles("hit|miss"))
+            share("compiler", compiles("hit"), compiles("hit|miss")),
+            share("clang-tidy", lints(".*", "hit"), lints("local", "hit|miss"))
           )
         '')
         (lines "Results another machine computed, by hour" "short" "{{host.name}} {{cache}}" ''
@@ -826,6 +906,26 @@ let
             label_move(sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="hit"}[1h])), "compiler.cache.level", "cache")
           )
         '')
+        (lines "Lookups each Nix cache answered, by hour" "percentunit" "{{host.name}} {{nix.cache.url}}" ''
+          sum by ("host.name","nix.cache.url") (sum_over_time({"nix.cache.lookups","nix.cache.outcome"="hit"}[1h]) or 0 * sum_over_time({"nix.cache.lookups"}[1h]))
+            / sum by ("host.name","nix.cache.url") (sum_over_time({"nix.cache.lookups"}[1h]))
+        '')
+        (bars "Store paths a host built, and paths it took from each cache" "short"
+          "{{host.name}} {{nix.store.path.source}} {{nix.cache.key}}"
+          ''
+            sum by ("host.name","nix.store.path.source","nix.cache.key") (sum_over_time({"nix.store.paths"}[$__interval]))
+          ''
+        )
+        (lines "Lookups each store on Derby answered, by hour" "percentunit" "{{cache.store}}" ''
+          sum by ("cache.store") (sum_over_time({"${storeRequests}","http.request.method"="GET","http.response.status_code"="200"}[1h]) or 0 * sum_over_time({"${storeRequests}","http.request.method"="GET"}[1h]))
+            / sum by ("cache.store") (sum_over_time({"${storeRequests}","http.request.method"="GET","http.response.status_code"=~"200|404"}[1h]))
+        '')
+        (bars "Requests to each store on Derby" "short"
+          "{{cache.store}} {{http.request.method}} {{http.response.status_code}}"
+          ''
+            sum by ("cache.store","http.request.method","http.response.status_code") (sum_over_time({"${storeRequests}"}[$__interval]))
+          ''
+        )
         (spanLines "Nx run time, 95th percentile" "s" "{{host}}" ''
           "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name") quantile(0.95, duration) p95
             | math p95 / 1e9 as seconds | delete p95 | rename "resource_attr:host.name" as host
@@ -1012,6 +1112,14 @@ in
             [
               "CAP_DAC_READ_SEARCH"
             ];
+        systemd.services.nix-counts = {
+          startAt = "*:0/5";
+          serviceConfig = {
+            Type = "oneshot";
+            StateDirectory = "nix-counts";
+            ExecStart = "${lib.getExe (nixCounts pkgs)} %S/nix-counts/read ${(telemetry config.local).OTEL_EXPORTER_OTLP_ENDPOINT}";
+          };
+        };
       };
 
     nixos.observability =
@@ -1079,11 +1187,46 @@ in
             # --- [OPENTELEMETRY_COLLECTOR]
 
             opentelemetry-collector.settings = {
-              receivers."otlp/${ingress}".protocols.http.endpoint = socket config.local ingress;
-              service.pipelines = lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
-                pipelines [ "filter" ] (lib.mapAttrs (_: _: [ "otlp/${ingress}" ]) sinks)
-              );
+              receivers = {
+                "otlp/${ingress}".protocols.http.endpoint = socket config.local ingress;
+                "journald/requests" = {
+                  convert_to_semantic_conventions = true;
+                  storage = "file_storage";
+                  matches = [ { SYSLOG_IDENTIFIER = storeRequestTag; } ];
+                  operators = [ { type = "json_parser"; } ];
+                };
+              };
+              connectors."signal_to_metrics/requests".logs = [
+                {
+                  name = storeRequests;
+                  attributes = map (key: { inherit key; }) (lib.attrNames storeRequestFields);
+                  sum.value = "1";
+                }
+              ];
+              service.pipelines =
+                lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
+                  pipelines [ "filter" ] (lib.mapAttrs (_: _: [ "otlp/${ingress}" ]) sinks)
+                )
+                // lib.mapAttrs' (signal: lib.nameValuePair "${signal}/requests") (
+                  pipelines [
+                    "filter"
+                    "resource"
+                  ] { metrics = [ "signal_to_metrics/requests" ]; }
+                )
+                // {
+                  "logs/requests" = {
+                    receivers = [ "journald/requests" ];
+                    exporters = [ "signal_to_metrics/requests" ];
+                  };
+                };
             };
+            nginx.commonHttpConfig = ''
+              map $uri $cache_store {
+                "~^/(?<store>[a-z-]+)/(?:.*/)?[0-9a-f]{32}" $store;
+              }
+              log_format requests escape=json '${builtins.toJSON storeRequestFields}';
+              access_log syslog:server=unix:/dev/log,nohostname,tag=${storeRequestTag} requests if=$cache_store;
+            '';
 
             # --- [VICTORIAMETRICS]
 
@@ -1267,6 +1410,10 @@ in
       in
       {
         local.listeners = collectorListener;
+        launchd.daemons.nix-counts = {
+          command = "${lib.getExe (nixCounts pkgs)} /var/db/nix-counts ${(telemetry config.local).OTEL_EXPORTER_OTLP_ENDPOINT}";
+          serviceConfig.StartInterval = 300;
+        };
         launchd.daemons.otelcol = {
           command = "${lib.getExe pkgs.local.opentelemetry-collector-contrib} --config=file:${settings}";
           serviceConfig = {

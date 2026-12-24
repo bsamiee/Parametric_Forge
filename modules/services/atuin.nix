@@ -1,9 +1,14 @@
 {
   config,
+  secretName,
   ...
 }:
 let
   inherit (config.local.secrets) refs;
+  account = [
+    "ATUIN_PASSWORD"
+    "ATUIN_KEY"
+  ];
 in
 {
 
@@ -249,6 +254,27 @@ in
 
         # --- [ACTIVATION]
 
+        programs.onepassword-secrets.secrets = lib.genAttrs' account (
+          name: lib.nameValuePair (secretName name) { reference = refs.${name}.ref; }
+        );
+        local.activationStamps.atuinLogin.key = lib.concatMapStrings (name: refs.${name}.ref) account;
+        home.activation.atuinLogin = lib.hm.dag.entryAfter [ "retrieveOpnixSecrets" ] ''
+          run ${atuin} logout
+          ${
+            lib.concatMapStringsSep " "
+              (
+                { name, variable }:
+                ''${variable}="$(<${config.programs.onepassword-secrets.secretPaths.${secretName name}})"''
+              )
+              (
+                lib.zipListsWith (name: variable: { inherit name variable; }) account [
+                  "ATUIN_PASSWORD"
+                  "ATUIN_ENCRYPTION_KEY"
+                ]
+              )
+          } run ${atuin} login --username ${config.local.site.network.github.owner}
+          ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "run systemctl --user try-restart atuin-daemon.service || :"}
+        '';
         local.activationStamps.atuinAgentHistory = lib.mkIf config.programs.claude-code.enable {
           key = "${config.programs.atuin.package}:${builtins.toJSON config.programs.claude-code.settings}";
           existPaths = [ "${config.programs.claude-code.configDir}/settings.json" ];
