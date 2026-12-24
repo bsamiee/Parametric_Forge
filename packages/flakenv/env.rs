@@ -78,34 +78,25 @@ impl Layer {
     }
 
     pub(crate) fn leave(held: Option<&Self>, env: &Env) -> Env {
-        let restore = held
+        let undone = held
             .into_iter()
             .flat_map(|layer| &layer.changes)
-            .filter(|(key, change)| change.after.is_none() && !env.contains_key(*key))
-            .filter_map(|(key, change)| Some((key.clone(), change.before.clone()?)));
+            .filter(|(key, change)| env.get(*key) == change.after.as_ref())
+            .map(|(key, change)| (key, change.before.as_ref()))
+            .collect::<BTreeMap<_, _>>();
+        let path = held.zip(env.get(PATH)).map(|(layer, _)| {
+            let kept = entries(env).filter(|entry| !layer.path.iter().any(|added| added == entry));
+            (PATH.to_owned(), kept.collect::<Vec<_>>().join(":"))
+        });
         env.iter()
-            .filter(|(key, _)| *key != STATE)
-            .filter_map(|(key, value)| {
-                let change = held.and_then(|layer| layer.changes.get(key));
-                let restored = match (change, held) {
-                    (
-                        Some(Change {
-                            before,
-                            after: Some(after),
-                        }),
-                        _,
-                    ) if after == value => before.clone(),
-                    (_, Some(Self { path, .. })) if key == PATH => Some(
-                        entries(env)
-                            .filter(|entry| !path.iter().any(|added| added == entry))
-                            .collect::<Vec<_>>()
-                            .join(":"),
-                    ),
-                    _ => Some(value.clone()),
-                };
-                Some((key.clone(), restored?))
-            })
-            .chain(restore)
+            .filter(|(key, _)| *key != STATE && !undone.contains_key(key))
+            .chain(
+                undone
+                    .iter()
+                    .filter_map(|(key, before)| Some((*key, (*before)?))),
+            )
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .chain(path)
             .collect()
     }
 
@@ -117,11 +108,9 @@ impl Layer {
     ) -> Env {
         let id = digest(&(root, attr, chosen, env.get(STAMP), &shell));
         if let Some(layer) = held.filter(|layer| layer.id == id) {
-            return env
-                .clone()
-                .into_iter()
-                .chain(fronted(env, &layer.path))
-                .collect();
+            let mut next = env.clone();
+            next.extend(fronted(env, &layer.path));
+            return next;
         }
         let base = Self::leave(held, env);
         let changes = shell.variables.keys().chain(&shell.unset).map(|key| {
@@ -134,10 +123,10 @@ impl Layer {
             root: root.to_path_buf(),
             attr: attr.to_owned(),
             chosen,
-            changes: changes.collect(),
             path: (shell.path.into_iter())
                 .filter(|entry| !entries(&base).any(|held| held == entry))
                 .collect(),
+            changes: changes.collect(),
         };
         let state = serde_json::to_string(&layer).ok();
         let path = fronted(&base, &layer.path);

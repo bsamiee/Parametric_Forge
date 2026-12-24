@@ -194,13 +194,14 @@ in
       config.programs.zsh = {
         envExtra = lib.mkOrder zshOrder.env.flakenv ''
           ${hook}
-          autoload -Uz add-zsh-hook
-          add-zsh-hook chpwd _flakenv_sync
+          typeset -aU chpwd_functions
+          chpwd_functions+=(_flakenv_sync)
           _flakenv_sync
         '';
         initContent = lib.mkOrder zshOrder.flakenv ''
           _flakenv_prompt() { [[ -n ''${_flakenv_fresh-} ]] || _flakenv_sync; unset _flakenv_fresh; }
-          add-zsh-hook precmd _flakenv_prompt
+          typeset -aU precmd_functions
+          precmd_functions+=(_flakenv_prompt)
         '';
       };
     };

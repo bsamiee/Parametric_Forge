@@ -8,7 +8,7 @@ mod env;
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use clap::Parser;
 use thiserror::Error;
 
 use crate::checkout::Checkout;
-use crate::env::{Env, Layer, Shell};
+use crate::env::{Layer, Shell};
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -111,41 +111,36 @@ fn cache_dir() -> Result<PathBuf, Error> {
         .map(|root| root.join(env!("CARGO_PKG_NAME")))
 }
 
-fn sync(cwd: &Path, within: &Path, cache: &Path, env: &Env, held: Option<&Layer>, base: &Env) {
-    let within = within
-        .canonicalize()
-        .unwrap_or_else(|_| within.to_path_buf());
-    let next = Checkout::find(cwd, Some(&within), cache, base).map(|checkout| {
-        let resident = held.filter(|layer| layer.root == checkout.root);
-        let chosen = resident.filter(|layer| layer.chosen);
-        let choice = chosen.map(|layer| layer.attr.as_str());
-        let attr = choice.map_or_else(|| checkout.attr(cwd), str::to_owned);
-        let enter =
-            |shell| Layer::enter(held, env, (&checkout.root, &attr, chosen.is_some()), shell);
-        match checkout.serve(cwd, choice, &attr) {
-            Ok(record) => enter(record.shell),
-            Err(_) if resident.is_some_and(|layer| layer.attr == attr) => env.clone(),
-            Err(error) => {
-                eprintln!("flakenv: {error}");
-                enter(Shell::default())
-            }
-        }
-    });
-    print!("{}", env::render(env, next.as_ref().unwrap_or(base)));
-}
-
 fn run() -> Result<(), Error> {
     let action = Action::parse();
     let cache = cache_dir()?;
     let cwd = std::env::current_dir().unwrap_or_default();
     let env = env::current();
     let held = Layer::of(&env);
-    let base = Layer::leave(held.as_ref(), &env);
-    let checkout =
-        || Checkout::find(&cwd, None, &cache, &base).ok_or_else(|| Error::NoFlake(cwd.clone()));
+    let held = held.as_ref();
+    let base = Layer::leave(held, &env);
+    let checkout = || {
+        Checkout::find(&cwd, &cache, &base, held, None).ok_or_else(|| Error::NoFlake(cwd.clone()))
+    };
     match action {
         Action::Sync { within } => {
-            sync(&cwd, &within, &cache, &env, held.as_ref(), &base);
+            let within = within.canonicalize().unwrap_or(within);
+            let next = Checkout::find(&cwd, &cache, &base, held, None)
+                .filter(|checkout| checkout.root.starts_with(&within))
+                .map(|checkout| {
+                    let (attr, served) = checkout.serve();
+                    let shell = match served {
+                        Ok(record) => record.shell,
+                        Err(_) if checkout.resident == Some(attr.as_str()) => return env.clone(),
+                        Err(error) => {
+                            eprintln!("flakenv: {error}");
+                            Shell::default()
+                        }
+                    };
+                    let place = (&*checkout.root, &*attr, checkout.choice.is_some());
+                    Layer::enter(held, &env, place, shell)
+                });
+            print!("{}", env::render(&env, next.as_ref().unwrap_or(&base)));
             Ok(())
         }
         Action::Exec {
@@ -153,34 +148,21 @@ fn run() -> Result<(), Error> {
             dev_shell,
             command,
         } => {
-            let root_is_implicit = root.is_none();
+            let stated = root.is_some();
             let folder =
                 root.map_or_else(|| cwd.clone(), |root| root.canonicalize().unwrap_or(root));
-            let next = match Checkout::find(&folder, None, &cache, &base) {
-                _ if dev_shell.is_none()
-                    && root_is_implicit
-                    && env.contains_key("IN_NIX_SHELL") =>
-                {
-                    Ok(env)
-                }
-                Some(checkout) => {
-                    let chosen = dev_shell.as_deref().or_else(|| {
-                        held.as_ref()
-                            .filter(|layer| layer.chosen && checkout.root == layer.root)
-                            .map(|layer| layer.attr.as_str())
-                    });
-                    checkout.wait(&folder, chosen, false).map(|(attr, record)| {
-                        let place = (
-                            &*checkout.root,
-                            &*attr,
-                            !root_is_implicit || chosen.is_some(),
-                        );
-                        Layer::enter(held.as_ref(), &env, place, record.shell)
-                    })
-                }
-                None if dev_shell.is_some() => Err(Error::NoFlake(folder)),
-                None => Ok(base.clone()),
-            }?;
+            let choice = dev_shell.as_deref();
+            let next = if !stated && choice.is_none() && env.contains_key("IN_NIX_SHELL") {
+                env
+            } else if let Some(checkout) = Checkout::find(&folder, &cache, &base, held, choice) {
+                let (attr, record) = checkout.wait(false)?;
+                let place = (&*checkout.root, &*attr, stated || checkout.choice.is_some());
+                Layer::enter(held, &env, place, record.shell)
+            } else if choice.is_some() {
+                return Err(Error::NoFlake(folder));
+            } else {
+                base
+            };
             let (program, args) = command
                 .split_first()
                 .map_or_else(Default::default, |(head, tail)| (head.clone(), tail));
@@ -194,27 +176,20 @@ fn run() -> Result<(), Error> {
                 source,
             })
         }
-        Action::Reload => {
-            let checkout = checkout()?;
-            let chosen = held
-                .as_ref()
-                .filter(|layer| layer.root == checkout.root && layer.chosen)
-                .map(|layer| layer.attr.as_str());
-            checkout.wait(&cwd, chosen, true).map(drop)
+        Action::Reload => checkout()?.wait(true).map(drop),
+        Action::Refresh { folder, attr } => {
+            Checkout::find(&folder, &cache, &base, held, attr.as_deref())
+                .ok_or_else(|| Error::NoFlake(folder.clone()))?
+                .wait(false)
+                .map(drop)
         }
-        Action::Refresh { folder, attr } => checkout()?.refresh(&folder, attr.as_deref()),
         Action::Source => {
-            let checkout = checkout()?;
-            println!("{}", checkout.source()?);
+            println!("{}", checkout()?.source()?.reference);
             Ok(())
         }
         Action::Status => {
             let checkout = checkout()?;
-            let attr = held
-                .as_ref()
-                .filter(|layer| layer.root == checkout.root && layer.chosen)
-                .map_or_else(|| checkout.attr(&cwd), |layer| layer.attr.clone());
-            let (state, failure) = checkout.status(&attr);
+            let (attr, state, failure) = checkout.status();
             let failure = failure.map_or_default(|error| format!("\nrefresh: {error}"));
             println!(
                 "root: {}\nshell: {attr}\nstate: {state}\ncache: {}{failure}",

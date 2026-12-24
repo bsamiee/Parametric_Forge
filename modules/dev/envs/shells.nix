@@ -133,11 +133,14 @@ let
                   preferLocalBuild = false;
                 };
               };
+              sorted = lib.toposort (
+                a: b:
+                a.name != b.name && builtins.match ".*\\$(\\{[!#]?)?${a.name}([^A-Za-z0-9_].*)?" b.value != null
+              ) (lib.attrsToList (lib.filterAttrs (_: value: value != null) variables));
               ordered =
-                (lib.toposort (
-                  a: b:
-                  a.name != b.name && builtins.match ".*\\$(\\{[!#]?)?${a.name}([^A-Za-z0-9_].*)?" b.value != null
-                ) (lib.attrsToList (lib.filterAttrs (_: value: value != null) variables))).result;
+                sorted.result or (throw "devEnvs.${name}: cyclic variable reference: ${
+                  lib.concatMapStringsSep " -> " (variable: variable.name) sorted.cycle
+                }");
               activate = pkgs.writeText "${name}-activate" ''
                 PRJ_ROOT=$PWD
                 until [[ -f $PRJ_ROOT/flake.lock || -z $PRJ_ROOT ]]; do PRJ_ROOT=''${PRJ_ROOT%/*}; done
@@ -165,28 +168,24 @@ let
                   unset _cache
                 ''}
                 ${lib.concatMapAttrsStringSep "\n" (link: target: ''
-                  [[ $PRJ_ROOT/${link} -ef ${target} ]] || { mkdir -p -- "$PRJ_ROOT/${dirOf link}" && ln -sfn -- ${target} "$PRJ_ROOT/${link}"; }
+                  [[ "$PRJ_ROOT/${link}" -ef ${lib.escapeShellArg target} ]] || { mkdir -p -- "$PRJ_ROOT/${dirOf link}" && ln -sfn -- ${lib.escapeShellArg target} "$PRJ_ROOT/${link}"; }
                 '') links}
               '';
               makefile = pkgs.writeText "${name}-setup.mk" (
                 ''
-                  SHELL := ${bash}
-                  .SHELLFLAGS := -Eeuo pipefail -c
-                  .ONESHELL:
                   .SILENT:
                   .PHONY: all ${toString (lib.attrNames steps)}
                   all: ${toString (lib.attrNames steps)}
                 ''
                 + lib.concatMapAttrsStringSep "\n" (
                   step: row:
-                  "${step}: ${toString (lib.filter (need: steps ? ${need}) (row.needs or [ ]))}\n"
-                  + lib.concatMapStringsSep "\n" (line: "\t${lib.replaceStrings [ "$" ] [ "$$" ] line}") (
-                    [
-                      "unset -v MAKEFLAGS MAKELEVEL MFLAGS"
-                      ''cd -- "$PRJ_ROOT/${row.dir or "."}"''
-                    ]
-                    ++ lib.splitString "\n" row.run
-                  )
+                  "${step}: ${toString (lib.filter (need: steps ? ${need}) (row.needs or [ ]))}\n\t"
+                  + pkgs.writeShellScript "${name}-step-${step}" ''
+                    set -Eeuo pipefail
+                    unset -v MAKEFLAGS MAKELEVEL MFLAGS
+                    cd -- "$PRJ_ROOT/${row.dir or "."}"
+                    ${row.run}
+                  ''
                 ) steps
               );
               setup = pkgs.writeShellScriptBin "dev-setup" ''
@@ -197,7 +196,7 @@ let
                 pkgs.runCommandLocal "${name}-editor-tools"
                   {
                     tool = pkgs.writeShellScript "dev-exec" ''
-                      root=$(cd -- "''${0%/*}" && pwd) PATH=:$PATH: tool=(env -u VIRTUAL_ENV "''${0##*/}" "$@")
+                      root=$(CDPATH="" cd -- "''${0%/*}" && pwd) PATH=:$PATH: tool=(env -u VIRTUAL_ENV "''${0##*/}" "$@")
                       until [[ $PATH != *:"$root":* ]]; do PATH=''${PATH//:"$root":/:}; done
                       PATH=''${PATH#:}
                       PATH=''${PATH%:}
@@ -207,38 +206,44 @@ let
                     '';
                   }
                   ''
+                    shopt -s nullglob
                     mkdir -p "$out/bin"
                     for path in ${profile}/bin/*; do ln -s "$tool" "$out/bin/''${path##*/}"; done
                   '';
+              facts = {
+                drv = builtins.unsafeDiscardStringContext entry.drvPath;
+                script = builtins.unsafeDiscardStringContext entry.outPath;
+                inherit enter;
+                read = map relative (
+                  lib.unique (
+                    devShellInputs.read
+                    ++ all "read"
+                    ++ routeInputs
+                    ++ [
+                      "flake.nix"
+                      "flake.lock"
+                    ]
+                  )
+                );
+                find = map relative (
+                  lib.unique (
+                    devShellInputs.find
+                    ++ all "find"
+                    ++ lib.optionals (options.devEnvs.highestPrio == (lib.mkOptionDefault null).priority) (
+                      lib.concatMap (row: row.manifests) (lib.attrValues rows)
+                    )
+                  )
+                );
+                inherit (devShellInputs) list;
+                watch = lib.attrNames links ++ all "watch";
+                variables = lib.attrNames variables ++ launchers;
+              };
               passthru = {
                 inherit editorTools;
-                flakenv = {
-                  drv = entry.drvPath;
-                  script = entry.outPath;
-                  inherit enter;
-                  read = map relative (
-                    lib.unique (
-                      devShellInputs.read
-                      ++ all "read"
-                      ++ routeInputs
-                      ++ [
-                        "flake.nix"
-                        "flake.lock"
-                      ]
-                    )
-                  );
-                  find = map relative (
-                    lib.unique (
-                      devShellInputs.find
-                      ++ all "find"
-                      ++ lib.optionals (options.devEnvs.highestPrio == (lib.mkOptionDefault null).priority) (
-                        lib.concatMap (row: row.manifests) (lib.attrValues rows)
-                      )
-                    )
-                  );
-                  inherit (devShellInputs) list;
-                  watch = lib.attrNames links ++ all "watch";
-                  variables = lib.attrNames variables ++ launchers;
+                flakenv = facts;
+                flakenvFiles = {
+                  routes = pkgs.writeText "flakenv-routes.json" (builtins.toJSON enter);
+                  facts = pkgs.writeText "${name}-flakenv.json" (builtins.toJSON facts);
                 };
                 versions = lib.listToAttrs (
                   map (p: lib.nameValuePair (p.meta.mainProgram or (lib.getName p)) (p.versions or p.version)) (
