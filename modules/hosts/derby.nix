@@ -29,5 +29,13 @@
     };
     jobs = 4;
     builder.speedFactor = 2;
+    os = [
+      {
+        nix.settings = {
+          min-free = "20G";
+          max-free = "60G";
+        };
+      }
+    ];
   };
 }

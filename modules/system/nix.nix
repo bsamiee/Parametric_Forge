@@ -41,10 +41,14 @@ let
   # --- [PUBLICATION] --------------------------------------------------------------------
 
   largePath = 64 * 1024 * 1024;
-  publishable = ''
+  publicName = ''
+    def publicName:
+      test("^(nixos-system-|darwin-system-|home-manager-(generation|files|path)|etc$|install-(aarch64|x86_64)-linux$)") | not;
+  '';
+  publishable = publicName + ''
     def publishable:
       (.env + .structuredAttrs) as $attrs
-      | all($attrs.allowSubstitutes | values; IN("1", true))
+      | (.name | publicName) and all($attrs.allowSubstitutes | values; IN("1", true))
         and (any(.outputs[]; .hash) or ($attrs.preferLocalBuild | IN("1", true) | not));
   '';
 
@@ -124,23 +128,24 @@ in
       upload = config.services.niks3-auto-upload;
       publishOutputs = pkgs.writeShellApplication {
         name = "publish-outputs";
-        bashOptions = [ "nounset" ];
         runtimeInputs = [
           config.nix.package
           pkgs.jq
           upload.package
         ];
         text = ''
-          case $([[ -e $DRV_PATH ]] && nix derivation show "$DRV_PATH" |
-            jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"}) in
-            true) ;;
-            false) exit ;;
-            *)
-              OUT_PATHS=$(nix path-info --stdin --json --json-format 1 <<<"''${OUT_PATHS// /$'\n'}" |
-                jq -r 'to_entries[] | select(.value.narSize >= ${toString largePath}).key')
-              DRV_PATH=""
-              ;;
-          esac
+          [[ -n ''${OUT_PATHS-} ]] || exit 0
+          if [[ -e ''${DRV_PATH-} ]]; then
+            eligible=$(nix derivation show "$DRV_PATH" |
+              jq ${lib.escapeShellArg "${publishable} .derivations[] | publishable"})
+            [[ $eligible == true ]] || exit 0
+          else
+            OUT_PATHS=$(nix path-info --stdin --json --json-format 1 <<<"''${OUT_PATHS// /$'\n'}" |
+              jq -r '${publicName}
+                [to_entries[] | select(.value.narSize >= ${toString largePath} and (.key | split("/") | last | .[33:] | publicName)).key] | join(" ")')
+            [[ -n $OUT_PATHS ]] || exit 0
+            export DRV_PATH=""
+          fi
           exec niks3-hook send --socket ${lib.escapeShellArg upload.socketPath}
         '';
       };
@@ -214,8 +219,8 @@ in
           post-build-hook = lib.mkForce (lib.getExe publishOutputs);
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
-          min-free = "10G";
-          max-free = "30G";
+          min-free = lib.mkDefault "10G";
+          max-free = lib.mkDefault "30G";
           max-jobs = host.jobs;
           cores = lib.mkIf (host.cores != null) host.cores;
           warn-large-path-threshold = largePath;
@@ -301,6 +306,7 @@ in
       {
         config,
         lib,
+        options,
         ...
       }:
       let
@@ -318,12 +324,8 @@ in
             auto-allocate-uids = true;
             use-cgroups = true;
             system-features = lib.mkForce (
-              [
-                "benchmark"
-                "big-parallel"
-                "nixos-test"
-                "uid-range"
-              ]
+              lib.remove "kvm" (options.nix.settings.type.getSubOptions [ ]).system-features.default
+              ++ [ "uid-range" ]
               ++ lib.optional (lib.any (lib.hasPrefix "kvm-") config.boot.kernelModules) "kvm"
             );
           };

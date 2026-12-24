@@ -26,6 +26,10 @@
     os = [
       {
         boot.kernelModules = [ "kvm-amd" ];
+        nix.settings = {
+          min-free = "100G";
+          max-free = "200G";
+        };
         hardware.cpu.amd.updateMicrocode = true;
       }
     ];

@@ -15,6 +15,8 @@ on:
 concurrency:
     group: ${{ format('{0}-{1}', github.workflow, case(inputs.release != '', format('tag-{0}', inputs.release), github.ref)) }}
 
+cache-mode: none
+
 permissions: {}
 
 defaults:
@@ -31,11 +33,14 @@ jobs:
         runs-on: ubuntu-26.04-arm
         timeout-minutes: 15
         permissions:
-            contents: read
+            actions: read # Check existing recovery archives on dispatch
+            contents: read # Check out repository for flake evaluation
         outputs:
             derivations: ${{ steps.upload.outputs.artifact-id }}
-            systems: ${{ steps.plan.outputs.systems }}
+            pins: ${{ steps.plan.outputs.pins }}
             recovery: ${{ steps.plan.outputs.recovery }}
+            systems: ${{ steps.plan.outputs.systems }}
+            upload-url: ${{ steps.nix.outputs.upload-url }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@v7.0.1
@@ -43,16 +48,20 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up Nix environment
+              id: nix
               uses: $/.github/actions/nix-env
               with:
                   strict-eval: "true"
             - name: Evaluate jobs and plan cache matrix
               id: plan
               timeout-minutes: 10
-              run: nix run --no-update-lock-file .#ci-plan -- "$RUNNER_TEMP/derivations" >>"$GITHUB_OUTPUT"
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  INCLUDE_RECOVERY: ${{ case(github.event_name == 'workflow_dispatch', 'true', '') }}
+              run: nix run --no-update-lock-file .#ci-plan -- ${INCLUDE_RECOVERY:+--include-recovery} "$RUNNER_TEMP/derivations" >>"$GITHUB_OUTPUT"
             - name: Upload missing derivations
               id: upload
-              if: ${{ !cancelled() && (steps.plan.outputs.systems || '[]') != '[]' }}
+              if: ${{ (steps.plan.outputs.systems || '[]') != '[]' }}
               uses: actions/upload-artifact@v7
               timeout-minutes: 5
               with:
@@ -67,15 +76,15 @@ jobs:
     build:
         name: Build ${{ matrix.system }}
         needs: plan
-        if: ${{ !cancelled() && needs.plan.outputs.derivations }}
+        if: ${{ needs.plan.outputs.derivations != '' }}
         runs-on: ${{ matrix.runner }}
         timeout-minutes: ${{ matrix.timeout }}
         environment:
             name: ${{ case(github.ref == 'refs/heads/main', 'cache', '') }}
             deployment: false
         permissions:
-            id-token: write
-            contents: read
+            contents: read # Verify downloaded niks3 archive attestation
+            id-token: write # Authenticate niks3 cache uploads via OIDC
         strategy:
             fail-fast: false
             matrix:
@@ -103,7 +112,7 @@ jobs:
                     nix build --eval-store "file://$RUNNER_TEMP/derivations/store" --stdin --out-link "$RUNNER_TEMP/result"
             - name: Connect the upload service
               id: cache
-              if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.ref == 'refs/heads/main' }}
+              if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.ref == 'refs/heads/main' && matrix.publish }}
               uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
               env:
                   NODE_OPTIONS: --network-family-autoselection-attempt-timeout=10000
@@ -119,23 +128,90 @@ jobs:
                   NIKS3_SERVER_URL: ${{ steps.nix.outputs.upload-url }}
                   TOKEN: ${{ steps.cache.outputs.auth-token-script }}
               run: |
+                  : "${TOKEN:?niks3 upload service unavailable: missing auth token script}"
                   jq -r '.systems[$ENV.SYSTEM].publish[]' "$RUNNER_TEMP/derivations/plan.json" |
-                    nix path-info --stdin --json --json-format 1 | jq -r 'to_entries[] | select(.value).key' |
-                    "$NIKS3" push --stdin --auth-token-script "$TOKEN"
+                    while IFS= read -r path; do
+                      [[ ! -e $path && ! -L $path ]] || printf '%s\n' "$path"
+                    done >"$RUNNER_TEMP/realized"
+                  [[ -s "$RUNNER_TEMP/realized" ]] || exit 0
+                  "$NIKS3" push --stdin --auth-token-script "$TOKEN" <"$RUNNER_TEMP/realized" | tee "$RUNNER_TEMP/published.jsonl"
+                  jq -r 'select(.status != "ok" or .skipped != null) | "::error title=Cache publish::\(.path): \((.message // .skipped) | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A"))"' \
+                    "$RUNNER_TEMP/published.jsonl" >&2
+                  jq -e -s 'all(.status == "ok" and .skipped == null)' "$RUNNER_TEMP/published.jsonl" >/dev/null
             - name: Export install closures
               id: export
-              if: ${{ !cancelled() && steps.build.outcome != 'skipped' && matrix.recovery }}
+              if: ${{ !cancelled() && steps.build.outcome != 'skipped' && matrix.recovery != '' }}
               env:
+                  BUILD_OUTCOME: ${{ steps.build.outcome }}
                   RECOVERY: ${{ matrix.recovery }}
-              run: nix copy --to "file://$RUNNER_TEMP/install?compression=zstd" "/nix/store/$RECOVERY"
+              run: |
+                  case $([[ -e "/nix/store/$RECOVERY" ]] && echo present || echo "$BUILD_OUTCOME") in
+                    present)
+                      nix copy --to "file://$RUNNER_TEMP/install?compression=zstd" "/nix/store/$RECOVERY"
+                      printf 'exported=true\n' >>"$GITHUB_OUTPUT"
+                      ;;
+                    success)
+                      printf '::error title=Recovery export::missing realized closure /nix/store/%s\n' "$RECOVERY" >&2
+                      exit 1
+                      ;;
+                    *)
+                      printf '::warning title=Recovery export::skipping export because /nix/store/%s did not build\n' "$RECOVERY" >&2
+                      ;;
+                  esac
             - name: Upload install closures
-              if: ${{ !cancelled() && steps.export.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.export.outputs.exported == 'true' }}
               uses: actions/upload-artifact@v7
               with:
                   name: ${{ matrix.recovery }}
                   path: ${{ runner.temp }}/install
+                  if-no-files-found: error
                   compression-level: 0
                   overwrite: true
+
+    # --- [PIN]
+
+    pin:
+        name: Retain cache pins
+        needs: [plan, build]
+        if: ${{ github.ref == 'refs/heads/main' && !failure() && !cancelled() && (needs.plan.outputs.pins || '[]') != '[]' }}
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        environment:
+            name: cache
+            deployment: false
+        permissions:
+            contents: read # Verify downloaded niks3 archive attestation
+            id-token: write # Authenticate niks3 pin updates via OIDC
+        steps:
+            - name: Connect the upload service
+              id: cache
+              uses: Mic92/niks3-action@53fc4d8be8e7f3693e1a6be91eede40590b0d1d2 # v1.12.0
+              timeout-minutes: 5
+              env:
+                  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=10000
+              with:
+                  server-url: ${{ needs.plan.outputs.upload-url }}
+                  skip-push: "true"
+            - name: Anchor retained closures
+              timeout-minutes: 5
+              env:
+                  NIKS3: ${{ steps.cache.outputs.binary-dir }}/niks3
+                  NIKS3_SERVER_URL: ${{ needs.plan.outputs.upload-url }}
+                  PINS: ${{ needs.plan.outputs.pins }}
+                  TOKEN: ${{ steps.cache.outputs.auth-token-script }}
+              run: |
+                  : "${TOKEN:?niks3 service unavailable: missing auth token script}"
+                  current=$("$NIKS3" pins list --json --auth-token-script "$TOKEN")
+                  mapfile -t updates < <(jq -r --argjson current "$current" '
+                    (INDEX(($current // [])[]; .name)) as $existing
+                    | .[] | select($existing[.name].store_path != .path)
+                    | "\(.name)\t\(.path)"
+                  ' <<<"$PINS")
+                  wait "$!"
+                  for entry in "${updates[@]}"; do
+                    IFS=$'\t' read -r name path <<<"$entry"
+                    "$NIKS3" pins create --auth-token-script "$TOKEN" "$name" "$path"
+                  done
 
     # --- [RELEASE]
 
@@ -149,8 +225,8 @@ jobs:
             group: ${{ github.workflow }}-publish
             queue: max
         permissions:
-            actions: read
-            contents: write
+            actions: read # Download recovery archive artifacts
+            contents: write # Create and upload GitHub release assets
         steps:
             - name: Publish release
               env:
@@ -168,7 +244,7 @@ jobs:
                   }
                   gh release view "$TAG" >/dev/null || gh release create "$TAG" --verify-tag --generate-notes --draft
                   jq -r '.[]' <<<"$RECOVERY" | while read -r archive; do
-                    id=$(gh api "repos/$GH_REPO/actions/artifacts?name=$archive" --jq 'first(.artifacts[] | select(.expired | not)).id')
+                    id=$(gh api "repos/$GH_REPO/actions/artifacts?name=$archive&per_page=100" --jq 'first(.artifacts[] | select(.expired | not)).id')
                     gh api "repos/$GH_REPO/actions/artifacts/${id:?$archive expired, run every job again}/zip" | split --bytes=1900M --numeric-suffixes - "$archive.zip."
                     gh release upload "$TAG" --clobber "$archive".zip.*
                   done
