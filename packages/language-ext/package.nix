@@ -22,6 +22,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   patches = [
     ./concat-span.patch
     ./partial-load.patch
+    ./release-order.patch
   ];
   nativeBuildInputs = [
     dotnetCorePackages.sdk_10_0-bin
@@ -52,7 +53,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   };
 
   meta = {
-    description = "LanguageExt.Core whose trait resolver reads partly loaded assemblies and whose concatenated sequences read as spans";
+    description = "LanguageExt.Core whose trait resolver reads partly loaded assemblies, whose concatenated sequences read as spans, and whose scopes release resources last acquired first";
     homepage = "https://github.com/louthy/language-ext";
     license = lib.licenses.mit;
   };

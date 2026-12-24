@@ -1,0 +1,45 @@
+diff --git a/LanguageExt.Core/Effects/IO/Resources.cs b/LanguageExt.Core/Effects/IO/Resources.cs
+index c021b93..23ddc39 100644
+--- a/LanguageExt.Core/Effects/IO/Resources.cs
++++ b/LanguageExt.Core/Effects/IO/Resources.cs
+@@ -1,4 +1,5 @@
+ using System;
++using System.Linq;
+ using System.Threading;
+ using static LanguageExt.Prelude;
+ 
+@@ -30,9 +31,9 @@ public class Resources : IDisposable
+         if(resources.IsEmpty) return unit;
+         using var source = new CancellationTokenSource();
+         var disposeEnv = new EnvIO(envIO.Resources, CancellationToken.None, source, envIO.SyncContext, null, 0);
+-        foreach (var item in resources)
++        foreach (var item in resources.Values.OrderByDescending(resource => resource.Acquired))
+         {
+-            item.Value.Release().Run(disposeEnv);
++            item.Release().Run(disposeEnv);
+         }
+         return default;
+     }
+@@ -88,9 +89,9 @@ public class Resources : IDisposable
+                     resources.Swap(
+                         r =>
+                         {
+-                            foreach (var kv in r)
++                            foreach (var item in r.Values.OrderByDescending(resource => resource.Acquired))
+                             {
+-                                kv.Value.Release().Run(envIO);
++                                item.Release().Run(envIO);
+                             }
+                             return [];
+                         });
+@@ -103,6 +104,10 @@ public class Resources : IDisposable
+ 
+ abstract record TrackedResource
+ {
++    static long acquisitions;
++
++    public readonly long Acquired = Interlocked.Increment(ref acquisitions);
++
+     public abstract IO<Unit> Release();
+ }
+ 
