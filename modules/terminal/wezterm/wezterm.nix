@@ -77,7 +77,7 @@
       commandRows = [
         {
           id = "redeploy-switch";
-          label = "redeploy switch (activate this host and all servers)";
+          label = "redeploy switch (activate this host)";
           float = floats.log;
           destructive = true;
           args = [

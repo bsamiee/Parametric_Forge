@@ -44,13 +44,13 @@ in
           exists = lib.optionalString (
             existPaths != [ ]
           ) "\${| _stamp %n ${lib.escapeShellArgs existPaths}; }";
+          sig = ''"${builtins.hashString "sha256" key}${files}${exists}"'';
         in
         ''
-          _sig="${builtins.hashString "sha256" key}${files}${exists}"
-          [[ -f ${stamp} && $(<${stamp}) == "$_sig" ]] || {
+          [[ -z ''${_force_activation-} && -f ${stamp} && $(<${stamp}) == ${sig} ]] || {
             _stamp_write=1
             ${body}
-            (( ! _stamp_write )) || [[ -v DRY_RUN ]] || { mkdir -p ${lib.escapeShellArg activationStampDir} && printf '%s' "$_sig" >${stamp}; }
+            (( ! _stamp_write )) || [[ -v DRY_RUN ]] || { mkdir -p ${lib.escapeShellArg activationStampDir} && printf '%s' ${sig} >${stamp}; }
           }
         '';
 
@@ -78,6 +78,11 @@ in
           readOnly = true;
           default = "${config.xdg.stateHome}/activation";
           description = "Directory of activation stamps; Home Manager prunes the stamps at its top level, and system activations keep theirs in subdirectories.";
+        };
+        activationBypass = lib.mkOption {
+          type = lib.types.str;
+          readOnly = true;
+          default = "${activationStampDir}/system/force";
         };
         activationStamps = lib.mkOption {
           type = lib.types.attrsOf (
@@ -175,10 +180,15 @@ in
 
       config.local.activationStamps = lib.mapAttrs (_: file: {
         key = lib.mkDefault file.target;
+        existPaths = [ file.target ];
       }) initialFiles;
 
       config.home.activation = {
         initStampHelpers = lib.hm.dag.entryBefore [ "checkFilesChanged" ] ''
+          unset _force_activation
+          [[ ! -s ${lib.escapeShellArg config.local.activationBypass} ]] ||
+            ! kill -0 "$(<${lib.escapeShellArg config.local.activationBypass})" 2>/dev/null ||
+            _force_activation=1
           _stamp() { REPLY=''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf "$1\n" -- "''${@:2}" 2>/dev/null; } || (( $? == 1 )); }
         '';
         pruneActivationStamps = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
