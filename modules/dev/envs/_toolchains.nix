@@ -206,6 +206,9 @@ in
         find = [ "pnpm-lock.yaml" ];
         packages = [ spec.package ] ++ lib.optional (spec.packageManager != null) spec.packageManager;
         path = lib.optional (exists "package.json") "$PRJ_ROOT/node_modules/.bin";
+        variables = lib.optionalAttrs (spec.packageManager != null) {
+          PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
+        };
         setup = lib.optionalAttrs (spec.packageManager != null && locked) {
           pnpm.run = "pnpm install --frozen-lockfile";
         };
