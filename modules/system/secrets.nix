@@ -328,22 +328,24 @@ in
           };
         };
 
-        # --- [BOAT]
+        # --- [SESSION_VARIABLES]
 
-        config.home.sessionVariables.BOAT_API_KEY_FILE =
-          lib.mkIf controller
-            opnix.secretPaths.${secretName "BOAT_API_KEY"};
+        config.home.sessionVariables = {
+          GAMCFGDIR = gamDir;
+        }
+        // lib.optionalAttrs controller {
+          BOAT_API_KEY_FILE = opnix.secretPaths.${secretName "BOAT_API_KEY"};
+        };
 
         # --- [PACKAGES]
 
         config.home.packages = [ pkgs._1password-cli ];
 
-        # --- [GAM]
+        # --- [SHELL_INIT]
 
-        config.home.sessionVariables.GAMCFGDIR = gamDir;
-
-        # --- [ZSH_INIT]
-
+        config.programs.bash.initExtra = ''
+          [[ ! -r ${lib.escapeShellArg sessionFile} ]] || source ${lib.escapeShellArg sessionFile}
+        '';
         config.programs.zsh.envExtra = lib.mkOrder zshOrder.env.sessionSecrets ''
           [[ ! -r ${lib.escapeShellArg sessionFile} ]] || source ${lib.escapeShellArg sessionFile}
         '';

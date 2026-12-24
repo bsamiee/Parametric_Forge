@@ -6,34 +6,9 @@
 let
   mkInternal = type: default: mkDerived type default // { internal = true; };
 
-  # --- [RESOLVERS] ----------------------------------------------------------------------
+  # --- [HELPERS] ------------------------------------------------------------------------
 
-  expandTokens =
-    home: user: value:
-    lib.replaceStrings [ "$HOME" "$USER" ] [ home user ] (toString value);
-
-  resolveOsEnv =
-    osConfig: home: user:
-    let
-      osBase = lib.mapAttrs (_: lib.singleton) osConfig.environment.variables;
-      osProfile =
-        removeAttrs (osConfig.environment.profileRelativeEnvVars or { }) [ "PATH" ]
-        |> lib.mapAttrs (
-          _: suffixes: lib.concatMap (p: map (s: "${p}${s}") suffixes) osConfig.environment.profiles
-        );
-    in
-    lib.zipAttrsWith (_: vals: lib.concatStringsSep ":" (lib.concatLists vals)) [
-      osBase
-      osProfile
-    ]
-    |> lib.mapAttrs (_: expandTokens home user);
-
-  literalEnv =
-    osConfig: homeVars: home: user:
-    (resolveOsEnv osConfig home user)
-    // (homeVars |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: expandTokens home user))
-    |> lib.filterAttrs (_: v: !lib.hasInfix "$" v);
-
+  renderValue = v: if builtins.isBool v then lib.boolToString v else toString v;
   escapeEnvironmentD = v: ''"${lib.replaceStrings [ "\\" "\"" "$" ] [ "\\\\" "\\\"" "$$" ] v}"'';
 in
 {
@@ -41,110 +16,17 @@ in
 
     # --- [GENERIC] ----------------------------------------------------------------------
 
-    generic.base =
-      { config, lib, ... }:
-      let
-        inherit (config.local) host user;
-        home = config.home-manager.users.${user.username};
-      in
-      {
-
-        # --- [ENVIRONMENT]
-
-        environment.variables = {
-
-          # --- [PAGER]
-
-          LESS = "-RFX";
-
-          # --- [VERSION_CONTROL]
-
-          GIT_CONFIG_NOSYSTEM = "1";
-
-          # --- [DIAGNOSTICS]
-
-          RUST_BACKTRACE = "1";
-          RUST_LIB_BACKTRACE = "0";
-
-          # --- [SERVICE_CLIENTS]
-
-          OP_FORMAT = "json";
-          OP_ISO_TIMESTAMPS = "true";
-          NO_UPDATE_NOTIFIER = "1";
-        }
-        // lib.optionalAttrs host.homeManager {
-          GOG_ACCOUNT = "personal";
-          GOG_KEYRING_BACKEND = "file";
-          GOG_AUTO_JSON = "1";
-          AWS_REGION = "us-east-1";
-          AWS_PAGER = "";
-          AWS_CLI_SESSION_ID_DISABLED = "true";
-          AWS_CLI_AGENT_TOOLKIT_HINT_DISABLED = "true";
-          CLOUDSDK_CORE_DISABLE_USAGE_REPORTING = "true";
-          CLOUDSDK_CORE_DISABLE_PROMPTS = "1";
-          DOCTL_NO_UPDATE_CHECK = "1";
-          DOCTL_DISABLE_DEVICE_ID = "1";
-          DOPPLER_ENABLE_VERSION_CHECK = "false";
-          GH_NO_UPDATE_NOTIFIER = "1";
-          GH_NO_EXTENSION_UPDATE_NOTIFIER = "1";
-          HIGGSFIELD_NO_UPDATE_CHECK = "1";
-          HIGGSFIELD_DISABLE_TELEMETRY = "1";
-          HOSTINGER_FORMAT = "json";
-          HOSTINGER_NO_INPUT = "true";
-          OFFICECLI_SKIP_UPDATE = "1";
-          OFFICECLI_NO_AUTO_INSTALL = "1";
-          OFFICECLI_RESIDENT_FLUSH = "each";
-          CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
-          RIVE_ANALYTICS = "0";
-          TSCLI_OUTPUT = "json";
-          __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
-
-          # --- [VIDEO]
-
-          VLC_MISSING_FONTS = "error";
-
-          # --- [GIS]
-
-          PROJ_NETWORK = "ON";
-
-          # --- [TOOLCHAINS]
-
-          PULUMI_DISABLE_HINTS = "true";
-          PULUMI_HIDE_NOTIFICATIONS = "true";
-          PULUMI_SKIP_UPDATE_CHECK = "true";
-          VCPKG_DISABLE_METRICS = "1";
-        };
-
-        # --- [SHELL]
-
-        programs.bash.interactiveShellInit = lib.optionalString host.homeManager ''
-          if (( EUID )) && [[ $HOME == ${lib.escapeShellArg host.homeDir} ]]; then
-            _session_env=${lib.escapeShellArg "${home.home.profileDirectory}/etc/profile.d/session-env.sh"}
-            [[ ! -r $_session_env ]] || . "$_session_env"
-            HISTFILE=''${XDG_STATE_HOME:-${lib.escapeShellArg home.xdg.stateHome}}/bash/history
-            unset _session_env
-          fi
-        '';
-      };
+    generic.base.environment.variables = {
+      GIT_CONFIG_NOSYSTEM = "1";
+      LESS = "-RFX";
+    };
 
     # --- [DARWIN] -----------------------------------------------------------------------
 
     darwin.base =
       { config, lib, ... }:
       let
-
-        # --- [PATH_ENTRIES]
-
-        pathEntries = [
-          "/run/current-system/sw/bin"
-          "${config.homebrew.prefix}/bin"
-          "/usr/local/bin"
-          "/System/Cryptexes/App/usr/bin"
-          "/usr/bin"
-          "/bin"
-          "/usr/sbin"
-          "/sbin"
-        ];
+        inherit (config.home-manager.users.${config.local.user.username}.local.shell) userPath;
       in
       {
 
@@ -155,22 +37,19 @@ in
             "/etc/profiles/per-user/$USER"
             "/run/current-system/sw"
           ];
-          systemPath = lib.mkForce pathEntries;
+          systemPath = lib.mkForce [
+            "/run/current-system/sw/bin"
+            "${config.homebrew.prefix}/bin"
+            "/usr/local/bin"
+            "/System/Cryptexes/App/usr/bin"
+            "/usr/bin"
+            "/bin"
+            "/usr/sbin"
+            "/sbin"
+          ];
           etc.paths = {
             text = lib.concatLines (lib.splitString ":" config.environment.systemPath);
             knownSha256Hashes = [ "b69252d9ef27a2902707ee4a1217110cd2ab49d013a0a52cc9c39b81dd0298b5" ];
-          };
-          variables = {
-
-            # --- [LOCALE]
-
-            LANG = "en_US.UTF-8";
-
-            # --- [SERVICE_CLIENTS]
-
-            ASC_TELEMETRY_DISABLED = "1";
-            PDFM_MCP_TELEMETRY_DISABLED = "true";
-            PYMOBILEDEVICE3_NATIVE = "1";
           };
         };
 
@@ -181,7 +60,7 @@ in
         # --- [USER_SESSION]
 
         system.activationScripts.postActivation.text = ''
-          /bin/launchctl config user path ${lib.escapeShellArg config.environment.systemPath} >/dev/null
+          /bin/launchctl config user path ${lib.escapeShellArg userPath} >/dev/null
         '';
       };
 
@@ -221,145 +100,26 @@ in
           ...
         }:
         let
-          inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+          inherit (pkgs.stdenv.hostPlatform) isLinux;
           inherit (config.local) host;
           inherit (config) xdg;
-
-          # --- [PATHS]
-
-          nixProfiles =
-            osConfig.environment.profiles
-            |> lib.reverseList
-            |> map (expandTokens config.home.homeDirectory config.home.username)
-            |> lib.concatStringsSep " ";
-
-          # --- [SESSION_ENV]
-
-          resolved =
-            literalEnv osConfig config.home.sessionVariables config.home.homeDirectory
-              config.home.username;
-          pathEntries = lib.optionals isDarwin (
-            [
-              xdg.binHome
-              "${config.home.profileDirectory}/bin"
-            ]
-            ++ lib.splitString ":" osConfig.environment.systemPath
-            |> lib.unique
+          sessionVars =
+            config.home.sessionVariables |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: renderValue);
+          sessionVarNames = builtins.attrNames sessionVars;
+          literalSession = lib.filterAttrs (_: v: v != "" && !lib.hasInfix "$" v) sessionVars;
+          hmVarsStore = "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh";
+          linuxUserPath = lib.unique (
+            [ xdg.binHome ] ++ lib.filter (p: !lib.hasInfix "$" p) config.home.sessionPath
           );
-          sessionNames = builtins.attrNames resolved;
-          managed = lib.concatStringsSep ":" pathEntries;
-          session =
-            resolved
-            // {
-              SESSION_PATH_MANAGED = managed;
-              SESSION_ENV_STAMP = envStamp;
-              SESSION_ENV_NAMES = toString sessionNames;
-            }
-            // lib.optionalAttrs isDarwin {
-              PATH = managed;
-              NIX_PROFILES = nixProfiles;
-            };
-          basePath = lib.escapeShellArg managed;
-          envStamp =
-            {
-              inherit resolved managed;
-            }
-            |> builtins.toJSON
-            |> builtins.hashString "sha256"
-            |> builtins.substring 0 16;
-          exportSession = ''
-            export ${lib.concatMapAttrsStringSep " " (k: v: "${k}=${lib.escapeShellArg v}") resolved} \
-              SESSION_ENV_STAMP=${envStamp} SESSION_ENV_NAMES=${lib.escapeShellArg (toString sessionNames)}
-          '';
-          sessionEnvZshText = ''
-            if [[ ''${SESSION_ENV_STAMP-} != ${envStamp} ]]; then
-              _session_prev=''${SESSION_ENV_NAMES-}
-              ${exportSession}
-              () {
-                local -a _keep=(''${=SESSION_ENV_NAMES})
-                local -a _stale=(''${''${=_session_prev}:|_keep})
-                (( ! $#_stale )) || unset -- $_stale
-              }
-              unset _session_prev
-            fi
-            if [[ ''${IN_NIX_SHELL-} != pure ]] &&
-              [[ ''${SESSION_PATH_MANAGED-} != ${basePath} || ( -n ${basePath} && ":''${PATH-}:" != *:${basePath}:* ) ]]; then
-              () {
-                local -a _desired=(${lib.escapeShellArgs pathEntries})
-                local -a _managed=(''${(s.:.)''${SESSION_PATH_MANAGED-}} "''${_desired[@]}")
-                local _i=''${path[(i)(''${(j:|:)~''${(@b)_managed}})]}
-                path=("''${(@)path[1,_i-1]}" "''${_desired[@]}" "''${(@)''${(@)path[_i,-1]}:|_managed}")
-                export SESSION_PATH_MANAGED=${basePath}
-              }
-            fi
-          '';
-          sessionEnvShText = ''
-            # shellcheck shell=sh
-            case "''${SESSION_ENV_STAMP-}::''${IN_NIX_SHELL-}::''${SESSION_PATH_MANAGED-}::''${PATH-}:" in
-              ${
-                lib.concatMapStringsSep " | " (rest: lib.escapeShellArg "${envStamp}::::${managed}::" + rest)
-                  {
-                    true = [ "*" ];
-                    false = [
-                      "${lib.escapeShellArg "${managed}:"}*"
-                      "*${lib.escapeShellArg ":${managed}:"}*"
-                    ];
-                  }
-                  .${lib.boolToString (pathEntries == [ ])}
-              }) return 0 ;;
-            esac
-            if [ "''${SESSION_ENV_STAMP:-}" != ${lib.escapeShellArg envStamp} ]; then
-              for _k in ''${SESSION_ENV_NAMES:-}; do
-                case $_k in
-                  ${lib.concatStringsSep "|" sessionNames}) ;;
-                  *) unset "$_k" ;;
-                esac
-              done
-              unset _k
-              ${exportSession}
-            fi
-            if [ "''${PATH-}" != ${basePath} ] || [ "''${SESSION_PATH_MANAGED-}" != ${basePath} ]; then
-              _session_path=""
-              _session_rest=''${PATH+"$PATH:"}
-              _session_wanted=""
-              _session_managed=""
-              if [ "''${IN_NIX_SHELL-}" != pure ]; then
-                _session_wanted=${lib.escapeShellArg (lib.concatMapStrings (p: "${p}:") pathEntries)}
-                _session_managed=":''${SESSION_PATH_MANAGED:+$SESSION_PATH_MANAGED:}$_session_wanted"
-                export SESSION_PATH_MANAGED=${basePath}
-              fi
-              while [ -n "$_session_rest" ]; do
-                _session_entry=''${_session_rest%%:*}
-                _session_rest=''${_session_rest#*:}
-                case $_session_managed in
-                  *":$_session_entry:"*)
-                    _session_path=$_session_path$_session_wanted
-                    _session_wanted=
-                    continue
-                    ;;
-                esac
-                _session_path=$_session_path$_session_entry:
-              done
-              _session_path=$_session_path$_session_wanted
-              export PATH="''${_session_path%:}"
-              unset _session_path _session_rest _session_entry _session_wanted _session_managed
-            fi
-          '';
-          sessionEnvPkg =
-            pkgs.runCommandLocal "session-env"
-              {
-                inherit sessionEnvZshText sessionEnvShText;
-                passAsFile = [
-                  "sessionEnvZshText"
-                  "sessionEnvShText"
-                ];
-              }
-              ''
-                mkdir -p "$out/etc/profile.d"
-                cp "$sessionEnvZshTextPath" "$out/etc/profile.d/session-env.zsh"
-                ${lib.getExe config.programs.zsh.package} -f -c 'zcompile -- "$1"' _ "$out/etc/profile.d/session-env.zsh"
-                cp "$sessionEnvShTextPath" "$out/etc/profile.d/session-env.sh"
-              '';
+          dedupBashPath = raw: ''
+            _fp_out=:
+            IFS=: read -ra _fp_parts <<<"${raw}"
+            for _fp_dir in "''${_fp_parts[@]}"; do
+              [[ -z $_fp_dir || $_fp_out == *":$_fp_dir:"* ]] || _fp_out+="$_fp_dir:"
+            done
+            _fp_out=''${_fp_out#:}
+            PATH=''${_fp_out%:}
+            unset _fp_out _fp_parts _fp_dir'';
         in
         {
 
@@ -383,23 +143,27 @@ in
                 ];
                 description = "Environment variables indicating a non-interactive or agent-driven shell.";
               };
-              pathEntries = mkInternal (lib.types.listOf lib.types.str) pathEntries;
-              sessionEnvZsh = mkInternal lib.types.str sessionEnvZshText;
-              sessionEnvPkg = mkInternal lib.types.package sessionEnvPkg;
-              session = mkInternal (lib.types.attrsOf lib.types.str) session;
+              literalSession = mkInternal (lib.types.attrsOf lib.types.str) literalSession;
+              userPath = mkInternal lib.types.str (
+                lib.concatStringsSep ":" (
+                  lib.unique (
+                    config.home.sessionPath
+                    ++ lib.optionals (osConfig.environment ? systemPath) (
+                      lib.splitString ":" osConfig.environment.systemPath
+                    )
+                  )
+                )
+              );
             };
           };
 
+          # --- [MODULE_ARGUMENTS]
+
+          config._module.args = { inherit dedupBashPath; };
+
           # --- [DEFINITIONS]
 
-          config.local.directories."755" = [
-            "${xdg.stateHome}/bash"
-            "${xdg.stateHome}/less"
-          ];
-
-          # --- [PACKAGES]
-
-          config.home.packages = [ sessionEnvPkg ];
+          config.local.directories."755" = [ "${xdg.stateHome}/less" ];
 
           # --- [XDG]
 
@@ -428,24 +192,92 @@ in
             homedir = "${xdg.dataHome}/gnupg";
           };
 
+          # --- [BASH]
+
+          config.programs.bash = {
+            enable = true;
+            enableCompletion = false;
+            package = null;
+            historyFile = "${xdg.stateHome}/bash/history";
+            profileExtra = ''
+              [[ -z ''${_hm_sess_vars_ran-} ]] || {
+                export __HM_SESS_VARS_SOURCED=${lib.escapeShellArg hmVarsStore}
+                unset _hm_sess_vars_ran
+              }
+            '';
+            initExtra = lib.mkOrder 100 ''
+              [[ -n ''${IN_NIX_SHELL-} || ''${__HM_SESS_VARS_SOURCED-} == ${lib.escapeShellArg hmVarsStore} ]] || {
+                unset __HM_SESS_VARS_SOURCED
+                source ${lib.escapeShellArg hmVarsStore} && {
+                  export __HM_SESS_VARS_SOURCED=${lib.escapeShellArg hmVarsStore}
+                  unset _hm_sess_vars_ran
+                  ${dedupBashPath "$PATH"}
+                }
+              }
+            '';
+          };
+
           # --- [SESSION_VARIABLES]
 
           config.home.sessionVariables = {
+            inherit (osConfig.environment.variables)
+              GIT_CONFIG_NOSYSTEM
+              LESS
+              NH_ELEVATION_STRATEGY
+              NH_FLAKE
+              NH_NO_CHECKS
+              NH_NO_VALIDATE
+              NIX_PATH
+              NIX_SSHOPTS
+              ;
 
             # --- [SHELL_AND_CLI]
 
             LESSHISTFILE = "${xdg.stateHome}/less/history";
             INPUTRC = "${xdg.configHome}/readline/inputrc";
 
+            # --- [DIAGNOSTICS]
+
+            RUST_BACKTRACE = "1";
+            RUST_LIB_BACKTRACE = "0";
+
             # --- [SERVICE_CLIENTS]
 
-            CR_CLI_LOG_FILE = "${xdg.stateHome}/coderabbit/cli.log";
-            REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
-            NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
-            COPILOT_HOME = "${xdg.dataHome}/copilot";
-            NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.site.network.services.nx-cache.url;
+            AWS_CLI_AGENT_TOOLKIT_HINT_DISABLED = "true";
+            AWS_CLI_SESSION_ID_DISABLED = "true";
+            AWS_PAGER = "";
+            AWS_REGION = "us-east-1";
             CLOUDFLARE_ACCOUNT_ID = config.local.site.network.cloudflare.accountId;
+            CLOUDSDK_CORE_DISABLE_PROMPTS = "1";
+            CLOUDSDK_CORE_DISABLE_USAGE_REPORTING = "true";
+            CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
+            COPILOT_HOME = "${xdg.dataHome}/copilot";
+            CR_CLI_LOG_FILE = "${xdg.stateHome}/coderabbit/cli.log";
+            DOCTL_DISABLE_DEVICE_ID = "1";
+            DOCTL_NO_UPDATE_CHECK = "1";
+            DOPPLER_ENABLE_VERSION_CHECK = "false";
+            GH_NO_EXTENSION_UPDATE_NOTIFIER = "1";
+            GH_NO_UPDATE_NOTIFIER = "1";
+            GOG_ACCOUNT = "personal";
+            GOG_AUTO_JSON = "1";
+            GOG_KEYRING_BACKEND = "file";
+            HIGGSFIELD_DISABLE_TELEMETRY = "1";
+            HIGGSFIELD_NO_UPDATE_CHECK = "1";
+            HOSTINGER_FORMAT = "json";
+            HOSTINGER_NO_INPUT = "true";
+            NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
+            NO_UPDATE_NOTIFIER = "1";
+            NX_SELF_HOSTED_REMOTE_CACHE_SERVER = config.local.site.network.services.nx-cache.url;
+            OFFICECLI_NO_AUTO_INSTALL = "1";
+            OFFICECLI_RESIDENT_FLUSH = "each";
+            OFFICECLI_SKIP_UPDATE = "1";
+            OP_FORMAT = "json";
+            OP_ISO_TIMESTAMPS = "true";
             R2_ENDPOINT = config.local.site.network.cloudflare.r2Endpoint;
+            REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
+            RIVE_ANALYTICS = "0";
+            TSCLI_OUTPUT = "json";
+            __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
 
             # --- [IMAGE]
 
@@ -455,6 +287,11 @@ in
             # --- [VIDEO]
 
             AB_AV1_TEMP_DIR = "${xdg.cacheHome}/ab-av1";
+            VLC_MISSING_FONTS = "error";
+
+            # --- [GIS]
+
+            PROJ_NETWORK = "ON";
 
             # --- [DOCUMENTS]
 
@@ -467,16 +304,35 @@ in
             DYLINT_HOME = "${xdg.cacheHome}/dylint";
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
+            PULUMI_DISABLE_HINTS = "true";
+            PULUMI_HIDE_NOTIFICATIONS = "true";
             PULUMI_HOME = "${xdg.dataHome}/pulumi";
+            PULUMI_SKIP_UPDATE_CHECK = "true";
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
+            VCPKG_DISABLE_METRICS = "1";
           };
+          config.home.sessionVariablesExtra = ''
+            _hm_prev=''${__HM_SESS_VARS_NAMES-}
+            while [ -n "$_hm_prev" ]; do
+              _hm_k=''${_hm_prev%% *}
+              case $_hm_prev in
+                *" "*) _hm_prev=''${_hm_prev#* } ;;
+                *) _hm_prev="" ;;
+              esac
+              case $_hm_k in
+                ${lib.concatStringsSep "|" sessionVarNames}) ;;
+                *) unset "$_hm_k" ;;
+              esac
+            done
+            unset _hm_prev _hm_k
+            export __HM_SESS_VARS_NAMES=${lib.escapeShellArg (toString sessionVarNames)}
+            _hm_sess_vars_ran=1
+          '';
           config.systemd.user.sessionVariables = lib.mkIf isLinux (
-            config.local.shell.session
-            |> lib.filterAttrs (_: v: v != "")
-            |> lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v))
+            lib.mapAttrs (_: v: lib.mkDefault (escapeEnvironmentD v)) literalSession
           );
           config.xdg.configFile."environment.d/60-user-path.conf" = lib.mkIf isLinux {
-            text = ''PATH="${xdg.binHome}:$PATH"'';
+            text = ''PATH="${lib.concatStringsSep ":" linuxUserPath}:$PATH"'';
           };
 
           # --- [DIRECTORIES]
@@ -494,9 +350,24 @@ in
 
       # --- [DARWIN]
 
-      darwin = {
-        disabledModules = [ "targets/darwin/terminfo.nix" ];
-      };
+      darwin =
+        { config, lib, ... }:
+        {
+          disabledModules = [ "targets/darwin/terminfo.nix" ];
+
+          # --- [SESSION_VARIABLES]
+
+          home.language.base = "en_US.UTF-8";
+          home.sessionPath = lib.mkBefore [
+            config.xdg.binHome
+            "${config.home.profileDirectory}/bin"
+          ];
+          home.sessionVariables = {
+            ASC_TELEMETRY_DISABLED = "1";
+            PDFM_MCP_TELEMETRY_DISABLED = "true";
+            PYMOBILEDEVICE3_NATIVE = "1";
+          };
+        };
     };
   };
 }

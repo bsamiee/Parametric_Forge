@@ -33,18 +33,24 @@ in
   flake.modules.homeManager.dev =
     {
       config,
+      dedupBashPath,
       lib,
+      osConfig,
       pkgs,
       zshOrder,
       ...
     }:
     let
-      inherit (config.local.shell) sessionEnvPkg;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
       inherit (config.local) host user;
       inherit (config.local.secrets) sessionFile;
       homeDir = config.home.homeDirectory;
       trusted = trustedDirs host user;
       agentEnvRel = "etc/profile.d/agent-env.sh";
+      sysEnvGuard =
+        if isDarwin then "__NIX_DARWIN_SET_ENVIRONMENT_DONE" else "__NIXOS_SET_ENVIRONMENT_DONE";
+      sysEnvFile = if isDarwin then "${osConfig.system.build.setEnvironment}" else "/etc/set-environment";
+      hmVarsStore = "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh";
       claudeState = "${homeDir}/.claude.json";
       antigravitySettings = "${homeDir}/.gemini/antigravity-cli/settings.json";
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
@@ -55,7 +61,8 @@ in
         _flakenv_sync() {
           [[ -z ''${IN_NIX_SHELL-}''${CLAUDE_PLUGIN_ROOT-}''${PLUGIN_ROOT-} && -x ${flakenv} ]] || return 0
           [[ $PWD == ${lib.escapeShellArg host.devRoot} || $PWD == ${lib.escapeShellArg host.devRoot}/* || -n ''${_FLAKENV_STATE-} ]] || return 0
-          export FLAKENV_STAMP=''${SESSION_ENV_STAMP-}
+          [[ -z ''${ZSH_VERSION-} ]] || _session_env_refresh
+          export FLAKENV_STAMP=''${__HM_SESS_VARS_SOURCED-}
           eval "$(command ${flakenv} sync --within ${lib.escapeShellArg host.devRoot})"
           _flakenv_path=$PATH _flakenv_fresh=1
         }
@@ -65,9 +72,31 @@ in
 
       agentEnv = pkgs.writeTextDir agentEnvRel ''
         # shellcheck shell=bash
-        [[ $- == *c* && -z ''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
-        # shellcheck source=/dev/null
-        source ${lib.escapeShellArg "${sessionEnvPkg}/etc/profile.d/session-env.sh"}
+        [[ -z ''${_agent_env_done-} && $- == *c* && -z ''${IN_NIX_SHELL-}''${NIX_GCROOT-} ]] || return 0
+        _agent_env_done=1
+        _agent_extra=""
+        _agent_refresh=0
+        [[ -n ''${${sysEnvGuard}-} || ! -r ${lib.escapeShellArg sysEnvFile} ]] || {
+          _agent_extra=''${PATH:+:$PATH}
+          # shellcheck source=/dev/null
+          source ${lib.escapeShellArg sysEnvFile}
+          unset __HM_SESS_VARS_SOURCED
+          _agent_refresh=1
+        }
+        [[ ''${__HM_SESS_VARS_SOURCED-} == ${lib.escapeShellArg hmVarsStore} ]] ||
+          [[ -n ''${_FLAKENV_STATE-} && $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || {
+          unset __HM_SESS_VARS_SOURCED
+          # shellcheck source=/dev/null
+          source ${lib.escapeShellArg hmVarsStore} && {
+            export __HM_SESS_VARS_SOURCED=${lib.escapeShellArg hmVarsStore}
+            unset _hm_sess_vars_ran
+            _agent_refresh=1
+          }
+        }
+        (( ! _agent_refresh )) || {
+          ${dedupBashPath "\${PATH-}$_agent_extra"}
+        }
+        unset _agent_extra _agent_refresh
         # shellcheck source=/dev/null
         [[ ! -r ${lib.escapeShellArg sessionFile} ]] || source ${lib.escapeShellArg sessionFile}
         ${hook}
@@ -85,9 +114,9 @@ in
       '';
 
       claudeEnv = pkgs.writeText "claude-env.sh" ''
-        [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] ||
-          PATH=$(printf '%s:%s' "$_flakenv_path" "$PATH" |
-            ${lib.getExe pkgs.gawk} -v RS=: 'length && !seen[$0]++ { printf "%s%s", sep, $0; sep = ":" }')
+        [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] || {
+          ${dedupBashPath "$_flakenv_path:$PATH"}
+        }
       '';
 
       trustInto =
@@ -134,9 +163,9 @@ in
         SSH_IDENTITY_FILE = host.keys.identityFile;
       };
 
-      # --- [FILES]
+      # --- [BASH]
 
-      config.home.file.".bashrc".source = "${agentEnv}/${agentEnvRel}";
+      config.programs.bash.bashrcExtra = "source ${agentEnv}/${agentEnvRel}";
 
       # --- [ACTIVATION]
 

@@ -26,14 +26,8 @@ in
 
         # --- [ENVIRONMENT]
 
-        environment = lib.mkIf config.local.host.homeManager {
-          variables = {
-            DOTNET_ROOT = dotnetRoot;
-            DOTNET_CLI_TELEMETRY_OPTOUT = "1";
-            DOTNET_GENERATE_ASPNET_CERTIFICATE = "false";
-            DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = "false";
-          };
-          etc."dotnet/install_location_${dotnetArch}".text = "${dotnetRoot}\n";
+        environment.etc = lib.mkIf config.local.host.homeManager {
+          "dotnet/install_location_${dotnetArch}".text = "${dotnetRoot}\n";
         };
       };
 
@@ -91,6 +85,11 @@ in
         # --- [DOTNET]
 
         home.sessionVariables = {
+          DOTNET_ROOT = "${dotnetSdk}/share/dotnet";
+          DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+          DOTNET_GENERATE_ASPNET_CERTIFICATE = "false";
+          DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = "false";
+          DOTNET_CLI_USE_MSBUILD_SERVER = "0";
           DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = "true";
           DOTNET_NOLOGO = "1";
           DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";

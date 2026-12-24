@@ -20,7 +20,7 @@
 
       local.redeploy.cleaners = {
         node = "[[ ! -d ${lib.escapeShellArg compileCache} ]] || ${lib.getExe pkgs.fd} --type file --hidden --no-ignore --changed-before 30d . ${lib.escapeShellArg compileCache} --exec-batch rm -f --";
-        pnpm = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
+        pnpm = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false PNPM_CONFIG_STORE_DIR=${lib.escapeShellArg storeDir} ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------
@@ -42,12 +42,12 @@
         CF_SEND_TELEMETRY = "false";
         NODE_COMPILE_CACHE = compileCache;
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
+        PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_STORE_DIR = storeDir;
         PNPM_CONFIG_UPDATE_NOTIFIER = "false";
       }
       // lib.optionalAttrs isDarwin {
-        PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_MODULES_DIR = "true";
         PNPM_CONFIG_MACOS_BACKUP_EXCLUDE_STORE_DIR = "true";
       };
 

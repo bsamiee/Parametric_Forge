@@ -32,7 +32,7 @@ in
       ...
     }:
     let
-      inherit (config.local.shell) nonInteractiveEnvVars sessionEnvPkg sessionEnvZsh;
+      inherit (config.local.shell) nonInteractiveEnvVars;
       inherit (config.lib.zsh) dotDirRel;
       inherit (config.programs) zsh;
       nonInteractiveGuard = lib.concatMapStrings (v: "\${${v}-}") nonInteractiveEnvVars;
@@ -108,7 +108,8 @@ in
       deferredInit = zshInit "zsh-deferred-init" { } ''
         cp ${pkgs.writeText "deferred.zsh" deferredLines} "$out/init.zsh"
       '';
-      sessionEnvFile = "${config.home.profileDirectory}/etc/profile.d/session-env.zsh";
+      hmVarsStore = "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh";
+      hmVarsLink = "${config.home.profileDirectory}/etc/profile.d/hm-session-vars.sh";
     in
     {
 
@@ -176,8 +177,24 @@ in
             typeset -U PATH path
           '')
           (lib.mkOrder zshOrder.env.session ''
-            ${sessionEnvZsh}
-            [[ ! -o interactive ]] || typeset -g _session_env_source=${sessionEnvPkg}/etc/profile.d/session-env.zsh
+            _session_env_load() {
+              local _target=$1
+              [[ -r $_target && ''${__HM_SESS_VARS_SOURCED-} != "$_target" ]] || return 0
+              unset __HM_SESS_VARS_SOURCED
+              source "$_target" && {
+                export __HM_SESS_VARS_SOURCED=$_target
+                unset _hm_sess_vars_ran _flakenv_fresh
+              }
+            }
+            _session_env_refresh() {
+              [[ -z ''${IN_NIX_SHELL-} ]] || return 0
+              local _target=${lib.escapeShellArg hmVarsLink}
+              _target=''${_target:A}
+              [[ -r $_target && $_target != "''${__HM_SESS_VARS_SOURCED-}" ]] || return 0
+              _session_env_load "$_target"
+              [[ ! -r ${lib.escapeShellArg config.local.secrets.sessionFile} ]] || source ${lib.escapeShellArg config.local.secrets.sessionFile}
+            }
+            [[ -n ''${IN_NIX_SHELL-} ]] || _session_env_load ${lib.escapeShellArg hmVarsStore}
           '')
         ];
 
@@ -243,17 +260,7 @@ in
             fi
           '')
           (lib.mkOrder zshOrder.sessionEnvRefresh ''
-            if zmodload -F zsh/stat b:zstat 2>/dev/null; then
-              _session-env-key() { local -A st; zstat -H st -- $1 2>/dev/null && REPLY=$st[device]:$st[inode]:$st[mtime] }
-              () { local REPLY=; _session-env-key "$_session_env_source"; typeset -g _session_env_key=$REPLY }
-              _session-env-refresh() {
-                local REPLY=
-                _session-env-key ${lib.escapeShellArg sessionEnvFile} && [[ $REPLY != "$_session_env_key" ]] || return 0
-                source ${lib.escapeShellArg sessionEnvFile} && _session_env_key=$REPLY
-                return 0
-              }
-              add-zsh-hook precmd _session-env-refresh
-            fi
+            add-zsh-hook precmd _session_env_refresh
           '')
         ];
       };

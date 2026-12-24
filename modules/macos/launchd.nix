@@ -69,11 +69,45 @@
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.darwin =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       inherit (config.local.site.network) reverseDns;
       logDir = "${config.local.host.logDir}/launchd";
-      sessionEnv = lib.filterAttrs (_: value: value != "") config.local.shell.session;
+      stateDir = "${config.xdg.stateHome}/launchd";
+      stateFile = "${stateDir}/session-variables";
+      session = config.local.shell.literalSession // {
+        PATH = config.local.shell.userPath;
+      };
+      sessionNames = builtins.attrNames session;
+      applySession = pkgs.writeShellScript "session-variables" ''
+        set -eu
+        state=${lib.escapeShellArg stateFile}
+        [ ! -r "$state" ] || while IFS= read -r name || [ -n "$name" ]; do
+          case $name in
+            ""|${lib.concatStringsSep "|" sessionNames}) ;;
+            *) /bin/launchctl unsetenv "$name" || : ;;
+          esac
+        done <"$state"
+        ${lib.concatMapAttrsStringSep "\n" (
+          name: value:
+          "/bin/launchctl setenv ${
+            lib.escapeShellArgs [
+              name
+              value
+            ]
+          }"
+        ) session}
+        /bin/mkdir -p ${lib.escapeShellArg stateDir}
+        tmp="$state.tmp.$$"
+        trap '/bin/rm -f "$tmp"' EXIT
+        printf '%s\n' ${lib.escapeShellArgs sessionNames} >"$tmp"
+        /bin/mv -f "$tmp" "$state"
+      '';
     in
     {
 
@@ -89,7 +123,9 @@
                 Label = lib.mkOverride 900 "${reverseDns}.${name}";
                 StandardOutPath = lib.mkDefault "${logDir}/${name}.log";
                 StandardErrorPath = lib.mkDefault "${logDir}/${name}.log";
-                EnvironmentVariables = lib.mapAttrs (_: lib.mkDefault) sessionEnv;
+                EnvironmentVariables = lib.mkIf (name != "session-variables") (
+                  lib.mapAttrs (_: lib.mkDefault) session
+                );
               };
             }
           )
@@ -98,16 +134,29 @@
 
       # --- [DEFINITIONS]
 
-      config.local.directories."755" = [ logDir ];
+      config.local.directories."755" = [
+        logDir
+        stateDir
+      ];
 
       # --- [SERVICES]
 
-      config.launchd.agents = lib.mapAttrs (_: service: {
-        enable = true;
-        config = {
-          ProgramArguments = service.process.argv;
-          KeepAlive = lib.mkDefault true;
+      config.launchd.agents =
+        lib.mapAttrs (_: service: {
+          enable = true;
+          config = {
+            ProgramArguments = service.process.argv;
+            KeepAlive = lib.mkDefault true;
+          };
+        }) config.home.services
+        // {
+          session-variables = {
+            enable = true;
+            config = {
+              ProgramArguments = [ (toString applySession) ];
+              RunAtLoad = true;
+            };
+          };
         };
-      }) config.home.services;
     };
 }
