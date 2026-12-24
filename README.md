@@ -103,7 +103,7 @@ Declare the `server` and `agent-host` roles and enroll the machine under its For
 - Attach with `ssh -t <name> zellij attach --create main` or the WezTerm command palette
 - Run `zellij action new-tab --layout peers` and press Enter in the host pane
 
-Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. Rebooting the server ends those processes. Zellij may offer its saved layout afterward. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name)
+Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. A reboot or crash ends those processes, on the Mac too. The next attach restores tabs and panes from a layout Zellij saves every minute, starts each Claude Code, Codex and Antigravity pane in its conversation, and holds other saved commands until you press Enter. [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name) · [Agent registration](modules/terminal/zellij/sessions.nix)
 
 Docker on each agent host listens on its local socket and on `network.tailnet.dockerPort`, which the firewall opens to the tailnet alone. `DOCKER_HOST` on the Mac and its Windows guest names the engine of `dockerHost`, by default the agent host with the highest builder `speedFactor`, and Testcontainers reads the host of published ports from it. [Containers](modules/dev/containers.nix)
 

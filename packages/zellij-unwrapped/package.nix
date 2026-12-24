@@ -30,6 +30,7 @@ mkPackageOverride
         ./lazy-action-config.patch
         ./plugin-alias-serialization.patch
         ./shell-pane-resurrection.patch
+        ./declared-resurrection.patch
         ./default-config-layer.patch
         ./client-readiness.patch
         ./session-cache-removal.patch

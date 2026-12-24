@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Wed, 23 Dec 2026 21:20:00 -0600
+Subject: [PATCH] Start declared resurrect commands at once and forget them at the prompt
+
+A command a program declared with set-resurrect-command resurrects running, a command Zellij detected still waits for Enter, and a returned prompt of the default shell ends the declaration and the command its pane opened with.
+---
+ zellij-server/src/pty.rs                     | 13 ++++++++++++-
+ zellij-server/src/session_layout_metadata.rs |  6 +++++-
+ zellij-utils/src/session_serialization.rs    | 10 +++++-----
+ 3 files changed, 22 insertions(+), 7 deletions(-)
+
+diff --git a/zellij-server/src/pty.rs b/zellij-server/src/pty.rs
+index 1a889e2..7ee2a58 100644
+--- a/zellij-server/src/pty.rs
++++ b/zellij-server/src/pty.rs
+@@ -984,6 +984,7 @@ pub(crate) fn pty_thread_main(mut pty: Pty, layout: Box<Layout>, session_id: Str
+             },
+             PtyInstruction::PromptReturned(terminal_id) => {
+                 pty.terminals_with_prompt_markers.insert(terminal_id);
++                pty.resurrect_commands.remove(&terminal_id);
+                 if pty.session_context_pane == Some(PaneId::Terminal(terminal_id)) {
+                     pty.report_session_context(ContextTrigger::PromptReturned);
+                 }
+@@ -2301,6 +2302,13 @@ impl Pty {
+                 terminal_ids_to_commands.insert(terminal_id, cmd.clone());
+             } else if let Some(cmd) = cmd_sysinfo {
+                 terminal_ids_to_commands.insert(terminal_id, cmd.clone());
++            } else if let Some(shell) = shell.filter(|shell| {
++                self.terminals_with_prompt_markers.contains(&terminal_id)
++                    && process_id
++                        .and_then(|pid| pids_to_cmds.get(pid))
++                        .is_some_and(|cmd| cmd.iter().any(|arg| arg == shell))
++            }) {
++                terminal_ids_to_commands.insert(terminal_id, vec![shell.to_owned()]);
+             }
+             if let Some(cwd) = cwd {
+                 terminal_ids_to_cwds.insert(terminal_id, cwd.clone());
+@@ -2314,7 +2322,10 @@ impl Pty {
+                 }
+             }
+         }
+-        session_layout_metadata.update_terminal_commands(terminal_ids_to_commands);
++        session_layout_metadata.update_terminal_commands(
++            terminal_ids_to_commands,
++            &self.resurrect_commands.keys().copied().collect(),
++        );
+         session_layout_metadata.update_terminal_cwds(terminal_ids_to_cwds);
+         session_layout_metadata.update_default_editor(&self.default_editor);
+         session_layout_metadata.detect_editor_panes();
+diff --git a/zellij-server/src/session_layout_metadata.rs b/zellij-server/src/session_layout_metadata.rs
+index fc45e93..7318496 100644
+--- a/zellij-server/src/session_layout_metadata.rs
++++ b/zellij-server/src/session_layout_metadata.rs
+@@ -1,6 +1,6 @@
+ use crate::panes::PaneId;
+ use crate::ClientId;
+-use std::collections::{BTreeMap, HashMap};
++use std::collections::{BTreeMap, HashMap, HashSet};
+ use std::path::PathBuf;
+ use std::time::{SystemTime, UNIX_EPOCH};
+ use zellij_utils::common_path::common_path_all;
+@@ -307,6 +307,7 @@ impl SessionLayoutMetadata {
+     pub fn update_terminal_commands(
+         &mut self,
+         mut terminal_ids_to_commands: HashMap<u32, Vec<String>>,
++        declared_terminal_ids: &HashSet<u32>,
+     ) {
+         let mut update_cmd_in_pane_metadata = |pane_layout_metadata: &mut PaneLayoutMetadata| {
+             if let PaneId::Terminal(id) = pane_layout_metadata.id {
+@@ -324,6 +325,9 @@ impl SessionLayoutMetadata {
+                         }
+                     }
+                 }
++                if let Some(Run::Command(run_command)) = &mut pane_layout_metadata.run {
++                    run_command.hold_on_start = !declared_terminal_ids.contains(&id);
++                }
+             }
+         };
+         for tab in self.tabs.iter_mut() {
+diff --git a/zellij-utils/src/session_serialization.rs b/zellij-utils/src/session_serialization.rs
+index 4f1eab3..6a1d7f3 100644
+--- a/zellij-utils/src/session_serialization.rs
++++ b/zellij-utils/src/session_serialization.rs
+@@ -267,7 +267,7 @@ fn serialize_tiled_pane(
+     if has_child_attributes {
+         let mut tiled_pane_node_children = KdlDocument::new();
+         serialize_args(args, &mut tiled_pane_node_children);
+-        serialize_start_suspended(&command, &mut tiled_pane_node_children);
++        serialize_start_suspended(&layout.run, &mut tiled_pane_node_children);
+         serialize_plugin(plugin, plugin_config, &mut tiled_pane_node_children);
+         if layout.children.is_empty() && layout.external_children_index.is_some() {
+             tiled_pane_node_children
+@@ -592,12 +592,12 @@ fn border_style_properties(border_style: &BorderStyleOverride) -> Vec<(&'static
+     properties
+ }
+ 
+-fn serialize_start_suspended(command: &Option<String>, pane_node_children: &mut KdlDocument) {
+-    if command.is_some() {
++fn serialize_start_suspended(run: &Option<Run>, pane_node_children: &mut KdlDocument) {
++    if let Some(Run::Command(run_command)) = run {
+         let mut start_suspended_node = KdlNode::new("start_suspended");
+         start_suspended_node
+             .entries_mut()
+-            .push(KdlEntry::new(KdlValue::Bool(true)));
++            .push(KdlEntry::new(KdlValue::Bool(run_command.hold_on_start)));
+         pane_node_children.nodes_mut().push(start_suspended_node);
+     }
+ }
+@@ -793,7 +793,7 @@ fn serialize_floating_pane(
+         layout.ignore_output,
+         &mut floating_pane_node,
+     );
+-    serialize_start_suspended(&command, &mut floating_pane_node_children);
++    serialize_start_suspended(&layout.run, &mut floating_pane_node_children);
+     serialize_floating_layout_attributes(&layout, &mut floating_pane_node_children);
+     serialize_args(args, &mut floating_pane_node_children);
+     serialize_plugin(plugin, plugin_config, &mut floating_pane_node_children);
