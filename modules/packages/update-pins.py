@@ -608,7 +608,7 @@ class Resolver:
         lock, held = self._metadata.setdefault((url, accept), (anyio.Lock(), []))
         async with lock:
             if not held:
-                token = self.env.get("GITHUB_TOKEN") if httpx.URL(url).host == GITHUB_API_HOST else None
+                token = self.env.get("GITHUB_TOKEN", "") if httpx.URL(url).host == GITHUB_API_HOST else ""
                 async with self.limiter:
                     response = await self.client.get(url, headers={"Accept": accept} | ({"Authorization": f"Bearer {token}"} if token else {}))
                 held.append(response.raise_for_status().content)
