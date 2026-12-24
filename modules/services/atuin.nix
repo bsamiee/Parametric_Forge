@@ -247,6 +247,18 @@ in
           };
         };
 
+        # --- [ACTIVATION]
+
+        local.activationStamps.atuinAgentHistory = lib.mkIf config.programs.claude-code.enable {
+          key = "${config.programs.atuin.package}:${builtins.toJSON config.programs.claude-code.settings}";
+          existPaths = [ "${config.programs.claude-code.configDir}/settings.json" ];
+        };
+        home.activation.atuinAgentHistory = lib.mkIf config.programs.claude-code.enable (
+          lib.hm.dag.entryAfter [ "claudeCodeSettings" ] ''
+            run ${config.home.profileDirectory}/bin/atuin setup --only --agent-history
+          ''
+        );
+
         # --- [LAUNCHD]
 
         launchd.agents.atuin-daemon.config.ProcessType = lib.mkForce "Interactive";
