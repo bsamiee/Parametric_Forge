@@ -350,6 +350,9 @@ in
           "--background-index=false"
           "-j=4"
         ];
+        "metal-analyzer.diagnostics.onType" = false;
+        "metal-analyzer.indexing.enable" = false;
+        "metal-analyzer.threadPool.workerThreads" = 2;
 
         # --- [DOTNET]
 
