@@ -6,18 +6,18 @@ let
   body = ''
     set -euo pipefail
     shopt -s nullglob
-    repository=$1 ref=$2 pool=$3 directory=$4
-    shift 4
+    repository=$1 ref=$2 pool=$3 directory=$4 caller=$5
+    shift 5
 
     # --- [CHECKOUT]
 
     mkdir -p "$pool"
     claim() { exec {held}>>"$1" && /usr/bin/lockf -s -t 0 "$held"; }
     checkout=""
-    for lock in $(grep -lx -- "$BUILD_CALLER" /dev/null "$pool"/*.lock || :) $(ls -tr -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
+    for lock in $(grep -lx -- "$caller" /dev/null "$pool"/*.lock || :) $(ls -tr -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
       [[ $lock != /dev/null ]] && claim "$lock" && checkout=''${lock%.lock} && break
     done
-    printf '%s\n' "$BUILD_CALLER" >"$checkout.lock"
+    printf '%s\n' "$caller" >"$checkout.lock"
     cd "$repository"
     [[ -e $checkout/.git ]] || git worktree add --quiet --force --detach --no-checkout "$checkout" "$ref"
     ! git merge-base --is-ancestor refs/remotes/origin/HEAD "$ref-base" || git update-ref refs/remotes/origin/HEAD "$ref-base"
@@ -131,10 +131,10 @@ in
             git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
 
             script=${lib.escapeShellArg remote}
-            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository-checkouts" "$directory" "$@")
+            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository-checkouts" "$directory" "$HOSTNAME:$root" "$@")
             exec 3<> <(:)
             status=0
-            ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec env BUILD_CALLER=''${HOSTNAME@Q}:''${root@Q} bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
+            ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
             left=$(git ls-remote "$remote" "$ref" "$ref-base") || status=255
             case "$status $left" in
               255\ * | *"$ref-base"*)

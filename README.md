@@ -170,17 +170,7 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 - Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files, or `125` where the machine never ran it to an end
 - A caller that stops or loses its connection ends the command on the machine
 
-A Mac admits the builds, suites and installs of its agents by the cores they took last time, whichever session started them. flakenv puts `BUILD_PROGRAMS` on `PATH`, where `cargo`, `swift`, `xcodebuild`, `dotnet` and the other build programs wait for room and then run. `nx` never waits, so a task its cache answers runs at once and each other task waits in its own build program. [Build lock](modules/dev/build-lock.nix)
-
-- Calls of agents and SSH sessions wait, and calls from a terminal or editor at the desk do not
-- `build-lock <command>` admits any other heavy program (Blender, a script of several builds)
-- Admitted calls hold as many cores together as the machine has performance cores, and run at nice 20 with their children
-- A call takes the cores of the past command most like it, file names aside, and one like none before counts as a full build once, three quarters of that room. `BUILD_LABEL` names a command whose words say too little
-- The longest waiter goes next, and each checkout holds one place in the line. Smaller calls pass a waiting build only in the cores it leaves free
-- Calls an older version still holds count as one full build until the last one ends
-- `cat ~/.local/state/builds/calls/*` lists the running and waiting calls
-- Queries (`dotnet --info`, `cargo metadata`, `xcodebuild -list`) take no lock
-- A Mac's sccache server and Nix daemon start compilers, so both run in launchd's interactive band at nice 20, as its daemon band runs them at a quarter of the speed
+Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
