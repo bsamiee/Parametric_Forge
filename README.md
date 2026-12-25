@@ -166,7 +166,6 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
 - Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files, or `125` where the machine never ran it to an end
 - A caller that stops or loses its connection ends the command on the machine
-- Nx runs there take as many slots as the machine's host row states in `cores`
 
 A Mac admits the builds, suites and installs of its agents by the cores they took last time, whichever session started them. flakenv puts `BUILD_PROGRAMS` on `PATH`, where `nx`, `cargo`, `swift`, `xcodebuild`, `dotnet` and the other build programs wait for room and then run. [Build lock](modules/dev/build-lock.nix)
 

@@ -6,8 +6,8 @@ let
   body = ''
     set -euo pipefail
     shopt -s nullglob
-    repository=$1 ref=$2 pool=$3 directory=$4 slots=$5
-    shift 5
+    repository=$1 ref=$2 pool=$3 directory=$4
+    shift 4
 
     # --- [CHECKOUT]
 
@@ -39,7 +39,7 @@ let
     git update-ref -d "$ref-base"
     cd "$checkout/$directory"
     status=0
-    caffeinate -i flakenv exec -- env NX_PARALLEL="$slots" "$@" {held}>&- || status=$?
+    caffeinate -i flakenv exec -- "$@" {held}>&- || status=$?
 
     # --- [EDITS]
 
@@ -53,7 +53,7 @@ let
     set -euo pipefail
     exec 3<&0
     set -m
-    BUILD_LABEL="run-on ''${*:6}" build-lock bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null 3<&- &
+    BUILD_LABEL="run-on ''${*:5}" build-lock bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null 3<&- &
     command=$!
     { cat; kill -TERM -- "-$command"; } <&3 >/dev/null 2>&1 &
     watcher=$!
@@ -85,7 +85,7 @@ in
       table =
         field:
         lib.concatMapAttrsStringSep " " (
-          system: peer: "[${system}]=${lib.escapeShellArg (toString peer.${field})}"
+          system: peer: "[${system}]=${lib.escapeShellArg peer.${field}}"
         ) machines;
     in
     {
@@ -111,7 +111,7 @@ in
             pkgs.openssh
           ];
           text = ''
-            declare -Ar machines=(${table "name"}) folders=(${table "devRoot"}) slots=(${table "cores"})
+            declare -Ar machines=(${table "name"}) folders=(${table "devRoot"})
             system=''${1:-none}
             [[ -v machines[$system] && $# -gt 1 ]] || { echo "usage: run-on {${lib.concatStringsSep "|" (lib.attrNames machines)}} <command> [args]" >&2; exit 2; }
             machine=''${machines[$system]} folder=''${folders[$system]}
@@ -131,7 +131,7 @@ in
             git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
 
             script=${lib.escapeShellArg remote}
-            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository-checkouts" "$directory" "''${slots[$system]}" "$@")
+            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository-checkouts" "$directory" "$@")
             exec 3<> <(:)
             status=0
             ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec env BUILD_CALLER=''${HOSTNAME@Q}:''${root@Q} bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
