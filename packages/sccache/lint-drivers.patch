@@ -308,7 +308,37 @@
                      (inputs, sources, outputs)
                  }
              };
-@@ -2381,7 +2474,7 @@ where
+@@ -2322,6 +2415,9 @@ where
+         // by cargo: --extern, -L, --cfg. We'll filter those out, sort them,
+         // and append them to the rest of the arguments.
+         let args = {
++            let is_silent = os_string_arguments.iter().any(|(arg, val)| {
++                arg == "--cap-lints" && val.as_deref().is_some_and(|val| val == "allow")
++            });
+             let (mut sortables, rest): (Vec<_>, Vec<_>) = os_string_arguments
+                 .iter()
+                 // We exclude a few arguments from the hash:
+@@ -2347,9 +2443,17 @@ where
+             sortables.sort();
+             rest.into_iter()
+                 .chain(sortables)
+-                .flat_map(|(arg, val)| iter::once(arg).chain(val.as_ref()))
++                .flat_map(|(arg, val)| {
++                    let val = val.as_deref().map(|val| match val.to_str() {
++                        Some(json) if is_silent && arg == "--json" => {
++                            Cow::Owned(json.replace(",diagnostic-short", "").into())
++                        }
++                        _ => Cow::Borrowed(val),
++                    });
++                    iter::once(Cow::Borrowed(arg.as_os_str())).chain(val)
++                })
+                 .fold(OsString::new(), |mut a, b| {
+-                    a.push(strip_basedirs_os(b, &basedirs));
++                    a.push(strip_basedirs_os(&b, &basedirs));
+                     a
+                 })
+         };
+@@ -2381,7 +2485,7 @@ where
          env_deps.sort();
          let env_dep_basedirs: Cow<'_, [Vec<u8>]> = match &*basedirs {
              // No env-deps, nothing to strip: skip the stat calls.
@@ -317,7 +347,7 @@
              all => match cargo_build_root_basedir(&output_dir) {
                  Some(root) => Cow::Owned(all.iter().cloned().chain([root]).collect()),
                  None => Cow::Borrowed(all),
-@@ -2399,6 +2492,16 @@ where
+@@ -2399,6 +2503,16 @@ where
              m.update(b"=");
              if verbatim(var) {
                  val.hash(&mut HashToDigest { digest: &mut m });
@@ -334,7 +364,7 @@
              } else {
                  strip_basedirs_os(val, &env_dep_basedirs)
                      .hash(&mut HashToDigest { digest: &mut m });
-@@ -2413,33 +2516,26 @@ where
+@@ -2413,33 +2527,26 @@ where
              .collect();
          env_vars.sort();
          for (var, val) in env_vars.iter() {
@@ -382,7 +412,7 @@
          }
          // 9. The cwd of the compile. This will wind up in the rlib.
          Path::new(&strip_basedirs_os(cwd.as_os_str(), &basedirs))
-@@ -2463,13 +2559,6 @@ where
+@@ -2463,13 +2570,6 @@ where
          // rmeta.
          //
          // This can go away once the above rustc PR makes it in.
@@ -396,7 +426,7 @@
          if emit_generates_only_metadata {
              outputs.retain(|o| o.ends_with(".rlib") || o.ends_with(".rmeta"));
          }
-@@ -2708,7 +2797,7 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
+@@ -2708,7 +2808,7 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
                  return None;
              }
              // The linker is local.
