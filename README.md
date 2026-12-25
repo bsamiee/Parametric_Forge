@@ -177,6 +177,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 - Checkouts sit at `<devRoot>/.worktrees/<agent host>/<repository>-checkouts/<n>`, one per call running at once
 - Calls take the checkout their own checkout used last, then the one idle longest
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
+- Commands run in the login session of the Mac's user, as its keychain, pasteboard and other per-user services refuse a process SSH started
 - Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files
 - Status `125` means the machine never ran the command to an end
 - Callers that stop or lose their connection end their command on the machine
