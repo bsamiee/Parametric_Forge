@@ -440,15 +440,15 @@ let
               renew = {
                 name = "outputs";
                 key_checkout = true;
+                runs_on = [ "sandbox" ] ++ lib.optional hosted "host";
                 check = each outputs mounted;
                 run = ''
                   set -eu
                   ${each outputs ''
                     layer="/var/tmp/images$root"
                     mountpoint -q "$root" && sudo umount -l "$root"
-                    for held in "$layer" "$root"; do
-                      test ! -d "$held" || { sudo mv "$held" "$held.$$" && setsid -f sudo rm -rf "$held.$$"; }
-                    done
+                    test ! -d "$layer" || { sudo mv "$layer" "$layer.$$" && setsid -f sudo rm -rf "$layer.$$"; }
+                    test ! -d "$root" || { mv "$root" "$root.$$" && setsid -f rm -rf "$root.$$"; }
                     if test -e "$image"; then
                       ${mount}
                     fi

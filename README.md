@@ -122,7 +122,7 @@ devSandbox = {
 - `[run.env]` sets `SHLVL`, as Ubuntu's Bash reads Boat's `~/.bashrc` over the shell's variables at a level below 2
 - Setup step `images` mounts each package store and build folder a base packed, under an overlay
 - Setup step `machine-id` binds a sandbox's first machine id over each later machine's, as Boat changes it on every resume
-- Step `outputs` returns each build folder to its base when another checkout takes a sandbox, so no checkout's outputs pile up
+- Step `outputs` returns each build folder to its base when another checkout takes a sandbox or a host's workspace, so no outputs pile up
 - Each toolchain with a lockfile gets a step named for its setup step (`pnpm`, `uv`, a folder's own)
 - Such steps run `dev-setup <step>` where their lock or their own script moved
 - Step `dev-setup` runs once the setup steps no lockfile keys
