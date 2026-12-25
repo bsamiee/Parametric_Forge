@@ -1,12 +1,14 @@
 {
   config,
   lib,
+  secretName,
   self,
   webPorts,
   ...
 }:
 let
   inherit (config.local) theme;
+  inherit (config.local.secrets) refs;
   loopback = "127.0.0.1";
 
   # --- [SIGNALS] ------------------------------------------------------------------------
@@ -723,12 +725,7 @@ let
         )}
       )
     '';
-  unusual =
-    measure: selector: today: before:
-    "${quantile today (spread measure selector "[1d]")} > ${
-      quantile before (spread measure selector "[7d] offset 1d")
-    }";
-  alert = signal: query: title: expr: {
+  alert = title: near: {
     inherit title;
     uid = builtins.hashString "md5" title;
     condition = "C";
@@ -736,13 +733,14 @@ let
     data = [
       {
         refId = "A";
-        datasourceUid = datasources.${signal}.uid;
+        datasourceUid = datasources.metrics.uid;
         relativeTimeRange = {
           from = 3600;
           to = 0;
         };
-        model = query // {
-          inherit expr;
+        model = {
+          expr = "(${near}) >= 1";
+          instant = true;
           refId = "A";
         };
       }
@@ -776,7 +774,6 @@ let
           };
         };
   };
-  metricAlert = alert "metrics" { instant = true; };
   routing = lib.filter (host: host.sandboxes != null) (lib.attrValues config.local.hosts);
   holder = lib.findSingle (host: lib.elem "compiler-cache" host.aspects) null null (
     lib.attrValues config.local.hosts
@@ -808,53 +805,32 @@ let
       sum by ("host.name") (sum_over_time({"${runs}",start=~"created|none",outcome="engine failed"}[10m]))
         unless on () (max(max_over_time({"boatparty.starts.used"}[10m])) >= max(last_over_time({"boatparty.starts.limit"}[10m])))
     '';
+    "A step or the engine failed a command, or a run ended with processes killed for memory" = ''
+      (
+        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed"}[10m])),
+        label_set(sum(sum_over_time({"${measured.kills}_sum"}[10m])), "outcome", "killed for memory")
+      )
+    '';
     "A host ran ten minutes with under one thread idle" = ''
       sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"}[10m])) / (sum by ("host.name") (rate({"system.cpu.time"}[10m])) - 1)
+    '';
+    "A machine or the sandboxes read a compiler cache level they never write and find nothing in" = ''
+      sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="miss"}[1d])) > 0
+        unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
+        and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
     '';
     "The store host's disk is full within a day at the last hour's rate, growth of the cache server aside" =
       ''
         max by ("host.name",device) (86400 * (-deriv(${free}[1h]) - on ("host.name") group_left () max by ("host.name") (deriv({"cache.disk.usage"}[1h]))) / ${free})
       '';
-  };
-  alerts = lib.mapAttrsToList (title: near: metricAlert title "(${near}) >= 1") watched ++ [
-    (
-      metricAlert "A sandbox ran an hour with nothing to do" ''
-        {"boat.sandbox.cpu.utilization"} < 0.05
-      ''
-      // {
-        for = "1h";
-      }
-    )
-    (alert "logs" { queryType = "stats"; } "Boat reports a sandbox in error or out of reach" ''
-      service.name:=boat event.name:in(sandbox.error,sandbox.degraded) | stats by (boat.sandbox.name,event.name) count_uniq(boat.event.id) events
-    '')
-    (metricAlert "A step or the engine failed a command, or a run ended with processes killed for memory" ''
-      (
-        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed"}[1h])),
-        label_set(${hourly ''"${measured.kills}_sum"''}, "outcome", "killed for memory")
-      ) > 0
-    '')
-    (metricAlert "Sandbox starts today take longer than 19 in 20 of the week before" (
-      unusual "preparation" '',start="waited"'' "0.5" "0.95"
-    ))
-    (metricAlert
-      "Other machines take more CPU from sandbox runs today than in 19 of 20 runs of the week before"
-      (unusual "steal" "" "0.5" "0.95")
-    )
-    (metricAlert "A sync today is larger than every sync of the week before" (
-      unusual "sync" "" "1" "1"
-    ))
-    (metricAlert "A machine or the sandboxes read a compiler cache level they never write and find nothing in" ''
-      sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="miss"}[1d])) > 0
-        unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
-        and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
-    '')
-    (metricAlert "The store host's free disk space is under the level at which its Nix daemon collects garbage" ''
-      min by ("host.name") (${free}) < ${
+    "The store host's free disk space is under the level at which its Nix daemon collects garbage" = ''
+      ${
         toString self.nixosConfigurations.${holder.name}.config.nix.settings.min-free
-      }
-    '')
-  ];
+      } / min by ("host.name") (${free})
+    '';
+  };
+  alerts = lib.mapAttrsToList alert watched;
+  receiver = "agent";
   views = {
     Compute = {
       title = "Hosts against sandboxes";
@@ -1223,6 +1199,7 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
+  local.secrets.refs.COMPUTE_ALERT_WEBHOOK = { };
   local.sandboxVariables = _: {
     OTEL_EXPORTER_OTLP_ENDPOINT = config.local.network.services.${ingress}.url;
     OTEL_EXPORTER_OTLP_TIMEOUT = "2000";
@@ -1285,6 +1262,7 @@ in
         inherit (config.local) host;
         inherit (config.local.site.network.tailnet) services;
         urls = origins config.local;
+        webhook = secretName "COMPUTE_ALERT_WEBHOOK";
         dashboards = pkgs.linkFarm "grafana-dashboards" (
           lib.mapAttrs' (
             folder: view:
@@ -1359,6 +1337,11 @@ in
 
             # --- [GRAFANA]
 
+            onepassword-secrets.secrets.${webhook} = {
+              reference = refs.COMPUTE_ALERT_WEBHOOK.ref;
+              owner = config.systemd.services.grafana.serviceConfig.User;
+              services = [ "grafana" ];
+            };
             grafana = {
               enable = true;
               declarativePlugins = with pkgs.grafanaPlugins; [
@@ -1442,15 +1425,41 @@ in
                     };
                   }
                 ];
-                alerting.rules.settings.groups = [
-                  {
-                    orgId = 1;
-                    name = views.Compute.title;
-                    folder = "Compute";
-                    interval = "1m";
-                    rules = alerts;
-                  }
-                ];
+                alerting = {
+                  rules.settings.groups = [
+                    {
+                      orgId = 1;
+                      name = views.Compute.title;
+                      folder = "Compute";
+                      interval = "1m";
+                      rules = alerts;
+                    }
+                  ];
+                  contactPoints.settings.contactPoints = [
+                    {
+                      name = receiver;
+                      receivers = [
+                        {
+                          uid = receiver;
+                          type = "webhook";
+                          disableResolveMessage = true;
+                          settings = {
+                            url = "$__file{${config.services.onepassword-secrets.secretPaths.${webhook}}}";
+                            message = ''
+                              {{ range .Alerts.Firing }}{{ .Labels.alertname }}{{ range (.Labels.Remove (stringSlice "alertname" "grafana_folder")).SortedPairs }}, {{ .Name }} {{ .Value }}{{ end }}
+                              {{ end }}'';
+                          };
+                        }
+                      ];
+                    }
+                  ];
+                  policies.settings.policies = [
+                    {
+                      inherit receiver;
+                      group_by = [ "grafana_folder" ];
+                    }
+                  ];
+                };
               };
             };
 
