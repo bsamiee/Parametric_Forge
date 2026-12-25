@@ -1,37 +1,97 @@
+--- a/src/compiler/basedirs.rs
++++ b/src/compiler/basedirs.rs
+@@ -14,6 +14,7 @@ use crate::config::{
+     BASEDIRS_GIT_ROOT_VAR, basedirs_display, normalize_basedirs, parse_bool, split_basedirs,
+ };
+ use crate::git::worktree_root;
++use crate::lru_disk_cache::CACHEDIR_TAG_FILE_NAME;
+ use crate::util::env_var_name_matches;
+ use std::borrow::Cow;
+ use std::ffi::OsString;
+@@ -52,6 +53,35 @@ pub fn with_worktree_roots<'a>(basedirs: &'a [Vec<u8>], dirs: &[&Path]) -> Cow<'
+     basedirs
+ }
+ 
++/// The Cargo build directory holding `output_dir`, as a basedir: its nearest ancestor with
++/// `.rustc_info.json` or `CACHEDIR.TAG`. Cargo writes both there, but either can be missing.
++fn cargo_build_root_basedir(output_dir: &Path) -> Option<Vec<u8>> {
++    let root = output_dir.ancestors().find(|dir| {
++        dir.join(".rustc_info.json").is_file() || dir.join(CACHEDIR_TAG_FILE_NAME).is_file()
++    })?;
++    let mut b = root.to_str()?.as_bytes().to_vec();
++    b.push(b'/');
++    Some(if cfg!(windows) {
++        crate::util::normalize_win_path(&b)
++    } else {
++        b
++    })
++}
++
++pub fn with_cargo_build_root<'a>(
++    basedirs: Cow<'a, [Vec<u8>]>,
++    uses_git_root: bool,
++    output_dir: Option<&Path>,
++) -> Cow<'a, [Vec<u8>]> {
++    match output_dir
++        .filter(|_| uses_git_root || !basedirs.is_empty())
++        .and_then(cargo_build_root_basedir)
++    {
++        Some(root) => Cow::Owned(basedirs.iter().cloned().chain([root]).collect()),
++        None => basedirs,
++    }
++}
++
+ /// The basedirs for one compile: `SCCACHE_BASEDIRS` from its environment when set,
+ /// else the configured ones. An invalid value is ignored.
+ pub fn compile_basedirs<'a>(
 --- a/src/compiler/c.rs
 +++ b/src/compiler/c.rs
-@@ -510,6 +510,31 @@ where
+@@ -13,7 +13,9 @@
+ // limitations under the License.
+ 
+ use crate::cache::{FileObjectSource, Storage};
+-use crate::compiler::basedirs::{compile_basedirs, compile_uses_git_root, with_worktree_roots};
++use crate::compiler::basedirs::{
++    compile_basedirs, compile_uses_git_root, with_cargo_build_root, with_worktree_roots,
++};
+ use crate::compiler::preprocessor_cache::{
+     compilation_tree_root, preprocessor_cache_entry_hash_key, time_macro_adjusted_digest,
+ };
+@@ -509,6 +511,34 @@ where
+         } else {
              Cow::Borrowed(&*direct_basedirs)
          };
- 
-+        let use_preprocessor_cache_mode = use_preprocessor_cache_mode
-+            && env_vars
-+                .iter()
-+                .find(|(key, _)| key == "OUT_DIR")
-+                .is_none_or(|(_, out_dir)| {
-+                    let input = fs::canonicalize(&*absolute_input_path)
-+                        .unwrap_or_else(|_| absolute_input_path.to_path_buf());
-+                    let out_dir = Path::new(out_dir);
-+                    let spellings = [Some(out_dir.to_path_buf()), fs::canonicalize(out_dir).ok()];
-+                    let generated = |text: &OsStr| {
-+                        spellings.iter().flatten().any(|dir| {
-+                            memchr::memmem::find(
-+                                text.as_encoded_bytes(),
-+                                dir.as_os_str().as_encoded_bytes(),
-+                            )
-+                            .is_some()
-+                        })
-+                    };
-+                    [&*absolute_input_path, &input].iter().any(|path| {
-+                        let path = path.as_os_str().as_encoded_bytes();
-+                        crate::util::basedir_prefix_len(path, &basedirs).is_some()
-+                    }) && !generated(input.as_os_str())
-+                        && !preprocessor_and_arch_args.iter().any(|arg| generated(arg))
-+                });
++        let build_output = env_vars.iter().find(|(key, _)| key == "OUT_DIR");
++        let basedirs = with_cargo_build_root(
++            basedirs,
++            uses_git_root,
++            build_output.map(|(_, out_dir)| Path::new(out_dir)),
++        );
 +
++        let use_preprocessor_cache_mode = use_preprocessor_cache_mode
++            && build_output.is_none_or(|(_, out_dir)| {
++                let input = fs::canonicalize(&*absolute_input_path)
++                    .unwrap_or_else(|_| absolute_input_path.to_path_buf());
++                let out_dir = Path::new(out_dir);
++                let spellings = [Some(out_dir.to_path_buf()), fs::canonicalize(out_dir).ok()];
++                let generated = |text: &OsStr| {
++                    spellings.iter().flatten().any(|dir| {
++                        memchr::memmem::find(
++                            text.as_encoded_bytes(),
++                            dir.as_os_str().as_encoded_bytes(),
++                        )
++                        .is_some()
++                    })
++                };
++                [&*absolute_input_path, &input].iter().any(|path| {
++                    let path = path.as_os_str().as_encoded_bytes();
++                    crate::util::basedir_prefix_len(path, &basedirs).is_some()
++                }) && !generated(input.as_os_str())
++                    && !preprocessor_and_arch_args.iter().any(|arg| generated(arg))
++            });
+ 
          let mut preprocessor_key = if use_preprocessor_cache_mode {
              preprocessor_cache_entry_hash_key(
-                 &self.executable_digest,
 --- a/src/compiler/compiler.rs
 +++ b/src/compiler/compiler.rs
 @@ -1552,8 +1552,8 @@ fn is_rustc_like<P: AsRef<Path>>(p: P) -> bool {
@@ -47,7 +107,26 @@
  /// Returns true if the given path looks like cudafe++
 --- a/src/compiler/rust.rs
 +++ b/src/compiler/rust.rs
-@@ -335,6 +335,7 @@ pub struct RustHasher {
+@@ -14,7 +14,9 @@
+ 
+ use crate::cache::{FileObjectSource, Storage};
+ use crate::compiler::args::*;
+-use crate::compiler::basedirs::{compile_basedirs, compile_uses_git_root, with_worktree_roots};
++use crate::compiler::basedirs::{
++    compile_basedirs, compile_uses_git_root, with_cargo_build_root, with_worktree_roots,
++};
+ use crate::compiler::{
+     CCompileCommand, Cacheable, ColorMode, Compilation, CompileCommand, CompileCommandImpl,
+     Compiler, CompilerArguments, CompilerHasher, CompilerKind, CompilerProxy, DirectCacheType,
+@@ -24,7 +26,6 @@ use crate::compiler::{
+ use crate::compiler::{DistPackagers, NoopOutputsRewriter};
+ #[cfg(feature = "dist-client")]
+ use crate::dist::pkg;
+-use crate::lru_disk_cache::CACHEDIR_TAG_FILE_NAME;
+ use crate::lru_disk_cache::{LruCache, Meter};
+ use crate::mock_command::{CommandCreatorSync, RunCommand};
+ use crate::util::{
+@@ -335,6 +336,7 @@ pub struct RustHasher {
  #[derive(Debug, Clone)]
  pub struct RustupProxy {
      proxy_executable: PathBuf,
@@ -55,7 +134,7 @@
  }
  
  #[derive(Debug, Clone, PartialEq)]
-@@ -876,6 +877,12 @@ where
+@@ -876,6 +878,12 @@ where
  }
  
  impl Rust {
@@ -68,7 +147,7 @@
      /// Create a new Rust compiler instance, calculating the hashes of
      /// all the shared libraries in its sysroot.
      pub async fn new<T>(
-@@ -904,6 +911,7 @@ impl Rust {
+@@ -904,6 +912,7 @@ impl Rust {
              .arg("--print=sysroot")
              .arg("--print=target-libdir");
          let hashed_archive = dist_archive.clone();
@@ -76,7 +155,7 @@
          let sysroot_and_libs = async move {
              let output = run_input_output(cmd, None).await?;
              //debug!("output.and_then: {}", output);
-@@ -934,6 +942,7 @@ impl Rust {
+@@ -934,6 +943,7 @@ impl Rust {
                  trace!("Hashing {:?} along with rustc libs.", path);
                  libs.push(path);
              }
@@ -84,7 +163,7 @@
              libs.sort();
              Result::Ok((sysroot, target_libdir, libs))
          };
-@@ -1019,6 +1028,17 @@ where
+@@ -1019,6 +1029,17 @@ where
          cwd: &Path,
          env_vars: &[(OsString, OsString)],
      ) -> CompilerArguments<Box<dyn CompilerHasher<T> + 'static>> {
@@ -102,7 +181,7 @@
          match parse_arguments(arguments, cwd, env_vars, &self.host) {
              CompilerArguments::Ok(args) => CompilerArguments::Ok(Box::new(RustHasher {
                  executable: self.executable.clone(), // if rustup exists, this must already contain the true resolved compiler path
-@@ -1056,7 +1076,9 @@ where
+@@ -1056,7 +1077,9 @@ where
          env: &[(OsString, OsString)],
      ) -> Pin<Box<dyn Future<Output = Result<(PathBuf, FileTime)>> + Send>> {
          let mut child = creator.new_command_with_env(&self.proxy_executable, env.iter().cloned());
@@ -113,7 +192,7 @@
  
          Box::pin(async move {
              let output = run_input_output(child, None)
-@@ -1089,12 +1111,15 @@ where
+@@ -1089,12 +1112,15 @@ where
  }
  
  impl RustupProxy {
@@ -131,7 +210,7 @@
      }
  
      pub async fn find_proxy_executable<T>(
-@@ -1206,7 +1231,11 @@ impl RustupProxy {
+@@ -1206,7 +1232,11 @@ impl RustupProxy {
                      .map_err(|_e| anyhow!("Response of `rustup --version` is not valid UTF-8"))?;
                  Ok(if stdout.trim().starts_with("rustup ") {
                      trace!("PROXY rustup --version produced: {}", stdout);
@@ -144,7 +223,7 @@
                  } else {
                      Err(anyhow!("Unexpected output or `rustup --version`"))
                  })
-@@ -1763,6 +1792,7 @@ fn parse_arguments(
+@@ -1763,6 +1793,7 @@ fn parse_arguments(
      let mut input = None;
      let mut output_dir = None;
      let mut crate_name = None;
@@ -152,7 +231,7 @@
      let mut crate_types = CrateTypes {
          rlib: false,
          staticlib: false,
-@@ -1839,10 +1869,7 @@ fn parse_arguments(
+@@ -1839,10 +1870,7 @@ fn parse_arguments(
                  {
                      crate_types.proc_macro = true;
                  } else if !others.is_empty() {
@@ -164,7 +243,7 @@
                  }
                  crate_types.rlib |= rlib;
                  crate_types.staticlib |= staticlib;
-@@ -1951,15 +1978,24 @@ fn parse_arguments(
+@@ -1951,15 +1979,24 @@ fn parse_arguments(
      // If it's not an rlib and not a staticlib then crate-type wasn't passed,
      // so it will usually be inferred as a binary, though the `#![crate_type`
      // annotation may dictate otherwise - either way, we don't know what to do.
@@ -197,7 +276,37 @@
          // The linker finds a native library itself, so its contents aren't hashed.
          if let Some(name) = unbundled_library {
              cannot_cache!("proc-macro native library", name)
-@@ -2183,13 +2219,41 @@ where
+@@ -2080,21 +2117,6 @@ fn strip_basedirs_os<'a>(value: &'a OsStr, basedirs: &[Vec<u8>]) -> Cow<'a, OsSt
+     }
+ }
+ 
+-/// The Cargo build directory holding `output_dir`, as a basedir: its nearest ancestor with
+-/// `.rustc_info.json` or `CACHEDIR.TAG`. Cargo writes both there, but either can be missing.
+-fn cargo_build_root_basedir(output_dir: &Path) -> Option<Vec<u8>> {
+-    let root = output_dir.ancestors().find(|dir| {
+-        dir.join(".rustc_info.json").is_file() || dir.join(CACHEDIR_TAG_FILE_NAME).is_file()
+-    })?;
+-    let mut b = root.to_str()?.as_bytes().to_vec();
+-    b.push(b'/');
+-    Some(if cfg!(windows) {
+-        crate::util::normalize_win_path(&b)
+-    } else {
+-        b
+-    })
+-}
+-
+ /// Whether an env-dep is listed in `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS`. rustc lists the
+ /// name as the crate wrote it, which on Windows can differ in case from the listed one.
+ fn basedirs_verbatim_env_deps<'a>(
+@@ -2140,6 +2162,7 @@ where
+         } else {
+             Cow::Borrowed(&*basedirs)
+         };
++        let basedirs = with_cargo_build_root(basedirs, uses_git_root, Some(&output_dir));
+         // Keep the incremental directory out of the key, and out of the dep-info and
+         // file-names runs so they don't touch it.
+         let incremental = self.parsed_args.arguments.iter().any(is_incremental_arg);
+@@ -2183,13 +2206,41 @@ where
              .flat_map(|(arg, val)| iter::once(arg).chain(val))
              .collect();
          let dep_info_key_arguments = flat_os_string_arguments.clone();
@@ -246,7 +355,7 @@
  
          // Hash the contents of the externs listed on the commandline.
          trace!(
-@@ -2243,8 +2307,9 @@ where
+@@ -2243,8 +2294,9 @@ where
              &cwd,
              &env_vars,
          );
@@ -257,7 +366,7 @@
                  creator,
                  &self.parsed_args.crate_name,
                  &self.executable,
-@@ -2254,12 +2319,38 @@ where
+@@ -2254,12 +2306,38 @@ where
                  pool,
              )
              .await?;
@@ -297,7 +406,7 @@
                  Some(remembered) => {
                      let inputs = inputs.await?;
                      if remembered.is_current(&inputs, pool).await {
-@@ -2295,7 +2386,9 @@ where
+@@ -2295,7 +2373,9 @@ where
                      // hashing operations on the files at once.
                      let (inputs, sources, outputs) =
                          futures::try_join!(inputs, source_files_and_hashes_and_env_deps, outputs)?;
@@ -308,7 +417,7 @@
                      (inputs, sources, outputs)
                  }
              };
-@@ -2322,6 +2415,9 @@ where
+@@ -2322,6 +2402,9 @@ where
          // by cargo: --extern, -L, --cfg. We'll filter those out, sort them,
          // and append them to the rest of the arguments.
          let args = {
@@ -318,7 +427,7 @@
              let (mut sortables, rest): (Vec<_>, Vec<_>) = os_string_arguments
                  .iter()
                  // We exclude a few arguments from the hash:
-@@ -2347,9 +2443,17 @@ where
+@@ -2347,9 +2430,17 @@ where
              sortables.sort();
              rest.into_iter()
                  .chain(sortables)
@@ -338,33 +447,45 @@
                      a
                  })
          };
-@@ -2381,7 +2485,7 @@ where
+@@ -2379,15 +2470,7 @@ where
+         //    env-deps: a build script's `OUT_DIR` lives there, outside any checkout.
+         //    Also with SCCACHE_BASEDIRS_GIT_ROOT on, even when it finds no root.
          env_deps.sort();
-         let env_dep_basedirs: Cow<'_, [Vec<u8>]> = match &*basedirs {
-             // No env-deps, nothing to strip: skip the stat calls.
+-        let env_dep_basedirs: Cow<'_, [Vec<u8>]> = match &*basedirs {
+-            // No env-deps, nothing to strip: skip the stat calls.
 -            all if (all.is_empty() && !uses_git_root) || env_deps.is_empty() => Cow::Borrowed(all),
-+            all if all.is_empty() && !uses_git_root => Cow::Borrowed(all),
-             all => match cargo_build_root_basedir(&output_dir) {
-                 Some(root) => Cow::Owned(all.iter().cloned().chain([root]).collect()),
-                 None => Cow::Borrowed(all),
-@@ -2399,6 +2503,16 @@ where
+-            all => match cargo_build_root_basedir(&output_dir) {
+-                Some(root) => Cow::Owned(all.iter().cloned().chain([root]).collect()),
+-                None => Cow::Borrowed(all),
+-            },
+-        };
+-        let verbatim = basedirs_verbatim_env_deps(&env_vars, &env_dep_basedirs);
++        let verbatim = basedirs_verbatim_env_deps(&env_vars, &basedirs);
+         for (var, val) in env_deps.iter() {
+             var.hash(&mut HashToDigest { digest: &mut m });
+             let Some(val) = val else {
+@@ -2399,9 +2482,18 @@ where
              m.update(b"=");
              if verbatim(var) {
                  val.hash(&mut HashToDigest { digest: &mut m });
+-            } else {
+-                strip_basedirs_os(val, &env_dep_basedirs)
 +            } else if var.starts_with("DYLINT_")
 +                && let Some(text) = val.to_str()
 +            {
-+                env_dep_basedirs
++                basedirs
 +                    .iter()
 +                    .filter_map(|dir| std::str::from_utf8(dir).ok())
 +                    .fold(text.to_owned(), |held, dir| {
 +                        held.replace(dir.trim_end_matches('/'), "\0")
 +                    })
-+                    .hash(&mut HashToDigest { digest: &mut m });
-             } else {
-                 strip_basedirs_os(val, &env_dep_basedirs)
                      .hash(&mut HashToDigest { digest: &mut m });
-@@ -2413,33 +2527,26 @@ where
++            } else {
++                strip_basedirs_os(val, &basedirs).hash(&mut HashToDigest { digest: &mut m });
+             }
+         }
+         let mut env_vars: Vec<_> = env_vars
+@@ -2413,30 +2505,23 @@ where
              .collect();
          env_vars.sort();
          for (var, val) in env_vars.iter() {
@@ -407,12 +528,8 @@
 -
              var.hash(&mut HashToDigest { digest: &mut m });
              m.update(b"=");
--            strip_basedirs_os(val, &basedirs).hash(&mut HashToDigest { digest: &mut m });
-+            strip_basedirs_os(val, &env_dep_basedirs).hash(&mut HashToDigest { digest: &mut m });
-         }
-         // 9. The cwd of the compile. This will wind up in the rlib.
-         Path::new(&strip_basedirs_os(cwd.as_os_str(), &basedirs))
-@@ -2463,13 +2570,6 @@ where
+             strip_basedirs_os(val, &basedirs).hash(&mut HashToDigest { digest: &mut m });
+@@ -2463,13 +2548,6 @@ where
          // rmeta.
          //
          // This can go away once the above rustc PR makes it in.
@@ -426,7 +543,7 @@
          if emit_generates_only_metadata {
              outputs.retain(|o| o.ends_with(".rlib") || o.ends_with(".rmeta"));
          }
-@@ -2708,7 +2808,7 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
+@@ -2708,7 +2786,7 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
                  return None;
              }
              // The linker is local.
@@ -435,3 +552,11 @@
                  return None;
              }
  
+@@ -3630,6 +3708,7 @@ mod test {
+     use super::*;
+ 
+     use crate::compiler::*;
++    use crate::lru_disk_cache::CACHEDIR_TAG_FILE_NAME;
+     use crate::mock_command::*;
+     use crate::test::mock_storage::MockStorage;
+     use crate::test::utils::*;
