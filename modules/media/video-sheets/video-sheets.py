@@ -102,25 +102,23 @@ def _render(ffmpeg: tuple[str, ...], video: Path, work: Path, /, *, threshold: f
 
 def _publish(ffmpeg: tuple[str, ...], video: Path, output: Path, /, *, threshold: float, gap: int, floor: int) -> tuple[int, int]:
     current = output / CURRENT
-    previous = current.readlink() if current.exists(follow_symlinks=False) else None
-    if previous is not None and (previous.parent != Path() or not previous.name.startswith(PREFIX) or not (output / previous).is_dir(follow_symlinks=False)):
-        raise ValueError(f"invalid generation link: {current}")
-
     aliases = {output / name: Path(CURRENT, name) for name in (*DIRECTORIES, SCORES)}
     ancestors = {(st.st_dev, st.st_ino) for path in (video, *video.parents) for st in (path.stat(),)}
     if any((st.st_dev, st.st_ino) in ancestors for path in (*aliases, current) if path.exists() for st in (path.stat(),)):
         raise ValueError(f"input video lies in generated output paths: {video}")
 
-    pending = {path: target for path, target in aliases.items() if not (path.is_symlink() and path.readlink() == target)}
-    originals = {path for path in pending if path.exists(follow_symlinks=False)}
-    conflicts = tuple(path for path in originals if previous is not None or not (path.is_file if path.name == SCORES else path.is_dir)(follow_symlinks=False))
-    if conflicts:
-        raise FileExistsError(f"conflicting output path: {conflicts[0]}")
-
     with ExitStack() as rollback:
         work = Path(mkdtemp(prefix=PREFIX, dir=output))
         rollback.callback(rmtree, work)
         counts = _render(ffmpeg, video, work, threshold=threshold, gap=gap, floor=floor)
+        previous = current.readlink() if current.exists(follow_symlinks=False) else None
+        if previous is not None and (previous.parent != Path() or not previous.name.startswith(PREFIX) or not (output / previous).is_dir(follow_symlinks=False)):
+            raise ValueError(f"invalid generation link: {current}")
+        pending = {path: target for path, target in aliases.items() if not (path.is_symlink() and path.readlink() == target)}
+        originals = {path for path in pending if path.exists(follow_symlinks=False)}
+        conflicts = tuple(path for path in originals if previous is not None or not (path.is_file if path.name == SCORES else path.is_dir)(follow_symlinks=False))
+        if conflicts:
+            raise FileExistsError(f"conflicting output path: {conflicts[0]}")
         backup = work / ".previous"
         if originals:
             backup.mkdir()
