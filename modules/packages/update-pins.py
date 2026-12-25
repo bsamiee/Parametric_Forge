@@ -1252,7 +1252,8 @@ async def updated(args: argparse.Namespace, /) -> int:
         )
 
     sys.stderr.writelines(f"{failure.label}: {failure.detail}\n" for failure in failures)
-    sys.stderr.writelines(f"update-pins failed for: {' '.join(failure.label for failure in failures)}\n" for _ in failures[:1])
+    if failures:
+        sys.stderr.write(f"update-pins failed for: {' '.join(failure.label for failure in failures)}\n")
     return int(bool(failures))
 
 
