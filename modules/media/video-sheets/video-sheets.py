@@ -144,7 +144,7 @@ def _publish(ffmpeg: tuple[str, ...], video: Path, output: Path, /, *, threshold
 
 
 def main() -> None:
-    """Parse arguments, then publish one locked sheet generation."""
+    """Parse arguments, then publish one sheet generation."""
     parser = ArgumentParser(description="Create scene-change contact sheets from a video.")
     parser.add_argument("--ffmpeg", default="@ffmpeg@", help="FFmpeg executable.")
     parser.add_argument("video", type=Path)
