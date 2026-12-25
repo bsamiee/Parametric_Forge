@@ -696,6 +696,10 @@ in
 
   swift = {
     manifests = [ "Package.swift" ];
+    local.swift = [
+      "format"
+      "package dump-package"
+    ];
     defaults = _: { toolchain = pkgs.local.swift-toolchain; };
     render =
       spec:
