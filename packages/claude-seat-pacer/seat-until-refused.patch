@@ -1,0 +1,569 @@
+Subject: [PATCH] Keep a conversation on its seat until the seat refuses it, and fill the seat with the most room
+
+A failure that says nothing about the account (no response, 408, 5xx) moved the conversation, and with it a full cache write, to another seat. The retry pick now ends the host's round, so the next one offers the same seat; a repeated failure borrows another seat for that request alone. A refusal still moves the conversation inside the same request.
+
+A session forked to compact it carries a new id and was placed as a new conversation. It now joins the seat of the conversation it copies, found by the first tool call both hold. A change of `affinity.ttl` keeps the live bindings. `pace.shape: room` ranks seats by their fullest window. Every start, move, retry and borrowed seat logs the full session id, the reason and the room left.
+
+diff --git a/internal/model/config.go b/internal/model/config.go
+index 2e43c1d..3a19140 100644
+--- a/internal/model/config.go
++++ b/internal/model/config.go
+@@ -117,6 +117,9 @@ const (
+ 	ShapePower   = "power"
+ 	ShapeSigmoid = "sigmoid"
+ 	ShapePoints  = "points"
++	// ShapeRoom follows no curve: a seat costs what its fullest window bearing
++	// on the model has used, so the seat with the most room goes first.
++	ShapeRoom = "room"
+ )
+ 
+ // QuotaConfig governs quota observation.
+@@ -271,7 +274,7 @@ func (c *Config) Normalize() (warnings []string) {
+ 		}
+ 		c.Pace.Shape = ShapePoints
+ 		c.Pace.Curve = curve
+-	case shape == ShapeLinear || shape == ShapePower || shape == ShapeSigmoid:
++	case shape == ShapeLinear || shape == ShapePower || shape == ShapeSigmoid || shape == ShapeRoom:
+ 		c.Pace.Shape = shape
+ 	case shape == "" && c.Pace.CurveExponent != d.Pace.CurveExponent:
+ 		// Only the power shape reads an exponent, so an exponent set with no
+diff --git a/internal/pace/pace.go b/internal/pace/pace.go
+index 491ba29..b1fb6f5 100644
+--- a/internal/pace/pace.go
++++ b/internal/pace/pace.go
+@@ -40,6 +40,9 @@ func Target(cfg model.PaceConfig, elapsed float64) float64 {
+ 	if cfg.Shape == model.ShapePoints && len(cfg.Curve) >= 2 {
+ 		return pointsAt(cfg.Curve, elapsed)
+ 	}
++	if cfg.Shape == model.ShapeRoom {
++		return 1
++	}
+ 	t := cfg.LandingTarget * shape(cfg, elapsed)
+ 	if cfg.HoldAtFull {
+ 		return math.Min(t, 1)
+@@ -160,6 +163,14 @@ func ScoreAuth(cfg model.PaceConfig, snap model.AuthSnapshot, modelID string, no
+ 		}
+ 		score.Windows = append(score.Windows, ws)
+ 	}
++	if cfg.Shape == model.ShapeRoom {
++		score.SessionOnly, score.Cost = false, 0
++		for _, w := range snap.Windows {
++			if w.BearsOn(family) {
++				score.Cost = math.Max(score.Cost, w.Utilization)
++			}
++		}
++	}
+ 
+ 	switch {
+ 	case bearing == 0:
+diff --git a/internal/runtime/failure.go b/internal/runtime/failure.go
+new file mode 100644
+index 0000000..8be879f
+--- /dev/null
++++ b/internal/runtime/failure.go
+@@ -0,0 +1,125 @@
++package runtime
++
++import (
++	"fmt"
++	"math"
++	"net/http"
++	"time"
++
++	"github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/internal/httpx"
++	"github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/internal/model"
++)
++
++// failure is the last failed request usage.handle reported for a seat.
++type failure struct {
++	at     time.Time
++	status int
++}
++
++const (
++	// failureFresh is how old a seat's last failure may be and still be the one
++	// a retry pick follows.
++	failureFresh = 2 * time.Second
++	// failureWait bounds a retry pick's wait for that failure: the host queues
++	// usage records, so the pick can overtake the one it follows.
++	failureWait = 100 * time.Millisecond
++	// retryAgain is the least time between two retries of one conversation on
++	// its own seat. It outlasts a retried upload, so one request never waits
++	// for its seat twice.
++	retryAgain = 10 * time.Minute
++)
++
++// refusesRequest reports whether a status says the account will not serve the request.
++func refusesRequest(status int) bool {
++	switch status {
++	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusTooManyRequests:
++		return true
++	}
++	return false
++}
++
++// transient reports whether a failure says nothing about the account and is one
++// the host starts another retry round for. Zero is a request that got no
++// response. Source: sdk/cliproxy/auth/conductor_selection.go:2284 at v8.1.37.
++func transient(status int) bool {
++	switch status {
++	case 0, http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway,
++		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
++		return true
++	}
++	return false
++}
++
++// recentFailure reports the status of a seat's failure as of now, waiting up to
++// failureWait for a record still on its way.
++func (p *Plugin) recentFailure(authID string, now time.Time) (int, bool) {
++	for deadline := time.Now().Add(failureWait); ; time.Sleep(5 * time.Millisecond) {
++		p.mu.Lock()
++		f, ok := p.failures[authID]
++		p.mu.Unlock()
++		if ok && f.at.After(now.Add(-failureFresh)) {
++			return f.status, true
++		}
++		if time.Now().After(deadline) {
++			return 0, false
++		}
++	}
++}
++
++// startRetry reports whether a conversation may have its own seat again for a
++// request that seat failed, and marks it as having had it.
++func (p *Plugin) startRetry(in pickInput) bool {
++	key := in.req.Model + "|" + in.identity.Key
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	for k, at := range p.retries {
++		if in.now.Sub(at) > retryAgain {
++			delete(p.retries, k)
++		}
++	}
++	if _, had := p.retries[key]; had {
++		return false
++	}
++	p.retries[key] = in.now
++	return true
++}
++
++// logSeat writes one line on the host's log for a conversation that starts on,
++// moves to or borrows a seat, with the reason and the room left on seat.
++func (p *Plugin) logSeat(in pickInput, change, reason, seat string) {
++	line := fmt.Sprintf("claude-seat-pacer: session %s on %s %s", sessionName(in), in.req.Model, change)
++	if reason != "" {
++		line += "; " + reason
++	}
++	line += "; " + p.room(seat, in.req.Model)
++	p.host.spawn(func() { p.host.log("info", line, nil) })
++}
++
++// room says how much of a seat's fullest window bearing on the model is left.
++func (p *Plugin) room(seat, modelID string) string {
++	snap, _ := p.quota.Get(seat)
++	family, used, read := model.FamilyOf(modelID), 0.0, false
++	for _, w := range snap.Windows {
++		if w.BearsOn(family) {
++			used, read = math.Max(used, w.Utilization), true
++		}
++	}
++	if !read {
++		return seat + " has no reading"
++	}
++	return fmt.Sprintf("%s has %.0f%% left", seat, 100*math.Max(0, 1-used))
++}
++
++// sessionName is the client's own session id, with its agent's when a subagent
++// sent the request, or the conversation key for a client that sends neither.
++func sessionName(in pickInput) string {
++	h := httpx.NewIndex(in.req.Options.Headers)
++	id := h.Get("X-Claude-Code-Session-Id")
++	if id == "" {
++		return in.identity.Key
++	}
++	if agent := h.Get("X-Claude-Code-Agent-Id"); agent != "" {
++		return id + " agent " + agent
++	}
++	return id
++}
+diff --git a/internal/runtime/intercept.go b/internal/runtime/intercept.go
+index c15574d..7191fbe 100644
+--- a/internal/runtime/intercept.go
++++ b/internal/runtime/intercept.go
+@@ -28,16 +28,17 @@ const (
+ 	HeaderSessionKey    = "X-Pacer-Session-Key"
+ 	HeaderSessionParent = "X-Pacer-Session-Parent"
+ 	HeaderSubagent      = "X-Pacer-Subagent"
++	HeaderLineage       = "X-Pacer-Session-Lineage"
+ )
+ 
+ // bridgeHeaders is the set the plugin owns end to end. The host merges an
+ // interceptor's headers over the client's own inbound headers rather than
+ // replacing them, so a response that only sets a header leaves any
+-// client-supplied value of the others intact: every response clears all three
++// client-supplied value of the others intact: every response clears them all
+ // and then re-adds only what the derived identity justifies. Without that a
+ // client pins its own routing, or names another conversation's key and joins
+ // its credential.
+-var bridgeHeaders = []string{HeaderSessionKey, HeaderSessionParent, HeaderSubagent}
++var bridgeHeaders = []string{HeaderSessionKey, HeaderSessionParent, HeaderSubagent, HeaderLineage}
+ 
+ // interceptBefore answers request.intercept_before. A request with no
+ // derivable identity gets the bare clear, never an error: the host discards
+@@ -61,6 +62,9 @@ func (p *Plugin) interceptBefore(payload []byte) ([]byte, error) {
+ 			headers.Set(HeaderSessionParent, id.ParentKey)
+ 		}
+ 	}
++	if lineage := payloadLineage(payload); lineage != "" {
++		headers.Set(HeaderLineage, lineage)
++	}
+ 	resp := clearBridge()
+ 	resp.Headers = headers
+ 	return okEnvelope(resp)
+@@ -136,6 +140,23 @@ func decodedIdentity(payload []byte) session.Identity {
+ 	return session.Extract(req.Headers, req.Body)
+ }
+ 
++// payloadLineage is the lineage of the request body; empty when the payload
++// does not decode.
++func payloadLineage(payload []byte) string {
++	var req struct {
++		Body []byte `json:"Body"`
++	}
++	if json.Unmarshal(payload, &req) != nil {
++		return ""
++	}
++	return session.Lineage(req.Body)
++}
++
++// readLineage reads the lineage back at the pick.
++func readLineage(headers map[string][]string) string {
++	return httpx.NewIndex(headers).Get(HeaderLineage)
++}
++
+ // clearBridge is the interceptor response that carries no identity: it strips
+ // every bridge header the client may have sent and adds none. The host applies
+ // ClearHeaders before Headers, so a caller may fill Headers in on top of it.
+diff --git a/internal/runtime/plugin.go b/internal/runtime/plugin.go
+index 7e2fd10..820c62a 100644
+--- a/internal/runtime/plugin.go
++++ b/internal/runtime/plugin.go
+@@ -56,7 +56,9 @@ type Plugin struct {
+ 	quota     *quota.Store
+ 	decisions *decisionLog
+ 	boosts    *boostStore
+-	resource  atomic.Pointer[resourceHandler]
++	// lineages is the seat each conversation's prefix last ran on, by lineage.
++	lineages *session.Store
++	resource atomic.Pointer[resourceHandler]
+ 
+ 	// handle dispatches one method; tests replace it to exercise the guard.
+ 	handle func(method string, payload []byte) ([]byte, error)
+@@ -74,8 +76,12 @@ type Plugin struct {
+ 	cache       map[string]model.CacheStats
+ 	spend       map[string]spendLedger
+ 	spendFrom   time.Time
+-	auths       []HostAuthFileEntry
+-	polls       map[string]pollState
++	// failures is each seat's last failed request, and retries when each
++	// conversation last had its own seat again for a request that seat failed.
++	failures map[string]failure
++	retries  map[string]time.Time
++	auths    []HostAuthFileEntry
++	polls    map[string]pollState
+ 	// handedOver marks a build whose shutdown must not save its bindings: one
+ 	// the host has quiesced for a replacement, or one already shut down. The
+ 	// host shuts a replaced build down after the build that replaced it, and
+@@ -181,6 +187,8 @@ func New(opts Options) *Plugin {
+ 		boosts:           newBoostStore(),
+ 		cache:            make(map[string]model.CacheStats),
+ 		spend:            make(map[string]spendLedger),
++		failures:         make(map[string]failure),
++		retries:          make(map[string]time.Time),
+ 		polls:            make(map[string]pollState),
+ 		logins:           make(map[string]loginTrack),
+ 		singleCandidates: make(map[string]int),
+@@ -190,6 +198,7 @@ func New(opts Options) *Plugin {
+ 		startDelay:       startupGrace,
+ 		rearm:            make(chan struct{}, 1),
+ 	}
++	p.lineages = session.NewStore(lineageTTL, maxLineages)
+ 	if p.opts.HistoryFile == "" {
+ 		p.opts.HistoryFile = defaultHistoryFile()
+ 	}
+@@ -395,8 +404,8 @@ func (p *Plugin) metadata() Metadata {
+ // applyConfig publishes a config with its warnings and resizes the state that
+ // depends on it. The config and its warnings change under mu together, which
+ // is how Status reads them as a pair. The binding table is rebuilt only when
+-// its TTL or cap changes, because a rebuild discards every live binding and
+-// costs each conversation a cache miss.
++// its TTL or cap changes, and the new one takes over the bindings the old one
++// held.
+ func (p *Plugin) applyConfig(cfg model.Config, warnings []string) {
+ 	p.decisions.resize(cfg.Web.HistoryLimit)
+ 
+@@ -405,10 +414,21 @@ func (p *Plugin) applyConfig(cfg model.Config, warnings []string) {
+ 	p.cfg.Store(&cfg)
+ 	p.configWarnings = warnings
+ 	if p.bindings == nil || p.bindingsTTL != cfg.Affinity.TTL || p.bindingsMax != cfg.Affinity.MaxSessions {
++		held := p.bindings
+ 		p.newBindingsLocked(cfg)
++		if held != nil {
++			p.bindings.Restore(held.All(), p.now())
++		}
+ 	}
+ }
+ 
++// lineageTTL and maxLineages bound the lineage table. A copy is made while
++// its conversation runs.
++const (
++	lineageTTL  = 24 * time.Hour
++	maxLineages = 65536
++)
++
+ // newBindingsLocked replaces the binding table with an empty one sized by cfg
+ // and returns it. The caller holds mu.
+ func (p *Plugin) newBindingsLocked(cfg model.Config) BindingStore {
+diff --git a/internal/runtime/scheduler.go b/internal/runtime/scheduler.go
+index c4171e0..8a4e42a 100644
+--- a/internal/runtime/scheduler.go
++++ b/internal/runtime/scheduler.go
+@@ -34,12 +34,18 @@ type pickInput struct {
+ 	provider   string
+ 	candidates []string
+ 	identity   session.Identity
++	// lineage names the prefix the conversation shares with its copies; empty
++	// before its first tool call.
++	lineage string
+ 	// retryOf names the credential that already failed this request, present
+ 	// only on a retry pick.
+ 	retryOf string
+ 	// pinned marks a request the caller locked to one credential. It routes
+ 	// there without binding the conversation, which keeps its own home.
+ 	pinned bool
++	// detour marks a request that leaves its conversation's seat for this one
++	// time: the seat failed it without refusing, so the binding stays.
++	detour bool
+ 	snaps  map[string]model.AuthSnapshot
+ 	scores []model.Score
+ 	// ceilings is the operator's ceilings by credential id, read once per
+@@ -208,7 +214,10 @@ func (in pickInput) heldNote(held []string) string {
+ //     its ceiling, and its snapshot shows no window the provider already
+ //     rejected for this model. A binding that fails any of these fails over
+ //     to the cold pick, except that a rejected binding stands when no other
+-//     candidate the operator leaves free can take the model. A subagent with
++//     candidate the operator leaves free can take the model, and that a
++//     credential which failed the request without refusing it keeps its
++//     conversation (pickWithoutBound). A conversation with no binding that
++//     copies a bound one joins its seat (pickByLineage). A subagent with
+ //     no live binding of its own inherits its parent's credential under
+ //     those same three conditions.
+ //  3. Cold pick: pace.Rank over the candidates with stale snapshots and
+@@ -232,6 +241,7 @@ func (p *Plugin) pick(req SchedulerPickRequest) SchedulerPickResponse {
+ 	cfg := p.config()
+ 	now := p.now()
+ 	in := pickInput{req: req, cfg: cfg, now: now, identity: readBridge(req.Options.Headers)}
++	in.lineage = readLineage(req.Options.Headers)
+ 	in.retryOf = metadataString(req.Options.Metadata, MetadataSelectedAuthID)
+ 	in.pinned = strings.TrimSpace(metadataString(req.Options.Metadata, MetadataPinnedAuthID)) != ""
+ 
+@@ -307,7 +317,10 @@ func (p *Plugin) pickByAffinity(in pickInput) (SchedulerPickResponse, bool) {
+ 	id := in.identity
+ 	bound, ok := bindings.Lookup(in.provider, in.req.Model, id.Key, in.now)
+ 	if !ok {
+-		return p.pickByParent(in)
++		if resp, ok := p.pickByParent(in); ok {
++			return resp, true
++		}
++		return p.pickByLineage(in)
+ 	}
+ 	// A parent sits idle while its subagents work, and its prompt cache can
+ 	// outlive the binding's idle TTL, so a subagent's request keeps the
+@@ -316,11 +329,7 @@ func (p *Plugin) pickByAffinity(in pickInput) (SchedulerPickResponse, bool) {
+ 		bindings.Lookup(in.provider, in.req.Model, id.ParentKey, in.now)
+ 	}
+ 	if !in.isCandidate(bound.AuthID) {
+-		note := "bound credential not offered"
+-		if bound.AuthID == in.retryOf {
+-			note = "bound credential failed this request"
+-		}
+-		return p.pickCold(in, bound.AuthID, note), true
++		return p.pickWithoutBound(in, bound.AuthID), true
+ 	}
+ 	// An operator's pause or ceiling holds whatever the move costs: the
+ 	// binding moves, or the pick declines when no seat it leaves free is
+@@ -371,6 +380,59 @@ func (p *Plugin) pickByAffinity(in pickInput) (SchedulerPickResponse, bool) {
+ 	}), true
+ }
+ 
++// pickWithoutBound answers for a conversation whose seat the host did not
++// offer. Outside a retry the host holds the seat back for a refusal, or no
++// longer has it, and the conversation moves. On a retry the seat has already
++// had this request: a refusal moves the conversation at once, while a failure
++// that says nothing about the account, such as a broken connection, leaves the
++// binding alone. The first such failure ends the host's retry round, so its
++// next round offers the seat again, and a repeated one sends this request
++// alone to another seat rather than fail it.
++func (p *Plugin) pickWithoutBound(in pickInput, bound string) SchedulerPickResponse {
++	if in.retryOf == "" {
++		return p.pickCold(in, bound, "bound credential not offered")
++	}
++	snap, _ := p.quota.Get(bound)
++	status, failed := p.recentFailure(in.retryOf, in.now)
++	switch {
++	case blockedFor(snap, in.req.Model), failed && bound == in.retryOf && refusesRequest(status):
++		return p.pickCold(in, bound, "bound credential refused this request")
++	case failed && bound == in.retryOf && transient(status) && p.startRetry(in):
++		note := "the bound seat failed this request without refusing it; the host retries it there"
++		p.logSeat(in, "stays on "+bound, note, bound)
++		p.record(model.Decision{
++			At:         in.now,
++			SessionKey: in.identity.Key,
++			Model:      in.req.Model,
++			Provider:   in.provider,
++			Kind:       model.DecisionDeclined,
++			Note:       note,
++			Scores:     in.scores,
++			Subagent:   in.identity.Subagent,
++		})
++		return SchedulerPickResponse{Handled: true, Reject: true, RejectReason: note}
++	}
++	in.detour = true
++	return p.pickCold(in, bound, "the bound seat failed this request without refusing it and keeps the conversation")
++}
++
++// pickByLineage places a conversation with no live binding on the seat of the
++// conversation it copies, as a client that forks a session to compact it does:
++// the copy repeats the prefix that seat has cached. It reports false when no
++// seat is known or that seat cannot take the request.
++func (p *Plugin) pickByLineage(in pickInput) (SchedulerPickResponse, bool) {
++	origin, ok := p.lineages.Lookup(in.provider, in.req.Model, in.lineage, in.now)
++	if !ok || !in.isCandidate(origin.AuthID) || blockedFor(in.snaps[origin.AuthID], in.req.Model) || in.held(origin.AuthID) {
++		return SchedulerPickResponse{}, false
++	}
++	if !in.pinned {
++		p.bindingStore().Bind(in.provider, in.req.Model, in.identity.Key, origin.AuthID, in.now)
++	}
++	note := "continues a conversation of this seat"
++	p.logSeat(in, "starts on "+origin.AuthID, note, origin.AuthID)
++	return p.decide(in, model.Decision{ChosenAuthID: origin.AuthID, Kind: model.DecisionAffinityHit, Note: note}), true
++}
++
+ // pickByParent places a subagent that holds no live binding of its own on its
+ // parent's credential. A child's own binding outranks its parent's: the seat
+ // holding a child's cache is the one it last ran on, which differs from the
+@@ -430,7 +492,7 @@ func (p *Plugin) pickCold(in pickInput, previous, note string) SchedulerPickResp
+ 	note = joinNotes(note, in.heldNote(in.heldCandidates()))
+ 
+ 	d := model.Decision{ChosenAuthID: chosen, Kind: model.DecisionColdPick, Note: note, Scores: in.scores}
+-	if previous != "" && !in.pinned {
++	if previous != "" && !in.pinned && !in.detour {
+ 		d.Kind = model.DecisionFailover
+ 		d.PreviousAuthID = previous
+ 	}
+@@ -439,8 +501,15 @@ func (p *Plugin) pickCold(in pickInput, previous, note string) SchedulerPickResp
+ 		d.Note = joinNotes(d.Note, "no session key; not bound")
+ 	case in.pinned:
+ 		d.Note = joinNotes(d.Note, "pinned request; binding left alone")
++	case in.detour:
++		p.logSeat(in, "borrows "+chosen+" for one request, bound to "+previous, d.Note, previous)
+ 	case in.cfg.Affinity.Enabled:
+ 		p.bindingStore().Bind(in.provider, in.req.Model, in.identity.Key, chosen, in.now)
++		if previous != "" {
++			p.logSeat(in, "moves from "+previous+" to "+chosen, d.Note, previous)
++		} else {
++			p.logSeat(in, "starts on "+chosen, d.Note, chosen)
++		}
+ 	}
+ 	return p.decide(in, d)
+ }
+@@ -477,6 +546,9 @@ func (p *Plugin) decide(in pickInput, d model.Decision) SchedulerPickResponse {
+ 		d.Note = joinNotes(d.Note, "retry after "+in.retryOf)
+ 	}
+ 	p.record(d)
++	if in.cfg.Affinity.Enabled && !in.pinned && !in.detour {
++		p.lineages.Bind(in.provider, in.req.Model, in.lineage, d.ChosenAuthID, in.now)
++	}
+ 	return SchedulerPickResponse{Handled: true, AuthID: d.ChosenAuthID}
+ }
+ 
+diff --git a/internal/runtime/usage.go b/internal/runtime/usage.go
+index 880bd63..380551c 100644
+--- a/internal/runtime/usage.go
++++ b/internal/runtime/usage.go
+@@ -52,6 +52,9 @@ func (p *Plugin) usage(rec UsageRecord) {
+ 		at = p.now()
+ 	}
+ 	p.addSpendLocked(rec.AuthID, rec.Model, rec.Detail, at)
++	if rec.Failed {
++		p.failures[rec.AuthID] = failure{at: p.now(), status: rec.Failure.StatusCode}
++	}
+ 	p.mu.Unlock()
+ 
+ 	// The headers arrive ahead of the first body byte and describe the
+diff --git a/internal/runtime/wire.go b/internal/runtime/wire.go
+index 120a680..6a238a1 100644
+--- a/internal/runtime/wire.go
++++ b/internal/runtime/wire.go
+@@ -371,6 +371,13 @@ type SchedulerAuthCandidate struct {
+ // DelegateBuiltin carries the delegate half of that contract. Every pick here
+ // answers with AuthID or declines, so nothing sets it.
+ //
++// Reject, with Handled, ends the host's retry round without a credential. A
++// round that already tried one returns that attempt's error, and the host
++// starts its next round, with every credential offered again, when
++// routing.retry.request-retry allows one and the error was a transient one
++// (sdk/cliproxy/auth/conductor_execution.go:321, conductor_selection.go:2124
++// at v8.1.37).
++//
+ // ExcludeCandidates names credentials the rest of this selection pass skips
+ // when Handled is false (host 8.0.71+, sdk/pluginapi/types.go:675 at v8.1.12).
+ // The host drops them from the candidates every later scheduler plugin is
+@@ -384,6 +391,8 @@ type SchedulerPickResponse struct {
+ 	AuthID            string   `json:"AuthID,omitempty"`
+ 	DelegateBuiltin   string   `json:"DelegateBuiltin,omitempty"`
+ 	Handled           bool     `json:"Handled"`
++	Reject            bool     `json:"Reject,omitempty"`
++	RejectReason      string   `json:"RejectReason,omitempty"`
+ 	ExcludeCandidates []string `json:"ExcludeCandidates,omitempty"`
+ }
+ 
+diff --git a/internal/session/lineage.go b/internal/session/lineage.go
+new file mode 100644
+index 0000000..0a27989
+--- /dev/null
++++ b/internal/session/lineage.go
+@@ -0,0 +1,19 @@
++package session
++
++import "regexp"
++
++// toolUseID matches the id of a tool_use block. A quote inside a JSON string is
++// escaped, so text that quotes such a block does not match.
++var toolUseID = regexp.MustCompile(`"id"\s*:\s*"((?:srv)?toolu_[^"\\]+)"`)
++
++// Lineage names a conversation by its first tool call. The provider issues
++// that id once and every request of the conversation repeats it, so a copy
++// under another session id, as a client's fork of a session is, names the same
++// lineage. Empty when the body holds no tool call.
++func Lineage(body []byte) string {
++	m := toolUseID.FindSubmatch(body)
++	if m == nil {
++		return ""
++	}
++	return hashKey("tool_use" + fieldSep + string(m[1]))
++}
+diff --git a/main.go b/main.go
+index 23d688d..6fa5a1b 100644
+--- a/main.go
++++ b/main.go
+@@ -146,7 +146,7 @@ const (
+ var configFields = []runtime.ConfigField{
+ 	{Name: "providers", Type: "array", Description: "Provider keys the plugin governs. Default [claude]."},
+ 	{Name: "affinity.ttl", Type: "string", Description: "Idle time before a conversation's credential binding expires. Default 1h."},
+-	{Name: "pace.shape", Type: "enum", EnumValues: []string{model.ShapeLinear, model.ShapePower, model.ShapeSigmoid, model.ShapePoints}, Description: "Target curve shape. Linear spends evenly, power bends the curve by pace.curve-exponent, sigmoid holds back early and eases off near the end, and points runs through pace.points. Default linear."},
++	{Name: "pace.shape", Type: "enum", EnumValues: []string{model.ShapeLinear, model.ShapePower, model.ShapeSigmoid, model.ShapePoints, model.ShapeRoom}, Description: "Target curve shape. Room follows no curve and picks the seat whose fullest window has the most left. Linear spends evenly, power bends the curve by pace.curve-exponent, sigmoid holds back early and eases off near the end, and points runs through pace.points. Default linear."},
+ 	{Name: "pace.points", Type: "array", Description: "The points shape's curve, a list with one day:percent entry per point over a 7-day week, each optionally followed by smooth (the default), straight or step for how the curve runs into it, or by via day:percent, a guide the stretch bends toward, and pull N (0.1 to 10) for how hard, e.g. [\"0:0\", \"5:100 via 4:20\", \"7:110 straight\"]. Days rise, percents never fall, and a curve holds at most 16 points, the ends the plugin adds included, and reaches at most 400%. A list the plugin cannot use runs the linear shape with a warning. The status page's Tune the plan writes it."},
+ 	{Name: "pace.curve-exponent", Type: "number", Description: "Exponent for the power shape; above 1.0 holds back early. Selects the power shape when pace.shape is unset, and is ignored by the sigmoid shape. Default 1.0."},
+ 	{Name: "pace.steepness", Type: "number", Description: "Slope through the sigmoid's midpoint. Ignored by the other shapes. Default 8.0."},

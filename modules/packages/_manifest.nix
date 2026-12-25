@@ -372,17 +372,6 @@ let
           };
         };
       };
-      claude-seat-pacer = {
-        mainProgram = null;
-        description = "Claude quota and session scheduler for CLIProxyAPI";
-        source = {
-          repo = "yuya-iwabuchi/cpa-plugin-claude-seat-pacer";
-          unpack = true;
-          stripRoot = false;
-          asset = "claude-seat-pacer_{ver}_{plat}.zip";
-          platforms = targets.go;
-        };
-      };
       codelldb = {
         description = "Native LLDB debug adapter for VS Code and DAP clients";
         source = {

@@ -86,7 +86,9 @@ in
     in
     {
       launchd.daemons.cliproxyapi = {
-        command = lib.escapeShellArgs (argv config.home-manager.users.${host.user}.programs.onepassword-secrets);
+        command = lib.escapeShellArgs (
+          argv config.home-manager.users.${host.user}.programs.onepassword-secrets
+        );
         serviceConfig = {
           UserName = host.user;
           EnvironmentVariables.HOME = host.homeDir;
@@ -110,8 +112,6 @@ in
       let
         opnix = config.programs.onepassword-secrets;
         key = secretName "CLIPROXYAPI_MANAGEMENT_KEY";
-        plugins = "${dirOf opnix.templatePaths.cliproxyapi}/plugins";
-        inherit (pkgs.stdenv.hostPlatform.go) GOOS GOARCH;
       in
       {
 
@@ -132,8 +132,6 @@ in
 
         # --- [CONFIG_FILES]
 
-        home.file."${plugins}/${GOOS}/${GOARCH}".source = "${pkgs.local.claude-seat-pacer}/lib";
-
         programs.onepassword-secrets = {
           secrets.${key}.reference = secrets.refs.CLIPROXYAPI_MANAGEMENT_KEY.ref;
           templates.cliproxyapi = {
@@ -153,17 +151,24 @@ in
               };
               plugins = {
                 enabled = true;
-                dir = plugins;
+                dir = "${pkgs.local.claude-seat-pacer}/lib";
                 configs.claude-seat-pacer = {
                   enabled = true;
-                  affinity.subagents = false;
+                  affinity = {
+                    subagents = false;
+                    ttl = "168h";
+                  };
+                  pace.shape = "room";
                 };
               };
               routing = {
                 strategy = "round-robin";
                 session-affinity = true;
                 session-affinity-subagents = false;
-                cooldown.save-cooldown-status = true;
+                cooldown = {
+                  save-cooldown-status = true;
+                  transient-error-cooldown-seconds = -1;
+                };
                 retry = {
                   request-retry = 1;
                   max-retry-interval = 60;
