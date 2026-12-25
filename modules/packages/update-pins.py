@@ -560,7 +560,10 @@ async def collect_failures(tasks: Iterable[tuple[str, Callable[[], Awaitable[Seq
 
 
 async def whole(root: Path, env: Mapping[str, str], paths: Sequence[str], step: Callable[[], Awaitable[Sequence[StageFailure] | None]], /) -> Sequence[StageFailure] | None:
-    """Run one update unit, returning the files under its paths to their state before it unless every part succeeds."""
+    """Run one update unit, returning the files under its paths to their state before it unless every part succeeds.
+
+    The return covers every change to those files since the unit began, a second run's in the same checkout among them.
+    """
 
     async def present() -> dict[Path, bytes]:
         names = (await run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths, cwd=root, env=env)).split("\0")
