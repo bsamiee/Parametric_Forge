@@ -9,14 +9,14 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "metal-analyzer";
-  version = "0.1.26-unstable-2026-12-24";
+  version = "0.1.26-unstable-2026-12-25";
   src = fetchFromGitHub {
     owner = "bsamiee";
     repo = "metal-analyzer";
-    rev = "688bb17ae8a0ec5d06305fd621d08191b7e28810";
-    hash = "sha256-9L1M3FFEe+eiPHaueycoWQb4cVhEDMSdJwNUNAoLd7Y=";
+    rev = "7de646ce33b1f9798f07827a3f7e3d530dd03a0f";
+    hash = "sha256-Yh7f3NLBCrjAjZiSf5VRgB1EIdKnqpMrwiXiQ3rsn/U=";
   };
-  cargoHash = "sha256-P5XwQE/it/+OrJgwqesxCD5353BXHhCTaN/RTyHXzNc=";
+  cargoHash = "sha256-oMQL5icDbl3DxQ0GpklW2U0yQ9/L9kwAdXDczhc+5Ok=";
   buildAndTestSubdir = "crates/metal-analyzer";
   doCheck = false;
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
