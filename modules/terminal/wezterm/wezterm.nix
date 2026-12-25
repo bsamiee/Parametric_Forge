@@ -116,6 +116,7 @@
 
       settings = {
         check_for_updates = false;
+        set_environment_variables.PATH = config.local.shell.userPath;
 
         font = fontWithFallback chain;
         font_size = size;
