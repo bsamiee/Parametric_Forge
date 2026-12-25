@@ -359,7 +359,6 @@ let
   # --- [STORE_REQUESTS] -----------------------------------------------------------------
 
   storeRequests = "cache.store.requests";
-  storeRequestTag = lib.replaceStrings [ "." ] [ "_" ] storeRequests;
   storeRequestFields = {
     "cache.store" = "$cache_store";
     "http.request.method" = "$request_method";
@@ -1212,6 +1211,12 @@ in
               }
             ];
             ${ingress} = [ { port = 4318; } ];
+            ${storeRequests} = [
+              {
+                port = 5514;
+                transport = "udp";
+              }
+            ];
           };
         local.routes.${ingress} = { };
 
@@ -1231,11 +1236,15 @@ in
             opentelemetry-collector.settings = {
               receivers = {
                 "otlp/${ingress}".protocols.http.endpoint = socket config.local ingress;
-                "journald/requests" = {
-                  convert_to_semantic_conventions = true;
-                  storage = "file_storage";
-                  matches = [ { SYSLOG_IDENTIFIER = storeRequestTag; } ];
-                  operators = [ { type = "json_parser"; } ];
+                "syslog/requests" = {
+                  udp.listen_address = socket config.local storeRequests;
+                  protocol = "rfc3164";
+                  operators = [
+                    {
+                      type = "json_parser";
+                      parse_from = "attributes.message";
+                    }
+                  ];
                 };
               };
               connectors."signal_to_metrics/requests".logs = [
@@ -1257,7 +1266,7 @@ in
                 )
                 // {
                   "logs/requests" = {
-                    receivers = [ "journald/requests" ];
+                    receivers = [ "syslog/requests" ];
                     exporters = [ "signal_to_metrics/requests" ];
                   };
                 };
@@ -1267,7 +1276,7 @@ in
                 "~^/(?<store>[a-z-]+)/(?:.*/)?[0-9a-f]{32}" $store;
               }
               log_format requests escape=json '${builtins.toJSON storeRequestFields}';
-              access_log syslog:server=unix:/dev/log,nohostname,tag=${storeRequestTag} requests if=$cache_store;
+              access_log syslog:server=${socket config.local storeRequests} requests if=$cache_store;
             '';
 
             # --- [VICTORIAMETRICS]
