@@ -7,9 +7,7 @@
 from argparse import ArgumentParser
 from collections.abc import Iterable, Iterator
 from contextlib import ExitStack
-from fcntl import flock, LOCK_EX
 from itertools import accumulate, batched, chain, pairwise, starmap
-import os
 from pathlib import Path
 import re
 from shutil import rmtree
@@ -160,11 +158,7 @@ def main() -> None:
     try:
         video, output = args.video.resolve(strict=True), args.directory.resolve()
         output.mkdir(parents=True, exist_ok=True)
-        with ExitStack() as lock:
-            fd = os.open(output, os.O_DIRECTORY)
-            lock.callback(os.close, fd)
-            flock(fd, LOCK_EX)
-            kept, sheets = _publish((args.ffmpeg, *FFMPEG_FLAGS), video, output, threshold=args.threshold, gap=args.gap, floor=args.floor)
+        kept, sheets = _publish((args.ffmpeg, *FFMPEG_FLAGS), video, output, threshold=args.threshold, gap=args.gap, floor=args.floor)
         sys.stdout.write(f"{kept} frames kept, {sheets} sheets\n")
     except CalledProcessError as failure:
         parser.exit(failure.returncode if failure.returncode > 0 else 128 - failure.returncode)
