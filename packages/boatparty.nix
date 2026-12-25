@@ -24,8 +24,8 @@ in
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "boatparty";
-      rev = "d07f5ed430236bedab5354de775f325220d28fca";
-      hash = "sha256-KbBcKogRqer0VxX2JtdwJKE6P4MWcQHNkR/HZY5C+7k=";
+      rev = "35165cf967f1e82e67d208bac0005433f54abdec";
+      hash = "sha256-xhhAkD2ntcKSAE4G/iCTEh32csqVrhFDEk4XVmuu9Z4=";
     };
     cargoDeps = stdenvNoCC.mkDerivation {
       name = "${finalAttrs.pname}-${finalAttrs.version}-vendor";
