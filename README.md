@@ -129,6 +129,9 @@ devSandbox = {
 - `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
 - `definition.sandbox.environment` takes the project's name where a repository states none
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
+- Rows Forge writes for a machine it prepares state `runs_on = "sandbox"`, and a repository states that key on its own rows
+- Those rows are `store`, `images`, `disk`, `sysctl`, `nix`, `tools`, the Docker engine step, `snapshot-scope` and service `sccache`
+- Hosts that are members of their own pool run the installs a lock keys and skip those rows
 - `store` mounts the Nix store image of a base under an overlay whose writable layer sits in `/var/tmp`, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
 - `tools` fetches `flakenv`, `sccache` and the `default` shell's profile by store path, and `flakenv` builds a shell no cache holds
