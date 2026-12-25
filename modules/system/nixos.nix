@@ -89,19 +89,7 @@
       }:
       let
         inherit (config.users.users.${config.local.user.username}) uid;
-        inherit (config.local.host) threads;
         session.MemoryLow = "2G";
-        reserve = lib.optionalAttrs (threads != null) {
-          AllowedCPUs =
-            let
-              cores = threads / 2;
-              kept = cores - lib.max 1 (cores / 8);
-            in
-            lib.concatMapStringsSep "," (first: "${toString first}-${toString (first + kept - 1)}") [
-              0
-              cores
-            ];
-        };
         dropin = settings: settings // { overrideStrategy = "asDropin"; };
       in
       {
@@ -131,13 +119,13 @@
           enableDefaultPackages = true;
         };
 
-        # --- [MEMORY_AND_CPU]
+        # --- [MEMORY]
 
         systemd = {
           slices = {
             user.sliceConfig = session;
-            "user-${toString uid}" = dropin { sliceConfig = session // reserve; };
-            batch.sliceConfig = reserve;
+            "user-${toString uid}" = dropin { sliceConfig = session; };
+            batch = { };
           };
           services."user@${toString uid}" = dropin {
             serviceConfig = session // {
