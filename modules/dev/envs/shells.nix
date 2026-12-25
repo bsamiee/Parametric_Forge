@@ -487,24 +487,34 @@ let
                 ];
               prepare =
                 part:
+                let
+                  installed = ''"$HOME/.local/state/${setup}/${part.name}"'';
+                  inputs = "{ echo ${builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (builtins.toJSON part.steps))}; sha256sum ${toString (part.locks or [ ])} </dev/null; }";
+                in
                 lib.optional (part.steps != { }) (
                   {
                     inherit (part) name;
                     run = ''
+                      set -eu
+                      mkdir -p "$HOME/.local/state/${setup}"
+                      rm -f ${installed}
                       ${lib.optionalString (
                         part ? repair
                       ) ''[ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || ${part.repair}''}
-                      : ${builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (builtins.toJSON part.steps))}
                       flakenv exec ${
                         lib.optionalString (part.shell != "default") "--dev-shell ${part.shell} "
                       }-- ${setup} ${toString (lib.attrNames part.steps)}
+                      ${inputs} > ${installed}
+                    '';
+                    check = ''
+                      ${inputs} | cmp -s - ${installed} || exit 1
+                      ${part.check or ""}
                     '';
                   }
                   // lib.optionalAttrs (part ? locks) {
                     key_files = part.locks;
                     timeout_seconds = 3600;
                   }
-                  // lib.optionalAttrs (part ? check) { inherit (part) check; }
                 );
               sandboxed = map (row: row // { runs_on = "sandbox"; });
               stated = lib.recursiveUpdate {
