@@ -221,7 +221,7 @@ Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXY
 
 [T3's policy](#022-t3) gives Claude and Codex the same origin on each host. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers.
 
-On each T3 server, open Providers → Usage providers → [Add hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub). Use the Claude instance's `ANTHROPIC_BASE_URL` and enter the management key from 1Password as a **Value**. T3 stores it locally so a service account read limit cannot interrupt usage reports. Update that value on each server when the key changes. Paired devices use the server's hub.
+On each T3 server, open Providers → Usage providers → [Add hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub). Use the Claude instance's `ANTHROPIC_BASE_URL` and enter the management key from 1Password as a Value. T3 stores it locally so a service account read limit cannot interrupt usage reports. Update that value on each server when the key changes. Paired devices use the server's hub.
 
 [Claude Seat Pacer](https://github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/blob/v0.10.1/docs/how-it-picks.md) chooses a Claude account for each session and subagent. It reads response headers and refreshes each account's usage every 2 minutes. When a reset restores capacity early, it can clear that account's stale quota hold. [CLIProxyAPI](https://help.router-for.me/configuration/options) keeps Codex on round-robin routing with session affinity. Each account has its own limits.
 
