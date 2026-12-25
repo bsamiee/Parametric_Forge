@@ -32,6 +32,7 @@ let
 
   # --- [LOADER] -------------------------------------------------------------------------
 
+  folder = "$XDG_CACHE_HOME/playwright-nix-ld";
   program = pkgs.writeShellApplication {
     name = "playwright-nix-ld";
     runtimeInputs = [
@@ -41,11 +42,11 @@ let
       pkgs.util-linux
     ];
     text = ''
-      loader=$PLAYWRIGHT_BROWSERS_PATH/nix-ld
-      exec {lock}<"$PLAYWRIGHT_BROWSERS_PATH"
+      loader="${folder}/nix-ld"
+      exec {lock}<"${folder}"
       flock "$lock"
       nix build --out-link "$loader" ${pkgs.nix-ld}
-      scanelf --recursive --symlink --nobanner --format '%i|%F' "$PLAYWRIGHT_BROWSERS_PATH" |
+      scanelf --recursive --symlink --nobanner --format '%i|%F' "${folder}" |
         awk --field-separator='|' --assign own="$loader/libexec/nix-ld" '$1 != "" && $1 != own { print substr($0, length($1) + 2) }' |
         xargs --no-run-if-empty --delimiter='\n' patchelf --no-clobber-old-sections --set-interpreter "$loader/libexec/nix-ld"
     '';
@@ -65,7 +66,7 @@ pkgs.runCommand "playwright-nix-ld"
         pkgs.gst_all_1.gst-plugins-bad
         pkgs.gst_all_1.gst-libav
       ];
-      PLAYWRIGHT_BROWSERS_PATH = "$XDG_CACHE_HOME/playwright-nix-ld";
+      PLAYWRIGHT_BROWSERS_PATH = folder;
       PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = "ubuntu24.04-${pkgs.stdenv.hostPlatform.node.arch}";
       PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
     };
