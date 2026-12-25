@@ -244,8 +244,9 @@ in
             ];
           };
           check = ''
-            test -d node_modules && ${manifests} |
-              perl -MFile::Basename -0ne 'chomp; s{package\.json$}{node_modules}; for (glob("$_/* $_/\@*/*")) { my $t = readlink // next; my $p = $t =~ m{^/} ? $t : dirname("$ENV{PWD}/$_") . "/$t"; 1 while $p =~ s{/[^/]+/\.\./}{/}; index($p, "$ENV{pnpm_config_store_dir}/") or -f "$p/package.json" or exit 1 }'
+            test -d node_modules && ${manifests} | sed -z 's/package\.json$/node_modules/' |
+              xargs -0 -r sh -c 'find "$@" -maxdepth 2 -type l -lname "*''${pnpm_config_store_dir#"$HOME"}/*" -print0 2>/dev/null' sh |
+              while IFS= read -r -d "" link; do test -f "$link/package.json" || exit 1; done
           '';
           repair = "${manifests} | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules";
         };
