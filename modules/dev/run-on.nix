@@ -17,7 +17,6 @@ let
     git checkout --quiet --force --detach "$ref"
     git clean -fdq
     git update-ref -d "$ref"
-    git update-ref -d "$ref-base"
     echo "run-on: $HOSTNAME:$checkout" >&2
 
     # --- [COMMAND]
@@ -29,6 +28,7 @@ let
       flakenv exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup' >&2
       printf '%s\n' "$inputs" >"$ready"
     }
+    git update-ref -d "$ref-base"
     cd "$checkout/$directory"
     status=0
     caffeinate -i flakenv exec -- env NX_PARALLEL="$slots" "$@" || status=$?
@@ -127,8 +127,17 @@ in
             exec 3<> <(:)
             status=0
             ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
-            ! git fetch --quiet --no-write-fetch-head "$remote" "$ref" 2>/dev/null || edited=$(git ls-remote "$remote" "$ref" | cut -f1)
-            [[ ''${edited:-$sent} == "$sent" ]] || git diff --binary "$sent" "$edited" | git apply || status=$((status ? status : 122))
+            left=$(git ls-remote "$remote" "$ref" "$ref-base") || status=255
+            case "$status $left" in
+              255\ * | *"$ref-base"*)
+                echo "run-on: $machine gave no result, as the connection, its build lock or the checkout's setup failed first (status $status)" >&2
+                exit 125
+                ;;
+            esac
+            [[ -z $left ]] || {
+              git fetch --quiet --no-write-fetch-head "$remote" "$ref"
+              git diff --binary "$sent" "''${left%%$'\t'*}" | git apply || status=$((status ? status : 122))
+            }
             exit "$status"
           '';
         })
