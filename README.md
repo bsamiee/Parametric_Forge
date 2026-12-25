@@ -217,9 +217,11 @@ Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connec
 
 Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token`. For a terminal login on that host, run `cli-proxy-api -config ~/.cli-proxy-api/config.yaml` with `-claude-login` or `-codex-login`. Keep WebSockets and HTTP-to-WebSockets off on every Codex account. Both legs use streaming HTTP.
 
-[T3's policy](#022-t3) gives Claude, Codex and the [usage hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) the same origin on each host. The hub reads its management key from 1Password. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers.
+[T3's policy](#022-t3) gives Claude and Codex the same origin on each host. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers.
 
-[CLIProxyAPI](https://help.router-for.me/configuration/options) distributes new sessions and subagents across eligible accounts in round-robin order. A session keeps its account while eligible. A rate limit can affect one account while T3 still shows weekly quota across the pool.
+On each T3 server, open Providers → Usage providers → [Add hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub). Use the Claude instance's `ANTHROPIC_BASE_URL` and enter the management key from 1Password as a **Value**. T3 stores it locally so a service account read limit cannot interrupt usage reports. Update that value on each server when the key changes. Paired devices use the server's hub.
+
+[Claude Seat Pacer](https://github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/blob/v0.10.1/docs/how-it-picks.md) chooses a Claude account for each session and subagent. It reads response headers and refreshes each account's usage every two minutes. When a reset restores capacity early, it can clear that account's stale quota hold. [CLIProxyAPI](https://help.router-for.me/configuration/options) keeps Codex on round-robin routing with session affinity. Each account has its own limits.
 
 After changing the transport, let active turns finish and reopen the provider. The running Codex app server keeps its previous configuration.
 

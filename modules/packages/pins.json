@@ -189,6 +189,23 @@
         "url": "https://registry.npmjs.org/chrome-devtools-mcp/-/chrome-devtools-mcp-1.17.0.tgz",
         "version": "1.17.0"
     },
+    "claude-seat-pacer": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-x2YmBvtTUyY9G/dxiVXxMrIvKIC6zfm1orUc8mjzXT4=",
+                "url": "https://github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/releases/download/v0.10.1/claude-seat-pacer_0.10.1_darwin_arm64.zip"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-o00VdI72mxYqxoz2VxoMn+rZKMqDCX/UfXYZaBoK+Sg=",
+                "url": "https://github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/releases/download/v0.10.1/claude-seat-pacer_0.10.1_linux_arm64.zip"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-3HzptgBINc7Q6ZCeTOinDWAvcG2OSBTdevZ7rtj9A9U=",
+                "url": "https://github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/releases/download/v0.10.1/claude-seat-pacer_0.10.1_linux_amd64.zip"
+            }
+        },
+        "version": "0.10.1"
+    },
     "codelldb": {
         "assets": {
             "aarch64-darwin": {

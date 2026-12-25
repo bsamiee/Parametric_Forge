@@ -357,6 +357,7 @@ let
         done
       '';
     };
+    claude-seat-pacer = library;
     curl-impersonate.install = ''install -Dm755 -t "$out/bin" "$src"/curl*'';
     extendscript-debug = {
       nativeBuildInputs = [ bp.unzip ];

@@ -74,15 +74,6 @@ in
                 CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1";
               };
         };
-        usageLimitSources.value."cliproxy-${owner.fqdn}-${toString socket.port}" = {
-          inherit url;
-          kind = "cliproxy";
-          enabled = true;
-          managementKey = {
-            provider = lib.head (lib.attrNames config.local.t3.settings.secretProviders.value);
-            reference = secrets.refs.CLIPROXYAPI_MANAGEMENT_KEY.ref;
-          };
-        };
       };
     };
 
@@ -119,6 +110,8 @@ in
       let
         opnix = config.programs.onepassword-secrets;
         key = secretName "CLIPROXYAPI_MANAGEMENT_KEY";
+        plugins = "${dirOf opnix.templatePaths.cliproxyapi}/plugins";
+        inherit (pkgs.stdenv.hostPlatform.go) GOOS GOARCH;
       in
       {
 
@@ -139,6 +132,8 @@ in
 
         # --- [CONFIG_FILES]
 
+        home.file."${plugins}/${GOOS}/${GOARCH}".source = "${pkgs.local.claude-seat-pacer}/lib";
+
         programs.onepassword-secrets = {
           secrets.${key}.reference = secrets.refs.CLIPROXYAPI_MANAGEMENT_KEY.ref;
           templates.cliproxyapi = {
@@ -155,6 +150,14 @@ in
               management = {
                 allow-remote = true;
                 secret-key = opnix.placeholder.${key};
+              };
+              plugins = {
+                enabled = true;
+                dir = plugins;
+                configs.claude-seat-pacer = {
+                  enabled = true;
+                  affinity.subagents = false;
+                };
               };
               routing = {
                 strategy = "round-robin";
