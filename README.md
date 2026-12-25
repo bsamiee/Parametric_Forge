@@ -330,11 +330,13 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 
 Each run switches peers in sequence, placing remote builders after their clients and the local host last. Each successful switch prints the active system path and retires old profile generations. A later job can fail while that system stays active. Compare the path with `nix eval --json .#lib.deployment` and the revision in Grafana's Hosts dashboard.
 
-Set `NH_FLAKE=git+file://<checkout>?rev=<sha>` to select a compatible revision. Use `redeploy boot ogden` to stage a change to the agent host's live `/tmp` mount. A later reboot applies the new mount. From a Mac, name the NixOS hosts or pass `redeploy boot --all` for all managed NixOS machines.
+Set `NH_FLAKE=git+file://<checkout>?rev=<sha>` to select a compatible revision. A switch unmounts a file system with a changed device or type and mounts each new one, so stage a change to a mount in use with `redeploy boot <host>` and reboot. From a Mac, name the NixOS hosts or pass `redeploy boot --all` for all managed NixOS machines.
 
 Addresses, disks, drivers and microcode belong to the machine's row in `modules/hosts/<host>.nix`. Apply the cloud policy and provision cache credentials before enrollment.
 
-Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. The `--force-wipe` option erases the disk and all Atuin records. The installer retires the previous tailnet device after installation and before reboot. Its first activation joins the tailnet with a one-time key, and the installer empties that key once the host is online.
+`install.disk` holds a BIOS boot partition, an EFI system partition at `/boot` and one Btrfs file system, with `/`, `/nix` and `/var/log` as subvolumes compressed with zstd. `install.homeDisk` names a second disk, formatted as XFS for `/home`, and a host without one keeps `/home` as a fourth subvolume. Servers hold `/tmp` in memory and empty it at boot. Agent hosts keep `/tmp` on disk, and with a second disk mount `/tmp` and `/var/tmp` from folders of `/home`, so sessions' checkouts, state and temp files share one XFS file system. Btrfs stalls every reader of a subvolume while a delete or rename holds its tree's root, and XFS locks per inode and allocation group. Swap is zram of the memory's size, with none on disk. [Disks](modules/system/disk.nix)
+
+Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. The `--force-wipe` option erases every disk of the host's row and all Atuin records. The installer retires the previous tailnet device after installation and before reboot. Its first activation joins the tailnet with a one-time key, and the installer empties that key once the host is online.
 
 Pushes build missing public Linux outputs. Use `nix run .#ci-plan -- --include-recovery` to include the installer closures in the local plan. A dispatched workflow reuses a live archive only when the store path matches exactly.
 
