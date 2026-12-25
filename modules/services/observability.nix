@@ -231,7 +231,6 @@ let
     steps = ''["steps_seconds"]'';
     launch = ''["launch_seconds"]'';
     boot = ''["start_seconds"]'';
-    restore = ''["restore_wait_seconds"]'';
     prepare = ''["prepare_seconds"]'';
     steal = ''["cpu_steal_percent"]'';
     sync = ''["pack_bytes"]'';
@@ -933,6 +932,25 @@ let
               })
           )
         ))
+        (lines "Seconds of a sandbox start, of its boot and of its preparation, median by hour" "s"
+          "{{figure}}"
+          ''
+            (
+              ${lib.concatStringsSep ",\n" (
+                lib.mapAttrsToList
+                  (
+                    figure: measure:
+                    ''label_set(${typical.median (spread measure '',start="created"'' "[1h]")}, "figure", "${figure}")''
+                  )
+                  {
+                    "whole start" = "duration";
+                    boot = "boot";
+                    preparation = "prepare";
+                  }
+              )}
+            )
+          ''
+        )
         (recorded "CPU other machines took from sandbox runs, by hour" "percent" (distributed {
           steal = typical;
         }))
