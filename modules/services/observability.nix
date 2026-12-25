@@ -356,15 +356,6 @@ let
       '';
     };
 
-  # --- [STORE_REQUESTS] -----------------------------------------------------------------
-
-  storeRequests = "cache.store.requests";
-  storeRequestFields = {
-    "cache.store" = "$cache_store";
-    "http.request.method" = "$request_method";
-    "http.response.status_code" = "$status";
-  };
-
   # --- [LINUX_COLLECTOR] ----------------------------------------------------------------
 
   pressureResources = [
@@ -640,7 +631,7 @@ let
     "workspace"
     "environment"
   ];
-  cacheLegend = "{{cache.operation}} {{cache.outcome}}";
+  cacheLegend = "{{cache.store}} {{cache.operation}} {{cache.outcome}}";
   undelivered = lib.concatStringsSep "|" (
     lib.mapCartesianProduct ({ step, item }: "otelcol_exporter_${step}_failed_${item}") {
       step = [
@@ -950,15 +941,9 @@ let
           ''
         )
         (lines "Lookups each store on Derby answered, by hour" "percentunit" "{{cache.store}}" ''
-          sum by ("cache.store") (sum_over_time({"${storeRequests}","http.request.method"="GET","http.response.status_code"="200"}[1h]) or 0 * sum_over_time({"${storeRequests}","http.request.method"="GET"}[1h]))
-            / sum by ("cache.store") (sum_over_time({"${storeRequests}","http.request.method"="GET","http.response.status_code"=~"200|404"}[1h]))
+          sum by ("cache.store") (increase_pure({"cache.requests","cache.operation"="get","cache.outcome"="hit"}[1h]) or 0 * increase_pure({"cache.requests","cache.operation"="get"}[1h]))
+            / sum by ("cache.store") (increase_pure({"cache.requests","cache.operation"="get","cache.outcome"=~"hit|miss"}[1h]))
         '')
-        (bars "Requests to each store on Derby" "short"
-          "{{cache.store}} {{http.request.method}} {{http.response.status_code}}"
-          ''
-            sum by ("cache.store","http.request.method","http.response.status_code") (sum_over_time({"${storeRequests}"}[$__interval]))
-          ''
-        )
         (spanLines "Nx run time, 95th percentile" "s" "{{host}}" ''
           "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name") quantile(0.95, duration) p95
             | math p95 / 1e9 as seconds | delete p95 | rename "resource_attr:host.name" as host
@@ -1012,20 +997,21 @@ let
         (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
           service.name:=nx nx.task.outcome:=failure | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
         '')
-        (bars "Nx cache requests" "short" cacheLegend ''
-          sum by ("cache.operation","cache.outcome") (increase_pure({"cache.requests"}[$__interval]))
+        (bars "Requests to each store on Derby" "short" cacheLegend ''
+          sum by ("cache.store","cache.operation","cache.outcome") (increase_pure({"cache.requests"}[$__interval]))
         '')
-        (bars "Nx cache bytes read and written" "bytes" cacheLegend ''
-          sum by ("cache.operation","cache.outcome") (increase_pure({"cache.io"}[$__interval])) > 0
+        (bars "Bytes each store on Derby read and wrote" "bytes" cacheLegend ''
+          sum by ("cache.store","cache.operation","cache.outcome") (increase_pure({"cache.io"}[$__interval])) > 0
         '')
-        (lines "Nx cache response time through the last byte, and to the first, 95th percentile" "s"
+        (lines "Response time of Derby's stores through the last byte, and to the first, 95th percentile"
+          "s"
           cacheLegend
           ''
-            (histogram_quantile(0.95, sum by (le,"cache.operation","cache.outcome") (increase_pure({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
+            (histogram_quantile(0.95, sum by (le,"cache.store","cache.operation","cache.outcome") (increase_pure({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
               label_set(histogram_quantile(0.95, sum by (le) (increase_pure({"cache.first_byte.duration_bucket"}[1h]))), "cache.operation", "get", "cache.outcome", "first byte"))
           ''
         )
-        (lines "Nx cache disk in use" "percentunit" "{{host.name}}" ''
+        (lines "Disk the stores on Derby use, of what they may take" "percentunit" "{{host.name}}" ''
           max by ("host.name") ({"cache.disk.usage"}) / max by ("host.name") ({"cache.disk.limit"})
         '')
       ];
@@ -1211,12 +1197,6 @@ in
               }
             ];
             ${ingress} = [ { port = 4318; } ];
-            ${storeRequests} = [
-              {
-                port = 5514;
-                transport = "udp";
-              }
-            ];
           };
         local.routes.${ingress} = { };
 
@@ -1234,50 +1214,11 @@ in
             # --- [OPENTELEMETRY_COLLECTOR]
 
             opentelemetry-collector.settings = {
-              receivers = {
-                "otlp/${ingress}".protocols.http.endpoint = socket config.local ingress;
-                "syslog/requests" = {
-                  udp.listen_address = socket config.local storeRequests;
-                  protocol = "rfc3164";
-                  operators = [
-                    {
-                      type = "json_parser";
-                      parse_from = "attributes.message";
-                    }
-                  ];
-                };
-              };
-              connectors."signal_to_metrics/requests".logs = [
-                {
-                  name = storeRequests;
-                  attributes = map (key: { inherit key; }) (lib.attrNames storeRequestFields);
-                  sum.value = "1";
-                }
-              ];
-              service.pipelines =
-                lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
-                  pipelines [ "filter" ] (lib.mapAttrs (_: _: [ "otlp/${ingress}" ]) sinks)
-                )
-                // lib.mapAttrs' (signal: lib.nameValuePair "${signal}/requests") (
-                  pipelines [
-                    "filter"
-                    "resource"
-                  ] { metrics = [ "signal_to_metrics/requests" ]; }
-                )
-                // {
-                  "logs/requests" = {
-                    receivers = [ "syslog/requests" ];
-                    exporters = [ "signal_to_metrics/requests" ];
-                  };
-                };
+              receivers."otlp/${ingress}".protocols.http.endpoint = socket config.local ingress;
+              service.pipelines = lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
+                pipelines [ "filter" ] (lib.mapAttrs (_: _: [ "otlp/${ingress}" ]) sinks)
+              );
             };
-            nginx.commonHttpConfig = ''
-              map $uri $cache_store {
-                "~^/(?<store>[a-z-]+)/(?:.*/)?[0-9a-f]{32}" $store;
-              }
-              log_format requests escape=json '${builtins.toJSON storeRequestFields}';
-              access_log syslog:server=${socket config.local storeRequests} requests if=$cache_store;
-            '';
 
             # --- [VICTORIAMETRICS]
 

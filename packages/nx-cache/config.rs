@@ -7,10 +7,7 @@ use clap::builder::NonEmptyStringValueParser;
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
-#[command(
-    version,
-    about = "Nx remote cache server storing each file of every result once"
-)]
+#[command(version, about)]
 pub(crate) struct Config {
     #[arg(long, env)]
     pub(crate) bind_address: IpAddr,

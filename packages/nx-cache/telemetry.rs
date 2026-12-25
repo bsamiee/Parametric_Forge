@@ -2,6 +2,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Instant;
 
+use axum::extract::MatchedPath;
 use axum::http::StatusCode;
 use bytes::Bytes;
 use opentelemetry::KeyValue;
@@ -17,7 +18,6 @@ use opentelemetry_semantic_conventions::attribute::{
 use opentelemetry_semantic_conventions::metric::HTTP_SERVER_REQUEST_DURATION;
 
 use crate::error::CacheError;
-use crate::server::CACHE_ROUTE;
 use crate::store::Store;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -54,6 +54,8 @@ pub(crate) enum Outcome {
 pub(crate) struct Transfer {
     telemetry: Arc<Telemetry>,
     operation: Operation,
+    route: MatchedPath,
+    namespace: Option<String>,
     started: Instant,
     status: Option<StatusCode>,
     outcome: Outcome,
@@ -61,6 +63,10 @@ pub(crate) struct Transfer {
 }
 
 impl Transfer {
+    pub(crate) fn namespace(&mut self, namespace: Option<&str>) {
+        self.namespace = namespace.map(str::to_owned);
+    }
+
     pub(crate) fn respond(&mut self) {
         self.status = Some(StatusCode::OK);
         self.telemetry
@@ -90,9 +96,9 @@ impl Transfer {
             let outcome = match error {
                 CacheError::Conflict => Outcome::Present,
                 CacheError::NotFound => Outcome::Miss,
-                CacheError::Archive(_) | CacheError::Stopped(_) => Outcome::Interrupted,
+                CacheError::Incomplete(_) | CacheError::Stopped(_) => Outcome::Interrupted,
                 CacheError::Unauthorized | CacheError::Anonymous => Outcome::Refused,
-                CacheError::InvalidHash | CacheError::Disk(_) => Outcome::Failed,
+                CacheError::InvalidKey | CacheError::Disk(_) => Outcome::Failed,
             };
             (outcome, self.bytes)
         });
@@ -114,12 +120,17 @@ impl Drop for Transfer {
             KeyValue::new("cache.outcome", self.outcome.into_str()),
             KeyValue::new(NETWORK_IO_DIRECTION, direction),
             KeyValue::new(HTTP_REQUEST_METHOD, method),
-            KeyValue::new(HTTP_ROUTE, CACHE_ROUTE),
+            KeyValue::new(HTTP_ROUTE, self.route.as_str().to_owned()),
         ]
         .into_iter()
         .chain(
             self.status
                 .map(|status| KeyValue::new(HTTP_RESPONSE_STATUS_CODE, i64::from(status.as_u16()))),
+        )
+        .chain(
+            self.namespace
+                .take()
+                .map(|namespace| KeyValue::new("cache.store", namespace)),
         )
         .collect::<Vec<_>>();
         telemetry.requests.add(1, &attributes);
@@ -187,10 +198,12 @@ impl Telemetry {
         Ok((logs, provider, Arc::new(telemetry)))
     }
 
-    pub(crate) fn begin(self: &Arc<Self>, operation: Operation) -> Transfer {
+    pub(crate) fn begin(self: &Arc<Self>, operation: Operation, route: MatchedPath) -> Transfer {
         Transfer {
             telemetry: Arc::clone(self),
             operation,
+            route,
+            namespace: None,
             started: Instant::now(),
             status: None,
             outcome: Outcome::Interrupted,

@@ -5,6 +5,7 @@ name = "nx-cache"
 version = "0.1.0"
 edition = "2024"
 publish = false
+description = "Cache server of Nx results and tool files, which keeps each file of every result once and stays within the free disk space"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -20,12 +21,13 @@ path = "tests.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "matched-path", "tokio"] }
 blake3 = "1"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+headers = "0.4"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry-appender-tracing = { version = "0.33", default-features = false }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["gzip-http", "http-proto", "logs", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }

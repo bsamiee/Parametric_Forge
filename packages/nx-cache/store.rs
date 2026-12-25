@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, ErrorKind, Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
 use std::time::SystemTime;
@@ -13,7 +13,7 @@ use flate2::{Compression, CrcReader};
 use rustix::fs::{CWD, RenameFlags};
 use rustix::io::Errno;
 use tar::Header;
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 use walkdir::WalkDir;
 
 use crate::error::CacheError;
@@ -28,17 +28,36 @@ const RUN_BYTES: usize = 1 << 20;
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(crate) struct CacheHash(String);
+pub(crate) enum Key {
+    Result(String),
+    File(PathBuf),
+}
 
-impl CacheHash {
-    pub(crate) fn parse(raw: String) -> Result<Self, CacheError> {
-        ((2..=128).contains(&raw.len())
-            && raw
+impl Key {
+    pub(crate) fn result(hash: String) -> Result<Self, CacheError> {
+        ((2..=128).contains(&hash.len())
+            && hash
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
-        .then_some(Self(raw))
-        .ok_or(CacheError::InvalidHash)
+        .then_some(Self::Result(hash))
+        .ok_or(CacheError::InvalidKey)
     }
+
+    pub(crate) fn file(path: String) -> Result<Self, CacheError> {
+        let path = PathBuf::from(path);
+        path.components()
+            .map(|part| matches!(part, Component::Normal(_)).then_some(1))
+            .sum::<Option<usize>>()
+            .filter(|parts| *parts > 1)
+            .map(|_| Self::File(path))
+            .ok_or(CacheError::InvalidKey)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Stored {
+    Result(Vec<(PathBuf, u64)>),
+    File(File, u64),
 }
 
 #[derive(Debug)]
@@ -121,6 +140,7 @@ pub(crate) struct Store {
     root: PathBuf,
     results: PathBuf,
     objects: PathBuf,
+    files: PathBuf,
     staging: PathBuf,
     block: u64,
     usage: AtomicU64,
@@ -129,21 +149,22 @@ pub(crate) struct Store {
 
 impl Store {
     pub(crate) fn open(root: PathBuf) -> io::Result<Self> {
-        let [results, objects, staging] =
-            ["results", "objects", "staging"].map(|name| root.join(name));
+        let [results, objects, files, staging] =
+            ["results", "objects", "files", "staging"].map(|name| root.join(name));
         fs::create_dir_all(&staging)?;
         fs::remove_dir_all(&staging)?;
-        [&results, &objects, &staging]
+        [&results, &objects, &files, &staging]
             .into_iter()
             .try_for_each(fs::create_dir_all)?;
         sweep(&objects)?;
         Ok(Self {
             block: fs::metadata(&root)?.blksize(),
-            usage: AtomicU64::new(occupied(&results)),
+            usage: AtomicU64::new(occupied(&results) + occupied(&files)),
             relieving: Mutex::default(),
             root,
             results,
             objects,
+            files,
             staging,
         })
     }
@@ -161,22 +182,65 @@ impl Store {
         Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
     }
 
+    pub(crate) fn namespace<'key>(&self, key: &'key Key) -> Option<&'key str> {
+        match key {
+            Key::Result(_) => Some("nx"),
+            Key::File(path) => path
+                .iter()
+                .next()
+                .filter(|folder| self.files.join(folder).is_dir())
+                .and_then(|folder| folder.to_str()),
+        }
+    }
+
     // --- [READS]
 
-    pub(crate) fn read(&self, hash: &CacheHash) -> Result<Vec<(PathBuf, u64)>, CacheError> {
-        let result = sharded(&self.results, &hash.0);
-        let mut parts = fs::read_dir(&result)?
-            .map(|part| part.and_then(|part| Ok((part.path(), part.metadata()?.len()))))
-            .collect::<io::Result<Vec<_>>>()?;
-        parts.sort_unstable();
-        File::open(result)?.set_modified(SystemTime::now())?;
-        Ok(parts)
+    pub(crate) fn read(&self, key: &Key) -> Result<Stored, CacheError> {
+        match key {
+            Key::Result(hash) => {
+                let result = sharded(&self.results, hash);
+                let mut parts = fs::read_dir(&result)?
+                    .map(|part| part.and_then(|part| Ok((part.path(), part.metadata()?.len()))))
+                    .collect::<io::Result<Vec<_>>>()?;
+                parts.sort_unstable();
+                File::open(result)?.set_modified(SystemTime::now())?;
+                Ok(Stored::Result(parts))
+            }
+            Key::File(path) => {
+                let file = File::open(self.files.join(path))?;
+                let size = Some(file.metadata()?)
+                    .filter(fs::Metadata::is_file)
+                    .ok_or(CacheError::NotFound)?
+                    .len();
+                file.set_modified(SystemTime::now())?;
+                Ok(Stored::File(file, size))
+            }
+        }
     }
 
     // --- [WRITES]
 
-    pub(crate) fn write(&self, hash: &CacheHash, mut body: impl BufRead) -> Result<(), CacheError> {
-        let result = sharded(&self.results, &hash.0);
+    pub(crate) fn write(&self, key: &Key, mut body: impl BufRead) -> Result<(), CacheError> {
+        match key {
+            Key::Result(hash) => self.unpack(hash, body)?,
+            Key::File(path) => {
+                let file = self.files.join(path);
+                let mut spool = NamedTempFile::new_in(&self.staging)?;
+                let written = io::copy(&mut body, &mut spool)?;
+                let replaced = fs::metadata(&file).map_or(0, |held| held.len());
+                file.parent().map_or(Ok(()), fs::create_dir_all)?;
+                spool.persist(file).map_err(|refused| refused.error)?;
+                self.usage
+                    .update(Ordering::Relaxed, Ordering::Relaxed, |held| {
+                        (held + written).saturating_sub(replaced)
+                    });
+            }
+        }
+        Ok(self.relieve()?)
+    }
+
+    fn unpack(&self, hash: &str, mut body: impl BufRead) -> Result<(), CacheError> {
+        let result = sharded(&self.results, hash);
         if result.exists() {
             io::copy(&mut body, &mut io::sink())?;
             return Err(CacheError::Conflict);
@@ -223,7 +287,7 @@ impl Store {
             error => io::Error::from(error).into(),
         })?;
         self.usage.fetch_add(parts.written, Ordering::Relaxed);
-        Ok(self.relieve()?)
+        Ok(())
     }
 
     fn relieve(&self) -> io::Result<()> {
@@ -231,27 +295,38 @@ impl Store {
         match self.relieving.try_lock() {
             Ok(_relieving) if usage > room => {
                 let excess = (usage - room) / 2 + usage / 10;
-                let mut results = WalkDir::new(&self.results)
-                    .min_depth(2)
-                    .max_depth(2)
+                let [folder, file]: [fn(PathBuf) -> io::Result<()>; 2] =
+                    [fs::remove_dir_all, fs::remove_file];
+                let results = WalkDir::new(&self.results).min_depth(2).max_depth(2);
+                let files = WalkDir::new(&self.files)
                     .into_iter()
-                    .map(|result| {
-                        let result = result?;
-                        Ok((result.metadata()?.modified()?, result.into_path()))
+                    .filter(|held| held.as_ref().is_ok_and(|held| held.file_type().is_file()));
+                let mut entries = results
+                    .into_iter()
+                    .map(|result| (result, folder))
+                    .chain(files.map(|held| (held, file)))
+                    .map(|(entry, remove)| {
+                        let entry = entry?;
+                        Ok((entry.metadata()?.modified()?, entry.into_path(), remove))
                     })
                     .collect::<io::Result<Vec<_>>>()?;
-                results.sort_unstable();
-                results
+                entries.sort_unstable_by(|(read, entry, _), (other, path, _)| {
+                    (read, entry).cmp(&(other, path))
+                });
+                entries
                     .into_iter()
-                    .scan(0, |freed, (_, result)| {
+                    .scan(0, |freed, (_, entry, remove)| {
                         (*freed < excess).then(|| {
-                            *freed += occupied(&result);
-                            result
+                            *freed += occupied(&entry);
+                            (entry, remove)
                         })
                     })
-                    .try_for_each(fs::remove_dir_all)?;
+                    .try_for_each(|(entry, remove)| remove(entry))?;
                 sweep(&self.objects)?;
-                self.usage.store(occupied(&self.results), Ordering::Relaxed);
+                self.usage.store(
+                    occupied(&self.results) + occupied(&self.files),
+                    Ordering::Relaxed,
+                );
                 tracing::info!(
                     before = usage,
                     usage = self.usage(),
@@ -281,8 +356,8 @@ fn files(root: &Path) -> impl Iterator<Item = (PathBuf, fs::Metadata)> + use<> {
         .filter(|(_, metadata)| metadata.is_file())
 }
 
-fn occupied(results: &Path) -> u64 {
-    files(results)
+fn occupied(entries: &Path) -> u64 {
+    files(entries)
         .map(|(_, part)| part.len() / part.nlink().saturating_sub(1).max(1))
         .sum()
 }

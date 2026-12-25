@@ -59,7 +59,7 @@ in
       # --- [NX_CACHE]
 
       systemd.services.nx-cache = {
-        description = "Nx remote cache server";
+        description = "Cache server of Nx results and compiler, vcpkg and clang-tidy files";
         wantedBy = [ "multi-user.target" ];
         wants = dependencies;
         after = dependencies;
@@ -73,6 +73,7 @@ in
           EnvironmentFile = opnix.templatePaths.nx-cache;
           DynamicUser = true;
           CacheDirectory = "nx-cache";
+          LimitNOFILE = 524288;
           Restart = "on-failure";
           RestartSec = "2s";
         };

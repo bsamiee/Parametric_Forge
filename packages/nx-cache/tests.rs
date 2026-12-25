@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Cursor, Read};
+use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::iter;
+use std::net::TcpStream;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
@@ -16,7 +17,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use reqwest::StatusCode;
-use reqwest::blocking::{Body, Client};
+use reqwest::blocking::{Body, Client, RequestBuilder};
 use rstest::rstest;
 use rustix::process::{Pid, Signal, kill_process};
 use tar::{Builder, Header};
@@ -97,6 +98,10 @@ impl Server {
         format!("http://{}/v1/cache/{hash}", self.address)
     }
 
+    fn file(&self, path: &str) -> String {
+        format!("http://{}/{path}", self.address)
+    }
+
     fn put(&self, hash: &str, archive: impl Into<Body>) -> reqwest::Result<StatusCode> {
         self.client
             .put(self.url(hash))
@@ -107,10 +112,17 @@ impl Server {
     }
 
     fn get(&self, hash: &str) -> Outcome<Option<Hash>> {
-        let answer = self.client.get(self.url(hash)).bearer_auth(TOKEN).send()?;
+        self.read(&self.url(hash))?
+            .map(|held| content(&held))
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    fn read(&self, url: &str) -> Outcome<Option<Bytes>> {
+        let answer = self.client.get(url).send()?;
         match answer.status() {
             StatusCode::NOT_FOUND => Ok(None),
-            _ => Ok(Some(content(&answer.error_for_status()?.bytes()?)?)),
+            _ => Ok(Some(answer.error_for_status()?.bytes()?)),
         }
     }
 }
@@ -281,6 +293,67 @@ fn result_is_read_by_anyone_and_written_with_the_token_alone() -> Outcome {
     Ok(())
 }
 
+#[rstest]
+#[case::as_a_bearer_token(|request: RequestBuilder| request.bearer_auth(TOKEN))]
+#[case::as_a_password_under_any_user(|request: RequestBuilder| request.basic_auth("any", Some(TOKEN)))]
+fn file_reads_back_as_the_bytes_last_sent_under_its_path(
+    #[case] signed: fn(RequestBuilder) -> RequestBuilder,
+) -> Outcome {
+    let folder = TempDir::new()?;
+    let server = Server::over(folder.path())?;
+    let url = server.file("store/a/b/key");
+
+    for seed in ["first", "replacement"] {
+        let sent = noise(seed, LARGE + 1);
+        let answer = signed(server.client.put(&url)).body(sent.clone()).send()?;
+        assert!(answer.status().is_success(), "{seed}: {}", answer.status());
+        assert_eq!(server.read(&url)?.as_deref(), Some(&*sent), "{seed}");
+    }
+    assert_eq!(server.read(&server.file("store/a/b"))?, None);
+    assert_eq!(server.read(&server.file("store/a/b/key/below"))?, None);
+    Ok(())
+}
+
+#[test]
+fn file_is_written_with_the_token_alone() -> Outcome {
+    let folder = TempDir::new()?;
+    let server = Server::over(folder.path())?;
+    let url = server.file("store/key");
+    let put = || server.client.put(&url).body(noise("file", LARGE));
+
+    assert_eq!(put().send()?.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        [
+            put().bearer_auth("another").send()?.status(),
+            put().basic_auth(TOKEN, Some("another")).send()?.status(),
+        ],
+        [StatusCode::UNAUTHORIZED; 2]
+    );
+    assert_eq!((server.read(&url)?, stored(folder.path())?), (None, 0));
+    Ok(())
+}
+
+#[rstest]
+#[case::through_a_parent_folder(|_: &Path| "store/%2e%2e/%2e%2e/outside".to_owned())]
+#[case::through_a_root(|folder: &Path| format!("{}/outside", folder.display()))]
+#[case::with_no_store(|_: &Path| "outside".to_owned())]
+fn file_path_that_leaves_its_store_is_refused(#[case] path: fn(&Path) -> String) -> Outcome {
+    let folder = TempDir::new()?;
+    let server = Server::over(folder.path())?;
+    let path = path(folder.path());
+    let mut connection = TcpStream::connect(&server.address)?;
+    write!(
+        connection,
+        "PUT /{path} HTTP/1.1\r\nHost: cache\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfile"
+    )?;
+    let mut answer = String::new();
+    connection.read_to_string(&mut answer)?;
+
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    assert_eq!(stored(folder.path())?, 0);
+    Ok(())
+}
+
 #[test]
 fn repeated_result_is_answered_as_held_once_its_client_has_sent_it_whole() -> Outcome {
     let folder = TempDir::new()?;
@@ -306,31 +379,49 @@ fn repeated_result_is_answered_as_held_once_its_client_has_sent_it_whole() -> Ou
     Ok(())
 }
 
-#[test]
-fn results_read_longest_ago_make_room_on_a_full_disk() -> Outcome {
+#[rstest]
+#[case::results(|server: &Server, index: usize| server.url(&format!("entry-{index}")))]
+#[case::files(|server: &Server, index: usize| server.file(&format!("store/entry-{index}")))]
+#[case::results_beside_files(|server: &Server, index: usize| {
+    let name = format!("entry-{index}");
+    [server.url(&name), server.file(&format!("store/{name}"))].into_iter().nth(index % 2).unwrap_or_default()
+})]
+fn entries_read_longest_ago_make_room_on_a_full_disk(
+    #[case] url: fn(&Server, usize) -> String,
+) -> Outcome {
     let folder = TempDir::new()?;
     let server = Server::on_disk_of(12 * LARGE, folder.path())?;
     let shared = noise("shared", LARGE / 8);
-    let results = (0..12)
+    let entries = (0..12)
         .map(|index| {
-            let hash = format!("result-{index}");
-            let archive = packed([("library", &*shared), ("own", &noise(&hash, LARGE))])?;
-            Ok((hash, archive))
+            let own = noise(&index.to_string(), LARGE);
+            Ok((
+                url(&server, index),
+                packed([("library", &*shared), ("own", &own)])?,
+            ))
         })
         .collect::<io::Result<Vec<_>>>()?;
-    let ((read, first), later) = results.split_first().ok_or("no result")?;
+    let ((read, first), later) = entries.split_first().ok_or("no entry")?;
+    let put = |url: &str, sent: &[u8]| {
+        let request = server.client.put(url).bearer_auth(TOKEN);
+        request.body(sent.to_vec()).send()
+    };
+    let held = |url: &str, sent: &[u8]| -> Outcome<Option<bool>> {
+        let (sent, read) = (content(sent)?, server.read(url)?);
+        Ok(read
+            .map(|held| content(&held))
+            .transpose()?
+            .map(|held| held == sent))
+    };
 
-    assert_eq!(server.put(read, first.clone())?, StatusCode::OK);
-    for (hash, archive) in later {
-        assert_eq!(server.put(hash, archive.clone())?, StatusCode::OK, "{hash}");
-        assert_eq!(server.get(read)?, Some(content(first)?), "after {hash}");
+    assert_eq!(put(read, first)?.status(), StatusCode::OK);
+    for (url, sent) in later {
+        assert_eq!(put(url, sent)?.status(), StatusCode::OK, "{url}");
+        assert_eq!(held(read, first)?, Some(true), "after {url}");
     }
     let whole = later
         .iter()
-        .map(|(hash, archive)| {
-            let sent = content(archive)?;
-            Ok(server.get(hash)?.map(|held| held == sent))
-        })
+        .map(|(url, sent)| held(url, sent))
         .collect::<Outcome<Vec<_>>>()?;
     assert!(whole.is_sorted(), "{whole:?}");
     assert!(!whole.contains(&Some(false)), "{whole:?}");

@@ -13,14 +13,14 @@ pub(crate) enum CacheError {
     Unauthorized,
     #[error("anonymous access is read-only")]
     Anonymous,
-    #[error("invalid cache hash")]
-    InvalidHash,
-    #[error("artifact already exists")]
+    #[error("invalid cache key")]
+    InvalidKey,
+    #[error("entry already exists")]
     Conflict,
-    #[error("artifact not found")]
+    #[error("entry not found")]
     NotFound,
-    #[error("artifact is no complete gzip archive: {0}")]
-    Archive(io::Error),
+    #[error("upload ended early or is no gzip archive: {0}")]
+    Incomplete(io::Error),
     #[error("disk operation failed: {0}")]
     Disk(io::Error),
     #[error("service stopped before the work finished: {0}")]
@@ -32,7 +32,7 @@ impl CacheError {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Anonymous => StatusCode::FORBIDDEN,
-            Self::InvalidHash | Self::Archive(_) => StatusCode::BAD_REQUEST,
+            Self::InvalidKey | Self::Incomplete(_) => StatusCode::BAD_REQUEST,
             Self::Conflict => StatusCode::CONFLICT,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Stopped(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -44,12 +44,13 @@ impl CacheError {
 impl From<io::Error> for CacheError {
     fn from(error: io::Error) -> Self {
         match error.kind() {
-            ErrorKind::NotFound => Self::NotFound,
+            ErrorKind::NotFound | ErrorKind::NotADirectory => Self::NotFound,
             ErrorKind::AlreadyExists => Self::Conflict,
+            ErrorKind::InvalidFilename => Self::InvalidKey,
             ErrorKind::ConnectionAborted
             | ErrorKind::InvalidData
             | ErrorKind::InvalidInput
-            | ErrorKind::UnexpectedEof => Self::Archive(error),
+            | ErrorKind::UnexpectedEof => Self::Incomplete(error),
             _ => Self::Disk(error),
         }
     }
