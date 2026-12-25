@@ -59,14 +59,14 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 
 ### [01.1]-[FLAKENV]
 
-Shells and agents under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Shells retain their own tools during the first build. [CLI source](packages/flakenv/main.rs)
+Prompts under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Agents, scripts and commands over SSH wait for the shell their files state, as a command in an older one reads other tools and feeds. A failed build prints its error once and leaves the held shell in use. [CLI source](packages/flakenv/main.rs)
 
-| [INDEX] | [COMMAND]                   | [EFFECT]                                                                                      |
-| :-----: | :-------------------------- | :-------------------------------------------------------------------------------------------- |
-|  [01]   | `flakenv exec -- <command>` | Builds a missing shell first and runs in a held one. `--root` and `--dev-shell` bind children |
-|  [02]   | `flakenv reload`            | Builds the environment again                                                                  |
-|  [03]   | `flakenv status`            | Shows the environment's state and its last error                                              |
-|  [04]   | `flakenv source`            | Prints the flake reference `nix build` takes for recipes Git does not track                   |
+| [INDEX] | [COMMAND]                   | [EFFECT]                                                                                 |
+| :-----: | :-------------------------- | :--------------------------------------------------------------------------------------- |
+|  [01]   | `flakenv exec -- <command>` | Builds a missing shell first and, with `--current` or `FLAKENV_CURRENT`, a stale one too |
+|  [02]   | `flakenv reload`            | Builds the environment again                                                             |
+|  [03]   | `flakenv status`            | Shows the environment's state and its last error                                         |
+|  [04]   | `flakenv source`            | Prints the flake reference `nix build` takes for recipes Git does not track              |
 
 `flakenv` selects the shell of the deepest matching folder. The first build of a checkout reads its Git revision when clean, and the working copies of tracked files and unignored new files when dirty, including those in initialized submodules. Later builds read a copy of the shell's inputs and every `.nix` file Git sees. Each preserves the index.
 
@@ -88,36 +88,37 @@ Repositories state their Boat sandbox once as `perSystem.devSandbox`, and each s
 
 | [INDEX] | [ATTRIBUTE]  | [VALUE]                                                                        |
 | :-----: | :----------- | :----------------------------------------------------------------------------- |
-|  [01]   | `definition` | Content of `boatparty.toml`, any key that file holds, empty for no sandbox     |
-|  [02]   | `programs`   | Programs of dependency folders and tools needing them, as names or packages    |
-|  [03]   | `drivers`    | Whether compile and test drivers of each shell's toolchains link, `true` unset |
+|  [01]   | `definition` | Keys of `boatparty.toml` a repository alone knows, empty for no sandbox        |
+|  [02]   | `programs`   | Programs of `node_modules/.bin` and `.venv/bin`, as names or packages          |
+|  [03]   | `drivers`    | Whether build programs and checkers of each toolchain link, Linux alone unset  |
 |  [04]   | `docker`     | Whether a sandbox runs Forge's Docker engine over its stock one, `false` unset |
+|  [05]   | `sysctl`     | Kernel settings of each boot, joined to those `docker` needs                   |
+|  [06]   | `warm`       | Commands a base runs before its folders are packed                             |
 
 ```nix
 devSandbox = {
-  programs = [
-    "<program>"
-    pkgs.<package>
-  ];
-  definition = {
-    project.name = "<project>";
-    run.script = "flakenv exec --";
-  };
+  programs = [ "<program>" ];
+  warm = [ "<command>" ];
+  definition.project.name = "<project>";
 };
 ```
 
 - Shell entry links `boatparty.toml` at the checkout root, a path each repository lists in `.gitignore`
-- Linked names point to `boatparty` ahead of every other `PATH` entry, `node_modules/.bin` and `.venv/bin` included
-- Drivers are `cmake`, `dotnet`, `pnpm`, `uv` and `cargo`, each linked in shells holding its toolchain, and `dev-setup`
-- Packages in `programs` link their main program, so `pkgs.local.docker-client` links `docker`
+- Linked names lead every other `PATH` entry and point to the engine of the host's system profile
+- Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
+- Drivers are `cmake`, `dotnet`, `pnpm`, `uv` and `cargo`, each linked in shells holding its toolchain, with `ty` and `dev-setup` beside them
+- `npx` links where a lockfile pins pnpm's packages, and `docker` with `docker = true`
 - `bash`, `git`, `nix`, `sh` and `ssh` never link
-- Values are per system, so `drivers = isLinux` links no driver on macOS
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
 - `[run] local` lists driver calls that need sources alone (`cargo fmt`, `uv lock`, `<driver> --version`), which run on the calling machine
-- [Toolchains](modules/dev/envs/_toolchains.nix) state those calls beside each driver, and rows a repository states in `run.local` join them
-- `[run.env]` receives the cache and telemetry settings hosts use, and keys a repository states replace them
+- [Toolchains](modules/dev/envs/_toolchains.nix) state each driver's local calls, package stores, build folder, lockfiles, variables and split options
+- Rows of `run.local` join a toolchain's, and keys of `run.env` and `run.shards` a repository states replace them
 - `[run.env]` sets `FLAKENV_CURRENT`, so each step and command runs in the shell of the files the sandbox received
+- `[run.env]` sets `SHLVL`, as Ubuntu's Bash reads Boat's `~/.bashrc` over the shell's variables at a level below 2
+- Setup step `images` mounts each package store and build folder a base packed, under an overlay
+- Step `workspace` runs `dev-setup` where a lockfile or the shell's profile moved, and a folder's own shell gets a step of its name
+- `snapshot-scope` keeps packed folders and the compiler server's files out of a base
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
 - `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
@@ -190,7 +191,8 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
 - [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell holds it, and a host row replaces it
-- Hosts with `sandboxes` add `boatparty release` at settle and run `dev-setup` in the background
+- Hosts with `sandboxes` add `boatparty release` at settle, and Macs among them run `dev-setup` in the background
+- Linux hosts with `sandboxes` run nothing at creation, as a sandbox prepares itself at the first linked command
 
 Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account. Hidden models and model order of each picker, device preferences and keybindings stay in the app.
 

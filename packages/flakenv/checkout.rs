@@ -372,6 +372,19 @@ impl<'a> Checkout<'a> {
         (attr, served)
     }
 
+    pub(crate) fn latest(&self) -> (String, Result<Held, Error>) {
+        let (attr, held) = self.resolve();
+        let stale = held.as_ref().is_none_or(|held| !held.current);
+        (stale && self.failure(&attr, held.as_ref()).is_none())
+            .then(|| self.wait(|held| held.current))
+            .and_then(|built| {
+                built
+                    .inspect_err(|error| eprintln!("flakenv: {error}"))
+                    .ok()
+            })
+            .map_or_else(|| self.serve(), |(attr, held)| (attr, Ok(held)))
+    }
+
     pub(crate) fn wait(&self, accept: impl Fn(&Held) -> bool) -> Result<(String, Held), Error> {
         let served = |(attr, held): (String, Option<Held>)| match held {
             Some(held) if accept(&held) => Ok((attr, held)),

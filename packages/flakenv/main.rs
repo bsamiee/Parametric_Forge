@@ -54,6 +54,9 @@ enum Action {
         /// Folder above every project, outside which no environment applies
         #[arg(long)]
         within: PathBuf,
+        /// Build a stale environment before entering it, in place of behind it
+        #[arg(long)]
+        current: bool,
     },
     /// Run a command in the environment, building a missing one first and refreshing a stale one behind it
     Exec {
@@ -105,14 +108,18 @@ fn run() -> Result<(), Error> {
         )
     };
     match action {
-        Action::Sync { within } => {
+        Action::Sync { within, current } => {
             let within = within.canonicalize().unwrap_or(within);
             let next = Checkout::find(&cwd, &base, held, None)
                 .filter(|checkout| {
                     checkout.root.starts_with(&within) || checkout.resident.is_some()
                 })
                 .map(|checkout| {
-                    let (attr, served) = checkout.serve();
+                    let (attr, served) = if current {
+                        checkout.latest()
+                    } else {
+                        checkout.serve()
+                    };
                     let place = (&*checkout.root, &*attr, checkout.choice.is_some());
                     served
                         .and_then(|shell| entered(&checkout, place, &shell))

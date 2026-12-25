@@ -10,7 +10,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.flake.lib.ciNixConf) base;
-  inherit (config.local) sandboxServices sandboxVariables;
+  inherit (config.local) sandboxIgnores sandboxServices sandboxVariables;
   option = type: default: mkOption { inherit type default; };
 
   # --- [MERGE] --------------------------------------------------------------------------
@@ -65,6 +65,7 @@ let
             |> lib.unique;
           toml = pkgs.formats.toml { };
           program = package: package.meta.mainProgram;
+          concat = field: lib.concatMap (part: part.${field} or [ ]);
           setup = "dev-setup";
           out = placeholder "out";
           without = directory: ''
@@ -119,15 +120,17 @@ let
             let
               closure = member: lib.concatMap closure cfg.${member}.requires ++ [ member ];
               members = map (member: cfg.${member}) (lib.unique (closure name));
-              tools = lib.concatMapAttrs (
+              specs = lib.concatMapAttrs (
                 tool: row:
                 let
                   stated = lib.remove null (lib.catAttrs tool members);
                 in
                 lib.optionalAttrs (stated != [ ]) {
-                  ${tool} = row.render (merge (map (spec: row.defaults spec // spec) stated));
+                  ${tool} = merge (map (spec: row.defaults spec // spec) stated);
                 }
               ) rows;
+              tools = lib.mapAttrs (tool: rows.${tool}.render) specs;
+              needs = lib.mapAttrsToList (tool: rows.${tool}.sandbox or (_: { })) specs;
               parts = lib.attrValues tools ++ members;
               all = field: lib.concatMap (part: part.${field} or [ ]) parts;
               every = field: lib.mergeAttrsList (map (part: part.${field} or { }) parts);
@@ -143,7 +146,12 @@ let
               programs = lib.optionals (sandbox.definition != { }) (
                 lib.subtractLists unrouted (
                   lib.unique (
-                    sandbox.programs ++ lib.optionals sandbox.drivers (map program (all "drivers") ++ [ setup ])
+                    sandbox.programs
+                    ++ concat "programs" needs
+                    ++ lib.optional sandbox.docker (program pkgs.local.docker-client)
+                    ++ lib.optionals sandbox.drivers (
+                      map program (all "drivers" ++ lib.intersectLists (concat "checkers" needs) packages) ++ [ setup ]
+                    )
                   )
                 )
               );
@@ -179,7 +187,7 @@ let
                   ''}
                   mkdir -p "$out/editor-tools/bin" "$out/sandbox/bin"
                   for path in "$out"/bin/*; do ln -s ../dev-exec "$out/editor-tools/bin/''${path##*/}"; done
-                  for called in ${lib.escapeShellArgs programs}; do ln -s ${lib.getExe pkgs.local.boatparty} "$out/sandbox/bin/$called"; done
+                  for called in ${lib.escapeShellArgs programs}; do ln -s /run/current-system/sw/bin/${program pkgs.local.boatparty} "$out/sandbox/bin/$called"; done
                 '';
               };
               sorted = lib.toposort (
@@ -303,7 +311,7 @@ let
               '';
             }
             // {
-              inherit activation profile;
+              inherit activation needs profile;
               editorTools = "${profile}/editor-tools";
               setup = "${activation}/bin/${setup}";
               versions = lib.listToAttrs (
@@ -332,12 +340,12 @@ let
                   inherit (pkgs.local) docker flakenv sccache;
                   inherit (pkgs.stdenv.hostPlatform) system;
                   inherit (nixFor pkgs) version;
-                  shell = config.devShells.default.profile;
+                  shells = config.devShells;
                 }
               );
               named = package: builtins.unsafeDiscardStringContext "${package}";
               stored = if pkgs.stdenv.hostPlatform.system == target.system then toString else named;
-              shell = named target.shell;
+              shell = named target.shells.default.profile;
               installed = [
                 target.flakenv
                 target.sccache
@@ -351,7 +359,7 @@ let
                 run = ''
                   sudo rm -rf /nix/.rw-store /nix/var
                   mkdir -p /nix/.ro-store /nix/.rw-store/store /nix/.rw-store/work /nix/store /nix/var/nix
-                  sudo mount -t squashfs -o loop,ro "${image}" /nix/.ro-store
+                  sudo mount -t squashfs -o loop,ro,threads=multi "${image}" /nix/.ro-store
                   sudo mount -t overlay overlay -o lowerdir=/nix/.ro-store,upperdir=/nix/.rw-store/store,workdir=/nix/.rw-store/work /nix/store
                   nix-store --load-db < /nix/store/nix-path-registration
                 '';
@@ -392,11 +400,97 @@ let
                   sudo systemctl restart docker.socket docker.service
                 '';
               };
+              shared = target.shells.default.needs;
+              own = lib.filterAttrs (_: parts: concat "setup" parts != [ ]) (
+                lib.genAttrs (lib.unique (lib.attrValues enter)) (
+                  name:
+                  lib.filter (
+                    part: lib.subtractLists (concat "setup" shared) (part.setup or [ ]) != [ ]
+                  ) target.shells.${name}.needs
+                )
+              );
+              needs = shared ++ lib.concatLists (lib.attrValues own);
+              every = field: lib.mergeAttrsList (map (part: part.${field} or { }) needs);
+              stores = lib.unique (concat "stores" needs);
+              outputs = lib.unique (concat "outputs" needs);
+              eachImage = command: ''
+                for root in ${lib.concatMapStringsSep " " (root: ''"${root}"'') (stores ++ outputs)}; do
+                  image="$HOME/.local/images/$(systemd-escape -p "$root").sqsh"
+                  ${command}
+                done
+              '';
+              images = {
+                name = "images";
+                check = eachImage ''test ! -e "$image" || mountpoint -q "$root" || exit 1'';
+                run = ''
+                  set -eu
+                  ${eachImage ''
+                    if test -e "$image" && ! mountpoint -q "$root"; then
+                      lower="/run/images$root" upper="/var/tmp/images$root"
+                      sudo mkdir -p "$lower" "$upper/upper" "$upper/work"
+                      mkdir -p "$root" 2>/dev/null || sudo mkdir -p "$root"
+                      mountpoint -q "$lower" || sudo mount -t squashfs -o loop,ro,threads=multi "$image" "$lower"
+                      sudo chown --reference="$lower" "$upper/upper"
+                      sudo chmod --reference="$lower" "$upper/upper"
+                      sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$root"
+                    fi
+                  ''}
+                '';
+              };
+              kernel = {
+                name = "sysctl";
+                run = "sudo sysctl -qw ${
+                  toString (lib.mapAttrsToList (key: value: "${key}=${toString value}") sandbox.sysctl)
+                }";
+              };
+              scope = {
+                name = "snapshot-scope";
+                check = ''test -f "$HOME/.boatignore"'';
+                run = ''
+                  set -eu
+                  {
+                    ${eachImage ''
+                      case "$root" in
+                        "$HOME"/*) printf '%s/\n' "''${root#"$HOME"}" ;;
+                        *) sudo install -d -o "$(id -u)" -g "$(id -g)" "$root" ;;
+                      esac
+                    ''}
+                    printf '%s\n' ${lib.escapeShellArgs sandboxIgnores}
+                  } > "$HOME/.boatignore"
+                '';
+              };
+              prepare =
+                name: parts:
+                lib.optional (concat "locks" parts != [ ]) {
+                  name = if name == "default" then "workspace" else name;
+                  key_files = lib.unique (concat "locks" parts);
+                  timeout_seconds = 3600;
+                  check = lib.concatMapStringsSep " && " (check: "(\n${check}\n)") (lib.catAttrs "check" parts);
+                  run = ''
+                    ${lib.concatMapStrings (repair: ''
+                      [ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || ${repair}
+                    '') (lib.catAttrs "repair" parts)}
+                    : ${named target.shells.${name}.profile}
+                    flakenv exec ${lib.optionalString (name != "default") "--dev-shell ${name} "}-- ${setup} ${
+                      lib.optionalString (name != "default") (toString (concat "setup" parts))
+                    }
+                  '';
+                };
               stated = lib.recursiveUpdate {
-                run.env = sandboxVariables target.pkgs // {
-                  FLAKENV_CURRENT = "true";
-                  PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
-                  XDG_CACHE_HOME = "$HOME/.local/cache";
+                base.max_age_hours = 24;
+                run = {
+                  env =
+                    sandboxVariables target.pkgs
+                    // every "variables"
+                    // {
+                      FLAKENV_CURRENT = "true";
+                      PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
+                      SHLVL = "2";
+                      XDG_CACHE_HOME = "$HOME/.local/cache";
+                    };
+                  github_token = true;
+                  script = "flakenv exec --";
+                  shards = every "shards";
                 };
               } sandbox.definition;
               sourceCalls =
@@ -412,6 +506,23 @@ let
                   )
                 )
                 |> lib.concatLists;
+              warm = ''
+                set -eu
+                ${lib.concatMapStrings (command: "flakenv exec -- ${command}\n") (
+                  concat "warm" needs ++ sandbox.warm
+                )}
+                ${stated.base.warm or ""}
+                mkdir -p "$HOME/.local/images"
+                ${eachImage ''
+                  if test -d "$root"; then
+                    find "$root" -type d -name incremental -path "$PWD/*" -prune -exec rm -rf {} +
+                    sudo mksquashfs "$root" "$image.new" -comp zstd -Xcompression-level 3 -b 1M -noappend -no-progress -quiet
+                    sudo chown "$(id -u):$(id -g)" "$image.new"
+                    mv "$image.new" "$image"
+                    mountpoint -q "$root" || sudo find "$root" -mindepth 1 -delete
+                  fi
+                ''}
+              '';
               pack = ''
                 install -D -m 0644 "$(nix build --impure --no-link --print-out-paths --argstr paths "$(
                   readlink -f ~/.nix-profile .cache/${lib.getName target.flakenv}/*/shell ${builtins.storeDir}/*-source
@@ -433,16 +544,24 @@ let
                   run = stated.run // {
                     local = sourceCalls ++ stated.run.local or [ ];
                   };
-                  setup = [ store ] ++ stated.setup or [ ];
+                  setup = [
+                    store
+                    images
+                  ]
+                  ++ lib.optional (sandbox.sysctl != { }) kernel
+                  ++ stated.setup or [ ];
                   ensure = [
                     nix
                     tools
                   ]
                   ++ lib.optional sandbox.docker engine
+                  ++ [ scope ]
+                  ++ prepare "default" shared
+                  ++ lib.concatLists (lib.mapAttrsToList prepare own)
                   ++ stated.ensure or [ ];
                   service = sandboxServices target.pkgs ++ stated.service or [ ];
                   base = stated.base or { } // {
-                    warm = "${stated.base.warm or ""}\n${pack}";
+                    warm = "${warm}\n${pack}";
                   };
                 }
               )}";
@@ -488,8 +607,10 @@ let
           options.devSandbox = {
             definition = option toml.type { };
             programs = option (types.listOf (types.coercedTo types.package program types.str)) [ ];
-            drivers = option types.bool true;
+            drivers = option types.bool pkgs.stdenv.hostPlatform.isLinux;
             docker = option types.bool false;
+            sysctl = option (types.attrsOf (types.either types.int types.str)) { };
+            warm = option (types.listOf types.str) [ ];
           };
           options.devEnvs = option (types.lazyAttrsOf environment) {
             default = lib.concatMapAttrs (
@@ -501,6 +622,10 @@ let
               shells = lib.mapAttrs mkShell cfg;
             in
             {
+              devSandbox.sysctl = lib.mkIf sandbox.docker {
+                "fs.inotify.max_user_instances" = 524288;
+                "fs.inotify.max_user_watches" = 524288;
+              };
               devShells = shells;
               apps = lib.mapAttrs' (name: shell: {
                 name = if name == "default" then "setup" else "${name}-setup";
@@ -520,6 +645,7 @@ in
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local = {
+    sandboxIgnores = option (types.listOf types.str) [ ];
     sandboxVariables = option (types.functionTo (types.attrsOf types.str)) (_: { });
     sandboxServices = option (types.functionTo (types.listOf (types.attrsOf types.anything))) (_: [ ]);
   };

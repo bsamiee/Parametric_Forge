@@ -154,6 +154,7 @@ in
 
   dotnet = {
     manifests = [ "global.json" ];
+    sandbox = _: { stores = lib.optional (exists "Directory.Packages.props") "$HOME/.nuget/packages"; };
     local.dotnet = [
       "--info"
       "--list-sdks"
@@ -168,6 +169,7 @@ in
     };
     render = spec: {
       read = [ documents.dotnet.input ];
+      find = [ "Directory.Packages.props" ];
       packages = [ spec.sdk ];
       drivers = [ spec.sdk ];
       variables = {
@@ -226,9 +228,36 @@ in
         (if locked then "" else null)
       ];
       settings.PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
+      store = "$HOME/.local/share/pnpm";
+      manifests = "git ls-files -z -- package.json '*/package.json'";
     in
     {
       inherit settings;
+      sandbox =
+        spec:
+        lib.optionalAttrs (spec.packageManager != null && locked) {
+          stores = [ store ];
+          locks = [ "pnpm-lock.yaml" ];
+          programs = [ "npx" ];
+          setup = [ "pnpm" ];
+          variables.pnpm_config_store_dir = "${store}/store";
+          warm = [ "pnpm store prune" ];
+          shards = {
+            "playwright test" = [
+              "--shard=<index>/<count>"
+              "--pass-with-no-tests"
+            ];
+            "vitest run" = [
+              "--shard=<index>/<count>"
+              "--passWithNoTests"
+            ];
+          };
+          check = ''
+            test -d node_modules && ${manifests} |
+              perl -MFile::Basename -0ne 'chomp; s{package\.json$}{node_modules}; for (glob("$_/* $_/\@*/*")) { my $t = readlink // next; my $p = $t =~ m{^/} ? $t : dirname("$ENV{PWD}/$_") . "/$t"; 1 while $p =~ s{/[^/]+/\.\./}{/}; index($p, "$ENV{pnpm_config_store_dir}/") or -f "$p/package.json" or exit 1 }'
+          '';
+          repair = "${manifests} | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules";
+        };
       manifests = [ "package.json" ];
       local.pnpm = [
         "config"
@@ -277,6 +306,7 @@ in
   python =
     let
       inherit (inputs.pyproject-nix.lib) pep440 pep508;
+      step = project: { "." = "uv"; }.${project} or (baseNameOf project);
       interpreterFor =
         project:
         let
@@ -301,6 +331,19 @@ in
     {
       pyproject = documents.python;
       manifests = [ "pyproject.toml" ];
+      sandbox =
+        spec:
+        lib.optionalAttrs (spec.sync && exists "${spec.project}/uv.lock") {
+          stores = [ "$PWD/${relative "${spec.project}/.venv"}" ];
+          locks = [ (relative "${spec.project}/uv.lock") ];
+          setup = [ (step spec.project) ];
+          checkers = [ pkgs.local.ty ];
+          variables = {
+            UV_LINK_MODE = "copy";
+            UV_NO_CACHE = "1";
+          };
+          check = "test -x ${relative "${spec.project}/.venv"}/bin/python";
+        };
       local.uv = [
         "export"
         "lock"
@@ -455,7 +498,7 @@ in
           // lib.optionalAttrs (sync && spec.project != ".") { UV_PROJECT = "$PRJ_ROOT/${spec.project}"; };
           path = lib.optional sync "$PRJ_ROOT/${venv}/bin";
           setup = lib.optionalAttrs sync {
-            ${{ "." = "uv"; }.${spec.project} or (baseNameOf spec.project)} = {
+            ${step spec.project} = {
               dir = spec.project;
               run = ''
                 UV_PROJECT_ENVIRONMENT=.venv ${lib.getExe' uv "uv"} sync --project . --locked --no-active --all-packages --python ${lib.getExe' python "python${interpreter.pythonVersion}"}
@@ -482,6 +525,28 @@ in
       "tree"
       "update"
     ];
+    sandbox =
+      spec:
+      let
+        buildFolder = (toml "${spec.project}/.cargo/config.toml").build.build-dir or null;
+      in
+      lib.optionalAttrs (exists "${spec.project}/Cargo.lock") {
+        stores = [ cargoHome ];
+        outputs = lib.optional (buildFolder != null) (
+          lib.replaceStrings [ "{workspace-root}" ] [ "$PWD" ] buildFolder
+        );
+        warm = [ "cargo fetch --locked" ];
+        shards = {
+          "cargo mutants" = [
+            "--shard"
+            "<index>/<count>"
+          ];
+          "cargo nextest run" = [
+            "--partition=slice:<index>/<count>"
+            "--no-tests=pass"
+          ];
+        };
+      };
     launchers = _: [ "RUSTC_WRAPPER" ];
     defaults =
       spec:
@@ -565,7 +630,19 @@ in
         };
       in
       {
-        read = [ (documents.rust spec.project).input ];
+        read = [
+          (documents.rust spec.project).input
+          {
+            path = "${spec.project}/.cargo/config.toml";
+            keys = [
+              [
+                "build"
+                "build-dir"
+              ]
+            ];
+          }
+        ];
+        find = [ "${spec.project}/Cargo.lock" ];
         drivers = [ selected.availableComponents.cargo ];
         basedirs = [
           "\${CARGO_HOME:-$HOME/.cargo}"

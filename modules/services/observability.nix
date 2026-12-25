@@ -1115,6 +1115,8 @@ in
 
   local.sandboxVariables = _: {
     OTEL_EXPORTER_OTLP_ENDPOINT = config.local.network.services.${ingress}.url;
+    OTEL_EXPORTER_OTLP_TIMEOUT = "2000";
+    OTEL_RESOURCE_ATTRIBUTES = "host.name=boat,boat.sandbox.name=$BOATPARTY_MEMBER";
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

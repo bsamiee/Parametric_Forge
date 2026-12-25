@@ -89,7 +89,6 @@ in
           # --- [CLOUD_SANDBOXES]
 
           pkgs.local.boat
-          pkgs.local.boatparty
 
           # --- [PROFILING_AND_DEBUGGING]
 

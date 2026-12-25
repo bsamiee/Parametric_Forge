@@ -3,7 +3,10 @@ let
   inherit (config.local) cliproxyapi;
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
-  agentVariables.BOATPARTY_ROUTE = "1";
+  agentVariables = {
+    BOATPARTY_ROUTE = "1";
+    FLAKENV_CURRENT = "true";
+  };
 in
 {
 
@@ -19,6 +22,10 @@ in
       inherit (config.local) host user;
     in
     lib.mkIf host.homeManager {
+
+      # --- [BOATPARTY]
+
+      environment.systemPackages = [ pkgs.local.boatparty ];
 
       # --- [CODEX]
 
@@ -42,16 +49,14 @@ in
       # --- [T3]
 
       local.t3.settings.defaultProjectScripts.value = lib.mkDefault (
-        [
-          {
-            id = "setup";
-            name = "Setup";
-            command = "${pkgs.local.flakenv.meta.mainProgram} exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup'";
-            icon = "configure";
-            runOnWorktreeCreate = true;
-            async = host.sandboxes != null;
-          }
-        ]
+        lib.optional (host.sandboxes == null || pkgs.stdenv.hostPlatform.isDarwin) {
+          id = "setup";
+          name = "Setup";
+          command = "${pkgs.local.flakenv.meta.mainProgram} exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup'";
+          icon = "configure";
+          runOnWorktreeCreate = true;
+          async = host.sandboxes != null;
+        }
         ++ lib.optional (host.sandboxes != null) {
           id = "release";
           name = "Release";
@@ -96,7 +101,8 @@ in
           [[ -z ''${IN_NIX_SHELL-}''${CLAUDE_PLUGIN_ROOT-}''${PLUGIN_ROOT-} && -x ${flakenv} ]] || return 0
           [[ $PWD == ${lib.escapeShellArg host.devRoot} || $PWD == ${lib.escapeShellArg host.devRoot}/* || -n ''${_FLAKENV_STATE-} ]] || return 0
           export FLAKENV_STAMP=''${__HM_SESS_VARS_SOURCED-}
-          eval "$(command ${flakenv} sync --within ${lib.escapeShellArg host.devRoot})"
+          [[ $- == *i* ]] && set -- || set -- --current
+          eval "$(command ${flakenv} sync "$@" --within ${lib.escapeShellArg host.devRoot})"
           _flakenv_path=$PATH _flakenv_fresh=1
         }
       '';
