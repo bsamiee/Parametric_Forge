@@ -37,6 +37,7 @@ let
     (pkg.meta.available or true) && lib.elem system (pkg.meta.hydraPlatforms or [ system ]);
 
   extraPackages = lib.attrNames config.local.manifest.packages ++ [
+    "docker"
     "docker-client"
     "dotnet-sdk"
   ];

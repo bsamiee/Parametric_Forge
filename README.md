@@ -122,6 +122,7 @@ devSandbox = {
 - `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
 - `tools` fetches `flakenv`, `sccache` and the `default` shell's profile by store path, and `flakenv` builds a shell no cache holds
+- Shells linking that file on x86-64 Linux hold the packages `tools` names, so an agent host builds and uploads a package no cache holds
 - `docker` adds the engine to `tools` and ensure step `docker`, which starts the sandbox's `docker.service` on it with the hosts' daemon settings
 - Sandboxes mount their store at their first command, so that step starts the engine again after each boot, and no step waits on the stock engine
 - Those paths are x86-64 Linux ones on every caller, so files written on a Mac and on Linux name one base

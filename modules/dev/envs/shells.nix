@@ -334,8 +334,9 @@ let
                   shell = config.devShells.default.profile;
                 }
               );
-              stored = package: builtins.unsafeDiscardStringContext "${package}";
-              shell = stored target.shell;
+              named = package: builtins.unsafeDiscardStringContext "${package}";
+              stored = if pkgs.stdenv.hostPlatform.system == target.system then toString else named;
+              shell = named target.shell;
               installed = [
                 target.flakenv
                 target.sccache
