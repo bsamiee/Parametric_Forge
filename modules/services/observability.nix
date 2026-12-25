@@ -801,6 +801,9 @@ let
     "A sandbox's disk is 95% full" = ''
       max by ("boat.sandbox.name") ({"boat.sandbox.filesystem.utilization"}) / 0.95
     '';
+    "A host's disk is 95% full" = ''
+      (1 - sum by ("host.name",mountpoint) ({"system.filesystem.usage",state="free",mountpoint=~"/|/home"}) / sum by ("host.name",mountpoint) ({"system.filesystem.usage",mountpoint=~"/|/home"})) / 0.95
+    '';
     "A sandbox start failed while Boat's day still held starts" = ''
       sum by ("host.name") (sum_over_time({"${runs}",start=~"created|none",outcome="engine failed"}[10m]))
         unless on () (max(max_over_time({"boatparty.starts.used"}[10m])) >= max(last_over_time({"boatparty.starts.limit"}[10m])))
