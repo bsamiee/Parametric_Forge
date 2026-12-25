@@ -246,6 +246,9 @@ in
         inherit (config.local) host user;
         opnix = config.programs.onepassword-secrets;
         state = lib.escapeShellArg "${config.home.homeDirectory}/.t3";
+        roots = map (name: "${host.devRoot}/${name}") (
+          lib.attrNames (lib.filterAttrs (_: repository: repository.project) user.repositories)
+        );
       in
       {
 
@@ -278,22 +281,17 @@ in
 
         # --- [ACTIVATION]
 
-        local.activationStamps.t3Projects = { };
+        local.activationStamps.t3Projects = {
+          paths = [ "${config.home.homeDirectory}/.t3/userdata/environment-id" ];
+          existPaths = roots;
+        };
         home.activation.t3Projects = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           t3=${state}/runtime/versions/$(${lib.getExe pkgs.jq} -r .serverVersion ${state}/userdata/server-runtime.json 2>/dev/null)/t3
           [[ -x $t3 ]] && "$t3" mcp url >/dev/null 2>&1 || exit 0
-          ${
-            user.repositories
-            |> lib.filterAttrs (_: repository: repository.project)
-            |> lib.attrNames
-            |> lib.concatMapStringsSep "\n" (
-              name:
-              let
-                root = lib.escapeShellArg "${host.devRoot}/${name}";
-              in
-              "[[ ! -d ${root} ]] || \"$t3\" thread list --project ${root} >/dev/null 2>&1 || run \"$t3\" project add ${root}"
-            )
-          }
+          ${lib.concatMapStringsSep "\n" (
+            root:
+            "[[ ! -d ${root} ]] || \"$t3\" thread list --project ${root} >/dev/null 2>&1 || run \"$t3\" project add ${root}"
+          ) (map lib.escapeShellArg roots)}
         '';
       };
   };
