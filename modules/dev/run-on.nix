@@ -125,7 +125,7 @@ in
             arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository" "$directory" "''${slots[$system]}" "$@")
             exec 3<> <(:)
             status=0
-            ssh "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
+            ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
             ! git fetch --quiet --no-write-fetch-head "$remote" "$ref:$ref" 2>/dev/null || {
               git diff --binary "$sent" "$ref" | git apply || status=122
               git update-ref -d "$ref"
