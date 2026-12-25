@@ -1,12 +1,12 @@
 {
   config,
   lib,
-  self,
   webPorts,
   ...
 }:
 let
   inherit (config.local) theme;
+  inherit (config.local.secrets) refs;
   loopback = "127.0.0.1";
 
   # --- [SIGNALS] ------------------------------------------------------------------------
@@ -68,6 +68,7 @@ let
 
   collectorListener.opentelemetry-collector = [ { port = 14318; } ];
   ingress = "otlp";
+  notice = "alert";
   ignoredServices = "^(buildx|core:.*)$";
   readMetrics =
     lib.concatMap (view: lib.concatMap (panel: panel.targets) view.panels) (lib.attrValues views)
@@ -231,7 +232,6 @@ let
     boot = ''["start_seconds"]'';
     restore = ''["restore_wait_seconds"]'';
     prepare = ''["prepare_seconds"]'';
-    queue = ''["queued_seconds"]'';
     steal = ''["cpu_steal_percent"]'';
     sync = ''["pack_bytes"]'';
     kills = ''["resources"]["oom_kills_since_last_run"]'';
@@ -239,6 +239,18 @@ let
     speed = ''["thread_mib_per_second"]'';
   };
   measured = lib.mapAttrs (measure: _: "boatparty.run.${measure}") runFields;
+  bounds = [
+    0
+  ]
+  ++ lib.concatMap (
+    power:
+    map (part: part * lib.foldl' (bound: _: 2 * bound) 0.125 (lib.range 1 power)) [
+      1
+      1.25
+      1.5
+      1.75
+    ]
+  ) (lib.range 0 37);
   runRecords = stateHome: {
     receivers."file_log/runs" = {
       include = [ "${stateHome}/boatparty/runs.jsonl" ];
@@ -247,7 +259,7 @@ let
         { type = "json_parser"; }
       ]
       ++ derive {
-        start = ''attributes["kind"] == "supply" ? "created" : attributes["kind"] == "local" ? "local" : attributes["started_member"] == true ? "waited" : "running"'';
+        start = ''attributes["kind"] == "supply" ? (attributes["started_member"] == true ? "created" : "none") : attributes["kind"] == "local" ? "local" : attributes["started_member"] == true ? "waited" : "running"'';
         outcome = ''attributes["error"] != nil ? "engine failed" : attributes["kind"] == "supply" ? "success" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
       };
     };
@@ -283,18 +295,7 @@ let
       conditions = [ "log.attributes${field} != nil" ];
       histogram = {
         value = "Double(log.attributes${field})";
-        buckets = [
-          0
-        ]
-        ++ lib.concatMap (
-          power:
-          map (part: part * lib.foldl' (bound: _: 2 * bound) 0.125 (lib.range 1 power)) [
-            1
-            1.25
-            1.5
-            1.75
-          ]
-        ) (lib.range 0 37);
+        buckets = bounds;
       };
     }) runFields;
     service.pipelines = {
@@ -539,6 +540,25 @@ let
         fixedColor = "blue";
       };
     };
+    watched = shapes.ranks // {
+      fieldConfig.defaults = {
+        max = 1;
+        color.mode = "thresholds";
+        thresholds = {
+          mode = "absolute";
+          steps = [
+            {
+              color = "green";
+              value = null;
+            }
+            {
+              color = "red";
+              value = 1;
+            }
+          ];
+        };
+      };
+    };
     records = {
       type = "logs";
       options = {
@@ -644,7 +664,7 @@ let
     }
   );
   unstated = "records without a value";
-  sandboxed = ''start!="local"'';
+  sandboxed = ''start=~"running|waited"'';
   hourly = selector: "sum(sum_over_time({${selector}}[1h]))";
   spread =
     measure: selector: range:
@@ -738,7 +758,41 @@ let
         };
   };
   metricAlert = alert "metrics" { instant = true; };
-  alerts = [
+  routing = lib.filter (host: host.sandboxes != null) (lib.attrValues config.local.hosts);
+  watched = {
+    "A command waited as long as its machine lets a command wait for a sandbox" = "(${
+      lib.concatMapStringsSep ", " (
+        host:
+        let
+          selector = ''"host.name"="${host.name}",${sandboxed}'';
+          limit = lib.last (
+            lib.filter (bound: bound <= host.sandboxes.account.defaults.acquire_wait_seconds) bounds
+          );
+        in
+        ''label_set((1 - histogram_share(${toString limit}, sum by (le) (sum_over_time({"${measured.wait}_bucket",${selector}}[10m])))) * sum(sum_over_time({"${measured.wait}_count",${selector}}[10m])), "host.name", "${host.name}")''
+      ) routing
+    })";
+    "The helper passed with nothing to start more often than commands ran" = ''
+      sum by ("host.name") (sum_over_time({"${runs}",start="none"}[10m])) / sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[10m]))
+    '';
+    "The engine failed a command or a start, a step failed, or a run ended with processes killed for memory" =
+      ''
+        (
+          sum by ("host.name",outcome) (sum_over_time({"${runs}",outcome=~"step failed|engine failed"}[10m])),
+          label_set(sum by ("host.name") (sum_over_time({"${measured.kills}_sum"}[10m])), "outcome", "killed for memory")
+        )
+      '';
+    "Sandboxes use the plan's machine time faster than it lasts to its renewal" = ''
+      (tmax_over_time({"boat.account.credit.balance"}[31d]) + 31 * 86400 - time()) / ({"boat.account.credit.balance"} / (-deriv({"boat.account.credit.balance"}[1d]) > 0))
+    '';
+    "A host has more work ready to run than threads" = ''
+      max by ("host.name") (avg_over_time({"system.cpu.load_average.1m"}[10m]))
+    '';
+    "A host's disk is full within a day at the last hour's rate" = ''
+      max by ("host.name",device) (86400 * -deriv({"system.filesystem.usage",state="free",mountpoint=~"/|/home"}[1h]) / {"system.filesystem.usage",state="free",mountpoint=~"/|/home"})
+    '';
+  };
+  alerts = lib.mapAttrsToList (title: near: metricAlert title "(${near}) >= 1") watched ++ [
     (
       metricAlert "A sandbox ran an hour with nothing to do" ''
         {"boat.sandbox.cpu.utilization"} < 0.05
@@ -747,20 +801,8 @@ let
         for = "1h";
       }
     )
-    (metricAlert "Boat machine time ends before the plan renews" ''
-      {"boat.account.credit.balance"} / (-deriv({"boat.account.credit.balance"}[1d]) > 0) < tmax_over_time({"boat.account.credit.balance"}[31d]) + 31 * 86400 - time()
-    '')
     (alert "logs" { queryType = "stats"; } "Boat reports a sandbox in error or out of reach" ''
       service.name:=boat event.name:in(sandbox.error,sandbox.degraded) | stats by (boat.sandbox.name,event.name) count_uniq(boat.event.id) events
-    '')
-    (metricAlert "A sandbox step or the engine failed, or a run ended with processes killed for memory" ''
-      (
-        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",outcome=~"step failed|engine failed"}[1h])),
-        label_set(${hourly ''"${measured.kills}_sum"''}, "outcome", "killed for memory")
-      ) > 0
-    '')
-    (metricAlert "A run waited for a sandbox start" ''
-      ${hourly ''"${measured.queue}_sum"''} > 0
     '')
     (metricAlert "Sandbox starts today take longer than 19 in 20 of the week before" (
       unusual "preparation" '',start="waited"'' "0.5" "0.95"
@@ -777,23 +819,23 @@ let
         unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
         and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
     '')
-    (
-      let
-        holder = lib.findSingle (host: lib.elem "compiler-cache" host.aspects) null null (
-          lib.attrValues config.local.hosts
-        );
-      in
-      metricAlert "A cache host's free disk space is under the level at which its Nix daemon collects garbage" ''
-        min by ("host.name") ({"system.filesystem.usage",state="free",mountpoint="/","host.name"="${holder.name}"}) < ${
-          toString self.nixosConfigurations.${holder.name}.config.nix.settings.min-free
-        }
-      ''
-    )
   ];
   views = {
     Compute = {
       title = "Hosts against sandboxes";
       panels = [
+        (panel "metrics" { instant = true; } shapes.watched
+          "Each watched figure as a share of the level that alerts"
+          "percentunit"
+          "{{figure}} {{host.name}} {{device}} {{outcome}}"
+          ''
+            (
+              ${lib.concatStringsSep ",\n" (
+                lib.mapAttrsToList (title: near: ''label_set(${near}, "figure", "${title}")'') watched
+              )}
+            )
+          ''
+        )
         (lines "Load per logical CPU" "short" "{{host.name}}" ''
           max by ("host.name") ({"system.cpu.load_average.1m"})
         '')
@@ -839,12 +881,12 @@ let
         '')
         (lines "Sandbox starts per 100 routed commands, by hour" "short" "{{host.name}} {{start}}" ''
           100 * sum by ("host.name",start) (sum_over_time({"${runs}",start="created"}[1h]))
-            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}",start=~"running|waited"}[1h]))
+            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[1h]))
         '')
         (lines "Linked commands a host ran itself and commands it sent to a sandbox, by hour" "short"
           "{{host.name}} {{start}}"
           ''
-            sum by ("host.name",start) (sum_over_time({"${runs}",start!="created"}[1h]))
+            sum by ("host.name",start) (sum_over_time({"${runs}",start=~"local|running|waited"}[1h]))
           ''
         )
         (recorded "Seconds of a sandbox run, before its command and in each phase before it, by hour" "s" (
@@ -1168,7 +1210,23 @@ in
       let
         inherit (config.local) host;
         inherit (config.local.site.network.tailnet) services;
+        inherit (config.services) webhook;
         urls = origins config.local;
+        notify = pkgs.writeShellApplication {
+          name = "notify";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.curl
+            pkgs.openssl
+            pkgs.xxd
+          ];
+          bashOptions = [ ];
+          excludeShellChecks = [ "SC1091" ];
+          text = ''
+            source ${config.services.onepassword-secrets.secretPaths.shellfishRc}
+            notify "$@"
+          '';
+        };
         dashboards = pkgs.linkFarm "grafana-dashboards" (
           lib.mapAttrs' (
             folder: view:
@@ -1197,6 +1255,7 @@ in
               }
             ];
             ${ingress} = [ { port = 4318; } ];
+            ${notice} = [ { port = 9318; } ];
           };
         local.routes.${ingress} = { };
 
@@ -1218,6 +1277,32 @@ in
               service.pipelines = lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
                 pipelines [ "filter" ] (lib.mapAttrs (_: _: [ "otlp/${ingress}" ]) sinks)
               );
+            };
+
+            # --- [WEBHOOK]
+
+            onepassword-secrets.secrets.shellfishRc = {
+              reference = refs.SHELLFISH_RC.ref;
+              owner = webhook.user;
+              services = [ "webhook" ];
+            };
+            webhook = {
+              enable = true;
+              ip = (lib.head config.local.listeners.${notice}).address;
+              inherit (lib.head config.local.listeners.${notice}) port;
+              hooks.${notice} = {
+                execute-command = lib.getExe notify;
+                pass-arguments-to-command =
+                  map
+                    (name: {
+                      source = "payload";
+                      inherit name;
+                    })
+                    [
+                      "title"
+                      "message"
+                    ];
+              };
             };
 
             # --- [VICTORIAMETRICS]
@@ -1326,15 +1411,40 @@ in
                     };
                   }
                 ];
-                alerting.rules.settings.groups = [
-                  {
-                    orgId = 1;
-                    name = views.Compute.title;
-                    folder = "Compute";
-                    interval = "5m";
-                    rules = alerts;
-                  }
-                ];
+                alerting = {
+                  rules.settings.groups = [
+                    {
+                      orgId = 1;
+                      name = views.Compute.title;
+                      folder = "Compute";
+                      interval = "1m";
+                      rules = alerts;
+                    }
+                  ];
+                  contactPoints.settings.contactPoints = [
+                    {
+                      name = notice;
+                      receivers = [
+                        {
+                          uid = notice;
+                          type = "webhook";
+                          disableResolveMessage = true;
+                          settings = {
+                            url = "http://${socket config.local notice}/${webhook.urlPrefix}/${notice}";
+                            title = "{{ .CommonLabels.alertname }}";
+                            message = ''{{ range .Alerts.Firing }}{{ index .Labels "host.name" }} {{ end }}'';
+                          };
+                        }
+                      ];
+                    }
+                  ];
+                  policies.settings.policies = [
+                    {
+                      receiver = notice;
+                      group_by = [ "alertname" ];
+                    }
+                  ];
+                };
               };
             };
 
