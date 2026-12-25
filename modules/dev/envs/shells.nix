@@ -408,26 +408,49 @@ let
               every = field: merged field needs;
               stores = lib.unique (concat "stores" needs);
               outputs = lib.unique (concat "outputs" needs);
-              eachImage = command: ''
-                for root in ${lib.concatMapStringsSep " " (root: ''"${root}"'') (stores ++ outputs)}; do
+              each = roots: command: ''
+                for root in ${lib.concatMapStringsSep " " (root: ''"${root}"'') roots}; do
                   image="$HOME/.local/images/$(systemd-escape -p "$root").sqsh"
                   ${command}
                 done
               '';
+              eachImage = each (stores ++ outputs);
+              mounted = ''test ! -e "$image" || mountpoint -q "$root" || exit 1'';
+              mount = ''
+                lower="/run/images$root" upper="/var/tmp/images$root"
+                sudo mkdir -p "$lower" "$upper/upper" "$upper/work"
+                mkdir -p "$root" 2>/dev/null || sudo mkdir -p "$root"
+                mountpoint -q "$lower" || sudo mount -t squashfs -o loop,ro,threads=multi "$image" "$lower"
+                sudo chown --reference="$lower" "$upper/upper"
+                sudo chmod --reference="$lower" "$upper/upper"
+                sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$root"
+              '';
               images = {
                 name = "images";
-                check = eachImage ''test ! -e "$image" || mountpoint -q "$root" || exit 1'';
+                check = eachImage mounted;
                 run = ''
                   set -eu
                   ${eachImage ''
                     if test -e "$image" && ! mountpoint -q "$root"; then
-                      lower="/run/images$root" upper="/var/tmp/images$root"
-                      sudo mkdir -p "$lower" "$upper/upper" "$upper/work"
-                      mkdir -p "$root" 2>/dev/null || sudo mkdir -p "$root"
-                      mountpoint -q "$lower" || sudo mount -t squashfs -o loop,ro,threads=multi "$image" "$lower"
-                      sudo chown --reference="$lower" "$upper/upper"
-                      sudo chmod --reference="$lower" "$upper/upper"
-                      sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$root"
+                      ${mount}
+                    fi
+                  ''}
+                '';
+              };
+              renew = {
+                name = "outputs";
+                key_checkout = true;
+                check = each outputs mounted;
+                run = ''
+                  set -eu
+                  ${each outputs ''
+                    layer="/var/tmp/images$root"
+                    mountpoint -q "$root" && sudo umount -l "$root"
+                    for held in "$layer" "$root"; do
+                      test ! -d "$held" || { sudo mv "$held" "$held.$$" && setsid -f sudo rm -rf "$held.$$"; }
+                    done
+                    if test -e "$image"; then
+                      ${mount}
                     fi
                   ''}
                 '';
@@ -595,6 +618,7 @@ let
                   ]
                   ++ lib.optional sandbox.docker engine
                   ++ [ scope ]
+                  ++ lib.optional (outputs != [ ]) renew
                   ++ lib.concatMap prepare groups
                   ++ placed (stated.ensure or [ ]);
                   service = sandboxServices target.pkgs ++ placed (stated.service or [ ]);
