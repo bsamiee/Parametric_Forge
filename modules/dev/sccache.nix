@@ -140,7 +140,8 @@ in
       };
       launchd.agents.${mainProgram}.config = {
         EnvironmentVariables = environment;
-        Nice = 10;
+        Nice = 20;
+        ProcessType = "Interactive";
       };
     };
 }

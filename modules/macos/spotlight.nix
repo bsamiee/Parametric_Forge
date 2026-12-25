@@ -60,6 +60,7 @@
       # --- [DEFINITIONS]
 
       config.local.spotlight.paths = [
+        "${host.devRoot}/.worktrees"
         "Library/Caches"
         "Library/Logs"
         "Library/Application Support/FileProvider"

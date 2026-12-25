@@ -5,11 +5,19 @@ let
 
   body = ''
     set -euo pipefail
-    repository=$1 ref=$2 checkout=$3 directory=$4 slots=$5
+    shopt -s nullglob
+    repository=$1 ref=$2 pool=$3 directory=$4 slots=$5
     shift 5
 
     # --- [CHECKOUT]
 
+    mkdir -p "$pool"
+    claim() { exec {held}>>"$1" && /usr/bin/lockf -s -t 0 "$held"; }
+    checkout=""
+    for lock in $(grep -lx -- "$BUILD_CALLER" /dev/null "$pool"/*.lock || :) $(ls -tr -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
+      [[ $lock != /dev/null ]] && claim "$lock" && checkout=''${lock%.lock} && break
+    done
+    printf '%s\n' "$BUILD_CALLER" >"$checkout.lock"
     cd "$repository"
     [[ -e $checkout/.git ]] || git worktree add --quiet --force --detach --no-checkout "$checkout" "$ref"
     ! git merge-base --is-ancestor refs/remotes/origin/HEAD "$ref-base" || git update-ref refs/remotes/origin/HEAD "$ref-base"
@@ -21,17 +29,17 @@ let
 
     # --- [COMMAND]
 
-    export BOATPARTY=1
+    export BOATPARTY=1 FLAKENV_CURRENT=true
     ready=$(git rev-parse --git-path run-on-setup)
     inputs=$(git ls-files --stage -- '*.lock' '*-lock.*' .config flake.nix | git hash-object --stdin)
     [[ $(cat "$ready" 2>/dev/null) == "$inputs" ]] || {
-      flakenv exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup' >&2
+      flakenv exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup' >&2 {held}>&-
       printf '%s\n' "$inputs" >"$ready"
     }
     git update-ref -d "$ref-base"
     cd "$checkout/$directory"
     status=0
-    caffeinate -i flakenv exec -- env NX_PARALLEL="$slots" "$@" || status=$?
+    caffeinate -i flakenv exec -- env NX_PARALLEL="$slots" "$@" {held}>&- || status=$?
 
     # --- [EDITS]
 
@@ -123,7 +131,7 @@ in
             git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
 
             script=${lib.escapeShellArg remote}
-            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository" "$directory" "''${slots[$system]}" "$@")
+            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository-checkouts" "$directory" "''${slots[$system]}" "$@")
             exec 3<> <(:)
             status=0
             ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec env BUILD_CALLER=''${HOSTNAME@Q}:''${root@Q} bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?

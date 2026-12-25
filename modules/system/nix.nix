@@ -268,6 +268,8 @@ in
       config.nix.settings = darwinSettings // {
         trusted-users = [ "@admin" ];
       };
+      config.nix.daemonProcessType = "Interactive";
+      config.launchd.daemons.nix-daemon.serviceConfig.Nice = 20;
 
       # --- [STORE_VOLUME]
 
