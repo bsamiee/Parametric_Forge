@@ -821,7 +821,7 @@ let
     "A step or the engine failed a command, or a run ended with processes killed for memory" = ''
       (
         sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed",delayed!="true"}[${failureWindow}])),
-        label_set(sum by ("host.name") (sum_over_time({"${measured.kills}_sum"}[10m])), "outcome", "killed for memory")
+        label_set(sum by ("host.name") (sum_over_time({"${measured.kills}_sum"}[${failureWindow}])), "outcome", "killed for memory")
       )
     '';
     "A host ran ten minutes with under one thread idle" = ''
