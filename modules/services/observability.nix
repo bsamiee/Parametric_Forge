@@ -220,6 +220,11 @@ let
   # --- [RUN_RECORDS] --------------------------------------------------------------------
 
   runs = "boatparty.runs";
+  removals = "boatparty.removals";
+  starts = {
+    "boatparty.starts.used" = "starts_day_used";
+    "boatparty.starts.limit" = "starts_day_limit";
+  };
   runFields = {
     duration = ''["seconds"]'';
     preparation = ''["prep_seconds"]'';
@@ -260,6 +265,7 @@ let
       ]
       ++ derive {
         start = ''attributes["kind"] == "supply" ? (attributes["started_member"] == true ? "created" : "none") : attributes["kind"] == "local" ? "local" : attributes["started_member"] == true ? "waited" : "running"'';
+        served = ''(attributes["commands"] ?? 0) > 0 ? "commands" : "none"'';
         outcome = ''attributes["error"] != nil ? "engine failed" : attributes["kind"] == "supply" ? "success" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
       };
     };
@@ -280,9 +286,24 @@ let
               "paid_start"
               "slow_machine"
             ];
+        conditions = [ ''log.attributes["kind"] != "removal"'' ];
+        sum.value = "1";
+      }
+      {
+        name = removals;
+        attributes = map (key: { inherit key; }) [
+          "reason"
+          "served"
+        ];
+        conditions = [ ''log.attributes["kind"] == "removal"'' ];
         sum.value = "1";
       }
     ]
+    ++ lib.mapAttrsToList (name: field: {
+      inherit name;
+      conditions = [ ''log.attributes["${field}"] != nil'' ];
+      gauge.value = ''Double(log.attributes["${field}"])'';
+    }) starts
     ++ lib.mapAttrsToList (measure: field: {
       name = measured.${measure};
       attributes = [
@@ -779,6 +800,12 @@ let
     "The helper passed with nothing to start more often than commands ran" = ''
       sum by ("host.name") (sum_over_time({"${runs}",start="none",outcome="success"}[10m])) / sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[10m]))
     '';
+    "Boat's starts of the day run out within the hour at the last hour's rate" = ''
+      3600 * max(deriv({"boatparty.starts.used"}[1h])) / (max(last_over_time({"boatparty.starts.limit"}[1h])) - max(last_over_time({"boatparty.starts.used"}[1h])))
+    '';
+    "A sandbox's disk is 95% full" = ''
+      max by ("boat.sandbox.name") ({"boat.sandbox.filesystem.utilization"}) / 0.95
+    '';
     "A sandbox start failed" = ''
       sum by ("host.name") (sum_over_time({"${runs}",start=~"created|none",outcome="engine failed"}[10m]))
     '';
@@ -840,7 +867,7 @@ let
         (panel "metrics" { instant = true; } shapes.watched
           "Each watched figure as a share of the level that alerts"
           "percentunit"
-          "{{figure}} {{host.name}}"
+          "{{figure}} {{host.name}} {{boat.sandbox.name}}"
           ''
             (
               ${lib.concatStringsSep ",\n" (
@@ -932,6 +959,15 @@ let
               })
           )
         ))
+        (bars "Sandboxes the engine removed, by reason and whether one ran a command" "short"
+          "{{reason}}, ran {{served}}"
+          ''
+            sum by (reason,served) (sum_over_time({"${removals}"}[$__interval]))
+          ''
+        )
+        (lines "Boat starts used in the last day, and the plan's limit" "short" "{{__name__}}" ''
+          max by (__name__) (last_over_time({__name__=~"${lib.concatStringsSep "|" (lib.attrNames starts)}"}[1h]))
+        '')
         (lines "Seconds of a sandbox start, of its boot and of its preparation, median by hour" "s"
           "{{figure}}"
           ''
