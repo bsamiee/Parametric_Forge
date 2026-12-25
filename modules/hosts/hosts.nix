@@ -212,7 +212,6 @@ let
                     max_sandboxes = 200;
                     idle_minutes = 30;
                     acquire_wait_seconds = 240;
-                    starts_per_hour = 60;
                     spares = 1;
                     min_thread_mib_per_second = 1536;
                   };
