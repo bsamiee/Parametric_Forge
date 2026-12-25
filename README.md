@@ -53,13 +53,13 @@ Toolchains and the files deciding them:
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
 - `overlays.default` holds packages and wrappers
 
-Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. The `sccache` package strips Git roots from cache keys and preserves manifest paths a Rust crate reads with `env!`. Each compiling shell names Cargo's home, its Rust toolchain and the checkout root in `SCCACHE_BASEDIRS`, as Cargo's `trim-paths` writes each into every compile. Linux builders hold Cargo's home at `/usr/local/cargo`, a directory hosts declare and `dev-setup cargo-home` makes where none exists, as a crate reading `CARGO_MANIFEST_DIR` keys on that path and a compile's working directory resolves every link in it. Hosts run the server as a user service and consult Derby on local misses. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
+Projects pin their compilers, SDKs, libraries and checkers. The host supplies `flakenv` and `sccache`. Each compiling shell selects its launchers at entry where `sccache` is on `PATH`. The `sccache` package strips Git roots from cache keys and preserves manifest paths a Rust crate reads with `env!`. Each compiling shell names Cargo's home, its Rust toolchain and the checkout root in `SCCACHE_BASEDIRS`, as Cargo's `trim-paths` writes each into every compile. Linux builders hold Cargo's home at `/usr/local/cargo`, a directory hosts declare and `dev-setup cargo-home` makes where none exists, as a crate reading `CARGO_MANIFEST_DIR` keys on that path and a compile's working directory resolves every link in it. Hosts run the server as a user service, and Linux hosts consult Derby on local misses. Run `redeploy pins` to compare project tools with the platform checkout and `nix flake update platform` in a project to advance its pin. [Environment module](modules/dev/envs/shells.nix) · [Toolchains](modules/dev/envs/_toolchains.nix) · [sccache](modules/dev/sccache.nix)
 
 Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
 ### [01.1]-[FLAKENV]
 
-Prompts under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Agents, scripts and commands over SSH wait for the shell their files state, as a command in an older one reads other tools and feeds. Their shells enter it again after each `cd` and `git`, so commands behind a rebase in one script run in the new one. A failed build prints its error once and leaves the held shell in use. [CLI source](packages/flakenv/main.rs)
+Prompts under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Agents, scripts and commands over SSH wait for the shell their files state, as a command in an older one reads other tools and feeds. Their shells enter it again after each `cd`, and a script that moves its own files keeps the shell it started in until its next command. A failed build prints its error once and leaves the held shell in use. [CLI source](packages/flakenv/main.rs)
 
 | [INDEX] | [COMMAND]                   | [EFFECT]                                                                                 |
 | :-----: | :-------------------------- | :--------------------------------------------------------------------------------------- |
@@ -68,7 +68,7 @@ Prompts under the development folder enter their folder's environment without wa
 |  [03]   | `flakenv status`            | Shows the environment's state and its last error                                         |
 |  [04]   | `flakenv source`            | Prints the flake reference `nix build` takes for recipes Git does not track              |
 
-`flakenv` selects the shell of the deepest matching folder. The first build of a checkout reads its Git revision when clean, and the working copies of tracked files and unignored new files when dirty, including those in initialized submodules. Later builds read a copy of the shell's inputs and every `.nix` file Git sees. Each preserves the index.
+`flakenv` selects the shell of the deepest matching folder. The first build of a checkout reads its Git revision when clean, and the working copies of tracked files and unignored new files when dirty, including those in initialized submodules. Later builds read a copy of the shell's inputs and every `.nix` file Git sees. A first build then builds its shell again from that copy, so a shell file that reads an undeclared path gives one result in every checkout. Each preserves the index.
 
 Each shell from the environment module holds its inputs, folder routes and entry script in one output, which `flakenv` links at `.cache/flakenv/<shell>/shell` of its checkout. That link roots the shell for Nix's garbage collector, so a deleted checkout frees its shell at the next collection. Checkouts with equal inputs share one evaluation through Nix's evaluation cache. Bash runs the entry in the caller's environment at each entry, so a value read from that environment or from the checkout is current. A failed refresh keeps the last working shell. `flakenv exec` waits only where a checkout holds no shell and reports the error if that build fails. Under `--current` or `FLAKENV_CURRENT=true` it builds a stale shell first too, and commands that arrive together wait on one build. Other flakes use `nix print-dev-env`.
 
@@ -106,24 +106,29 @@ devSandbox = {
 - Shell entry links `boatparty.toml` at the checkout root, a path each repository lists in `.gitignore`
 - Linked names lead every other `PATH` entry and point to the engine of the host's system profile
 - Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
-- Drivers are `cmake`, `dotnet`, `pnpm`, `uv` and `cargo`, each linked in shells holding its toolchain, with `ty` and `dev-setup` beside them
+- Drivers are `cmake`, `dotnet`, `pnpm`, `uv`, `cargo` and on Linux `swift`, linked in shells holding their toolchain, beside `ty` and `dev-setup`
 - `npx` links where a lockfile pins pnpm's packages, and `docker` with `docker = true`
 - `bash`, `git`, `nix`, `sh` and `ssh` never link
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
-- `[run] local` lists driver calls that need sources alone (`cargo fmt`, `uv lock`, `<driver> --version`), which run on the calling machine
+- `[run] local` lists calls that run on the calling machine where it holds the program
+- Listed driver calls need sources alone (`cargo fmt`, `uv lock`, `swift format`, `<driver> --version`)
+- Listed Nx calls are graph queries (`nx show`, `nx graph`, `nx report`, `nx list`)
+- `[run] own` holds `docker` with `docker = true`, so each `docker` call takes the sandbox holding its checkout's containers
 - [Toolchains](modules/dev/envs/_toolchains.nix) state each driver's local calls, package stores, build folder, lockfiles, variables and split options
 - Rows of `run.local` join a toolchain's, and keys of `run.env` and `run.shards` a repository states replace them
 - `[run.env]` sets `FLAKENV_CURRENT`, so each step and command runs in the shell of the files the sandbox received
 - `[run.env]` sets `SHLVL`, as Ubuntu's Bash reads Boat's `~/.bashrc` over the shell's variables at a level below 2
 - Setup step `images` mounts each package store and build folder a base packed, under an overlay
-- Step `workspace` runs `dev-setup` where a lockfile or the shell's profile moved, and a folder's own shell gets a step of its name
+- Each toolchain with a lockfile gets a step named for its setup step (`pnpm`, `uv`, a folder's own)
+- Such steps run `dev-setup <step>` where their lock or their own script moved
+- Step `dev-setup` runs once the setup steps no lockfile keys
 - `snapshot-scope` keeps packed folders, Cargo's target folder and the compiler server's files out of a base
 - Commands of `warm` compile with warnings allowed, so a lint finding ends no base
 - `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
 - `definition.sandbox.environment` takes the project's name where a repository states none
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
-- `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
+- `store` mounts the Nix store image of a base under an overlay whose writable layer sits in `/var/tmp`, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
 - `tools` fetches `flakenv`, `sccache` and the `default` shell's profile by store path, and `flakenv` builds a shell no cache holds
 - Shells linking that file on x86-64 Linux hold the packages `tools` names, so an agent host builds and uploads a package no cache holds
@@ -165,10 +170,15 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 `run-on <system> <command>` on an agent host runs a command on the Mac in the files of the checkout it is called from, uncommitted edits included (`run-on darwin xcodebuild -list`). `REMOTE_PLATFORMS` names the systems it reaches. [Remote runs](modules/dev/run-on.nix)
 
 - Git carries the working tree to the machine's own clone, and tracked edits of the command come back the same way
-- Checkouts sit at `<devRoot>/.worktrees/<agent host>/<repository>-checkouts/<n>`, one per call running at once. A call takes the one its checkout used last, then the one idle longest
+- Checkouts sit at `<devRoot>/.worktrees/<agent host>/<repository>-checkouts/<n>`, one per call running at once
+- Calls take the checkout their own checkout used last, then the one idle longest
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
-- Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files, or `125` where the machine never ran it to an end
-- A caller that stops or loses its connection ends the command on the machine
+- Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files
+- Status `125` means the machine never ran the command to an end
+- Callers that stop or lose their connection end their command on the machine
+- `run-on <system> --detach <command>` leaves the command running there and returns once it holds a checkout
+- `run-on <system>` alone prints that command's output, waits for its end, and returns its status and edits
+- Output of a detached command lasts until another command takes its checkout
 
 Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 
@@ -231,11 +241,11 @@ Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account>
 
 Use `nix eval --json .#lib.inventory` for host identities, `lib.nixosInventory` for routes and listeners, and `lib.infrastructure` for cloud inputs. Each listener records an address, transport and port. Home Manager reports user listeners separately. Public routes have one DNS owner. Tailnet Services come from each host's Tailscale Serve settings. [Inventory](modules/repo/inventory.nix) · [Network](modules/system/network.nix)
 
-Derby exposes Atuin, Nx Cache, the compiler cache, niks3 and OTLP ingest through public Traefik. The Nx cache keeps each file of every result once on Derby's disk and removes the results read longest ago when they outgrow the free space. The compiler cache is nginx's DAV module over a folder of that disk, which publishes each upload by rename and holds it until 3 days pass without a read. Both answer reads without a token and take writes with the Nx cache token, so a machine holding no secret still restores what others built. Linux hosts and sandboxes alone hold that token for Nx, as no other machine reads what a Mac builds. [Nx cache](modules/services/nx-cache.nix) · [Compiler cache](modules/services/compiler-cache.nix)
+Derby exposes Atuin, the cache server, niks3 and OTLP ingest through public Traefik. One cache server holds Nx results, each file of every result once, and the files of sccache, vcpkg and the clang-tidy cache under their request paths at route `compiler-cache`. Once both outgrow the free space of Derby's disk, the entries read longest ago go, whichever kind they are. Reads take no token and writes take the Nx cache token, as a bearer or as the password of any user, so a machine holding no secret still restores what others built. Linux hosts and sandboxes alone hold that token, as no other machine reads what a Mac builds. [Nx cache](modules/services/nx-cache.nix) · [Compiler cache](modules/services/compiler-cache.nix)
 
 GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby.
 
-Grafana and the telemetry stores use tailnet Services. Grafana's Compute, Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix), and Compute holds the alert rules. Grafana keeps its database in its runtime directory, so each start holds the provisioned dashboards, sources and rules alone. Boat's export and Nx in sandboxes send to route `otlp` without a token, and keep the host they state. Each host with Home Manager counts boatparty's run records into metrics. Every host reads Nix's own databases each five minutes for the lookups each binary cache answered and the paths it built or substituted. Derby's nginx logs each request for a cache key to the journal, which the collector counts by store, method and status. Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events and spans of 10 ms or more. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
+Grafana and the telemetry stores use tailnet Services. Grafana's Compute, Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix), and Compute holds the alert rules. Grafana keeps its database in its runtime directory, so each start holds the provisioned dashboards, sources and rules alone. Boat's export and Nx in sandboxes send to route `otlp` without a token, and keep the host they state. Each host with Home Manager counts boatparty's run records into metrics. Every host reads Nix's own databases each five minutes for the lookups each binary cache answered and the paths it built or substituted. The cache server counts its own requests by store, operation and outcome. Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events and spans of 10 ms or more. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
 
 Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token through the upstream automatic uploader. Each host queues fetched sources and the outputs of derivations that neither refuse substitution nor prefer a local build, which leaves out its system, units and Home Manager files. For a build another host sent, the builder queues outputs of 64 MiB or more and the sender queues the rest.
 
