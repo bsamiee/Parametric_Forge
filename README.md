@@ -106,7 +106,8 @@ devSandbox = {
 - Shell entry links `boatparty.toml` at the checkout root, a path each repository lists in `.gitignore`
 - Linked names lead every other `PATH` entry and point to the engine of the host's system profile
 - Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
-- Drivers are `cmake`, `dotnet`, `pnpm`, `uv`, `cargo` and on Linux `swift`, linked in shells holding their toolchain, beside `ty` and `dev-setup`
+- Drivers are `cmake`, `dotnet`, `pnpm`, `uv`, `cargo` and on Linux `swift` and `swiftc`, linked in shells holding their toolchain
+- `ty` and `dev-setup` link beside them
 - `npx` links where a lockfile pins pnpm's packages, and `docker` with `docker = true`
 - `bash`, `git`, `nix`, `sh` and `ssh` never link
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
@@ -186,7 +187,7 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 ### [02.2]-[T3]
 
-Forge installs T3 Nightly on the Mac and declares T3's configuration on every machine with agents. [T3](modules/dev/t3.nix) writes the [managed policy](https://t3.codes/docs/managed-policy) to `/etc/t3code/policy.json` on NixOS agent hosts and to `/Library/Application Support/T3Code/policy.json` on Macs. Each switch renders `~/.t3/service.env` from 1Password and, while T3's server runs, adds each `project` checkout of the [site user](modules/system/users.nix) with `t3 project add`.
+Forge installs T3 Nightly on the Mac and declares T3's configuration on every machine with agents. [T3](modules/dev/t3.nix) writes the [managed policy](https://t3.codes/docs/managed-policy) to `/etc/t3code/policy.json` on NixOS agent hosts and to `/Library/Application Support/T3Code/policy.json` on Macs. Each switch renders `~/.t3/service.env` from 1Password. A switch after the project list, a checkout's presence or T3's state changed adds each `project` checkout of the [site user](modules/system/users.nix) with `t3 project add`, while T3's server runs.
 
 - Locked settings override the app and every project override, and T3 names Forge on each locked control
 - `local.t3.settings.<path>.value` sets a setting `t3 policy settings` lists, in a module for every machine or in a host row's `os` for one
