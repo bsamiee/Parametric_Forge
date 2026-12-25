@@ -6,7 +6,6 @@
 }:
 let
   retire = "clean all --keep 0 --no-gc --no-gcroots";
-  claim = ''exec 9</nix/var/nix/profiles && { flock -n 9 || { echo "redeploy: waiting for another run" >&2; flock 9; }; }'';
 in
 {
   # --- [HOME_MANAGER] -------------------------------------------------------------------
@@ -85,19 +84,16 @@ in
         in
         ''
           ${lib.escapeShellArg name})
-            (( inspect )) || ${
-              if remote then "Lock.remote ${lib.escapeShellArg login}" else "Lock.local"
-            } || return 1
             ${lib.optionalString (!remote) ''
               (( inspect || ! force )) || {
-                mkdir -p -- "''${bypass%/*}" 9<&- || return 1
+                mkdir -p -- "''${bypass%/*}" || return 1
                 active_bypass=$bypass
                 printf '%s\n' "$$" >"$bypass" || return 1
               }
             ''}
-            run_child ${nh} ${os peer} "$action" ${lib.escapeShellArgs args} "$@" 9<&- || return 1
+            run_child ${nh} ${os peer} "$action" ${lib.escapeShellArgs args} "$@" || return 1
             [[ $action == switch && $inspect == 0 ]] || return 0
-            ${post} 9<&- || return 2
+            ${post} || return 2
             ;;
         '';
 
@@ -157,8 +153,6 @@ in
         };
         runtimeInputs = [
           pkgs.coreutils
-          pkgs.flock
-          pkgs.git
           pkgs.jq
           config.programs.parallel.package
           pkgs.openssh
@@ -175,34 +169,9 @@ in
           child_pid=""
           child_target=""
           active_bypass=""
-          claims=${lib.escapeShellArg "${config.xdg.stateHome}/redeploy"}
-          asked=""
-          checkout=""
-          remote_pid=""
-          remote_in=""
-          remote_out=""
-          Lock.release() {
-            [[ -z $remote_out ]] || exec {remote_out}>&-
-            [[ -z $remote_in ]] || exec {remote_in}<&-
-            [[ -z $remote_pid ]] || {
-              kill "$remote_pid" 2>/dev/null || :
-              wait "$remote_pid" 2>/dev/null || :
-            }
-            remote_pid=""
-            remote_in=""
-            remote_out=""
-          }
-          Lock.remote() {
-            coproc Held { exec ssh -T -oControlMaster=no -oControlPath=none "$1" ${lib.escapeShellArg "${claim} && echo && exec cat"} 9<&-; }
-            remote_pid=$!
-            remote_in=''${Held[0]-}
-            remote_out=''${Held[1]-}
-            [[ -n $remote_in ]] && read -r -u "$remote_in"
-          }
           cleanup() {
             [[ -z $active_bypass ]] || rm -f -- "$active_bypass"
             active_bypass=""
-            Lock.release
           }
           on_signal() {
             local -i sig=$BASH_TRAPSIG
@@ -232,30 +201,6 @@ in
             (( status > 128 )) && kill -l "$status" >/dev/null 2>&1 && exit "$status"
             return "$status"
           }
-          Lock.local() {
-            mkdir -p -- "$claims" && exec 9</nix/var/nix/profiles || return 1
-            flock -n 9 || Lock.queue || return
-            printf '%s\n' "$asked" >"$claims/running"
-          }
-          Lock.queue() {
-            exec 8<>"$claims/waiting" || return 1
-            Lock.yield running
-            flock -n 8 || Lock.yield waiting
-            printf '%s\n' "$asked" >"$claims/waiting"
-            echo "redeploy: waiting for another run" >&2
-            run_child flock 8 9<&- || return
-            until flock -w 1 9; do [[ $(<"$claims/waiting") == "$asked" ]] || Lock.yield waiting; done
-            exec 8>&-
-          }
-          Lock.yield() {
-            local held
-            read -r held <"$claims/$1" || return 0
-            [[ -n $asked && -n $held ]] || return 0
-            git -C "$checkout" merge-base --is-ancestor "$asked" "$held" 2>/dev/null || return 0
-            printf 'redeploy: revision %s is %s and holds %s, so this run ends\n' "$held" "$1" "$asked" >&2
-            exit 0
-          }
-
           ${lib.optionalString isDarwin ''
             brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
             Casks.upgrade() (
@@ -280,10 +225,9 @@ in
             Cmd.upgrade() {
               local -i status=0
               (( ! $# )) || { Cmd.help >&2; return 64; }
-              Lock.local || return
-              Jobs.run brew mas xcode 9<&- || status=$?
+              Jobs.run brew mas xcode || status=$?
 
-              clean 9<&- || status=$?
+              clean || status=$?
               return "$status"
             }
           ''}
@@ -407,7 +351,6 @@ in
               printf 'redeploy: local options require ${host.name}\n' >&2
               return 64
             fi
-            read -r asked checkout < <(${nix} flake metadata --json "$NH_FLAKE" | jq -r '"\(.revision // "") \(.locked.url // "" | ltrimstr("file://"))"') || :
             for name in "''${ordered[@]}"; do
               local -i rc=0
               switch_host "$name" "$@" || rc=$?
@@ -431,7 +374,7 @@ in
           }
           Cmd.clean() {
             case $* in
-              "") Lock.local && clean 9<&- ;;
+              "") clean ;;
               -n|--dry) clean "$@" ;;
               *) Cmd.help >&2; return 64 ;;
             esac

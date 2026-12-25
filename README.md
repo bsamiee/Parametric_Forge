@@ -308,7 +308,7 @@ Use `redeploy --help` to list commands and `redeploy switch <host> -- --help` fo
 
 `redeploy switch` runs the checkout's command and selects each target through `nh`. Pass `-- --dry` to inspect a switch. Force and upgrade require the local host among the targets. Force temporarily bypasses matching stamps, leaving the stamps in place. A declined confirmation or a failed switch skips the jobs that follow activation. `redeploy pins` asks Nix to resolve the platform input and compares shell versions only when the locked inputs differ.
 
-Runs targeting one host wait for each other, whichever machine starts them. Each run switches peers in sequence, placing remote builders after their clients and the local host last. Each successful switch prints the active system path and retires old profile generations. A later job can fail while that system stays active. Compare the path with `nix eval --json .#lib.deployment` and the revision in Grafana's Hosts dashboard.
+Each run switches peers in sequence, placing remote builders after their clients and the local host last. Each successful switch prints the active system path and retires old profile generations. A later job can fail while that system stays active. Compare the path with `nix eval --json .#lib.deployment` and the revision in Grafana's Hosts dashboard.
 
 Set `NH_FLAKE=git+file://<checkout>?rev=<sha>` to select a compatible revision. Use `redeploy boot ogden` to stage a change to the agent host's live `/tmp` mount. A later reboot applies the new mount. From a Mac, name the NixOS hosts or pass `redeploy boot --all` for all managed NixOS machines.
 

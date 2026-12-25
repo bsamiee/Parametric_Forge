@@ -129,8 +129,6 @@ in
               [[ -v titles[${item name "ROOT_PASSWORD"}] ]] ||
                 op item create --vault ${vault} --category password --title ${item name "ROOT_PASSWORD"} --generate-password=32,letters,digits >/dev/null
             ''}
-            exec 9<"''${identities%/*}"
-            flock 9
             staged=''${ mktemp "$identities.XXXXXXXX"; }
             jq --indent 4 "''${fields[@]}" '. as $old | .[${builtins.toJSON name}] += $ARGS.named | select(. != $old)' \
               -- "$identities" >"$staged"
@@ -154,7 +152,6 @@ in
       identityInputs = [
         pkgs._1password-cli
         pkgs.coreutils
-        pkgs.flock
         pkgs.gh
         pkgs.git
         pkgs.jq
