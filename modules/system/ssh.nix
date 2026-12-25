@@ -173,6 +173,10 @@ in
         { config, ... }:
         {
 
+          # --- [CLIENT]
+
+          programs.ssh.systemd-ssh-proxy.enable = false;
+
           # --- [OPENSSH]
 
           services.openssh = {
