@@ -275,18 +275,21 @@ let
     }
     // lib.optionalAttrs (row.layout == "archive") { sourceRoot = "."; };
 
-  zlibCli = row: cli row // { buildInputs = lib.optional isLinux final.zlib; };
+  linked = libs: row: cli row // { buildInputs = lib.optionals isLinux libs; };
 
   bundle =
+    {
+      libs ? [ ],
+      wrap ? [ ],
+    }:
     row:
     let
       root = "$out/opt/${row.pname}";
       env = row.bundle.env or [ ];
-      wrap = row.bundle.wrap or [ ];
     in
     {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
-      buildInputs = lib.optionals isLinux ([ final.zlib ] ++ row.bundle.libs or [ ]);
+      buildInputs = lib.optionals isLinux ([ final.zlib ] ++ libs);
       install = ''
         shopt -s extglob
         mkdir -p "${root}"
@@ -341,7 +344,7 @@ let
         installShellCompletion --cmd btm --bash completion/btm.bash --fish completion/btm.fish --zsh completion/_btm
       '';
     };
-    cargo-dylint = zlibCli;
+    cargo-dylint = linked [ final.zlib ];
     chrome-devtools-mcp = {
       nativeBuildInputs = [ bp.makeBinaryWrapper ];
       install = ''
@@ -373,36 +376,26 @@ let
       mkdir -p "$out/bin"
       ln -s ../libexec/docker/cli-plugins/docker-buildx "$out/bin/docker-buildx"
     '';
-    fontspector =
-      row:
-      cli row
-      // {
-        buildInputs = lib.optionals isLinux [
-          final.openssl
-          final.zlib
-        ];
-      };
+    fontspector = linked [
+      final.openssl
+      final.zlib
+    ];
     pandoc.install = ''
       cp -a "$src/." "$out"
       chmod -R u+w "$out"
     '';
-    pkl = zlibCli;
-    rive-cli =
-      row:
-      cli row
-      // {
-        buildInputs = lib.optionals isLinux [
-          final.libglvnd
-          final.libx11
-          final.libxkbcommon
-          final.wayland
-          final.zlib
-        ];
-      };
-    vl-convert = zlibCli;
+    pkl = linked [ final.zlib ];
+    rive-cli = linked [
+      final.libglvnd
+      final.libx11
+      final.libxkbcommon
+      final.wayland
+      final.zlib
+    ];
+    vl-convert = linked [ final.zlib ];
     pnpm_12 =
       row:
-      bundle row
+      bundle { } row
       // {
         passthru.nodejs-slim = bp.nodejs-slim;
       };
@@ -548,41 +541,39 @@ let
     };
     blender-daily-linux =
       row:
-      bundle (
-        lib.recursiveUpdate row {
-          bundle.wrap = [
-            "--suffix"
-            "VK_ADD_DRIVER_FILES"
-            ":"
-            "${final.mesa}/share/vulkan/icd.d/lvp_icd.${hostPlatform.uname.processor}.json"
-            "--set-default"
-            "__EGL_VENDOR_LIBRARY_DIRS"
-            "${final.libglvnd.driverLink}/share/glvnd/egl_vendor.d:${final.mesa}/share/glvnd/egl_vendor.d"
-          ];
-          bundle.libs = with final; [
-            alsa-lib
-            level-zero
-            libdrm
-            libglvnd
-            libice
-            libjack2
-            libpulseaudio
-            libsm
-            libuuid
-            libx11
-            libxcursor
-            libxext
-            libxfixes
-            libxi
-            libxkbcommon
-            libxrandr
-            libxrender
-            libxt
-            ncurses
-            udev
-          ];
-        }
-      )
+      bundle {
+        wrap = [
+          "--suffix"
+          "VK_ADD_DRIVER_FILES"
+          ":"
+          "${final.mesa}/share/vulkan/icd.d/lvp_icd.${hostPlatform.uname.processor}.json"
+          "--set-default"
+          "__EGL_VENDOR_LIBRARY_DIRS"
+          "${final.libglvnd.driverLink}/share/glvnd/egl_vendor.d:${final.mesa}/share/glvnd/egl_vendor.d"
+        ];
+        libs = with final; [
+          alsa-lib
+          level-zero
+          libdrm
+          libglvnd
+          libice
+          libjack2
+          libpulseaudio
+          libsm
+          libuuid
+          libx11
+          libxcursor
+          libxext
+          libxfixes
+          libxi
+          libxkbcommon
+          libxrandr
+          libxrender
+          libxt
+          ncurses
+          udev
+        ];
+      } row
       // {
         runtimeDependencies = [ final.libglvnd ];
         autoPatchelfIgnoreMissingDeps = [
@@ -605,39 +596,31 @@ let
       '';
       buildInputs = lib.optional isLinux final.zlib;
     };
-    energyplus =
-      row:
-      bundle (
-        lib.recursiveUpdate row {
-          bundle.libs = with final; [
-            bzip2
-            fontconfig
-            gdbm
-            libffi
-            libuuid
-            libx11
-            libxcrypt-legacy
-            libxft
-            libxscrnsaver
-            ncurses
-            openssl
-            readline
-            sqlite
-            tcl
-            xz
-          ];
-        }
-      );
-    ifcconvert =
-      row:
-      bundle (
-        lib.recursiveUpdate row {
-          bundle.libs = [
-            final.libglvnd
-            final.sqlite
-          ];
-        }
-      );
+    energyplus = bundle {
+      libs = with final; [
+        bzip2
+        fontconfig
+        gdbm
+        libffi
+        libuuid
+        libx11
+        libxcrypt-legacy
+        libxft
+        libxscrnsaver
+        ncurses
+        openssl
+        readline
+        sqlite
+        tcl
+        xz
+      ];
+    };
+    ifcconvert = bundle {
+      libs = [
+        final.libglvnd
+        final.sqlite
+      ];
+    };
     rhino-compute = deb;
     rhino-linux = deb;
     rhino-sdk-cpp =
@@ -741,7 +724,10 @@ let
         "raw"
         "unpack"
       ];
-      builders = { inherit bundle cli jar; };
+      builders = {
+        inherit cli jar;
+        bundle = bundle { };
+      };
       recipe = lib.toFunction (recipes.${pname} or builders.${
         lib.findFirst (key: row ? ${key}) "cli" [
           "jar"

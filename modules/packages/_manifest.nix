@@ -44,13 +44,13 @@ let
 
   # --- [POWERSHELL_MODULES] -------------------------------------------------------------
 
-  psModules = {
-    ExchangeOnlineManagement = "exchange-online-management";
-    MicrosoftTeams = "microsoft-teams-module";
-    Pester = "pester";
-    "PnP.PowerShell" = "pnp-powershell";
-    PSScriptAnalyzer = "psscriptanalyzer";
-  };
+  psModules = [
+    "ExchangeOnlineManagement"
+    "MicrosoftTeams"
+    "Pester"
+    "PnP.PowerShell"
+    "PSScriptAnalyzer"
+  ];
 
   # --- [MAVEN_JARS] ---------------------------------------------------------------------
 
@@ -156,6 +156,77 @@ let
       stripRoot = false;
       asset = "pnpm-{plat}.tar.gz";
       platforms = targets.node;
+    };
+  };
+
+  # --- [RHINO] --------------------------------------------------------------------------
+
+  rhinoDaily = {
+    kind = "xml";
+    url = "https://files.mcneel.com/rhino/9/mac/updates/commercialBleedingEdgeUpdates.xml";
+    xpath = "channel/item/enclosure";
+    attribute = "{http://www.andymatuschak.org/xml-namespaces/sparkle}version";
+    cadence = "nightly";
+    assetUrl = "https://files.mcneel.com/dujour/dmg/rhino_{ver}.dmg";
+  };
+
+  rhinoSdk = path: platforms: {
+    kind = "rhino-sdk";
+    inherit (rhinoDaily)
+      url
+      cadence
+      xpath
+      attribute
+      ;
+    index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/${path}";
+    download = "https://files.mcneel.com/";
+    inherit platforms;
+  };
+
+  rhinoRepository = {
+    kind = "apt";
+    url = "https://mcneel-packages.s3.amazonaws.com/deb";
+    suite = "stable";
+    component = "main";
+    platforms = {
+      aarch64-linux = "arm64";
+      x86_64-linux = "amd64";
+    };
+  };
+
+  rhinoProject = {
+    kind = "git";
+    url = "https://github.com/mcneel/rhino_sdk_cpp.git";
+    ref = "refs/tags/v*";
+    tagPrefix = "v";
+    versionRegex = "[0-9]+(?:\\.[0-9]+){3}";
+    semverSort = true;
+    unpack = true;
+    assetUrl = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{ver}.tar.gz";
+  };
+
+  # --- [SWIFT_SNAPSHOT] -----------------------------------------------------------------
+
+  swiftBranch = "6.5.x";
+  swiftSnapshot = {
+    kind = "json";
+    cadence = "nightly";
+    url = "https://www.swift.org/api/v1/install/dev/${swiftBranch}/macos.json";
+    items = [ "universal" ];
+    version = [ "dir" ];
+    prefix = "swift-";
+    versionRegex = "${lib.escapeRegex swiftBranch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z]";
+  };
+  swiftHostSources = swiftSnapshot // {
+    pairedWith = "swift-toolchain";
+    assetUrl = "https://raw.githubusercontent.com/swiftlang/swift/swift-{ver}/{plat}";
+    platforms = {
+      "ObservationMacros/Availability.swift" = "lib/Macros/Sources/ObservationMacros/Availability.swift";
+      "ObservationMacros/Extensions.swift" = "lib/Macros/Sources/ObservationMacros/Extensions.swift";
+      "ObservationMacros/ObservableMacro.swift" =
+        "lib/Macros/Sources/ObservationMacros/ObservableMacro.swift";
+      "SwiftInProcPluginServer/InProcPluginServer.swift" =
+        "tools/swift-plugin-server/Sources/SwiftInProcPluginServer/InProcPluginServer.swift";
     };
   };
 
@@ -709,40 +780,14 @@ let
         mainProgram = null;
         description = "Rhino C++ SDK with matching Mac framework stubs";
         homepage = "https://developer.rhino3d.com/guides/cpp/installing-tools-mac/";
-        source = {
-          kind = "rhino-sdk";
-          inherit (rhinoDaily)
-            url
-            cadence
-            xpath
-            attribute
-            ;
-          index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/{month}/rh{series}sdk_";
-          download = "https://files.mcneel.com/";
-          platforms = [ "aarch64-darwin" ];
-        };
+        source = rhinoSdk "{month}/rh{series}sdk_" [ "aarch64-darwin" ];
       };
       rhino-sdk-dotnet = {
         mainProgram = null;
         sourceProvenance = [ "binaryBytecode" ];
         description = "NuGet packages of the RhinoCommon, Grasshopper, and Grasshopper 2 assemblies in the Rhino daily";
         homepage = "https://developer.rhino3d.com/guides/rhinocommon/";
-        source = {
-          kind = "rhino-sdk";
-          inherit (rhinoDaily)
-            url
-            cadence
-            xpath
-            attribute
-            ;
-          index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/{day}/rhino_{line}.";
-          download = "https://files.mcneel.com/";
-          platforms = [
-            "aarch64-darwin"
-            "aarch64-linux"
-            "x86_64-linux"
-          ];
-        };
+        source = rhinoSdk "{day}/rhino_{line}." systems;
       };
       rive-cli = {
         mainProgram = "rive";
@@ -956,39 +1001,6 @@ let
     platforms = targets.dotnet;
   };
 
-  # --- [RHINO] --------------------------------------------------------------------------
-
-  rhinoDaily = {
-    kind = "xml";
-    url = "https://files.mcneel.com/rhino/9/mac/updates/commercialBleedingEdgeUpdates.xml";
-    xpath = "channel/item/enclosure";
-    attribute = "{http://www.andymatuschak.org/xml-namespaces/sparkle}version";
-    cadence = "nightly";
-    assetUrl = "https://files.mcneel.com/dujour/dmg/rhino_{ver}.dmg";
-  };
-
-  rhinoRepository = {
-    kind = "apt";
-    url = "https://mcneel-packages.s3.amazonaws.com/deb";
-    suite = "stable";
-    component = "main";
-    platforms = {
-      aarch64-linux = "arm64";
-      x86_64-linux = "amd64";
-    };
-  };
-
-  rhinoProject = {
-    kind = "git";
-    url = "https://github.com/mcneel/rhino_sdk_cpp.git";
-    ref = "refs/tags/v*";
-    tagPrefix = "v";
-    versionRegex = "[0-9]+(?:\\.[0-9]+){3}";
-    semverSort = true;
-    unpack = true;
-    assetUrl = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{ver}.tar.gz";
-  };
-
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
 
   extensionSources = {
@@ -1052,55 +1064,28 @@ let
     };
   };
 
-  # --- [SWIFT_SNAPSHOT] -----------------------------------------------------------------
-
-  swiftBranch = "6.5.x";
-  swiftSnapshot = {
-    kind = "json";
-    cadence = "nightly";
-    url = "https://www.swift.org/api/v1/install/dev/${swiftBranch}/macos.json";
-    items = [ "universal" ];
-    version = [ "dir" ];
-    prefix = "swift-";
-    versionRegex = "${lib.escapeRegex swiftBranch}-DEVELOPMENT-SNAPSHOT-[0-9-]+-[a-z]";
-  };
-  swiftHostSources = swiftSnapshot // {
-    pairedWith = "swift-toolchain";
-    assetUrl = "https://raw.githubusercontent.com/swiftlang/swift/swift-{ver}/{plat}";
-    platforms = {
-      "ObservationMacros/Availability.swift" = "lib/Macros/Sources/ObservationMacros/Availability.swift";
-      "ObservationMacros/Extensions.swift" = "lib/Macros/Sources/ObservationMacros/Extensions.swift";
-      "ObservationMacros/ObservableMacro.swift" =
-        "lib/Macros/Sources/ObservationMacros/ObservableMacro.swift";
-      "SwiftInProcPluginServer/InProcPluginServer.swift" =
-        "tools/swift-plugin-server/Sources/SwiftInProcPluginServer/InProcPluginServer.swift";
-    };
-  };
-
   # --- [GRAFANA_PLUGINS] ----------------------------------------------------------------
 
-  grafanaPluginSource = id: platformSpecific: {
-    kind = "json";
-    url = "https://grafana.com/api/plugins/${id}/versions";
-    items = [ "items" ];
-    match.status = "active";
-    version = [ "version" ];
-    semverSort = true;
-    asset = {
-      path = [ "packages" ];
-      url = "downloadUrl";
-      digest = "sha256";
-    };
-    platforms =
-      if platformSpecific then removeAttrs targets.goDash [ "aarch64-darwin" ] else { "" = "any"; };
-  };
   grafanaPlugins = {
-    jaeger = true;
-    victoriametrics-logs-datasource = false;
+    jaeger = removeAttrs targets.goDash [ "aarch64-darwin" ];
+    victoriametrics-logs-datasource."" = "any";
   };
   grafanaPluginSources = lib.mapAttrs' (
-    id: platformSpecific:
-    lib.nameValuePair "grafana-plugin-${id}" (grafanaPluginSource id platformSpecific)
+    id: platforms:
+    lib.nameValuePair "grafana-plugin-${id}" {
+      kind = "json";
+      url = "https://grafana.com/api/plugins/${id}/versions";
+      items = [ "items" ];
+      match.status = "active";
+      version = [ "version" ];
+      semverSort = true;
+      asset = {
+        path = [ "packages" ];
+        url = "downloadUrl";
+        digest = "sha256";
+      };
+      inherit platforms;
+    }
   ) grafanaPlugins;
 
   # --- [SOURCES] ------------------------------------------------------------------------
@@ -1114,12 +1099,12 @@ let
   };
   sources = lib.mapAttrs (_: source: { kind = "github"; } // source) (
     lib.mapAttrs (_: def: def.source) packageDefs
-    // lib.mapAttrs' (
-      id: pin:
+    // lib.genAttrs psModules (
+      id:
       let
         odata = "http://schemas.microsoft.com/ado/2007/08/dataservices";
       in
-      lib.nameValuePair pin {
+      {
         kind = "xml";
         url = "https://www.powershellgallery.com/api/v2/Packages()?$filter=Id%20eq%20%27${id}%27%20and%20IsAbsoluteLatestVersion";
         xpath = "{http://www.w3.org/2005/Atom}entry/{${odata}/metadata}properties";
@@ -1128,7 +1113,7 @@ let
         algorithmXpath = "{${odata}}PackageHashAlgorithm";
         assetUrl = "https://www.powershellgallery.com/api/v2/package/${id}/{ver}";
       }
-    ) psModules
+    )
     // extensionSources
     // grafanaPluginSources
     // guestSources
@@ -1185,7 +1170,7 @@ in
     }
   ) packageDefs;
 
-  tools.powershell = lib.mapAttrs (name: pin: pins.${pin} // { inherit name; }) psModules;
+  tools.powershell = lib.genAttrs psModules (name: pins.${name} // { inherit name; });
   tools.dotnet = lib.mapAttrs (name: nugetName: pins.${name} // { inherit nugetName; }) dotnetTools;
   grafanaPlugins = lib.mapAttrs (id: _: pins."grafana-plugin-${id}") grafanaPlugins;
 }

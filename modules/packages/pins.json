@@ -1,4 +1,29 @@
 {
+    "ExchangeOnlineManagement": {
+        "hash": "sha256-C0EmVrdY2OpXl4rz6mzSjbhEMxjIbPUjdVRdQ0HpdZE=",
+        "url": "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1",
+        "version": "3.11.1"
+    },
+    "MicrosoftTeams": {
+        "hash": "sha256-1rtf3z+g8o/6MKxr78GTItUSUExaasnko4IpfgwjzfQ=",
+        "url": "https://www.powershellgallery.com/api/v2/package/MicrosoftTeams/8.1.1-preview",
+        "version": "8.1.1-preview"
+    },
+    "PSScriptAnalyzer": {
+        "hash": "sha256-FOY0yCjrmO+59AspGLqQ8TntXszfZjoqdHc22ZaZXWA=",
+        "url": "https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/1.25.0",
+        "version": "1.25.0"
+    },
+    "Pester": {
+        "hash": "sha256-y2CXKs6UfG9Mo3tNMv75G0m/wxe8Omb933TUGT/Co6I=",
+        "url": "https://www.powershellgallery.com/api/v2/package/Pester/6.3.0",
+        "version": "6.3.0"
+    },
+    "PnP.PowerShell": {
+        "hash": "sha512-T8pq/1/DZyIva5YrZ3G1AU15LRkWyYm2LAmo1Dx+r5pEfJtEyAZLLAYmw2EuIs/eyvlxOI9RYp752Z0d0VmlTg==",
+        "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.99.6-nightly",
+        "version": "3.99.6-nightly"
+    },
     "app-store-connect": {
         "assets": {
             "aarch64-darwin": {
@@ -406,11 +431,6 @@
         "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/errorprone/error_prone_core/2.54.0/error_prone_core-2.54.0-with-dependencies.jar",
         "version": "2.54.0"
     },
-    "exchange-online-management": {
-        "hash": "sha256-C0EmVrdY2OpXl4rz6mzSjbhEMxjIbPUjdVRdQ0HpdZE=",
-        "url": "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1",
-        "version": "3.11.1"
-    },
     "expression": {
         "hash": "sha256-mycKdYWECoz/Q6cHdYufPDnXlDhKRaNeGLQXUV4w/3k=",
         "url": "https://files.pythonhosted.org/packages/01/32/cb21e3c6330b55f2ced893105d0cbb11925d3c6b87a1839168b5c2d35650/expression-7.0.0-py3-none-any.whl",
@@ -617,11 +637,6 @@
         },
         "version": "0.12.3"
     },
-    "microsoft-teams-module": {
-        "hash": "sha256-1rtf3z+g8o/6MKxr78GTItUSUExaasnko4IpfgwjzfQ=",
-        "url": "https://www.powershellgallery.com/api/v2/package/MicrosoftTeams/8.1.1-preview",
-        "version": "8.1.1-preview"
-    },
     "mq": {
         "assets": {
             "aarch64-darwin": {
@@ -705,11 +720,6 @@
         },
         "version": "0.1.4"
     },
-    "pester": {
-        "hash": "sha256-y2CXKs6UfG9Mo3tNMv75G0m/wxe8Omb933TUGT/Co6I=",
-        "url": "https://www.powershellgallery.com/api/v2/package/Pester/6.3.0",
-        "version": "6.3.0"
-    },
     "pkl": {
         "assets": {
             "aarch64-darwin": {
@@ -736,11 +746,6 @@
         "hash": "sha256-62yX5OnWGOKu1BVqg/jzHxlxpLPVoHxKoMm+a36Ih1o=",
         "url": "https://github.com/apple/pkl-vscode/releases/download/0.25.2/pkl-vscode-0.25.2.vsix",
         "version": "0.25.2"
-    },
-    "pnp-powershell": {
-        "hash": "sha512-T8pq/1/DZyIva5YrZ3G1AU15LRkWyYm2LAmo1Dx+r5pEfJtEyAZLLAYmw2EuIs/eyvlxOI9RYp752Z0d0VmlTg==",
-        "url": "https://www.powershellgallery.com/api/v2/package/PnP.PowerShell/3.99.6-nightly",
-        "version": "3.99.6-nightly"
     },
     "pnpm": {
         "assets": {
@@ -775,11 +780,6 @@
             }
         },
         "version": "12.30.1"
-    },
-    "psscriptanalyzer": {
-        "hash": "sha256-FOY0yCjrmO+59AspGLqQ8TntXszfZjoqdHc22ZaZXWA=",
-        "url": "https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/1.25.0",
-        "version": "1.25.0"
     },
     "pulumi": {
         "assets": {
