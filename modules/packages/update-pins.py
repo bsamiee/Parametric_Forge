@@ -8,8 +8,7 @@
 """Update flake inputs, generated files, release pins, tool locks, nix-update recipes, actions, and local casks."""
 
 import argparse
-from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import AsyncExitStack, contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from enum import auto, StrEnum
@@ -23,7 +22,6 @@ import subprocess
 import sys
 from typing import Self
 lazy import base64
-lazy import fcntl
 lazy import hashlib
 lazy import shutil
 lazy import tempfile
@@ -561,44 +559,28 @@ async def collect_failures(tasks: Iterable[tuple[str, Callable[[], Awaitable[Seq
     return tuple(failure for outcome in outcomes for failure in ((outcome.error,) if isinstance(outcome, Error) else () if outcome.ok is None else outcome.ok))
 
 
-@contextmanager
-def locked(path: Path, /) -> Generator[None]:
-    """Hold an exclusive advisory lock on path and close its descriptor on every exit."""
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
-
-
-async def whole(
-    root: Path, env: Mapping[str, str], locks: dict[Path, anyio.Lock], paths: Sequence[str], step: Callable[[], Awaitable[Sequence[StageFailure] | None]], /
-) -> Sequence[StageFailure] | None:
+async def whole(root: Path, env: Mapping[str, str], paths: Sequence[str], step: Callable[[], Awaitable[Sequence[StageFailure] | None]], /) -> Sequence[StageFailure] | None:
     """Run one update unit, returning the files under its paths to their state before it unless every part succeeds."""
 
     async def present() -> dict[Path, bytes]:
         names = (await run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths, cwd=root, env=env)).split("\0")
         return {file: file.read_bytes() for name in names if name and (file := root / name).is_file()}
 
-    async with AsyncExitStack() as stack:
-        for key in sorted({(root / path).resolve() for path in paths}):
-            await stack.enter_async_context(locks.setdefault(key, anyio.Lock()))
-        held = await present()
-        complete = False
-        try:
-            failures = await step()
-            complete = failures is None or not failures
-            return failures
-        finally:
-            if not complete:
-                with anyio.CancelScope(shield=True):
-                    current = await present()
-                    for file in current.keys() - held.keys():
-                        file.unlink(missing_ok=True)
-                    for file, content in held.items() - current.items():
-                        file.parent.mkdir(parents=True, exist_ok=True)
-                        file.write_bytes(content)
+    held = await present()
+    complete = False
+    try:
+        failures = await step()
+        complete = failures is None or not failures
+        return failures
+    finally:
+        if not complete:
+            with anyio.CancelScope(shield=True):
+                current = await present()
+                for file in current.keys() - held.keys():
+                    file.unlink(missing_ok=True)
+                for file, content in held.items() - current.items():
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_bytes(content)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1040,7 +1022,7 @@ async def write_generated(root: Path, r: Resolver, /) -> None:
 
 
 async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], cadence: Cadence, /) -> tuple[StageFailure, ...]:
-    """Resolve selected pins matching pattern and cadence, writing accepted changes and pruning dropped rows."""
+    """Resolve selected pins matching pattern and cadence, writing accepted changes over the file as it then stands and pruning dropped rows."""
     path = root / cfg.pins
     pins = msgspec.json.decode(path.read_bytes(), type=dict[str, Pin])
     selected = {name: source for name, source in cfg.spec.items() if pattern.search(name) and cadence.matches(nightly=source.is_nightly)}
@@ -1057,8 +1039,8 @@ async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[
     }
     changed = {name: pin for name, pin in accepted.items() if name not in split.keys() | split.values()}
     sys.stdout.writelines(f"{name}: {pins[name].version if name in pins else '<new>'} -> {pin.version}\n" for name, pin in changed.items())
-    prune_dropped = not pattern.pattern and cadence is Cadence.ALL
-    held = {name: pin for name, pin in pins.items() if name in cfg.spec} if prune_dropped else pins
+    latest = msgspec.json.decode(path.read_bytes(), type=dict[str, Pin])
+    held = {name: pin for name, pin in latest.items() if name in cfg.spec} if not pattern.pattern and cadence is Cadence.ALL else latest
     merged = msgspec.to_builtins(held | changed)
     written(path, msgspec.json.format(msgspec.json.encode(merged, order="sorted"), indent=4).decode() + "\n", "release pins", dry_run=r.dry_run)
     return (
@@ -1073,7 +1055,6 @@ async def update_tools(
     """Upgrade selected recipe locks, refreshing pnpm store hashes and uv git source hashes."""
     matching = tuple(row for row in cfg.locks if pattern.search(row.recipe) or pattern.search(row.dir))
     rows = {kind: tuple(row for row in matching if row.kind is kind) for kind in LockKind}
-    locks: dict[Path, anyio.Lock] = {}
 
     async def moved(row: LockRow) -> bool:
         lock = root / row.dir / row.kind
@@ -1122,20 +1103,19 @@ async def update_tools(
         *(
             (
                 f"tools:{row.dir}",
-                partial(whole, root, env, locks, (f"{row.dir}/{row.kind}",), partial(effect, "cargo", "update", "--manifest-path", f"{row.dir}/Cargo.toml", cwd=root, env=env, dry_run=dry_run)),
+                partial(whole, root, env, (f"{row.dir}/{row.kind}",), partial(effect, "cargo", "update", "--manifest-path", f"{row.dir}/Cargo.toml", cwd=root, env=env, dry_run=dry_run)),
             )
             for row in rows[LockKind.CARGO]
             if f"{row.dir}/Cargo.toml" not in deferred_manifests
         ),
-        *((f"tools:{pnpm_root}", partial(whole, root, env, locks, (pnpm_root,), partial(pnpm_update, pnpm_root))) for pnpm_root in dict.fromkeys(row.root for row in rows[LockKind.PNPM])),
-        *((f"tools:{uv_root}", partial(whole, root, env, locks, (uv_root,), partial(uv_update, uv_root))) for uv_root in dict.fromkeys(row.root for row in rows[LockKind.UV])),
+        *((f"tools:{pnpm_root}", partial(whole, root, env, (pnpm_root,), partial(pnpm_update, pnpm_root))) for pnpm_root in dict.fromkeys(row.root for row in rows[LockKind.PNPM])),
+        *((f"tools:{uv_root}", partial(whole, root, env, (uv_root,), partial(uv_update, uv_root))) for uv_root in dict.fromkeys(row.root for row in rows[LockKind.UV])),
     ))
 
 
 async def update_packages(root: Path, cfg: Config, env: Mapping[str, str], selected: Sequence[str], named: Sequence[str], /, *, jobs: int, dry_run: bool) -> tuple[StageFailure, ...]:
     """Run each selected recipe's updateScript, then sync crates linked to its release."""
     limit = anyio.CapacityLimiter(jobs)
-    locks: dict[Path, anyio.Lock] = {}
 
     async def update_one(name: str) -> None:
         async with limit:
@@ -1152,7 +1132,7 @@ async def update_packages(root: Path, cfg: Config, env: Mapping[str, str], selec
 
     return (
         *(StageFailure(label=name, detail=f"no recipe with an updateScript on {cfg.system}") for name in named if name not in cfg.recipes),
-        *await collect_failures((name, partial(whole, root, env, locks, paths(name), partial(update_one, name))) for name in selected),
+        *await collect_failures((name, partial(whole, root, env, paths(name), partial(update_one, name))) for name in selected),
     )
 
 
@@ -1236,41 +1216,40 @@ async def updated(args: argparse.Namespace, /) -> int:
     """Run selected stages in Mode order and report every expected failure."""
     root = Path((await run("git", "rev-parse", "--show-toplevel")).strip())
     cfg = msgspec.json.decode(args.config.read_bytes(), type=Config)
-    with locked((root / cfg.pins).parent):
-        explicit = set(args.modes) | ({Mode.PACKAGES} if args.packages else set())
-        selected = explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.GENERATED, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set())
-        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or (await run("gh", "auth", "token", check=False)).strip()
-        env = frozendict(os.environ | ({"GITHUB_TOKEN": token} if token else {}))
-        limiter = anyio.CapacityLimiter(REQUEST_CONCURRENCY)
-        recipes = (
-            tuple(name for name in args.packages if name in cfg.recipes)
-            if args.packages
-            else tuple(name for name, recipe in cfg.recipes.items() if args.filter.search(name) and args.cadence.matches(nightly=recipe.is_nightly))
-        )
-        deferred_manifests = frozenset(link.manifest for name, link in cfg.crate_links.items() if name in recipes) if Mode.PACKAGES in selected else frozenset()
+    explicit = set(args.modes) | ({Mode.PACKAGES} if args.packages else set())
+    selected = explicit or {Mode.PINS, Mode.TOOLS, Mode.PACKAGES, Mode.GENERATED, Mode.ACTIONS} | ({Mode.CASKS} if shutil.which("brew") is not None else set())
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or (await run("gh", "auth", "token", check=False)).strip()
+    env = frozendict(os.environ | ({"GITHUB_TOKEN": token} if token else {}))
+    limiter = anyio.CapacityLimiter(REQUEST_CONCURRENCY)
+    recipes = (
+        tuple(name for name in args.packages if name in cfg.recipes)
+        if args.packages
+        else tuple(name for name, recipe in cfg.recipes.items() if args.filter.search(name) and args.cadence.matches(nightly=recipe.is_nightly))
+    )
+    deferred_manifests = frozenset(link.manifest for name, link in cfg.crate_links.items() if name in recipes) if Mode.PACKAGES in selected else frozenset()
 
-        async with httpx.AsyncClient(
-            http2=True,
-            follow_redirects=True,
-            timeout=60,
-            headers={"User-Agent": "update-pins"},
-            limits=httpx.Limits(max_connections=REQUEST_CONCURRENCY * 2, max_keepalive_connections=REQUEST_CONCURRENCY),
-        ) as client:
-            r = Resolver(client=client, limiter=limiter, dry_run=args.dry_run, nixpkgs=cfg.nixpkgs, env=env)
-            stages: Mapping[Mode, Callable[[], Awaitable[Sequence[StageFailure] | None]]] = {
-                Mode.PINS: partial(update_pins, root, cfg, r, args.filter, args.cadence),
-                Mode.TOOLS: partial(update_tools, root, cfg, env, limiter, args.filter, deferred_manifests, dry_run=args.dry_run),
-                Mode.PACKAGES: partial(update_packages, root, cfg, env, recipes, args.packages, jobs=args.jobs, dry_run=args.dry_run),
-                Mode.GENERATED: partial(write_generated, root, r),
-                Mode.ACTIONS: partial(update_actions, root, cfg, env, dry_run=args.dry_run),
-                Mode.CASKS: partial(update_casks, root, cfg, env, args.filter, dry_run=args.dry_run),
-            }
-            relocked = await caught(str(Mode.FLAKE), partial(update_flake, root, r, args.filter)) if Mode.FLAKE in selected else Ok(frozenset[Mode]())
-            later = selected | relocked.default_value(frozenset())
-            failures = (
-                *relocked.swap().map(lambda failure: (failure,)).default_value(()),
-                *[failure for mode in stages if mode in later for failure in await collect_failures(((str(mode), stages[mode]),))],
-            )
+    async with httpx.AsyncClient(
+        http2=True,
+        follow_redirects=True,
+        timeout=60,
+        headers={"User-Agent": "update-pins"},
+        limits=httpx.Limits(max_connections=REQUEST_CONCURRENCY * 2, max_keepalive_connections=REQUEST_CONCURRENCY),
+    ) as client:
+        r = Resolver(client=client, limiter=limiter, dry_run=args.dry_run, nixpkgs=cfg.nixpkgs, env=env)
+        stages: Mapping[Mode, Callable[[], Awaitable[Sequence[StageFailure] | None]]] = {
+            Mode.PINS: partial(update_pins, root, cfg, r, args.filter, args.cadence),
+            Mode.TOOLS: partial(update_tools, root, cfg, env, limiter, args.filter, deferred_manifests, dry_run=args.dry_run),
+            Mode.PACKAGES: partial(update_packages, root, cfg, env, recipes, args.packages, jobs=args.jobs, dry_run=args.dry_run),
+            Mode.GENERATED: partial(write_generated, root, r),
+            Mode.ACTIONS: partial(update_actions, root, cfg, env, dry_run=args.dry_run),
+            Mode.CASKS: partial(update_casks, root, cfg, env, args.filter, dry_run=args.dry_run),
+        }
+        relocked = await caught(str(Mode.FLAKE), partial(update_flake, root, r, args.filter)) if Mode.FLAKE in selected else Ok(frozenset[Mode]())
+        later = selected | relocked.default_value(frozenset())
+        failures = (
+            *relocked.swap().map(lambda failure: (failure,)).default_value(()),
+            *[failure for mode in stages if mode in later for failure in await collect_failures(((str(mode), stages[mode]),))],
+        )
 
     sys.stderr.writelines(f"{failure.label}: {failure.detail}\n" for failure in failures)
     sys.stderr.writelines(f"update-pins failed for: {' '.join(failure.label for failure in failures)}\n" for _ in failures[:1])
