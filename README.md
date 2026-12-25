@@ -204,7 +204,7 @@ Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the 
 
 Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. A linked machine has its own checkout.
 
-Give dedicated Linux agent hosts the highest [load balancing](https://t3.codes/docs/remote-access#balance-new-threads-across-machines) preference and set interactive workstations to Manual only. Each client stores these preferences and applies them to threads opened in it. `delegate_task` reads none of them and starts a delegate on its lead's machine unless the call names another, so a session started on a Mac keeps its agents there. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
+Give dedicated Linux agent hosts the highest [load balancing](https://t3.codes/docs/remote-access#balance-new-threads-across-machines) preference and set interactive workstations to Manual only. Each client stores these preferences and applies them to threads opened in it. `delegate_task` reads none of them and starts a delegate on its lead's machine unless the call names another, so a session started on a Mac keeps its agents there. Linux agent hosts run agents in systemd scopes with no memory limit of their own. `systemd-oomd` ends the control group reclaiming most memory once every task of a slice waits on memory 80% of the time for 20 seconds. It ends a group holding over 5% of swap, largest first, once memory and swap are both 90% used.
 
 - Start sessions on a Linux agent host, Swift, Metal and Rhino work included, and reach Mac builds and suites through `run-on`
 - Start a session on a Mac where its agent drives desktop apps there
@@ -221,7 +221,7 @@ Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXY
 
 On each T3 server, open Providers → Usage providers → [Add hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub). Use the Claude instance's `ANTHROPIC_BASE_URL` and enter the management key from 1Password as a **Value**. T3 stores it locally so a service account read limit cannot interrupt usage reports. Update that value on each server when the key changes. Paired devices use the server's hub.
 
-[Claude Seat Pacer](https://github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/blob/v0.10.1/docs/how-it-picks.md) chooses a Claude account for each session and subagent. It reads response headers and refreshes each account's usage every two minutes. When a reset restores capacity early, it can clear that account's stale quota hold. [CLIProxyAPI](https://help.router-for.me/configuration/options) keeps Codex on round-robin routing with session affinity. Each account has its own limits.
+[Claude Seat Pacer](https://github.com/yuya-iwabuchi/cpa-plugin-claude-seat-pacer/blob/v0.10.1/docs/how-it-picks.md) chooses a Claude account for each session and subagent. It reads response headers and refreshes each account's usage every 2 minutes. When a reset restores capacity early, it can clear that account's stale quota hold. [CLIProxyAPI](https://help.router-for.me/configuration/options) keeps Codex on round-robin routing with session affinity. Each account has its own limits.
 
 After changing the transport, let active turns finish and reopen the provider. The running Codex app server keeps its previous configuration.
 
