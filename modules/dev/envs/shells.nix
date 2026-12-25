@@ -583,6 +583,7 @@ let
                 // {
                   run = stated.run // {
                     local = sourceCalls ++ stated.run.local or [ ];
+                    own = lib.optional sandbox.docker (program pkgs.local.docker-client) ++ stated.run.own or [ ];
                   };
                   setup = [
                     store
