@@ -102,9 +102,13 @@
           {
             devShellInputs =
               let
-                files =
-                  lib.filesystem.listFilesRecursive ./modules ++ lib.filesystem.listFilesRecursive ./packages
-                  |> map (path: lib.removePrefix "${toString ./.}/" (toString path));
+                sources = lib.fileset.unions [
+                  ./modules
+                  ./packages
+                ];
+                named =
+                  files:
+                  map (file: lib.removePrefix "./" (lib.path.removePrefix ./. file)) (lib.fileset.toList files);
               in
               {
                 list = lib.unique (
@@ -112,21 +116,23 @@
                     "modules"
                     "packages"
                   ]
-                  ++ map dirOf files
+                  ++ map dirOf (named sources)
                 );
-                read =
-                  files
-                  |> lib.filter (
-                    path:
-                    lib.any (suffix: lib.hasSuffix suffix (toString path)) [
-                      ".nix"
-                      ".patch"
-                      ".toml"
-                      ".json"
-                      ".yaml"
-                      ".lock"
-                    ]
-                  );
+                read = named (
+                  lib.fileset.intersection sources (
+                    lib.fileset.fileFilter (
+                      file:
+                      lib.any file.hasExt [
+                        "nix"
+                        "patch"
+                        "toml"
+                        "json"
+                        "yaml"
+                        "lock"
+                      ]
+                    ) ./.
+                  )
+                );
               };
             devEnvs = {
               default = {
