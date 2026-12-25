@@ -1,7 +1,3 @@
-{ config, ... }:
-let
-  inherit (config.local) manifest;
-in
 {
   flake.modules = {
 
@@ -48,14 +44,6 @@ in
         # --- [NUGET]
 
         nugetCache = "${xdg.cacheHome}/nuget";
-
-        # --- [DOTNET_TOOLS]
-
-        dotnetTools =
-          manifest.tools.dotnet
-          |> lib.filterAttrs (_: row: !(row.envOnly or false))
-          |> lib.attrNames
-          |> map (name: pkgs.local.${name});
       in
       {
 
@@ -86,7 +74,7 @@ in
 
         # --- [PACKAGES]
 
-        home.packages = dotnetTools ++ [ dotnetSdk ];
+        home.packages = [ dotnetSdk ];
 
         # --- [DOTNET]
 
