@@ -9,8 +9,8 @@
       "media"
       "cliproxyapi"
     ];
-    cores = 4;
-    jobs = 1;
+    cores = 8;
+    jobs = 2;
     sandboxes = { };
     stateVersion = {
       os = 7;
