@@ -13,9 +13,10 @@ let
   toml = path: fromTOML (text path);
   json = path: lib.optionalAttrs (exists path) (builtins.fromJSON (text path));
   keyed =
-    parse: keys: path:
+    parse: named: path:
     let
       document = parse path;
+      keys = map (lib.splitString ".") named;
     in
     {
       input = { inherit path keys; };
@@ -26,32 +27,22 @@ let
       );
     };
   documents = {
-    dotnet = keyed json [ [ "sdk" ] ] "global.json";
+    cargo =
+      project: keyed toml [ "build.build-dir" "build.target-dir" ] "${project}/.cargo/config.toml";
+    dotnet = keyed json [ "sdk" ] "global.json";
     node = keyed json [
-      [ "devEngines" ]
-      [ "engines" ]
-      [ "packageManager" ]
+      "devEngines"
+      "engines"
+      "packageManager"
     ] "package.json";
     python =
       project:
       keyed toml [
-        [
-          "project"
-          "requires-python"
-        ]
-        [
-          "tool"
-          "uv"
-          "environments"
-        ]
-        [
-          "tool"
-          "uv"
-          "workspace"
-          "members"
-        ]
+        "project.requires-python"
+        "tool.uv.environments"
+        "tool.uv.workspace.members"
       ] "${project}/pyproject.toml";
-    rust = project: keyed toml [ [ "toolchain" ] ] "${project}/rust-toolchain.toml";
+    rust = project: keyed toml [ "toolchain" ] "${project}/rust-toolchain.toml";
   };
   major = range: lib.mapNullable lib.head (builtins.match "[^0-9]*([0-9]+).*" range);
   first = lib.findFirst (value: value != null) null;
@@ -536,7 +527,7 @@ in
     sandbox =
       spec:
       let
-        build = (toml "${spec.project}/.cargo/config.toml").build or { };
+        build = (documents.cargo spec.project).value.build or { };
         buildFolder = build.build-dir or null;
       in
       lib.optionalAttrs (exists "${spec.project}/Cargo.lock") {
@@ -643,21 +634,9 @@ in
         };
       in
       {
-        read = [
-          (documents.rust spec.project).input
-          {
-            path = "${spec.project}/.cargo/config.toml";
-            keys = [
-              [
-                "build"
-                "build-dir"
-              ]
-              [
-                "build"
-                "target-dir"
-              ]
-            ];
-          }
+        read = map (document: (document spec.project).input) [
+          documents.rust
+          documents.cargo
         ];
         find = [ "${spec.project}/Cargo.lock" ];
         drivers = [ selected.availableComponents.cargo ];

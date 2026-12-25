@@ -14,7 +14,6 @@
       inherit ((toolchainsFor pkgs).node) settings;
       compileCache = "${xdg.cacheHome}/node-compile-cache";
       storeDir = "${xdg.cacheHome}/pnpm/store";
-      pnpm = lib.getExe config.programs.pnpm.package;
     in
     {
 
@@ -26,7 +25,7 @@
           lib.concatMapAttrsStringSep " " (name: value: "${name}=${lib.escapeShellArg value}") (
             settings // { PNPM_CONFIG_STORE_DIR = storeDir; }
           )
-        } ${pnpm} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
+        } ${lib.getExe config.programs.pnpm.package} --dir ${lib.escapeShellArg xdg.cacheHome} store prune --reporter=append-only";
       };
 
       # --- [PACKAGES] -------------------------------------------------------------------

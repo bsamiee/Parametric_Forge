@@ -600,7 +600,7 @@ let
                     ++ lib.concatMap prepare groups
                     ++ stated.ensure or [ ];
                   service = sandboxed (sandboxServices target.pkgs) ++ stated.service or [ ];
-                  base = stated.base or { } // {
+                  base = stated.base // {
                     warm = "${warm}\n${pack}";
                   };
                 }
