@@ -94,7 +94,25 @@
              preprocessor_cache_entry_hash_key(
 --- a/src/compiler/compiler.rs
 +++ b/src/compiler/compiler.rs
-@@ -1552,8 +1552,8 @@ fn is_rustc_like<P: AsRef<Path>>(p: P) -> bool {
+@@ -834,7 +834,16 @@ where
+                         compiler_result,
+                     ));
+                 }
+-                if cacheable != Cacheable::Yes {
++                let is_abridged = memchr::memmem::find(
++                    &compiler_result.stderr,
++                    br#""$message_type":"diagnostic""#,
++                )
++                .is_some()
++                    && arguments
++                        .iter()
++                        .filter_map(|arg| arg.to_str())
++                        .any(|arg| arg.starts_with("--json") && arg.contains("diagnostic-short"));
++                if cacheable != Cacheable::Yes || is_abridged {
+                     // Not cacheable
+                     debug!(
+                         "[{}]: Compiled in {}, but not cacheable",
+@@ -1552,8 +1561,8 @@ fn is_rustc_like<P: AsRef<Path>>(p: P) -> bool {
              .file_stem()
              .map(|s| s.to_string_lossy().to_lowercase())
              .as_deref(),
