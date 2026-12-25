@@ -417,24 +417,14 @@
                      (inputs, sources, outputs)
                  }
              };
-@@ -2322,6 +2402,9 @@ where
-         // by cargo: --extern, -L, --cfg. We'll filter those out, sort them,
-         // and append them to the rest of the arguments.
-         let args = {
-+            let is_silent = os_string_arguments.iter().any(|(arg, val)| {
-+                arg == "--cap-lints" && val.as_deref().is_some_and(|val| val == "allow")
-+            });
-             let (mut sortables, rest): (Vec<_>, Vec<_>) = os_string_arguments
-                 .iter()
-                 // We exclude a few arguments from the hash:
-@@ -2347,9 +2430,17 @@ where
+@@ -2347,9 +2427,17 @@ where
              sortables.sort();
              rest.into_iter()
                  .chain(sortables)
 -                .flat_map(|(arg, val)| iter::once(arg).chain(val.as_ref()))
 +                .flat_map(|(arg, val)| {
 +                    let val = val.as_deref().map(|val| match val.to_str() {
-+                        Some(json) if is_silent && arg == "--json" => {
++                        Some(json) if arg == "--json" => {
 +                            Cow::Owned(json.replace(",diagnostic-short", "").into())
 +                        }
 +                        _ => Cow::Borrowed(val),
@@ -447,7 +437,7 @@
                      a
                  })
          };
-@@ -2379,15 +2470,7 @@ where
+@@ -2379,15 +2467,7 @@ where
          //    env-deps: a build script's `OUT_DIR` lives there, outside any checkout.
          //    Also with SCCACHE_BASEDIRS_GIT_ROOT on, even when it finds no root.
          env_deps.sort();
@@ -464,7 +454,7 @@
          for (var, val) in env_deps.iter() {
              var.hash(&mut HashToDigest { digest: &mut m });
              let Some(val) = val else {
-@@ -2399,9 +2482,18 @@ where
+@@ -2399,9 +2479,18 @@ where
              m.update(b"=");
              if verbatim(var) {
                  val.hash(&mut HashToDigest { digest: &mut m });
@@ -485,7 +475,7 @@
              }
          }
          let mut env_vars: Vec<_> = env_vars
-@@ -2413,30 +2505,23 @@ where
+@@ -2413,30 +2502,23 @@ where
              .collect();
          env_vars.sort();
          for (var, val) in env_vars.iter() {
@@ -529,7 +519,7 @@
              var.hash(&mut HashToDigest { digest: &mut m });
              m.update(b"=");
              strip_basedirs_os(val, &basedirs).hash(&mut HashToDigest { digest: &mut m });
-@@ -2463,13 +2548,6 @@ where
+@@ -2463,13 +2545,6 @@ where
          // rmeta.
          //
          // This can go away once the above rustc PR makes it in.
@@ -543,7 +533,7 @@
          if emit_generates_only_metadata {
              outputs.retain(|o| o.ends_with(".rlib") || o.ends_with(".rmeta"));
          }
-@@ -2708,7 +2786,7 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
+@@ -2708,7 +2783,7 @@ impl<T: CommandCreatorSync> Compilation<T> for RustCompilation {
                  return None;
              }
              // The linker is local.
@@ -552,7 +542,7 @@
                  return None;
              }
  
-@@ -3630,6 +3708,7 @@ mod test {
+@@ -3630,6 +3705,7 @@ mod test {
      use super::*;
  
      use crate::compiler::*;
