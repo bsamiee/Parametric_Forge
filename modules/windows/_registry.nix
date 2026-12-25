@@ -41,16 +41,17 @@
   };
   ${environmentKey} =
     lib.filterAttrs (name: _: lib.hasInfix "TELEMETRY" name) config.home.sessionVariables
+    // lib.getAttrs [
+      "DOTNET_CLI_USE_MSBUILD_SERVER"
+      "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE"
+      "DOTNET_NOLOGO"
+      "DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK"
+      "POWERSHELL_UPDATECHECK"
+    ] config.home.sessionVariables
     |> lib.mapAttrs (_: toString)
     |> lib.mergeAttrs (
       {
-        DOTNET_CLI_TELEMETRY_OPTOUT = "1";
-        DOTNET_CLI_USE_MSBUILD_SERVER = "0";
-        DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = "true";
-        DOTNET_NOLOGO = "1";
-        DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK = "1";
         POWERSHELL_TELEMETRY_OPTOUT = "1";
-        POWERSHELL_UPDATECHECK = "Off";
       }
       // lib.genAttrs (lib.concatMap (launchers: launchers (lib.systems.elaborate row.system)) (
         lib.catAttrs "launchers" (lib.attrValues toolchains)
