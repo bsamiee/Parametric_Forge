@@ -173,6 +173,7 @@ A Mac runs one build, suite or install of its agents at a time, at utility prior
 - `build-lock <command>` runs any other heavy program under it (Blender, a script of several builds)
 - `cat ~/.local/state/build.lock` names the process, folder and command that last took it
 - Queries and servers (`nx show`, `nx serve`, `dotnet --info`) take no lock
+- Each command of a Claude Code agent on a Mac runs at utility priority with its children, build or not, and its sccache server at nice 10
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 

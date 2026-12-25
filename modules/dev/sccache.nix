@@ -131,6 +131,9 @@ in
           };
         };
       };
-      launchd.agents.${mainProgram}.config.EnvironmentVariables = environment;
+      launchd.agents.${mainProgram}.config = {
+        EnvironmentVariables = environment;
+        Nice = 10;
+      };
     };
 }
