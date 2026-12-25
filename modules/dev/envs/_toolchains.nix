@@ -67,7 +67,14 @@ in
       "CMakeLists.txt"
       "CMakePresets.json"
     ];
-    local.cmake = [ ];
+    local = {
+      clang-tidy = [ ];
+      clang-tidy-cache = [ ];
+      clangd = [ ];
+      cmake = [ ];
+      ninja = [ ];
+    };
+    sandbox = _: { checkers = [ pkgs.local.ctcache ]; };
     launchers =
       platform:
       map (lang: "CMAKE_${lang}_COMPILER_LAUNCHER") (
@@ -106,7 +113,14 @@ in
       in
       {
         inherit packages;
-        drivers = [ pkgs.local.cmake ];
+        drivers = [
+          pkgs.local.cmake
+          pkgs.ninja
+        ]
+        ++ lib.optionals (lib.elem pkgs.local.llvm-sysroot spec.environmentPackages) [
+          "clang-tidy"
+          "clangd"
+        ];
         read = appleManifest;
         find = [
           "CMakePresets.json"
