@@ -259,11 +259,19 @@ in
           repair = "${manifests} | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules";
         };
       manifests = [ "package.json" ];
-      local.pnpm = [
-        "config"
-        "install --lockfile-only"
-        "view"
-      ];
+      local = {
+        nx = [
+          "graph"
+          "list"
+          "report"
+          "show"
+        ];
+        pnpm = [
+          "config"
+          "install --lockfile-only"
+          "view"
+        ];
+      };
       defaults = _: {
         package = lib.defaultTo pkgs.local.nodejs (
           lib.mapNullable (found: pkgs."nodejs_${found}") (
