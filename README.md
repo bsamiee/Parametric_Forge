@@ -192,7 +192,10 @@ Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and
 
 Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. A linked machine has its own checkout.
 
-Give dedicated Linux agent hosts the highest [load balancing](https://t3.codes/docs/remote-access#balance-new-threads-across-machines) preference and exclude interactive workstations from automatic placement. Choose an Apple host for work that needs its SDK or desktop. These preferences apply to new threads. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
+Give dedicated Linux agent hosts the highest [load balancing](https://t3.codes/docs/remote-access#balance-new-threads-across-machines) preference and set interactive workstations to Manual only. Each client stores these preferences and applies them to threads opened in it. `delegate_task` reads none of them and starts a delegate on its lead's machine unless the call names another, so a session started on a Mac keeps its agents there. Linux agent hosts run agents in systemd scopes, which `systemd-oomd` watches in place of a memory limit per agent.
+
+- Start sessions on a Linux agent host, Swift, Metal and Rhino work included, and reach Mac builds and suites through `run-on`
+- Start a session on a Mac where its agent drives desktop apps there
 
 Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Open Device in a T3 thread. Give the Simulator a development URL it can reach. Use distinct simulators for parallel sessions. [T3 devices](https://t3.codes/docs/devices) · [Host options](modules/hosts/hosts.nix)
 
