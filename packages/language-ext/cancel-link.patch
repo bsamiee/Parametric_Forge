@@ -1,0 +1,14 @@
+diff --git a/LanguageExt.Core/Effects/IO/EnvIO.cs b/LanguageExt.Core/Effects/IO/EnvIO.cs
+index 8e7229f..386ff1e 100644
+--- a/LanguageExt.Core/Effects/IO/EnvIO.cs
++++ b/LanguageExt.Core/Effects/IO/EnvIO.cs
+@@ -119,8 +119,8 @@ public class EnvIO : IDisposable
+     {
+         if (Interlocked.CompareExchange(ref nonResourcesDisposed, 1, 0) == 0)
+         {
+-            if ((Own & 1) == 1) Source.Dispose();
+             Registration?.Dispose();
++            if ((Own & 1) == 1) Source.Dispose();
+         }
+     }
+ 

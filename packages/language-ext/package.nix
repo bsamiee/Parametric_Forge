@@ -20,6 +20,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     hash = "sha256-WDsWIoa7IUNB1Wr5rG7EoAp4WMYQghg8fc2AsGfQ70Y=";
   };
   patches = [
+    ./cancel-link.patch
     ./concat-span.patch
     ./partial-load.patch
     ./release-order.patch
@@ -53,7 +54,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   };
 
   meta = {
-    description = "LanguageExt.Core whose trait resolver reads partly loaded assemblies, whose concatenated sequences read as spans, and whose scopes release resources last acquired first";
+    description = "LanguageExt.Core whose trait resolver reads partly loaded assemblies, whose concatenated sequences read as spans, and whose scopes release resources last acquired first and end their cancellation link before their token source";
     homepage = "https://github.com/louthy/language-ext";
     license = lib.licenses.mit;
   };
