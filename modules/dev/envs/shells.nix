@@ -87,10 +87,10 @@ let
               inputs
               lib
               pkgs
+              projects
               relative
               text
               ;
-            inherit projects;
           };
           environment = types.submodule {
             options = {
