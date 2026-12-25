@@ -66,6 +66,7 @@ let
           toml = pkgs.formats.toml { };
           program = package: package.meta.mainProgram or package;
           concat = field: lib.concatMap (part: part.${field} or [ ]);
+          merged = field: parts: lib.mergeAttrsList (map (part: part.${field} or { }) parts);
           setup = "dev-setup";
           out = placeholder "out";
           without = directory: ''
@@ -132,8 +133,8 @@ let
               tools = lib.mapAttrs (tool: rows.${tool}.render) specs;
               needs = lib.mapAttrsToList (tool: rows.${tool}.sandbox or (_: { })) specs;
               parts = lib.attrValues tools ++ members;
-              all = field: lib.concatMap (part: part.${field} or [ ]) parts;
-              every = field: lib.mergeAttrsList (map (part: part.${field} or { }) parts);
+              all = field: concat field parts;
+              every = field: merged field parts;
               packages = lib.unique (all "packages");
               variables = every "variables";
               links =
@@ -144,14 +145,12 @@ let
                 lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
               );
               programs = lib.optionals (sandbox.definition != { }) (
-                lib.subtractLists unrouted (
-                  lib.unique (
-                    sandbox.programs
-                    ++ concat "programs" needs
-                    ++ lib.optional sandbox.docker (program pkgs.local.docker-client)
-                    ++ lib.optionals sandbox.drivers (
-                      map program (all "drivers" ++ lib.intersectLists (concat "checkers" needs) packages) ++ [ setup ]
-                    )
+                lib.unique (
+                  sandbox.programs
+                  ++ concat "programs" needs
+                  ++ lib.optional sandbox.docker (program pkgs.local.docker-client)
+                  ++ lib.optionals sandbox.drivers (
+                    map program (all "drivers" ++ lib.intersectLists (concat "checkers" needs) packages) ++ [ setup ]
                   )
                 )
               );
@@ -329,13 +328,6 @@ let
           # --- [SANDBOX]
 
           sandbox = config.devSandbox;
-          unrouted = [
-            "bash"
-            "git"
-            "nix"
-            "sh"
-            "ssh"
-          ];
           definition =
             let
               target = withSystem "x86_64-linux" (
@@ -413,7 +405,7 @@ let
                 ++ lib.filter (part: lib.subtractLists (concat "setup" shared) (part.setup or [ ]) != [ ]) (
                   lib.concatMap parts (lib.unique (lib.attrValues enter))
                 );
-              every = field: lib.mergeAttrsList (map (part: part.${field} or { }) needs);
+              every = field: merged field needs;
               stores = lib.unique (concat "stores" needs);
               outputs = lib.unique (concat "outputs" needs);
               eachImage = command: ''

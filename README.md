@@ -109,7 +109,7 @@ devSandbox = {
 - Drivers are `cmake`, `dotnet`, `pnpm`, `uv`, `cargo` and on Linux `swift` and `swiftc`, linked in shells holding their toolchain
 - `ty` and `dev-setup` link beside them
 - `npx` links where a lockfile pins pnpm's packages, and `docker` with `docker = true`
-- `bash`, `git`, `nix`, `sh` and `ssh` never link
+- `bash`, `git`, `nix`, `sh` and `ssh` never run in a sandbox: the engine runs the next program of each name
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
 - `[run] local` lists calls that run on the calling machine where it holds the program
