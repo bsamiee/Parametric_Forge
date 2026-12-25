@@ -516,12 +516,12 @@
 +                "CRATE_NAME",
 +                "MANIFEST_",
 +                "PKG_",
-+                "PRIMARY_PACKAGE",
 +                "RUSTC_CURRENT_DIR",
 +                "TARGET_TMPDIR",
 +            ]
 +            .iter()
 +            .any(|prefix| suffix.starts_with(prefix))
++                && !(is_lint_driver && suffix == "PRIMARY_PACKAGE")
              {
                  continue;
              }
