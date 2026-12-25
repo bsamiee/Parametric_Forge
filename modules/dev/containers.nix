@@ -88,20 +88,10 @@ in
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
         logDriver = lib.mkDefault dockerDaemon.log-driver;
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;
-        autoPrune = {
-          enable = lib.mkDefault true;
-          dates = lib.mkDefault "daily";
-          flags = lib.mkDefault [ "--filter=until=720h" ];
-        };
         daemon.settings = lib.mapAttrs (_: lib.mkDefault) (removeAttrs dockerDaemon [ "log-driver" ]) // {
           live-restore = true;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
         };
-      };
-      systemd.services.docker-prune = lib.mkIf config.virtualisation.docker.enable {
-        requires = lib.mkForce [ ];
-        serviceConfig.ExecCondition = "${lib.getExe' config.systemd.package "systemctl"} is-active --quiet docker.service";
-        serviceConfig.ExecStartPost = "${lib.getExe' config.virtualisation.docker.package "docker"} volume prune --force";
       };
     };
 
