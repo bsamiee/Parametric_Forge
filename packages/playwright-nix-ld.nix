@@ -65,6 +65,7 @@ pkgs.runCommand "playwright-nix-ld"
         pkgs.gst_all_1.gst-plugins-bad
         pkgs.gst_all_1.gst-libav
       ];
+      PLAYWRIGHT_BROWSERS_PATH = "$XDG_CACHE_HOME/playwright-nix-ld";
       PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = "ubuntu24.04-${pkgs.stdenv.hostPlatform.node.arch}";
       PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
     };
