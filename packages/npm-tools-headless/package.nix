@@ -14,7 +14,6 @@ let
     hash =
       {
         arm64 = "sha256-GV8IVeJvg+DWHiKNG2HHdpuqmTJEUY3Jh52dVxBMfOw=";
-        x64 = "sha256-TOVuOJbnai3q7xP4o2IH76bZTZZnjTAgCVLYPTJ+tfk=";
       }
       .${node.arch};
   };
