@@ -50,7 +50,7 @@ Toolchains and the files deciding them:
 - `python.project` and `rust.project` name a folder other than the root, which enters that environment with its uv workspace members
 - Native Python builds keep uv's cache per build ABI, as uv keys wheels by interpreter and platform alone
 - Shells with `libraries` set `NIX_LD` to their own loader and name those libraries ahead of a host's in `NIX_LD_LIBRARY_PATH`
-- `playwright-nix-ld` sets nix-ld as loader of each browser `playwright install` downloads, and a shell names it under `libraries` beside its `variables`
+- `playwright-nix-ld` sets nix-ld as loader of each browser Playwright downloads, and a shell names it under `libraries` with its `variables`
 - `editorTools` of a shell holds one link per executable for editors outside any shell. Projects link it where their editor settings look
 - `versions` of a shell maps executables to releases for runners outside Nix
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
