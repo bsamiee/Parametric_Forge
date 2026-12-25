@@ -61,13 +61,19 @@ in
 
         # --- [DEFINITIONS]
 
-        local.redeploy.cleaners.workloads = ''
-          [[ -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || exit 0
-          TMPDIR=$(mktemp -d)
-          export TMPDIR
-          trap 'rm -rf -- "$TMPDIR"' EXIT
-          DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null
-        '';
+        local.redeploy.cleaners = {
+          roslyn = ''
+            compilers=(${dotnetSdk}/share/dotnet/sdk/*/Roslyn/bincore/VBCSCompiler.dll)
+            ${lib.getExe dotnetSdk} "''${compilers[-1]}" "-purgecache:$(date --utc --date='30 days ago' +%FT%TZ)"
+          '';
+          workloads = ''
+            [[ -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || exit 0
+            TMPDIR=$(mktemp -d)
+            export TMPDIR
+            trap 'rm -rf -- "$TMPDIR"' EXIT
+            DOTNET_EnableDiagnostics=0 DOTNET_CLI_HOME=${lib.escapeShellArg cliHome} ${lib.getExe dotnetSdk} workload clean >/dev/null
+          '';
+        };
 
         home.file."${cliHome}/.nuget/NuGet/config/packages-folder.config".source =
           (pkgs.formats.xml { }).generate "packages-folder.config"
