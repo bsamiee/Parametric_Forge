@@ -72,7 +72,9 @@ let
   ingress = "otlp";
   ignoredServices = "^(buildx|core:.*)$";
   readMetrics =
-    lib.concatMap (view: lib.concatMap (panel: panel.targets) view.panels) (lib.attrValues views)
+    lib.concatMap (
+      view: lib.concatMap (section: lib.concatMap (panel: panel.targets) section.panels) view.sections
+    ) (lib.attrValues views)
     ++ lib.concatMap (rule: lib.catAttrs "model" rule.data) alerts
     |> lib.catAttrs "expr"
     |> lib.concatLines;
@@ -239,7 +241,7 @@ let
     boot = ''["start_seconds"]'';
     prepare = ''["prepare_seconds"]'';
     steal = ''["cpu_steal_percent"]'';
-    sync = ''["pack_bytes"]'';
+    parts = ''["command_seconds"]'';
     kills = ''["resources"]["oom_kills_since_last_run"]'';
     repeats = ''["repeats"]'';
     speed = ''["thread_mib_per_second"]'';
@@ -265,7 +267,7 @@ let
         { type = "json_parser"; }
       ]
       ++ derive {
-        start = ''attributes["kind"] == "supply" ? (attributes["started_member"] == true ? "created" : "none") : attributes["kind"] == "local" ? "local" : attributes["started_member"] == true ? "waited" : "running"'';
+        start = ''{"shards": "split", "local": "local", "supply": attributes["started_member"] == true ? "created" : "none"}[attributes["kind"]] ?? (attributes["started_member"] == true ? "waited" : "running")'';
         served = ''(attributes["commands"] ?? 0) > 0 ? "commands" : "none"'';
         delayed = ''attributes["seconds"] != nil and (now() - date(attributes["at"])).Seconds() - attributes["seconds"] >= duration("${failureWindow}").Seconds()'';
         outcome = ''attributes["error"] != nil ? "engine failed" : attributes["kind"] == "supply" ? "success" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
@@ -286,7 +288,6 @@ let
               "delayed"
               "acquired"
               "project"
-              "paid_start"
               "slow_machine"
             ];
         conditions = [ ''log.attributes["kind"] != "removal"'' ];
@@ -336,8 +337,12 @@ let
     );
   };
 
-  # --- [NIX_COUNTS] ---------------------------------------------------------------------
+  # --- [COUNTS] -------------------------------------------------------------------------
 
+  otlp =
+    service:
+    ''{resourceMetrics: [{resource: {attributes: [{key: "service.name", value: {stringValue: "${service}"}}]}, scopeMetrics: [{metrics: .}]}]}'';
+  post = ''curl --fail --silent --show-error --header 'content-type: application/json' --data-binary @- "$2/v1/metrics" >/dev/null'';
   nixCounts =
     pkgs:
     pkgs.writeShellApplication {
@@ -373,9 +378,33 @@ let
                 attributes: (del(.name, .value) | to_entries | map({key, value: {stringValue: .value}}))
               })
             }
-          }) | {resourceMetrics: [{resource: {attributes: [{key: "service.name", value: {stringValue: "nix"}}]}, scopeMetrics: [{metrics: .}]}]}' |
-          curl --fail --silent --show-error --header 'content-type: application/json' --data-binary @- "$2/v1/metrics" >/dev/null
+          }) | ${otlp "nix"}' |
+          ${post}
         touch --date "@$now" "$1"
+      '';
+    };
+  requestLimits =
+    pkgs:
+    pkgs.writeShellApplication {
+      name = "request-limits";
+      runtimeInputs = [
+        pkgs._1password-cli
+        pkgs.coreutils
+        pkgs.curl
+        pkgs.jq
+      ];
+      text = ''
+        OP_SERVICE_ACCOUNT_TOKEN=$(<"$1") op service-account ratelimit --format json |
+          jq --compact-output --arg now "$(date +%s)" '
+            . as $windows | ["used", "limit"] | map(. as $figure | {
+              name: "onepassword.requests.\($figure)",
+              gauge: {dataPoints: $windows | map({
+                asInt: (.[$figure] | tostring),
+                timeUnixNano: ($now + "000000000"),
+                attributes: ({type, action} | to_entries | map({key: "onepassword.limit.\(.key)", value: {stringValue: .value}}))
+              })}
+            }) | ${otlp "1password"}' |
+          ${post}
       '';
     };
 
@@ -406,6 +435,7 @@ let
   linuxCollector = {
     receivers = {
       host_metrics.scrapers.memory.metrics."system.linux.memory.available".enabled = true;
+      systemd.metrics."systemd.service.cpu.time".enabled = false;
       journald = {
         convert_to_semantic_conventions = true;
         storage = "file_storage";
@@ -479,9 +509,15 @@ let
           gauge.value = ''Int(Split(log.body, " ")[1])'';
         }
       ];
+    processors.filter.metric_conditions = [
+      ''metric.name == "systemd.unit.state" and (datapoint.attributes["systemd.unit.active_state"] != "failed" or datapoint.value_int == 0)''
+    ];
     service.pipelines = {
       logs.receivers = [ "journald" ];
-      metrics.receivers = [ "signal_to_metrics" ];
+      metrics.receivers = [
+        "signal_to_metrics"
+        "systemd"
+      ];
       "logs/kernel" = {
         receivers = [ "file_log" ];
         exporters = [ "signal_to_metrics" ];
@@ -590,26 +626,6 @@ let
         showTime = true;
       };
     };
-    recorded = lib.recursiveUpdate shapes.lines {
-      fieldConfig.overrides = [
-        {
-          matcher = {
-            id = "byRegexp";
-            options = "/ ${unstated}$/";
-          };
-          properties = [
-            {
-              id = "unit";
-              value = "short";
-            }
-            {
-              id = "custom.axisPlacement";
-              value = "right";
-            }
-          ];
-        }
-      ];
-    };
   };
   lines = panel "metrics" { } shapes.lines;
   bars = panel "metrics" { } shapes.bars;
@@ -641,7 +657,7 @@ let
   };
   dashboard =
     folder:
-    { title, panels }:
+    { title, sections }:
     {
       inherit title;
       uid = "fleet-${lib.toLower folder}";
@@ -652,19 +668,36 @@ let
         from = "now-24h";
         to = "now";
       };
-      panels = lib.imap0 (
-        index: view:
-        view
-        // {
-          id = index + 1;
-          gridPos = {
-            h = 9;
-            w = 12;
-            x = 12 * lib.mod index 2;
-            y = 9 * (index / 2);
-          };
-        }
-      ) panels;
+      panels = lib.imap1 (id: view: view // { inherit id; }) (
+        lib.foldl' (
+          page: section:
+          let
+            y = lib.foldl' lib.max 0 (map (view: view.gridPos.y + view.gridPos.h) page);
+            w = 24 / lib.min 2 (lib.length section.panels);
+            place =
+              h: w: x: y: view:
+              view
+              // {
+                gridPos = {
+                  inherit
+                    h
+                    w
+                    x
+                    y
+                    ;
+                };
+              };
+          in
+          page
+          ++ [
+            (place 1 24 0 y {
+              type = "row";
+              inherit (section) title;
+            })
+          ]
+          ++ lib.imap0 (index: place 9 w (w * lib.mod index 2) (y + 1 + 9 * (index / 2))) section.panels
+        ) [ ] sections
+      );
     };
   inputKinds = [
     "project"
@@ -687,47 +720,26 @@ let
       ];
     }
   );
-  unstated = "records without a value";
+  section = title: panels: { inherit title panels; };
   sandboxed = ''start=~"running|waited"'';
   hourly = selector: "sum(sum_over_time({${selector}}[1h]))";
   spread =
-    measure: selector: range:
-    ''sum by (le) (sum_over_time({"${measured.${measure}}_bucket"${selector}}${range}))'';
+    measure: selector: by:
+    ''sum by (${by}) (sum_over_time({"${measured.${measure}}_bucket"${selector}}[1h]))'';
   quantile = phi: buckets: "histogram_quantile(${phi}, ${buckets})";
-  typical = {
-    median = quantile "0.5";
-    "95th percentile" = quantile "0.95";
-  };
-  distributed = lib.mapAttrs (
-    measure: figures: {
-      valued = ''"${measured.${measure}}_count",${sandboxed}'';
-      figures = lib.mapAttrs (_: figure: figure (spread measure ",${sandboxed}" "[1h]")) figures;
-    }
-  );
-  recorded =
-    title: unit: subjects:
-    panel "metrics" { } shapes.recorded title unit "{{figure}}" ''
-      (
-        ${lib.concatStringsSep ",\n" (
-          lib.concatLists (
-            lib.mapAttrsToList (
-              subject:
-              { valued, figures }:
-              lib.mapAttrsToList (figure: expr: ''label_set(${expr}, "figure", "${subject} ${figure}")'') (
-                figures
-                // {
-                  ${unstated} =
-                    let
-                      sent = hourly ''"${runs}",${sandboxed}'';
-                    in
-                    "${sent} - (${hourly valued} or 0 * ${sent})";
-                }
-              )
-            ) subjects
-          )
-        )}
+  quantiles =
+    measure: selector: by:
+    lib.mapAttrs (_: phi: quantile phi (spread measure selector by));
+  figures =
+    rows:
+    "(${
+      lib.concatStringsSep ", " (
+        lib.mapAttrsToList (figure: expr: ''label_set(${expr}, "figure", "${figure}")'') rows
       )
-    '';
+    })";
+  exhausts =
+    used: limit: by:
+    "3600 * max by (${by}) (deriv(${used}[1h])) / (max by (${by}) (last_over_time(${limit}[1h])) - max by (${by}) (last_over_time(${used}[1h])))";
   alert = title: near: {
     inherit title;
     uid = builtins.hashString "md5" title;
@@ -747,35 +759,24 @@ let
           refId = "A";
         };
       }
-    ]
-    ++
-      lib.mapAttrsToList
-        (refId: model: {
-          inherit refId;
-          datasourceUid = "__expr__";
-          model = model // {
-            inherit refId;
-          };
-        })
-        {
-          B = {
-            type = "reduce";
-            expression = "A";
-            reducer = "count";
-          };
-          C = {
-            type = "threshold";
-            expression = "B";
-            conditions = [
-              {
-                evaluator = {
-                  type = "gt";
-                  params = [ 0 ];
-                };
-              }
-            ];
-          };
+      {
+        refId = "C";
+        datasourceUid = "__expr__";
+        model = {
+          refId = "C";
+          type = "threshold";
+          expression = "A";
+          conditions = [
+            {
+              evaluator = {
+                type = "gt";
+                params = [ 0 ];
+              };
+            }
+          ];
         };
+      }
+    ];
   };
   routing = lib.filter (host: host.sandboxes != null) (lib.attrValues config.local.hosts);
   holder = lib.findSingle (host: lib.elem "compiler-cache" host.aspects) null null (
@@ -798,8 +799,14 @@ let
     "The helper passed with nothing to start more often than commands ran" = ''
       sum by ("host.name") (sum_over_time({"${runs}",start="none",outcome="success"}[10m])) / sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[10m]))
     '';
-    "Boat's starts of the day run out within the hour at the last hour's rate" = ''
-      3600 * max(deriv({"boatparty.starts.used"}[1h])) / (max(last_over_time({"boatparty.starts.limit"}[1h])) - max(last_over_time({"boatparty.starts.used"}[1h])))
+    "Boat's starts of the day run out within the hour at the last hour's rate" =
+      exhausts ''{"boatparty.starts.used"}'' ''{"boatparty.starts.limit"}''
+        "";
+    "1Password's requests of a window run out within the hour at the last hour's rate" =
+      exhausts ''{"onepassword.requests.used"}'' ''{"onepassword.requests.limit"}''
+        ''"onepassword.limit.type","onepassword.limit.action"'';
+    "A unit of a host is in its failed state" = ''
+      max by ("host.name","systemd.unit.name") ({"systemd.unit.state","systemd.unit.name"!~"run-.+"})
     '';
     "A sandbox's disk is 95% full" = ''
       max by ("boat.sandbox.name") ({"boat.sandbox.filesystem.utilization"}) / 0.95
@@ -840,89 +847,131 @@ let
   views = {
     Compute = {
       title = "Hosts against sandboxes";
-      panels = [
-        (panel "metrics" { instant = true; } shapes.watched
-          "Highest figure of each rule as a share of the level that alerts"
-          "percentunit"
-          "{{figure}}"
-          ''
-            max by (figure) ((
-              ${lib.concatStringsSep ",\n" (
-                lib.mapAttrsToList (title: near: ''label_set(${near}, "figure", "${title}")'') watched
-              )}
-            ))
-          ''
-        )
-        (lines "Hours of sandbox machines, of commands in them and of preparation before commands, by hour"
-          "h"
-          "{{figure}}"
-          ''
+      sections = [
+        (section "Rules" [
+          (panel "metrics" { instant = true; } shapes.watched
+            "Highest figure of each rule as a share of the level that alerts"
+            "percentunit"
+            "{{figure}}"
+            "max by (figure) (${figures watched})"
+          )
+        ])
+        (section "Hosts" [
+          (lines "Load per logical CPU" "short" "{{host.name}}" ''
+            max by ("host.name") ({"system.cpu.load_average.1m"})
+          '')
+          (lines "CPU in use" "percentunit" "{{host.name}}" ''
+            sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"})) / sum by ("host.name") (rate({"system.cpu.time"}))
+          '')
+          (lines "Time work stalled for CPU, memory or I/O on Linux" "percentunit"
+            "{{host.name}} {{resource}}"
+            ''
+              max by ("host.name",resource) (label_replace(rate({__name__=~"${lib.concatStringsSep "|" pressureNames}"}) keep_metric_names, "resource", "$1 $2", "__name__", "system.(.+).linux.pressure.(.+)_time"))
+            ''
+          )
+          (lines "CPU cores in use by systemd unit, or by program where it reports itself" "short"
+            "{{host.name}} {{unit}}"
+            ''
+              topk_max(10, sum by ("host.name",unit) (label_replace(rate({"systemd.service.cpu.time"}) / 1e6, "unit", "$1", "systemd.unit.name", "(.+)[.](?:service|slice)")
+                or label_replace(rate({"process.cpu.time"}), "unit", "$1", "service.name", "(.+)")))
+            ''
+          )
+        ])
+        (section "Sandboxes" [
+          (lines "Sandboxes running, and CPU in use counted in whole sandboxes, by project" "short"
+            "{{boat.sandbox.label.boatparty.project}} {{state}}"
+            ''
+              (
+                label_set(count by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "running"),
+                label_set(sum by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "busy"),
+                label_set(max({"boat.account.sandboxes.active"}), "state", "running on the account"),
+                label_set(max({"boat.account.sandboxes.limit"}), "state", "limit of the plan")
+              )
+            ''
+          )
+          (lines "Hours of sandbox machines, of commands in them and of preparation before commands, by hour"
+            "h"
+            "{{figure}}"
+            (figures {
+              "machines running on the account" =
+                ''sum_over_time(max({"boat.account.sandboxes.active"})[1h:1m]) / 60'';
+              commands = "${hourly ''"${measured.duration}_sum",${sandboxed}''} / 3600";
+              preparation = "${hourly ''"${measured.preparation}_sum",${sandboxed}''} / 3600";
+            })
+          )
+          (lines "Fullest memory and disk, and most time stalled on disk I/O, among sandboxes of each project"
+            "percentunit"
+            "{{boat.sandbox.label.boatparty.project}} {{figure}}"
             (
-              label_set(sum_over_time(max({"boat.account.sandboxes.active"})[1h:1m]) / 60, "figure", "machines running on the account"),
-              label_set(${hourly ''"${measured.duration}_sum",${sandboxed}''} / 3600, "figure", "commands"),
-              label_set(${hourly ''"${measured.preparation}_sum",${sandboxed}''} / 3600, "figure", "preparation")
+              figures (
+                lib.mapAttrs (_: metric: ''max by ("boat.sandbox.label.boatparty.project") ({"${metric}"})'') {
+                  memory = "boat.sandbox.memory.utilization";
+                  disk = "boat.sandbox.filesystem.utilization";
+                  "disk I/O stall" = "boat.sandbox.io.pressure";
+                }
+              )
             )
-          ''
-        )
-        (lines "Load per logical CPU" "short" "{{host.name}}" ''
-          max by ("host.name") ({"system.cpu.load_average.1m"})
-        '')
-        (lines "Time work stalled for CPU, memory or I/O on Linux" "percentunit"
-          "{{host.name}} {{resource}}"
-          ''
-            max by ("host.name",resource) (label_replace(rate({__name__=~"${lib.concatStringsSep "|" pressureNames}"}) keep_metric_names, "resource", "$1 $2", "__name__", "system.(.+).linux.pressure.(.+)_time"))
-          ''
-        )
-        (lines "CPU in use" "percentunit" "{{host.name}}" ''
-          sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"})) / sum by ("host.name") (rate({"system.cpu.time"}))
-        '')
-        (lines "CPU cores in use by systemd unit, or by program where it reports itself" "short"
-          "{{host.name}} {{unit}}"
-          ''
-            topk_max(10, sum by ("host.name",unit) (label_replace(rate({"systemd.service.cpu.time"}) / 1e6, "unit", "$1", "systemd.unit.name", "(.+)[.](?:service|slice)")
-              or label_replace(rate({"process.cpu.time"}), "unit", "$1", "service.name", "(.+)")))
-          ''
-        )
-        (lines "Sandboxes running, and CPU in use counted in whole sandboxes, by project" "short"
-          "{{boat.sandbox.label.boatparty.project}} {{state}}"
-          ''
+          )
+          (logBars "Sandbox events" "short" "{{event.name}}" ''
+            service.name:=boat event.name:* | stats by (event.name) count_uniq(boat.event.id) events
+          '')
+        ])
+        (section "Starts" [
+          (lines "Boat starts used in the last day, and the plan's limit" "short" "{{__name__}}" ''
+            max by (__name__) (last_over_time({__name__=~"${lib.concatStringsSep "|" (lib.attrNames starts)}"}[1h]))
+          '')
+          (bars "Sandboxes started, and start attempts that failed, by project" "short"
+            "{{project}} {{outcome}}"
+            ''
+              label_map(sum by (project,outcome) (
+                sum_over_time({"${runs}",start="created",outcome="success"}[$__interval])
+                  or sum_over_time({"${runs}",start=~"created|none",outcome="engine failed"}[$__interval])
+              ), "outcome", "success", "started", "engine failed", "failed")
+            ''
+          )
+          (bars "Sandboxes the engine removed, by reason and whether one ran a command" "short"
+            "{{reason}}, ran {{served}}"
+            ''
+              sum by (reason,served) (sum_over_time({"${removals}"}[$__interval]))
+            ''
+          )
+          (lines "Seconds of a sandbox start, of its boot and of its preparation, median by hour" "s"
+            "{{figure}}"
             (
-              label_set(count by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "running"),
-              label_set(sum by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "busy"),
-              label_set(max({"boat.account.sandboxes.active"}), "state", "running on the account"),
-              label_set(max({"boat.account.sandboxes.limit"}), "state", "limit of the plan")
+              figures (
+                lib.mapAttrs (_: measure: quantile "0.5" (spread measure '',start="created"'' "le")) {
+                  "whole start" = "duration";
+                  boot = "boot";
+                  preparation = "prepare";
+                }
+              )
             )
-          ''
-        )
-        (lines "Fullest memory and disk, and most time stalled on disk I/O, among sandboxes of each project"
-          "percentunit"
-          "{{boat.sandbox.label.boatparty.project}} {{__name__}}"
-          ''
-            max by ("boat.sandbox.label.boatparty.project",__name__) ({__name__=~"boat.sandbox.memory.utilization|boat.sandbox.filesystem.utilization|boat.sandbox.io.pressure"})
-          ''
-        )
-        (lines "Boat machine time left" "s" "included and bought" ''
-          {"boat.account.credit.balance"}
-        '')
-        (logBars "Sandbox events" "short" "{{event.name}}" ''
-          service.name:=boat event.name:* | stats by (event.name) count_uniq(boat.event.id) events
-        '')
-        (lines "Sandbox starts per 100 routed commands, by hour" "short" "{{host.name}} {{start}}" ''
-          100 * sum by ("host.name",start) (sum_over_time({"${runs}",start="created"}[1h]))
-            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[1h]))
-        '')
-        (lines "Linked commands a host ran itself and commands it sent to a sandbox, by hour" "short"
-          "{{host.name}} {{start}}"
-          ''
-            sum by ("host.name",start) (sum_over_time({"${runs}",start=~"local|running|waited"}[1h]))
-          ''
-        )
-        (recorded "Seconds of a sandbox run, before its command and in each phase before it, by hour" "s" (
-          distributed (
-            lib.genAttrs
-              [
-                "duration"
-                "preparation"
+          )
+        ])
+        (section "Commands" [
+          (lines "Linked commands by where they ran, by hour" "short" "{{host.name}} {{figure}}" (
+            figures (
+              lib.mapAttrs (_: selector: ''sum by ("host.name") (sum_over_time({"${runs}",${selector}}[1h]))'') {
+                "in a sandbox" = ''${sandboxed},acquired!="host"'';
+                "on the host under its grant" = ''${sandboxed},acquired="host"'';
+                "on the calling machine" = ''start="local"'';
+              }
+            )
+          ))
+          (bars "Sandbox commands by outcome" "short" "{{outcome}}" ''
+            sum by (outcome) (sum_over_time({"${runs}",${sandboxed}}[$__interval]))
+          '')
+          (lines "Seconds a command waited for a sandbox, by hour" "s" "{{host.name}} {{figure}}" (
+            figures (
+              quantiles "wait" ",${sandboxed}" ''le,"host.name"'' {
+                median = "0.5";
+                "90th percentile" = "0.9";
+              }
+            )
+          ))
+          (lines "Seconds of each phase before a sandbox command, median by hour" "s" "{{figure}}" (
+            figures (
+              lib.genAttrs [
                 "wait"
                 "connect"
                 "snapshot"
@@ -930,271 +979,263 @@ let
                 "apply"
                 "steps"
                 "launch"
-              ]
-              (_: {
-                inherit (typical) median;
-              })
-          )
-        ))
-        (bars "Sandboxes the engine removed, by reason and whether one ran a command" "short"
-          "{{reason}}, ran {{served}}"
-          ''
-            sum by (reason,served) (sum_over_time({"${removals}"}[$__interval]))
-          ''
-        )
-        (lines "Boat starts used in the last day, and the plan's limit" "short" "{{__name__}}" ''
-          max by (__name__) (last_over_time({__name__=~"${lib.concatStringsSep "|" (lib.attrNames starts)}"}[1h]))
-        '')
-        (lines "Seconds of a sandbox start, of its boot and of its preparation, median by hour" "s"
-          "{{figure}}"
-          ''
-            (
-              ${lib.concatStringsSep ",\n" (
-                lib.mapAttrsToList
-                  (
-                    figure: measure:
-                    ''label_set(${typical.median (spread measure '',start="created"'' "[1h]")}, "figure", "${figure}")''
-                  )
-                  {
-                    "whole start" = "duration";
-                    boot = "boot";
-                    preparation = "prepare";
-                  }
-              )}
+              ] (phase: quantile "0.5" (spread phase ",${sandboxed}" "le"))
             )
-          ''
-        )
-        (recorded "CPU other machines took from sandbox runs, by hour" "percent" (distributed {
-          steal = typical;
-        }))
-        (recorded "Bytes sent to a sandbox before its command, by hour" "bytes" (distributed {
-          sync = typical;
-        }))
-        (recorded "Commands that repeat an earlier one on an unchanged tree, by hour" "percentunit"
-          (distributed {
-            repeats."share of commands" = buckets: "1 - histogram_share(0, ${buckets})";
-          })
-        )
-        (recorded "First commands of a checkout that a ready spare served, by hour" "percentunit" {
-          acquired = {
-            valued = ''"${runs}",acquired!=""'';
-            figures."by a spare" =
-              "${hourly ''"${runs}",acquired="spare"''} / ${hourly ''"${runs}",acquired!~"|own"''}";
-          };
-        })
-        (recorded "Sandbox starts billed past the count the plan includes, by hour" "short" {
-          starts = {
-            valued = ''"${runs}",paid_start!=""'';
-            figures.billed = hourly ''"${runs}",paid_start="true"'';
-          };
-        })
-        (recorded "Sandbox runs on a machine slower than the engine's floor, by hour" "percentunit" {
-          machines = {
-            valued = ''"${runs}",slow_machine!=""'';
-            figures."below the floor" =
-              "${hourly ''"${runs}",slow_machine="true"''} / ${hourly ''"${runs}",slow_machine!=""''}";
-          };
-        })
-        (lines "Seconds a sandbox command ran on each side of the engine's floor, median by hour" "s"
-          "{{slow_machine}}"
-          ''
-            label_map(${typical.median ''sum by (le,slow_machine) (sum_over_time({"${measured.duration}_bucket",slow_machine!=""}[1h]))''}, "slow_machine", "true", "below the floor", "false", "at or above the floor")
-          ''
-        )
-        (recorded "Megabytes a sandbox machine hashes each second on one thread, by hour" "MiBs"
-          (distributed {
-            speed = {
-              inherit (typical) median;
-              "5th percentile" = quantile "0.05";
-            };
-          })
-        )
+          ))
+          (lines "Commands that repeat an earlier one on an unchanged tree, by hour" "percentunit"
+            "share of commands"
+            "1 - histogram_share(0, ${spread "repeats" ",${sandboxed}" "le"})"
+          )
+          (lines "First commands of a checkout that a ready spare served, by hour" "percentunit"
+            "share of first commands"
+            "${hourly ''"${runs}",acquired="spare"''} / ${hourly ''"${runs}",acquired!~"|own"''}"
+          )
+          (lines "Wall time of a split call as a share of the time its parts ran, by hour" "percentunit"
+            "share of the parts' time"
+            "${hourly ''"${measured.duration}_sum",start="split"''} / ${hourly ''"${measured.parts}_sum"''}"
+          )
+        ])
+        (section "Sandbox machines" [
+          (lines "CPU other machines took from sandbox runs, by hour" "percent" "{{figure}}" (
+            figures (
+              quantiles "steal" ",${sandboxed}" "le" {
+                median = "0.5";
+                "95th percentile" = "0.95";
+              }
+            )
+          ))
+          (lines "Megabytes a sandbox machine hashes each second on one thread, by hour" "MiBs" "{{figure}}" (
+            figures (
+              quantiles "speed" ",${sandboxed}" "le" {
+                median = "0.5";
+                "5th percentile" = "0.05";
+              }
+            )
+          ))
+          (lines "Sandbox runs on a machine slower than the engine's floor, by hour" "percentunit"
+            "share of runs"
+            "${hourly ''"${runs}",slow_machine="true"''} / ${hourly ''"${runs}",slow_machine!=""''}"
+          )
+          (lines "Seconds a sandbox command ran on each side of the engine's floor, median by hour" "s"
+            "{{slow_machine}}"
+            ''
+              label_map(${quantile "0.5" ''sum by (le,slow_machine) (sum_over_time({"${measured.duration}_bucket",slow_machine!=""}[1h]))''}, "slow_machine", "true", "below the floor", "false", "at or above the floor")
+            ''
+          )
+        ])
       ];
     };
     Build = {
       title = "Nx and caches";
-      panels = [
-        (bars "Tasks by outcome" "short" "{{nx.task.outcome}}" ''
-          sum by ("nx.task.outcome") (sum_over_time({"nx.tasks"}[$__interval]))
-        '')
-        (lines "Lookups each cache answers, by hour" "percentunit" "{{host.name}} {{cache}}" ''
-          WITH (
-            tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
-            compiles(outcomes) = increase({"compiler.cache.requests","compiler.cache.outcome"=~outcomes}[1h]),
-            lints(levels, outcomes) = increase({"compiler.cache.level.requests","compiler.cache.tool"="clang-tidy-cache","compiler.cache.level"=~levels,"compiler.cache.outcome"=~outcomes}[1h]),
-            share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
+      sections = [
+        (section "Nx" [
+          (bars "Tasks by outcome" "short" "{{nx.task.outcome}}" ''
+            sum by ("nx.task.outcome") (sum_over_time({"nx.tasks"}[$__interval]))
+          '')
+          (bars "Run time by outcome" "s" "{{nx.run.outcome}}" ''
+            sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))
+          '')
+          (ranks "Time spent running each target" "s" "{{nx.task.target}}" ''
+            topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum"}[$__range])))
+          '')
+          (spanLines "Nx run time, 95th percentile" "s" "{{host}}" ''
+            "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name") quantile(0.95, duration) p95
+              | math p95 / 1e9 as seconds | delete p95 | rename "resource_attr:host.name" as host
+          '')
+          (linked (
+            spanRanks "Slowest Nx runs" "s" "{{host}} {{name}} {{checkout}}" ''
+              "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name",name,"span_attr:process.working_directory",trace_id) max(duration) duration
+                | sort by (duration desc) | limit 10 | rename "resource_attr:host.name" as host, "span_attr:process.working_directory" as checkout
+                | math duration / 1e9 as seconds | delete duration
+            ''
+          ))
+          (spanRanks "CPU time of Nx commands on Linux, compiler servers apart" "s" "{{host}} {{name}}" ''
+            "span_attr:process.cpu.time":* | stats by ("resource_attr:host.name",name) sum("span_attr:process.cpu.time") cpu
+              | sort by (cpu desc) | limit 10 | rename "resource_attr:host.name" as host
+          '')
+          (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
+            service.name:=nx nx.task.outcome:=failure | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
+          '')
+          (logRanks "Tasks that failed again with nothing changed" "short"
+            "{{nx.task.project}}:{{nx.task.target}}"
+            ''
+              service.name:=nx nx.task.hash:* | stats by (nx.task.project,nx.task.target,nx.task.hash) count() runs | math runs - 1 as repeats
+                | filter repeats:>0 | stats by (nx.task.project,nx.task.target) sum(repeats) repeats | sort by (repeats desc) | limit 10
+            ''
           )
-          (
-            share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
-            share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
-            share("compiler", compiles("hit"), compiles("hit|miss")),
-            share("clang-tidy", lints(".*", "hit"), lints("local", "hit|miss"))
+          (spanRanks "Tasks that ran for a new value of each kind of input" "short" "{{__name__}}" ''
+            "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":*
+              | stats by ("span_attr:nx.task.project","span_attr:nx.task.target","span_attr:nx.task.configuration") count() runs, count_uniq("span_attr:nx.task.hash") keys, ${
+                lib.concatMapStringsSep ", " (
+                  kind: ''count_uniq("span_attr:nx.task.input.${kind}") ${kind}''
+                ) inputKinds
+              }
+              | math runs - keys as "none, the key had run before", ${
+                lib.concatMapStringsSep ", " (kind: "max(${kind} - 1, 0) as ${kind}") inputKinds
+              }
+              | stats ${
+                lib.concatMapStringsSep ", " (kind: ''sum("${kind}") "${kind}"'') (
+                  [ "none, the key had run before" ] ++ inputKinds
+                )
+              }
+          '')
+        ])
+        (section "Caches" [
+          (lines "Lookups each cache answers, by hour" "percentunit" "{{host.name}} {{cache}}" ''
+            WITH (
+              tasks(outcomes) = sum_over_time({"nx.tasks","nx.task.outcome"=~outcomes}[1h]),
+              compiles(outcomes) = increase({"compiler.cache.requests","compiler.cache.outcome"=~outcomes}[1h]),
+              lints(levels, outcomes) = increase({"compiler.cache.level.requests","compiler.cache.tool"="clang-tidy-cache","compiler.cache.level"=~levels,"compiler.cache.outcome"=~outcomes}[1h]),
+              share(cache, hits, lookups) = label_set(sum by ("host.name") (hits or 0 * lookups) / sum by ("host.name") (lookups), "cache", cache)
+            )
+            (
+              share("Nx on this host", tasks("local.*"), tasks("local.*|remote.*|miss")),
+              share("Nx remote", tasks("remote.*"), tasks("remote.*|miss")),
+              share("compiler", compiles("hit"), compiles("hit|miss")),
+              share("clang-tidy", lints(".*", "hit"), lints("local", "hit|miss"))
+            )
+          '')
+          (lines "Results another machine computed, by hour" "short" "{{host.name}} {{cache}}" ''
+            (
+              label_set(sum by ("host.name") (sum_over_time({"nx.tasks","nx.task.outcome"="remote_hit"}[1h])), "cache", "Nx remote"),
+              label_move(sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="hit"}[1h])), "compiler.cache.level", "cache")
+            )
+          '')
+          (ranks "Compiler cache misses, refusals and errors" "short"
+            "{{compiler.cache.outcome}} {{compiler.cache.subject}}"
+            ''
+              topk(10, sum by ("compiler.cache.outcome","compiler.cache.subject") (increase({"compiler.cache.requests","compiler.cache.outcome"!="hit"}[$__range])))
+            ''
           )
-        '')
-        (lines "Results another machine computed, by hour" "short" "{{host.name}} {{cache}}" ''
-          (
-            label_set(sum by ("host.name") (sum_over_time({"nx.tasks","nx.task.outcome"="remote_hit"}[1h])), "cache", "Nx remote"),
-            label_move(sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="hit"}[1h])), "compiler.cache.level", "cache")
+        ])
+        (section "Stores on Derby" [
+          (lines "Lookups each store on Derby answered, by hour" "percentunit" "{{cache.store}}" ''
+            sum by ("cache.store") (increase_pure({"cache.requests","cache.operation"="get","cache.outcome"="hit"}[1h]) or 0 * increase_pure({"cache.requests","cache.operation"="get"}[1h]))
+              / sum by ("cache.store") (increase_pure({"cache.requests","cache.operation"="get","cache.outcome"=~"hit|miss"}[1h]))
+          '')
+          (bars "Requests to each store on Derby" "short" cacheLegend ''
+            sum by ("cache.store","cache.operation","cache.outcome") (increase_pure({"cache.requests"}[$__interval]))
+          '')
+          (bars "Bytes each store on Derby read and wrote" "bytes" cacheLegend ''
+            sum by ("cache.store","cache.operation","cache.outcome") (increase_pure({"cache.io"}[$__interval])) > 0
+          '')
+          (lines "Response time of Derby's stores through the last byte, and to the first, 95th percentile"
+            "s"
+            cacheLegend
+            ''
+              (histogram_quantile(0.95, sum by (le,"cache.store","cache.operation","cache.outcome") (increase_pure({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
+                label_set(histogram_quantile(0.95, sum by (le) (increase_pure({"cache.first_byte.duration_bucket"}[1h]))), "cache.operation", "get", "cache.outcome", "first byte"))
+            ''
           )
-        '')
-        (lines "Lookups each Nix cache answered, by hour" "percentunit" "{{host.name}} {{nix.cache.url}}" ''
-          sum by ("host.name","nix.cache.url") (sum_over_time({"nix.cache.lookups","nix.cache.outcome"="hit"}[1h]) or 0 * sum_over_time({"nix.cache.lookups"}[1h]))
-            / sum by ("host.name","nix.cache.url") (sum_over_time({"nix.cache.lookups"}[1h]))
-        '')
-        (bars "Store paths a host built, and paths it took from each cache" "short"
-          "{{host.name}} {{nix.store.path.source}} {{nix.cache.key}}"
-          ''
-            sum by ("host.name","nix.store.path.source","nix.cache.key") (sum_over_time({"nix.store.paths"}[$__interval]))
-          ''
-        )
-        (lines "Lookups each store on Derby answered, by hour" "percentunit" "{{cache.store}}" ''
-          sum by ("cache.store") (increase_pure({"cache.requests","cache.operation"="get","cache.outcome"="hit"}[1h]) or 0 * increase_pure({"cache.requests","cache.operation"="get"}[1h]))
-            / sum by ("cache.store") (increase_pure({"cache.requests","cache.operation"="get","cache.outcome"=~"hit|miss"}[1h]))
-        '')
-        (spanLines "Nx run time, 95th percentile" "s" "{{host}}" ''
-          "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name") quantile(0.95, duration) p95
-            | math p95 / 1e9 as seconds | delete p95 | rename "resource_attr:host.name" as host
-        '')
-        (spanRanks "Tasks that ran for a new value of each kind of input" "short" "{{__name__}}" ''
-          "span_attr:nx.task.outcome":=miss "span_attr:nx.task.input.project":*
-            | stats by ("span_attr:nx.task.project","span_attr:nx.task.target","span_attr:nx.task.configuration") count() runs, count_uniq("span_attr:nx.task.hash") keys, ${
-              lib.concatMapStringsSep ", " (
-                kind: ''count_uniq("span_attr:nx.task.input.${kind}") ${kind}''
-              ) inputKinds
-            }
-            | math runs - keys as "none, the key had run before", ${
-              lib.concatMapStringsSep ", " (kind: "max(${kind} - 1, 0) as ${kind}") inputKinds
-            }
-            | stats ${
-              lib.concatMapStringsSep ", " (kind: ''sum("${kind}") "${kind}"'') (
-                [ "none, the key had run before" ] ++ inputKinds
-              )
-            }
-        '')
-        (ranks "Compiler cache misses, refusals and errors" "short"
-          "{{compiler.cache.outcome}} {{compiler.cache.subject}}"
-          ''
-            topk(10, sum by ("compiler.cache.outcome","compiler.cache.subject") (increase({"compiler.cache.requests","compiler.cache.outcome"!="hit"}[$__range])))
-          ''
-        )
-        (logRanks "Tasks that failed again with nothing changed" "short"
-          "{{nx.task.project}}:{{nx.task.target}}"
-          ''
-            service.name:=nx nx.task.hash:* | stats by (nx.task.project,nx.task.target,nx.task.hash) count() runs | math runs - 1 as repeats
-              | filter repeats:>0 | stats by (nx.task.project,nx.task.target) sum(repeats) repeats | sort by (repeats desc) | limit 10
-          ''
-        )
-        (ranks "Time spent running each target" "s" "{{nx.task.target}}" ''
-          topk(10, sum by ("nx.task.target") (sum_over_time({"nx.task.duration_sum"}[$__range])))
-        '')
-        (bars "Run time by outcome" "s" "{{nx.run.outcome}}" ''
-          sum by ("nx.run.outcome") (sum_over_time({"nx.run.duration_sum"}[$__interval]))
-        '')
-        (linked (
-          spanRanks "Slowest Nx runs" "s" "{{host}} {{name}} {{checkout}}" ''
-            "span_attr:nx.run.outcome":* | stats by ("resource_attr:host.name",name,"span_attr:process.working_directory",trace_id) max(duration) duration
-              | sort by (duration desc) | limit 10 | rename "resource_attr:host.name" as host, "span_attr:process.working_directory" as checkout
-              | math duration / 1e9 as seconds | delete duration
-          ''
-        ))
-        (spanRanks "CPU time of Nx commands on Linux, compiler servers apart" "s" "{{host}} {{name}}" ''
-          "span_attr:process.cpu.time":* | stats by ("resource_attr:host.name",name) sum("span_attr:process.cpu.time") cpu
-            | sort by (cpu desc) | limit 10 | rename "resource_attr:host.name" as host
-        '')
-        (logRanks "Failed tasks" "short" "{{nx.task.project}}:{{nx.task.target}}" ''
-          service.name:=nx nx.task.outcome:=failure | stats by (nx.task.project,nx.task.target) count() failures | sort by (failures desc) | limit 10
-        '')
-        (bars "Requests to each store on Derby" "short" cacheLegend ''
-          sum by ("cache.store","cache.operation","cache.outcome") (increase_pure({"cache.requests"}[$__interval]))
-        '')
-        (bars "Bytes each store on Derby read and wrote" "bytes" cacheLegend ''
-          sum by ("cache.store","cache.operation","cache.outcome") (increase_pure({"cache.io"}[$__interval])) > 0
-        '')
-        (lines "Response time of Derby's stores through the last byte, and to the first, 95th percentile"
-          "s"
-          cacheLegend
-          ''
-            (histogram_quantile(0.95, sum by (le,"cache.store","cache.operation","cache.outcome") (increase_pure({"http.server.request.duration_bucket","service.name"="nx-cache"}[1h]))),
-              label_set(histogram_quantile(0.95, sum by (le) (increase_pure({"cache.first_byte.duration_bucket"}[1h]))), "cache.operation", "get", "cache.outcome", "first byte"))
-          ''
-        )
-        (lines "Disk the stores on Derby use, of what they may take" "percentunit" "{{host.name}}" ''
-          max by ("host.name") ({"cache.disk.usage"}) / max by ("host.name") ({"cache.disk.limit"})
-        '')
+          (lines "Disk the stores on Derby use, of what they may take" "percentunit" "{{host.name}}" ''
+            max by ("host.name") ({"cache.disk.usage"}) / max by ("host.name") ({"cache.disk.limit"})
+          '')
+        ])
+        (section "Nix" [
+          (lines "Lookups each Nix cache answered, by hour" "percentunit" "{{host.name}} {{nix.cache.url}}" ''
+            sum by ("host.name","nix.cache.url") (sum_over_time({"nix.cache.lookups","nix.cache.outcome"="hit"}[1h]) or 0 * sum_over_time({"nix.cache.lookups"}[1h]))
+              / sum by ("host.name","nix.cache.url") (sum_over_time({"nix.cache.lookups"}[1h]))
+          '')
+          (bars "Store paths a host built, and paths it took from each cache" "short"
+            "{{host.name}} {{nix.store.path.source}} {{nix.cache.key}}"
+            ''
+              sum by ("host.name","nix.store.path.source","nix.cache.key") (sum_over_time({"nix.store.paths"}[$__interval]))
+            ''
+          )
+          (logBars "Nix cache uploads, and paths never queued" "short" "{{host.name}} {{event}}" ''
+            service.name:="niks3-auto-upload" | unpack_logfmt | extract_regexp "^(?P<event>Upload (complete|failed)|Not queueing path|Failed to fetch cache config|Server seems unavailable)" from msg | filter event:* | stats by (host.name,event) count() events
+          '')
+        ])
       ];
     };
     Infrastructure = {
       title = "Hosts";
-      panels = [
-        (ranks "Uptime and running revision" "s" "{{host.name}} {{file.name}}" ''
-          ({"file.mtime"} >= bool 0) * on ("host.name") group_left() max by ("host.name") ({"system.uptime"})
-        '')
-        (logBars "Processes the kernel or systemd-oomd killed for memory" "short"
-          "{{host.name}} {{service.name}}"
-          ''
-            service.name:in(kernel,systemd-oomd) ("Killed process" or "for killing") | stats by (host.name,service.name) count() kills
-          ''
-        )
-        (lines "Memory free to start more work" "bytes" "{{host.name}}" ''
-          max by ("host.name") ({"system.linux.memory.available"}) or sum by ("host.name") ({"system.memory.usage",state=~"free|inactive"})
-        '')
-        (lines "Swap in use" "bytes" "{{host.name}}" ''
-          sum by ("host.name") ({"system.paging.usage",state="used"})
-        '')
-        (lines "Free disk space" "bytes" "{{host.name}} {{mountpoint}}" ''
-          max by ("host.name",mountpoint) ({"system.filesystem.usage",state="free",mountpoint=~"/|/home"})
-        '')
-        (lines "Busiest disk throughput" "Bps" "{{host.name}} {{direction}}" ''
-          max by ("host.name",direction) (rate({"system.disk.io"}))
-        '')
-        (lines "Busiest network interface" "Bps" "{{host.name}} {{direction}}" ''
-          max by ("host.name",direction) (rate({"system.network.io"}))
-        '')
-        (logBars "Nix cache uploads, and paths never queued" "short" "{{host.name}} {{event}}" ''
-          service.name:="niks3-auto-upload" | unpack_logfmt | extract_regexp "^(?P<event>Upload (complete|failed)|Not queueing path|Failed to fetch cache config|Server seems unavailable)" from msg | filter event:* | stats by (host.name,event) count() events
-        '')
-        (records "Failed units" ''
-          syslog.identifier:=systemd "Failed with result" !~"^run-" | fields _time, _msg, severity_text, host.name, service.name
-        '')
+      sections = [
+        (section "State" [
+          (ranks "Uptime and running revision" "s" "{{host.name}} {{file.name}}" ''
+            ({"file.mtime"} >= bool 0) * on ("host.name") group_left() max by ("host.name") ({"system.uptime"})
+          '')
+          (lines "Units in their failed state" "short" "{{host.name}} {{systemd.unit.name}}" ''
+            max by ("host.name","systemd.unit.name") ({"systemd.unit.state"})
+          '')
+          (lines "1Password requests used, as a share of each limit" "percentunit"
+            "{{onepassword.limit.type}} {{onepassword.limit.action}}"
+            ''
+              max by ("onepassword.limit.type","onepassword.limit.action") ({"onepassword.requests.used"})
+                / max by ("onepassword.limit.type","onepassword.limit.action") ({"onepassword.requests.limit"})
+            ''
+          )
+          (logBars "Processes the kernel or systemd-oomd killed for memory" "short"
+            "{{host.name}} {{service.name}}"
+            ''
+              service.name:in(kernel,systemd-oomd) ("Killed process" or "for killing") | stats by (host.name,service.name) count() kills
+            ''
+          )
+        ])
+        (section "Memory" [
+          (lines "Memory free to start more work" "bytes" "{{host.name}}" ''
+            max by ("host.name") ({"system.linux.memory.available"}) or sum by ("host.name") ({"system.memory.usage",state=~"free|inactive"})
+          '')
+          (lines "Swap in use" "bytes" "{{host.name}}" ''
+            sum by ("host.name") ({"system.paging.usage",state="used"})
+          '')
+        ])
+        (section "Disks and network" [
+          (lines "Free disk space" "bytes" "{{host.name}} {{mountpoint}}" ''
+            max by ("host.name",mountpoint) ({"system.filesystem.usage",state="free",mountpoint=~"/|/home"})
+          '')
+          (lines "Busiest disk throughput" "Bps" "{{host.name}} {{direction}}" ''
+            max by ("host.name",direction) (rate({"system.disk.io"}))
+          '')
+          (lines "Busiest network interface" "Bps" "{{host.name}} {{direction}}" ''
+            max by ("host.name",direction) (rate({"system.network.io"}))
+          '')
+        ])
       ];
     };
     Services = {
       title = "Agents and telemetry";
-      panels = [
-        (ranks "Time since each sender's last sample" "s" "{{service.name}} on {{host.name}}" ''
-          sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes"}[$__range])))
-        '')
-        (bars "Telemetry each sender failed to deliver" "short" "{{service.name}} on {{host.name}}" ''
-          sum by ("service.name","host.name") (increase_pure({__name__=~"${undelivered}|t3_otlp_export_attempt_failures_total"}[$__interval]))
-        '')
-        (bars "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
-          sum by (provider,outcome) (increase_pure(t3_runs_total[$__interval]))
-        '')
-        (lines "Wait before a run starts, 95th percentile" "ms" "{{provider}}" ''
-          histogram_quantile(0.95, sum by (provider,le) (increase_pure(t3_run_queue_wait_bucket[1h])))
-        '')
-        (lines "Agent process memory" "bytes" "{{host.name}} {{group}}" ''
-          max by ("host.name",group) (t3_process_group_resident_bytes)
-        '')
-        (lines "Memory by service" "bytes" "{{host.name}} {{service.name}}" ''
-          max by ("host.name","service.name") ({"process.memory.usage"})
-        '')
-        (spanLines "Wait from a thread's launch to its agent" "s" "{{host}} {{__name__}}" ''
-          name:="ThreadLaunchService.prepareInBackground" | stats by ("resource_attr:host.name") quantile(0.5, duration) p50, quantile(0.9, duration) p90
-            | math p50 / 1e9 as median, p90 / 1e9 as "90th percentile" | delete p50, p90 | rename "resource_attr:host.name" as host
-        '')
-        (ranks "MCP response time, 95th percentile" "s"
-          "{{service.name}} {{mcp.method.name}} {{gen_ai.tool.name}}"
-          ''
-            topk(10, histogram_quantile(0.95, sum by (le,"service.name","mcp.method.name","gen_ai.tool.name") (increase_pure({"mcp.server.operation.duration_bucket"}[$__range]))))
-          ''
-        )
-        (bars "Failed MCP calls" "short" "{{service.name}} {{error.type}}" ''
-          sum by ("service.name","error.type") (increase_pure({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
-        '')
-        (records "Errors of services, units and Nx tasks" ''
-          severity_number:>=17 | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id
-        '')
+      sections = [
+        (section "Telemetry" [
+          (ranks "Time since each sender's last sample" "s" "{{service.name}} on {{host.name}}" ''
+            sort_desc(time() - max by ("service.name","host.name") (tlast_over_time({__name__=~"otelcol_process_uptime|cache.disk.usage|t3_server_resident_bytes"}[$__range])))
+          '')
+          (bars "Telemetry each sender failed to deliver" "short" "{{service.name}} on {{host.name}}" ''
+            sum by ("service.name","host.name") (increase_pure({__name__=~"${undelivered}|t3_otlp_export_attempt_failures_total"}[$__interval]))
+          '')
+          (records "Errors of services, units and Nx tasks" ''
+            severity_number:>=17 | fields _time, _msg, severity_text, host.name, service.name, trace_id, span_id
+          '')
+        ])
+        (section "Agents" [
+          (bars "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
+            sum by (provider,outcome) (increase_pure(t3_runs_total[$__interval]))
+          '')
+          (lines "Wait before a run starts, 95th percentile" "ms" "{{provider}}" ''
+            histogram_quantile(0.95, sum by (provider,le) (increase_pure(t3_run_queue_wait_bucket[1h])))
+          '')
+          (spanLines "Wait from a thread's launch to its agent" "s" "{{host}} {{__name__}}" ''
+            name:="ThreadLaunchService.prepareInBackground" | stats by ("resource_attr:host.name") quantile(0.5, duration) p50, quantile(0.9, duration) p90
+              | math p50 / 1e9 as median, p90 / 1e9 as "90th percentile" | delete p50, p90 | rename "resource_attr:host.name" as host
+          '')
+          (lines "Agent process memory" "bytes" "{{host.name}} {{group}}" ''
+            max by ("host.name",group) (t3_process_group_resident_bytes)
+          '')
+          (lines "Memory by service" "bytes" "{{host.name}} {{service.name}}" ''
+            max by ("host.name","service.name") ({"process.memory.usage"})
+          '')
+        ])
+        (section "MCP" [
+          (ranks "MCP response time, 95th percentile" "s"
+            "{{service.name}} {{mcp.method.name}} {{gen_ai.tool.name}}"
+            ''
+              topk(10, histogram_quantile(0.95, sum by (le,"service.name","mcp.method.name","gen_ai.tool.name") (increase_pure({"mcp.server.operation.duration_bucket"}[$__range]))))
+            ''
+          )
+          (bars "Failed MCP calls" "short" "{{service.name}} {{error.type}}" ''
+            sum by ("service.name","error.type") (increase_pure({"mcp.server.operation.duration_count","error.type"!=""}[$__interval]))
+          '')
+        ])
       ];
     };
   };
@@ -1452,7 +1493,7 @@ in
                           settings = {
                             url = "$__file{${config.services.onepassword-secrets.secretPaths.${webhook}}}";
                             message = ''
-                              {{ range .Alerts.Firing }}{{ .Labels.alertname }}{{ range (.Labels.Remove (stringSlice "alertname" "grafana_folder")).SortedPairs }}, {{ .Name }} {{ .Value }}{{ end }}
+                              {{ range .Alerts.Firing }}{{ .Labels.alertname }}{{ range (.Labels.Remove (stringSlice "alertname" "grafana_folder")).SortedPairs }}, {{ .Name }} {{ .Value }}{{ end }}, {{ index .Values "A" | printf "%.2f" }} of its level
                               {{ end }}'';
                           };
                         }
@@ -1473,6 +1514,16 @@ in
         ];
 
         systemd.services.opentelemetry-collector.after = map (name: "${name}.service") stores;
+        systemd.services.request-limits = {
+          startAt = "*:0/5";
+          environment.OP_CONFIG_DIR = "%t/request-limits";
+          serviceConfig = {
+            Type = "oneshot";
+            RuntimeDirectory = "request-limits";
+            RuntimeDirectoryMode = "0700";
+            ExecStart = "${lib.getExe (requestLimits pkgs)} ${config.services.onepassword-secrets.tokenFile} ${(telemetry config.local).OTEL_EXPORTER_OTLP_ENDPOINT}";
+          };
+        };
       };
 
     # --- [DARWIN]
