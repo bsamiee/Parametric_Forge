@@ -1,13 +1,11 @@
 {
   buildPackages,
-  aws-lc,
   cacert,
   fetchFromGitHub,
   gitMinimal,
   makeRustPlatform,
   mkBuildToolchain,
   nix-update-script,
-  pkg-config,
   stdenvNoCC,
 }:
 let
@@ -26,8 +24,8 @@ in
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "boatparty";
-      rev = "d12a3725150d53941e94ec938c9243e9eb7262d4";
-      hash = "sha256-skaXIR71YdzhFjpjndKgpw6Jbzj/8P+iIdtJJ6CaTyM=";
+      rev = "a1c39f2de19685b336c640315c2933b46c436616";
+      hash = "sha256-P4x3tAAmzS0S0JlWqNK19nPtBJ5biUcaHloiBaOiYwA=";
     };
     cargoDeps = stdenvNoCC.mkDerivation {
       name = "${finalAttrs.pname}-${finalAttrs.version}-vendor";
@@ -49,9 +47,7 @@ in
       outputHashMode = "recursive";
       outputHash = finalAttrs.cargoHash;
     };
-    cargoHash = "sha256-yHuqu5LAXzvNbOj/Mmv9rPy3Bjom1i0t2SIaLEgJv1w=";
-    nativeBuildInputs = [ pkg-config ];
-    buildInputs = [ aws-lc ];
+    cargoHash = "sha256-+KJ+2eQ45A5WIQwRctYxXBJQMGt5CS1Xs/wOk+TsdTs=";
     buildType = "dist";
     doCheck = false;
     passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
