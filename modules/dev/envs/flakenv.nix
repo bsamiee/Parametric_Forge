@@ -3,10 +3,13 @@ let
   inherit (config.local) cliproxyapi;
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
-  agentVariables = {
-    BOATPARTY_ROUTE = "1";
-    FLAKENV_CURRENT = "true";
-  };
+  agentVariables =
+    platform:
+    {
+      BOATPARTY_ROUTE = "1";
+      FLAKENV_CURRENT = "true";
+    }
+    // lib.optionalAttrs platform.isLinux { TMPDIR = "/var/tmp"; };
 in
 {
 
@@ -37,7 +40,7 @@ in
           projects = lib.genAttrs (trustedDirs host user) (_: {
             trust_level = "trusted";
           });
-          shell_environment_policy.set = agentVariables // {
+          shell_environment_policy.set = agentVariables pkgs.stdenv.hostPlatform // {
             inherit (config.home-manager.users.${host.user}.home.sessionVariables) BASH_ENV;
           };
         }
@@ -186,7 +189,7 @@ in
         mutableSettings = true;
         configDir = "${homeDir}/.claude";
         settings.env =
-          agentVariables
+          agentVariables pkgs.stdenv.hostPlatform
           // {
             inherit (config.home.sessionVariables) BASH_ENV;
             CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
