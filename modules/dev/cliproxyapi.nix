@@ -110,7 +110,10 @@ in
           "-config"
           opnix.templatePaths.cliproxyapi
         ];
-        launchd.agents.cliproxyapi.config.ProcessType = "Interactive";
+        launchd.agents.cliproxyapi.config = {
+          EnvironmentVariables = lib.mkForce { };
+          ProcessType = "Interactive";
+        };
 
         # --- [PACKAGES]
 
