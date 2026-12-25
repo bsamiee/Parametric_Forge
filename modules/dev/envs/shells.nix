@@ -133,7 +133,9 @@ let
               every = field: lib.mergeAttrsList (map (part: part.${field} or { }) parts);
               packages = lib.unique (all "packages");
               variables = every "variables";
-              links = every "links" // definition;
+              links =
+                every "links"
+                // lib.optionalAttrs (lib.elem name ([ "default" ] ++ lib.attrValues enter)) definition;
               steps = every "setup";
               launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
                 lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
