@@ -378,7 +378,7 @@ impl<'a> Checkout<'a> {
             .then(|| self.wait(|held| held.current))
             .and_then(|built| {
                 built
-                    .inspect_err(|error| eprintln!("flakenv: {error}"))
+                    .inspect_err(crate::warn)
                     .ok()
             })
             .map_or_else(|| self.serve(), |(attr, held)| (attr, Ok(held)))

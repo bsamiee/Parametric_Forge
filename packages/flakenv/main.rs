@@ -6,7 +6,8 @@ mod env;
 // --- [IMPORTS] -------------------------------------------------------------------------
 
 use std::ffi::OsString;
-use std::io;
+use std::fmt;
+use std::io::{self, Write as _};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -88,6 +89,20 @@ enum Action {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn print(text: impl fmt::Display) -> Result<(), Error> {
+    match write!(io::stdout(), "{text}") {
+        Err(closed) if closed.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written.map_err(|source| Error::Io {
+            path: "/dev/stdout".into(),
+            source,
+        }),
+    }
+}
+
+pub(crate) fn warn(error: &Error) {
+    drop(writeln!(io::stderr(), "flakenv: {error}"));
+}
+
 fn run() -> Result<(), Error> {
     let action = Action::parse();
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -126,13 +141,12 @@ fn run() -> Result<(), Error> {
                         .unwrap_or_else(|error| match checkout.resident {
                             Some(resident) if resident == attr => env.clone(),
                             _ => {
-                                eprintln!("flakenv: {error}");
+                                warn(&error);
                                 Layer::enter(held, &env, place, 0, Shell::default())
                             }
                         })
                 });
-            print!("{}", env::render(&env, next.as_ref().unwrap_or(&base)));
-            Ok(())
+            print(env::render(&env, next.as_ref().unwrap_or(&base)))
         }
         Action::Exec {
             root,
@@ -172,20 +186,16 @@ fn run() -> Result<(), Error> {
         Action::Refresh { folder, attr } => Checkout::find(&folder, &base, held, attr.as_deref())
             .ok_or_else(|| Error::NoFlake(folder.clone()))?
             .refresh(),
-        Action::Source => {
-            println!("{}", checkout()?.source(None)?);
-            Ok(())
-        }
+        Action::Source => print(format_args!("{}\n", checkout()?.source(None)?)),
         Action::Status => {
             let checkout = checkout()?;
             let (attr, state, failure) = checkout.status();
             let failure = failure.map_or_default(|error| format!("\nrefresh: {error}"));
-            println!(
-                "root: {}\nshell: {attr}\nstate: {state}\ncache: {}{failure}",
+            print(format_args!(
+                "root: {}\nshell: {attr}\nstate: {state}\ncache: {}{failure}\n",
                 checkout.root.display(),
                 checkout.folder(&attr).display(),
-            );
-            Ok(())
+            ))
         }
     }
 }
@@ -193,7 +203,7 @@ fn run() -> Result<(), Error> {
 fn main() -> ExitCode {
     run().map_or_else(
         |error| {
-            eprintln!("flakenv: {error}");
+            warn(&error);
             ExitCode::FAILURE
         },
         |()| ExitCode::SUCCESS,
