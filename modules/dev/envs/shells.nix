@@ -97,6 +97,7 @@ let
               requires = option (types.listOf types.str) [ ];
               folders = option (types.listOf types.str) [ ];
               packages = option (types.listOf types.package) [ ];
+              libraries = option (types.listOf types.package) [ ];
               variables = option (types.attrsOf (types.nullOr types.str)) { };
               links = option (types.attrsOf types.str) { };
               setup = option (types.attrsOf (
@@ -136,7 +137,13 @@ let
               all = field: concat field parts;
               every = field: merged field parts;
               packages = lib.unique (all "packages");
-              variables = every "variables";
+              libraries = lib.unique (all "libraries");
+              variables =
+                every "variables"
+                // lib.optionalAttrs (libraries != [ ]) {
+                  NIX_LD = pkgs.stdenv.cc.bintools.dynamicLinker;
+                  NIX_LD_LIBRARY_PATH = "${lib.makeLibraryPath libraries}\${NIX_LD_LIBRARY_PATH:+:$NIX_LD_LIBRARY_PATH}";
+                };
               links =
                 every "links"
                 // lib.optionalAttrs (lib.elem name ([ "default" ] ++ lib.attrValues enter)) definition;

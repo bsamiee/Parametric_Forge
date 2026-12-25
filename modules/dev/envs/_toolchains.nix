@@ -697,8 +697,8 @@ in
             "swiftc"
           ];
           packages = [ (lib.lowPrio spec.toolchain) ];
+          inherit (spec.toolchain) libraries;
           variables = {
-            NIX_LD_LIBRARY_PATH = "\${NIX_LD_LIBRARY_PATH:+$NIX_LD_LIBRARY_PATH:}${lib.makeLibraryPath spec.toolchain.libraries}";
             SDKROOT = "$([[ -e /usr/include/unistd.h ]] || printf %s ${
               pkgs.linkFarm "swift-sdk" {
                 usr = pkgs.symlinkJoin {

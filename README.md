@@ -28,10 +28,11 @@ Without further declarations, `default` holds the toolchain of each manifest at 
 |  [01]   | `<tool>`    | Toolchain from its manifest, options overriding it (`python.nativeLibs`)           |
 |  [02]   | `requires`  | Environments merged into this one, lists joined and switches on when one sets them |
 |  [03]   | `packages`  | Packages on `PATH`                                                                 |
-|  [04]   | `variables` | Bash words expanded on entry (`$PRJ_ROOT`, `$XDG_CACHE_HOME`, `$(<command>)`)      |
-|  [05]   | `links`     | Bash words expanded on entry and linked in the checkout by path, none when empty   |
-|  [06]   | `setup`     | `dev-setup` steps, each a command or `{ run, dir, needs }`                         |
-|  [07]   | `folders`   | Folders that enter this environment in place of `default`                          |
+|  [04]   | `libraries` | Libraries nix-ld loads into programs built for other Linux distributions           |
+|  [05]   | `variables` | Bash words expanded on entry (`$PRJ_ROOT`, `$XDG_CACHE_HOME`, `$(<command>)`)      |
+|  [06]   | `links`     | Bash words expanded on entry and linked in the checkout by path, none when empty   |
+|  [07]   | `setup`     | `dev-setup` steps, each a command or `{ run, dir, needs }`                         |
+|  [08]   | `folders`   | Folders that enter this environment in place of `default`                          |
 
 Toolchains and the files deciding them:
 
@@ -48,6 +49,8 @@ Toolchains and the files deciding them:
 - Variables with an empty value stay unset, and `null` removes one a required environment sets
 - `python.project` and `rust.project` name a folder other than the root, which enters that environment with its uv workspace members
 - Native Python builds keep uv's cache per build ABI, as uv keys wheels by interpreter and platform alone
+- Shells with `libraries` set `NIX_LD` to their own loader and name those libraries ahead of a host's in `NIX_LD_LIBRARY_PATH`
+- `playwright-nix-ld` sets nix-ld as loader of each browser `playwright install` downloads, and a shell states its `libraries` and `variables`
 - `editorTools` of a shell holds one link per executable for editors outside any shell. Projects link it where their editor settings look
 - `versions` of a shell maps executables to releases for runners outside Nix
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
