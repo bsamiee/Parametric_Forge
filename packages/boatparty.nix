@@ -24,8 +24,8 @@ in
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "boatparty";
-      rev = "eba91eba074d19f28416a5c644da23c18dcfeb66";
-      hash = "sha256-AbsrBgt9vZ1t9YQ+alwWg4nzKhvWIsA9zWsgsOfHBMM=";
+      rev = "d07f5ed430236bedab5354de775f325220d28fca";
+      hash = "sha256-KbBcKogRqer0VxX2JtdwJKE6P4MWcQHNkR/HZY5C+7k=";
     };
     cargoDeps = stdenvNoCC.mkDerivation {
       name = "${finalAttrs.pname}-${finalAttrs.version}-vendor";
@@ -47,7 +47,7 @@ in
       outputHashMode = "recursive";
       outputHash = finalAttrs.cargoHash;
     };
-    cargoHash = "sha256-+KJ+2eQ45A5WIQwRctYxXBJQMGt5CS1Xs/wOk+TsdTs=";
+    cargoHash = "sha256-VsltdsMuPXl3h7V6T43aAcVdkryvkQ+MRrrHM8tCx6U=";
     buildType = "dist";
     doCheck = false;
     passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
