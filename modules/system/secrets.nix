@@ -234,6 +234,7 @@ in
       { config, ... }:
       let
         inherit (config.local) host;
+        inherit (config.home-manager.users.${host.user}.local) activationForced;
       in
       {
         imports = [ inputs.opnix.darwinModules.default ];
@@ -247,7 +248,7 @@ in
         ];
         config.system.activationScripts.extraActivation.text = ''
           install -d -m 0700 -o ${host.user} -g ${host.userGroup} ${lib.escapeShellArg (dirOf host.keys.identityFile)}
-          ${config.launchd.daemons.opnix-secrets.command}
+          ! ${activationForced} || ${config.launchd.daemons.opnix-secrets.command}
         '';
       };
 
@@ -334,6 +335,9 @@ in
               '') config.local.secrets.derived;
           };
         };
+
+        config.local.activationStamps.retrieveOpnixSecrets.existPaths =
+          lib.attrValues opnix.secretPaths ++ lib.catAttrs "path" (lib.attrValues opnix.templates);
 
         # --- [SESSION_VARIABLES]
 

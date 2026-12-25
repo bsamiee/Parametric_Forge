@@ -84,6 +84,16 @@ in
           readOnly = true;
           default = "${activationStampDir}/system/force";
         };
+        activationForced = lib.mkOption {
+          type = lib.types.str;
+          readOnly = true;
+          default =
+            let
+              bypass = lib.escapeShellArg config.local.activationBypass;
+            in
+            ''{ [[ -s ${bypass} ]] && kill -0 "$(<${bypass})" 2>/dev/null; }'';
+          description = "Bash test that passes while a forced switch runs.";
+        };
         activationStamps = lib.mkOption {
           type = lib.types.attrsOf (
             lib.types.submodule {
@@ -186,9 +196,7 @@ in
       config.home.activation = {
         initStampHelpers = lib.hm.dag.entryBefore [ "checkFilesChanged" ] ''
           unset _force_activation
-          [[ ! -s ${lib.escapeShellArg config.local.activationBypass} ]] ||
-            ! kill -0 "$(<${lib.escapeShellArg config.local.activationBypass})" 2>/dev/null ||
-            _force_activation=1
+          ! ${config.local.activationForced} || _force_activation=1
           _stamp() { REPLY=''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf "$1\n" -- "''${@:2}" 2>/dev/null; } || (( $? == 1 )); }
         '';
         pruneActivationStamps = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

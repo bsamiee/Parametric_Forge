@@ -188,7 +188,7 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 ### [02.2]-[T3]
 
-Forge installs T3 Nightly on the Mac and declares T3's configuration on every machine with agents. [T3](modules/dev/t3.nix) writes the [managed policy](https://t3.codes/docs/managed-policy) to `/etc/t3code/policy.json` on NixOS agent hosts and to `/Library/Application Support/T3Code/policy.json` on Macs. Each switch renders `~/.t3/service.env` from 1Password. A switch after the project list, a checkout's presence or T3's state changed adds each `project` checkout of the [site user](modules/system/users.nix) with `t3 project add`, while T3's server runs.
+Forge installs T3 Nightly on the Mac and declares T3's configuration on every machine with agents. [T3](modules/dev/t3.nix) writes the [managed policy](https://t3.codes/docs/managed-policy) to `/etc/t3code/policy.json` on NixOS agent hosts and to `/Library/Application Support/T3Code/policy.json` on Macs. Switches render `~/.t3/service.env` from 1Password with the session secrets. A switch after the project list, a checkout's presence or T3's state changed adds each `project` checkout of the [site user](modules/system/users.nix) with `t3 project add`, while T3's server runs.
 
 - Locked settings override the app and every project override, and T3 names Forge on each locked control
 - `local.t3.settings.<path>.value` sets a setting `t3 policy settings` lists, in a module for every machine or in a host row's `os` for one
@@ -295,7 +295,7 @@ From the repository root, activate the Mac using the locked [nix-darwin input](h
 sudo nix run --inputs-from . nix-darwin#darwin-rebuild -- switch --flake ".#$(scutil --get LocalHostName)"
 ```
 
-Join Tailscale under the same host name and [link the machine in T3](#022-t3). Each switch renders the [session secrets, GitHub CLI sign-in, Nix daemon credentials and SSH key](modules/system/secrets.nix) from 1Password. After a token rotation, repeat step 10 and switch.
+Join Tailscale under the same host name and [link the machine in T3](#022-t3). Switches read the [session secrets, GitHub CLI sign-in, Nix daemon credentials and SSH key](modules/system/secrets.nix) from 1Password where a secret's declaration changed or its file is missing, as the account allows 1,000 requests a day. After a rotation in 1Password run `redeploy switch --force`, which reads every secret again, and after a rotation of the opnix token repeat step 10 first.
 
 On an Apple build host, install and select the project's full Xcode, Metal Toolchain and required simulator runtimes. Complete Xcode first launch and sign in to the desktop for Keychain, signing and UI work. Activate each Mac from its own checkout. The NixOS install and remote switch targets apply to servers.
 
