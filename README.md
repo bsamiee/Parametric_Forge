@@ -157,6 +157,15 @@ Administer that engine from the Mac or the guest with `docker --context <host>`,
 
 NixOS agent hosts with `threads` in their row keep an eighth of their physical cores, at least one, free for system services. User sessions, the Nix daemon and Docker's containers run on the remaining cores and their sibling threads (`0-13,16-29` on Ogden), and slice `batch` holds that daemon and those containers. Containers running at a switch stay outside `batch` until they restart. A Mac runs each session that an agent host opens over SSH at utility priority through `taskpolicy`, so work at its desk keeps its speed. [Slices](modules/system/nixos.nix) · [Login keys](modules/system/ssh.nix)
 
+`run-on <system> <command>` on an agent host runs a command on the Mac in the files of the checkout it is called from, uncommitted edits included (`run-on darwin xcodebuild -list`). `REMOTE_PLATFORMS` names the systems it reaches. [Remote runs](modules/dev/run-on.nix)
+
+- Git carries the working tree to the machine's own clone, and tracked edits of the command come back the same way
+- Checkouts sit under `<devRoot>/.worktrees/<agent host>/<repository>/<n>` and stay for the next command, so builds there are incremental
+- Overlapping commands each take a checkout of their own. A command takes the checkout its caller used last, then the one idle longest
+- `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
+- Exit status is the command's own, and `122` where an edit did not apply to the caller's files
+- A caller that stops or loses its connection ends the command on the machine
+
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
