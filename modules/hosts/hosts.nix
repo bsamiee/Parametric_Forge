@@ -173,7 +173,6 @@ let
           };
           gateways = mkOption { type = types.nonEmptyListOf (types.strMatching "[[:xdigit:].:]+"); };
         });
-        threads = nullable types.ints.positive;
         cores = nullable types.ints.positive;
         jobs = defaultOption types.ints.positive 1;
         guest = nullable (

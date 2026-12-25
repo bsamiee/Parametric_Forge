@@ -167,7 +167,7 @@ Docker on each agent host listens on its local socket and on `network.tailnet.do
 
 Administer that engine from the Mac or the guest with `docker --context <host>`, which connects over SSH. Each new network takes a `/24` of `172.16.0.0/12`. Existing networks keep their subnets, and `docker0` keeps its own until the next boot.
 
-NixOS agent hosts with `threads` in their row keep an eighth of their physical cores, at least one, free for system services. User sessions, the Nix daemon and Docker's containers run on the remaining cores and their sibling threads (`0-13,16-29` on Ogden), and slice `batch` holds that daemon and those containers. Containers running at a switch stay outside `batch` until they restart. [Slices](modules/system/nixos.nix)
+NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, apart from system services and user sessions. Those three slices weigh the same, so busy agents leave system services their share of every thread. Containers running at a switch stay outside `batch` until they restart. [Slices](modules/system/nixos.nix)
 
 `run-on <system> <command>` on an agent host runs a command on the Mac in the files of the checkout it is called from, uncommitted edits included (`run-on darwin xcodebuild -list`). `REMOTE_PLATFORMS` names the systems it reaches. [Remote runs](modules/dev/run-on.nix)
 
