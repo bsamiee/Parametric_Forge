@@ -1152,8 +1152,8 @@ let
       title = "Hosts";
       sections = [
         (section "State" [
-          (ranks "Uptime and running revision" "s" "{{host.name}} {{file.name}}" ''
-            ({"file.mtime"} >= bool 0) * on ("host.name") group_left() max by ("host.name") ({"system.uptime"})
+          (ranks "Uptime and running revision" "s" "{{host.name}} {{revision}}" ''
+            label_replace(({"file.mtime"} >= bool 0) * on ("host.name") group_left() max by ("host.name") ({"system.uptime"}), "revision", "$1", "file.name", "(.{8}).*")
           '')
           (lines "Units in their failed state" "short" "{{host.name}} {{systemd.unit.name}}" ''
             max by ("host.name","systemd.unit.name") ({"systemd.unit.state"})
