@@ -23,9 +23,8 @@ KEPT = 2000
 SAMPLES = 5
 ALIKE = 0.8
 CALL = re.compile(r"\S*(?:bash|python[\d.]*)(?: -IS)? \S*/(?:build-lock|\S*-build-programs/\S+)(?: |$)")
-QUERIES = re.compile(r"nx (show|graph|report|list|sync|sync:check|reset|daemon|serve|preview)\b|nx run \S*:(serve|preview)\b|nx $")
 BUILDS = re.compile(
-    r"(build-lock|cmake|ctest|ninja|swiftlint|nx|xcodebuild) "
+    r"(build-lock|cmake|ctest|ninja|swiftlint|xcodebuild) "
     r"|dotnet (build|test|publish|restore|msbuild|pack|workload)\b"
     r"|cargo (b|build|c|check|clippy|t|test|nextest|bench|doc|install|fix)\b"
     r"|swift (build|test|package)\b"
@@ -161,7 +160,7 @@ def main() -> int:
     agent = name == "build-lock" or any(os.environ.get(key) for key in ("BOATPARTY_ROUTE", "BOATPARTY", "SSH_CONNECTION"))
     calls = STATE / "calls"
     calls.mkdir(parents=True, exist_ok=True)
-    build = agent and not asked and BUILDS.match(called) and not QUERIES.match(called)
+    build = agent and not asked and BUILDS.match(called)
     if not build or os.environ.get("BUILD_LOCK") or {call.pid for call in live(calls)} & {*ancestors(os.getpid())}:
         os.execvp(command[0], command)
 

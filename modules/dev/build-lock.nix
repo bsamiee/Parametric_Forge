@@ -32,7 +32,6 @@
             "ctest"
             "dotnet"
             "ninja"
-            "nx"
             "pnpm"
             "swift"
             "swiftlint"

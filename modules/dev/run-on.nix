@@ -53,7 +53,7 @@ let
     set -euo pipefail
     exec 3<&0
     set -m
-    BUILD_LABEL="run-on ''${*:5}" build-lock bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null 3<&- &
+    bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null 3<&- &
     command=$!
     { cat; kill -TERM -- "-$command"; } <&3 >/dev/null 2>&1 &
     watcher=$!
@@ -138,7 +138,7 @@ in
             left=$(git ls-remote "$remote" "$ref" "$ref-base") || status=255
             case "$status $left" in
               255\ * | *"$ref-base"*)
-                echo "run-on: $machine gave no result, as the connection, its build lock or the checkout's setup failed first (status $status)" >&2
+                echo "run-on: $machine gave no result, as the connection or the checkout's setup failed first (status $status)" >&2
                 exit 125
                 ;;
             esac
