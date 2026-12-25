@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  self,
   webPorts,
   ...
 }:
@@ -759,6 +760,10 @@ let
   };
   metricAlert = alert "metrics" { instant = true; };
   routing = lib.filter (host: host.sandboxes != null) (lib.attrValues config.local.hosts);
+  holder = lib.findSingle (host: lib.elem "compiler-cache" host.aspects) null null (
+    lib.attrValues config.local.hosts
+  );
+  free = ''{"system.filesystem.usage",state="free",mountpoint="/","host.name"="${holder.name}"}'';
   watched = {
     "A command waited as long as its machine lets a command wait for a sandbox" = "(${
       lib.concatMapStringsSep ", " (
@@ -773,24 +778,18 @@ let
       ) routing
     })";
     "The helper passed with nothing to start more often than commands ran" = ''
-      sum by ("host.name") (sum_over_time({"${runs}",start="none"}[10m])) / sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[10m]))
+      sum by ("host.name") (sum_over_time({"${runs}",start="none",outcome="success"}[10m])) / sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[10m]))
     '';
-    "The engine failed a command or a start, a step failed, or a run ended with processes killed for memory" =
+    "A sandbox start failed" = ''
+      sum by ("host.name") (sum_over_time({"${runs}",start=~"created|none",outcome="engine failed"}[10m]))
+    '';
+    "A host ran ten minutes with under one thread idle" = ''
+      sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"}[10m])) / (sum by ("host.name") (rate({"system.cpu.time"}[10m])) - 1)
+    '';
+    "The store host's disk is full within a day at the last hour's rate, growth of the cache server aside" =
       ''
-        (
-          sum by ("host.name",outcome) (sum_over_time({"${runs}",outcome=~"step failed|engine failed"}[10m])),
-          label_set(sum by ("host.name") (sum_over_time({"${measured.kills}_sum"}[10m])), "outcome", "killed for memory")
-        )
+        max by ("host.name",device) (86400 * (-deriv(${free}[1h]) - on ("host.name") group_left () max by ("host.name") (deriv({"cache.disk.usage"}[1h]))) / ${free})
       '';
-    "Sandboxes use the plan's machine time faster than it lasts to its renewal" = ''
-      (tmax_over_time({"boat.account.credit.balance"}[31d]) + 31 * 86400 - time()) / ({"boat.account.credit.balance"} / (-deriv({"boat.account.credit.balance"}[1d]) > 0))
-    '';
-    "A host has more work ready to run than threads" = ''
-      max by ("host.name") (avg_over_time({"system.cpu.load_average.1m"}[10m]))
-    '';
-    "A host's disk is full within a day at the last hour's rate" = ''
-      max by ("host.name",device) (86400 * -deriv({"system.filesystem.usage",state="free",mountpoint=~"/|/home"}[1h]) / {"system.filesystem.usage",state="free",mountpoint=~"/|/home"})
-    '';
   };
   alerts = lib.mapAttrsToList (title: near: metricAlert title "(${near}) >= 1") watched ++ [
     (
@@ -803,6 +802,12 @@ let
     )
     (alert "logs" { queryType = "stats"; } "Boat reports a sandbox in error or out of reach" ''
       service.name:=boat event.name:in(sandbox.error,sandbox.degraded) | stats by (boat.sandbox.name,event.name) count_uniq(boat.event.id) events
+    '')
+    (metricAlert "A step or the engine failed a command, or a run ended with processes killed for memory" ''
+      (
+        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed"}[1h])),
+        label_set(${hourly ''"${measured.kills}_sum"''}, "outcome", "killed for memory")
+      ) > 0
     '')
     (metricAlert "Sandbox starts today take longer than 19 in 20 of the week before" (
       unusual "preparation" '',start="waited"'' "0.5" "0.95"
@@ -819,6 +824,11 @@ let
         unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
         and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
     '')
+    (metricAlert "The store host's free disk space is under the level at which its Nix daemon collects garbage" ''
+      min by ("host.name") (${free}) < ${
+        toString self.nixosConfigurations.${holder.name}.config.nix.settings.min-free
+      }
+    '')
   ];
   views = {
     Compute = {
@@ -827,12 +837,23 @@ let
         (panel "metrics" { instant = true; } shapes.watched
           "Each watched figure as a share of the level that alerts"
           "percentunit"
-          "{{figure}} {{host.name}} {{device}} {{outcome}}"
+          "{{figure}} {{host.name}}"
           ''
             (
               ${lib.concatStringsSep ",\n" (
                 lib.mapAttrsToList (title: near: ''label_set(${near}, "figure", "${title}")'') watched
               )}
+            )
+          ''
+        )
+        (lines "Hours of sandbox machines, of commands in them and of preparation before commands, by hour"
+          "h"
+          "{{figure}}"
+          ''
+            (
+              label_set(sum_over_time(max({"boat.account.sandboxes.active"})[1h:1m]) / 60, "figure", "machines running on the account"),
+              label_set(${hourly ''"${measured.duration}_sum",${sandboxed}''} / 3600, "figure", "commands"),
+              label_set(${hourly ''"${measured.preparation}_sum",${sandboxed}''} / 3600, "figure", "preparation")
             )
           ''
         )
@@ -1432,7 +1453,7 @@ in
                           settings = {
                             url = "http://${socket config.local notice}/${webhook.urlPrefix}/${notice}";
                             title = "{{ .CommonLabels.alertname }}";
-                            message = ''{{ range .Alerts.Firing }}{{ index .Labels "host.name" }} {{ end }}'';
+                            message = ''{{ range .Alerts.Firing }}{{ (.Labels.Remove (stringSlice "alertname" "grafana_folder")).Values | join " " }} {{ end }}'';
                           };
                         }
                       ];
