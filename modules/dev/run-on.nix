@@ -14,7 +14,7 @@ let
     mkdir -p "$pool"
     claim() { exec {held}>>"$1" && /usr/bin/lockf -s -t 0 "$held"; }
     checkout=""
-    for lock in $(grep -lx -- "$caller" /dev/null "$pool"/*.lock || :) $(ls -tr -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
+    for lock in $(grep -lxF -- "$caller" /dev/null "$pool"/*.lock || :) $(ls -tr -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
       [[ $lock != /dev/null ]] && claim "$lock" && checkout=''${lock%.lock} && break
     done
     printf '%s\n' "$caller" >"$checkout.lock"
