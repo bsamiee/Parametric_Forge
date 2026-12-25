@@ -304,8 +304,6 @@ let
       '';
     };
 
-  deb.install = ''install -Dm644 "$src" "$out/$(stripHash "$src")"'';
-
   jar = row: { install = ''install -Dm644 "$src" "$out/share/java/${row.pname}.jar"''; };
 
   library.install = ''install -Dm644 -t "$out/lib" "$src"/*${hostPlatform.extensions.sharedLibrary}'';
@@ -621,7 +619,6 @@ let
         final.sqlite
       ];
     };
-    rhino-compute = deb;
     rhino-linux = {
       nativeBuildInputs = [ bp.dpkg ];
       buildInputs = [

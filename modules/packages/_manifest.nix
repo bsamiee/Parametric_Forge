@@ -756,15 +756,6 @@ let
           platforms = targets.osx;
         };
       };
-      rhino-compute = {
-        mainProgram = null;
-        hydraPlatforms = [ ];
-        description = "Rhino Compute server as McNeel's Debian package";
-        homepage = "https://github.com/mcneel/compute.rhino3d";
-        source = rhinoRepository // {
-          package = "rhino-compute";
-        };
-      };
       rhino-linux = {
         mainProgram = null;
         hydraPlatforms = [ ];
