@@ -13,9 +13,8 @@
     jobs = 1;
     sandboxes.account.defaults = {
       machine = "large";
-      lease_minutes = 5;
-      idle_minutes = 20;
-      starts_per_hour = 260;
+      idle_minutes = 30;
+      starts_per_hour = 60;
       spares = 1;
       min_thread_mib_per_second = 1536;
     };

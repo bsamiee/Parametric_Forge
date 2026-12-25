@@ -223,10 +223,16 @@ let
   runFields = {
     duration = ''["seconds"]'';
     preparation = ''["prep_seconds"]'';
+    wait = ''["waited_seconds"]'';
+    connect = ''["connect_seconds"]'';
     snapshot = ''["snapshot_seconds"]'';
     transfer = ''["transfer_seconds"]'';
     apply = ''["apply_seconds"]'';
     steps = ''["steps_seconds"]'';
+    launch = ''["launch_seconds"]'';
+    boot = ''["start_seconds"]'';
+    restore = ''["restore_wait_seconds"]'';
+    prepare = ''["prepare_seconds"]'';
     queue = ''["queued_seconds"]'';
     steal = ''["cpu_steal_percent"]'';
     sync = ''["pack_bytes"]'';
@@ -243,8 +249,8 @@ let
         { type = "json_parser"; }
       ]
       ++ derive {
-        start = ''attributes["started_member"] != true ? "running" : attributes["resumed"] != true ? "created" : attributes["reclaimed"] == true ? "kept machine" : "new machine"'';
-        outcome = ''attributes["error"] != nil ? "engine failed" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
+        start = ''attributes["kind"] == "supply" ? "created" : attributes["started_member"] == true ? "waited" : "running"'';
+        outcome = ''attributes["error"] != nil ? "engine failed" : attributes["kind"] == "supply" ? "success" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
       };
     };
     connectors."signal_to_metrics/runs".logs = [
@@ -764,7 +770,7 @@ let
       ${hourly ''"${measured.queue}_sum"''} > 0
     '')
     (metricAlert "Sandbox starts today take longer than 19 in 20 of the week before" (
-      unusual "preparation" '',start=~"created|new machine"'' "0.5" "0.95"
+      unusual "preparation" '',start="waited"'' "0.5" "0.95"
     ))
     (metricAlert
       "Other machines take more CPU from sandbox runs today than in 19 of 20 runs of the week before"
@@ -839,8 +845,8 @@ let
           service.name:=boat event.name:* | stats by (event.name) count_uniq(boat.event.id) events
         '')
         (lines "Sandbox starts per 100 routed commands, by hour" "short" "{{host.name}} {{start}}" ''
-          100 * sum by ("host.name",start) (sum_over_time({"${runs}",start!="running"}[1h]))
-            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}"}[1h]))
+          100 * sum by ("host.name",start) (sum_over_time({"${runs}",start="created"}[1h]))
+            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}",start!="created"}[1h]))
         '')
         (recorded "Seconds of a sandbox run, before its command and in each phase before it, by hour" "s" (
           distributed (
@@ -848,10 +854,13 @@ let
               [
                 "duration"
                 "preparation"
+                "wait"
+                "connect"
                 "snapshot"
                 "transfer"
                 "apply"
                 "steps"
+                "launch"
               ]
               (_: {
                 inherit (typical) median;
