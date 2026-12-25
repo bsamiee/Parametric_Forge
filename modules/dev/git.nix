@@ -1,4 +1,4 @@
-{ pythonFor, sshAuthorizedKeys, ... }:
+{ sshAuthorizedKeys, ... }:
 {
   flake.modules.homeManager.base =
     {
@@ -15,7 +15,7 @@
 
       # --- [IDML_TEXT] ------------------------------------------------------------------
 
-      idmlPython = (pythonFor pkgs).withPackages (p: [ p.defusedxml ]);
+      idmlPython = pkgs.local.python.withPackages (p: [ p.defusedxml ]);
     in
     {
 
