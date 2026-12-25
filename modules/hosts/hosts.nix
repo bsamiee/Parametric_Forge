@@ -209,7 +209,7 @@ let
                   account.machine = name;
                   defaults = {
                     max_sandboxes = 200;
-                    acquire_wait_seconds = 90;
+                    acquire_wait_seconds = 240;
                   };
                 };
               };

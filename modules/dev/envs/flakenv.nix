@@ -49,7 +49,7 @@ in
             command = "${pkgs.local.flakenv.meta.mainProgram} exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup'";
             icon = "configure";
             runOnWorktreeCreate = true;
-            async = host.sandboxes != null && lib.elem "agent-host" host.roles;
+            async = host.sandboxes != null;
           }
         ]
         ++ lib.optional (host.sandboxes != null) {
