@@ -145,8 +145,12 @@ in
                   max-retry-interval = 60;
                 };
               };
-              upstream.claude.header-defaults.native-entrypoints = [ "t3-code" ];
+              upstream.claude = {
+                header-defaults.native-entrypoints = [ "t3-code" ];
+                upstream-request-compression = true;
+              };
               upstream.codex = {
+                upstream-request-compression = true;
                 stream-bootstrap-buffering = true;
                 stream-bootstrap-timeout = "20s";
               };
