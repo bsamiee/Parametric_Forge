@@ -118,7 +118,10 @@ devSandbox = {
 - `[run.env]` sets `SHLVL`, as Ubuntu's Bash reads Boat's `~/.bashrc` over the shell's variables at a level below 2
 - Setup step `images` mounts each package store and build folder a base packed, under an overlay
 - Step `workspace` runs `dev-setup` where a lockfile or the shell's profile moved, and a folder's own shell gets a step of its name
-- `snapshot-scope` keeps packed folders and the compiler server's files out of a base
+- `snapshot-scope` keeps packed folders, Cargo's target folder and the compiler server's files out of a base
+- Commands of `warm` compile with warnings allowed, so a lint finding ends no base
+- `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
+- `definition.sandbox.environment` takes the project's name where a repository states none
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
 - `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon

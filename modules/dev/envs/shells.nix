@@ -437,6 +437,11 @@ let
                   ''}
                 '';
               };
+              disk = {
+                name = "disk";
+                check = "findmnt -no OPTIONS / | grep -qw nobarrier";
+                run = "sudo mount -o remount,barrier=0,lazytime /";
+              };
               kernel = {
                 name = "sysctl";
                 run = "sudo sysctl -qw ${
@@ -455,6 +460,9 @@ let
                         *) sudo install -d -o "$(id -u)" -g "$(id -g)" "$root" ;;
                       esac
                     ''}
+                    ${lib.concatMapStrings (folder: ''
+                      folder="${folder}" && printf '%s/\n' "''${folder#"$HOME"}"
+                    '') (lib.unique (concat "discards" needs))}
                     printf '%s\n' ${lib.escapeShellArgs sandboxIgnores}
                   } > "$HOME/.boatignore"
                 '';
@@ -478,6 +486,7 @@ let
                 };
               stated = lib.recursiveUpdate {
                 base.max_age_hours = 24;
+                sandbox.environment = sandbox.definition.project.name;
                 run = {
                   env =
                     sandboxVariables target.pkgs
@@ -508,6 +517,7 @@ let
                 |> lib.concatLists;
               warm = ''
                 set -eu
+                ${lib.concatMapAttrsStringSep "\n" (name: value: "export ${name}=${value}") (every "warmVariables")}
                 ${lib.concatMapStrings (command: "flakenv exec -- ${command}\n") (
                   concat "warm" needs ++ sandbox.warm
                 )}
@@ -548,6 +558,7 @@ let
                     store
                     images
                   ]
+                  ++ lib.optional sandbox.docker disk
                   ++ lib.optional (sandbox.sysctl != { }) kernel
                   ++ stated.setup or [ ];
                   ensure = [

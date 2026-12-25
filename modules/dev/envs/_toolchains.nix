@@ -528,14 +528,19 @@ in
     sandbox =
       spec:
       let
-        buildFolder = (toml "${spec.project}/.cargo/config.toml").build.build-dir or null;
+        build = (toml "${spec.project}/.cargo/config.toml").build or { };
+        buildFolder = build.build-dir or null;
       in
       lib.optionalAttrs (exists "${spec.project}/Cargo.lock") {
         stores = [ cargoHome ];
         outputs = lib.optional (buildFolder != null) (
           lib.replaceStrings [ "{workspace-root}" ] [ "$PWD" ] buildFolder
         );
+        discards = lib.optional (buildFolder != null) (
+          "$PWD/" + relative "${spec.project}/${build.target-dir or "target"}"
+        );
         warm = [ "cargo fetch --locked" ];
+        warmVariables.CARGO_BUILD_WARNINGS = "warn";
         shards = {
           "cargo mutants" = [
             "--shard"
@@ -638,6 +643,10 @@ in
               [
                 "build"
                 "build-dir"
+              ]
+              [
+                "build"
+                "target-dir"
               ]
             ];
           }
