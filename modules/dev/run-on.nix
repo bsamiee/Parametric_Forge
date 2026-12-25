@@ -6,8 +6,8 @@ let
   remote = ''
     set -euo pipefail
     shopt -s inherit_errexit nullglob
-    repository=$1 ref=$2 pool=$3 caller=$4 directory=$5
-    shift 5
+    repository=$1 ref=$2 pool=$3 caller=$4 directory=$5 slots=$6
+    shift 6
     exec 3<&0
     claim() { exec {lock}>>"$pool/$1.lock" && /usr/bin/lockf -s -t 0 "$lock"; }
 
@@ -43,7 +43,7 @@ let
     }
     cd "$checkout/$directory"
     set -m
-    caffeinate -i flakenv exec -- "$@" </dev/null 3<&- {lock}>&- &
+    caffeinate -i flakenv exec -- env NX_PARALLEL="$slots" "$@" </dev/null 3<&- {lock}>&- &
     command=$!
     { cat; kill -TERM -- "-$command"; } <&3 >/dev/null 2>&1 {lock}>&- &
     watcher=$!
@@ -81,7 +81,7 @@ in
       table =
         field:
         lib.concatMapAttrsStringSep " " (
-          system: peer: "[${system}]=${lib.escapeShellArg peer.${field}}"
+          system: peer: "[${system}]=${lib.escapeShellArg (toString peer.${field})}"
         ) machines;
     in
     {
@@ -106,8 +106,9 @@ in
             pkgs.openssh
           ];
           text = ''
-            declare -Ar machines=(${table "name"}) folders=(${table "devRoot"})
-            machine=''${machines[''${1:?usage: run-on <system> <command> [args]}]} folder=''${folders[$1]}
+            declare -Ar machines=(${table "name"}) folders=(${table "devRoot"}) slots=(${table "cores"})
+            system=''${1:?usage: run-on <system> <command> [args]}
+            machine=''${machines[$system]} folder=''${folders[$system]}
             shift
             root=$(git rev-parse --show-toplevel)
             directory=$(git rev-parse --show-prefix)
@@ -123,7 +124,7 @@ in
             git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
 
             script=${lib.escapeShellArg remote}
-            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository" "$root" "$directory" "$@")
+            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository" "$root" "$directory" "''${slots[$system]}" "$@")
             exec 3<> <(:)
             status=0
             ssh "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?

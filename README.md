@@ -165,6 +165,7 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
 - Exit status is the command's own, and `122` where an edit did not apply to the caller's files
 - A caller that stops or loses its connection ends the command on the machine
+- Nx runs there take as many slots as the machine's host row states in `cores`
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
