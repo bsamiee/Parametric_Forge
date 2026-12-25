@@ -296,7 +296,7 @@ in
         path = lib.optional (exists "package.json") "$PRJ_ROOT/node_modules/.bin";
         variables = lib.optionalAttrs (spec.packageManager != null) settings;
         setup = lib.optionalAttrs (spec.packageManager != null && locked) {
-          pnpm.run = "pnpm install --frozen-lockfile";
+          pnpm.run = "${lib.getExe spec.packageManager} install --frozen-lockfile";
         };
       };
     };

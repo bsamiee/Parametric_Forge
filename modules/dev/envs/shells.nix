@@ -311,7 +311,12 @@ let
               '';
             }
             // {
-              inherit activation needs profile;
+              inherit
+                activation
+                needs
+                profile
+                steps
+                ;
               editorTools = "${profile}/editor-tools";
               setup = "${activation}/bin/${setup}";
               versions = lib.listToAttrs (
@@ -401,16 +406,13 @@ let
                   sudo systemctl restart docker.socket docker.service
                 '';
               };
-              shared = target.shells.default.needs;
-              own = lib.filterAttrs (_: parts: concat "setup" parts != [ ]) (
-                lib.genAttrs (lib.unique (lib.attrValues enter)) (
-                  name:
-                  lib.filter (
-                    part: lib.subtractLists (concat "setup" shared) (part.setup or [ ]) != [ ]
-                  ) target.shells.${name}.needs
-                )
-              );
-              needs = shared ++ lib.concatLists (lib.attrValues own);
+              parts = shell: map (part: part // { inherit shell; }) target.shells.${shell}.needs;
+              shared = parts "default";
+              needs =
+                shared
+                ++ lib.filter (part: lib.subtractLists (concat "setup" shared) (part.setup or [ ]) != [ ]) (
+                  lib.concatMap parts (lib.unique (lib.attrValues enter))
+                );
               every = field: lib.mergeAttrsList (map (part: part.${field} or { }) needs);
               stores = lib.unique (concat "stores" needs);
               outputs = lib.unique (concat "outputs" needs);
@@ -468,23 +470,50 @@ let
                   } > "$HOME/.boatignore"
                 '';
               };
-              prepare =
-                name: parts:
-                lib.optional (concat "locks" parts != [ ]) {
-                  name = if name == "default" then "workspace" else name;
-                  key_files = lib.unique (concat "locks" parts);
-                  timeout_seconds = 3600;
-                  check = lib.concatMapStringsSep " && " (check: "(\n${check}\n)") (lib.catAttrs "check" parts);
-                  run = ''
-                    ${lib.concatMapStrings (repair: ''
-                      [ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || ${repair}
-                    '') (lib.catAttrs "repair" parts)}
-                    : ${named target.shells.${name}.profile}
-                    flakenv exec ${lib.optionalString (name != "default") "--dev-shell ${name} "}-- ${setup} ${
-                      lib.optionalString (name != "default") (toString (concat "setup" parts))
+              groups =
+                let
+                  locked = map (
+                    part:
+                    part
+                    // {
+                      name = lib.head part.setup;
+                      steps = lib.filterAttrs (
+                        name: step: lib.intersectLists part.setup ([ name ] ++ step.needs or [ ]) != [ ]
+                      ) target.shells.${part.shell}.steps;
                     }
-                  '';
-                };
+                  ) (lib.filter (part: part ? locks) needs);
+                in
+                locked
+                ++ [
+                  {
+                    name = setup;
+                    shell = "default";
+                    steps = removeAttrs target.shells.default.steps (
+                      lib.concatMap (part: lib.attrNames part.steps) locked
+                    );
+                  }
+                ];
+              prepare =
+                part:
+                lib.optional (part.steps != { }) (
+                  {
+                    inherit (part) name;
+                    run = ''
+                      ${lib.optionalString (
+                        part ? repair
+                      ) ''[ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || ${part.repair}''}
+                      : ${builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (builtins.toJSON part.steps))}
+                      flakenv exec ${
+                        lib.optionalString (part.shell != "default") "--dev-shell ${part.shell} "
+                      }-- ${setup} ${toString (lib.attrNames part.steps)}
+                    '';
+                  }
+                  // lib.optionalAttrs (part ? locks) {
+                    key_files = part.locks;
+                    timeout_seconds = 3600;
+                  }
+                  // lib.optionalAttrs (part ? check) { inherit (part) check; }
+                );
               stated = lib.recursiveUpdate {
                 base.max_age_hours = 24;
                 sandbox.environment = sandbox.definition.project.name;
@@ -568,8 +597,7 @@ let
                   ]
                   ++ lib.optional sandbox.docker engine
                   ++ [ scope ]
-                  ++ prepare "default" shared
-                  ++ lib.concatLists (lib.mapAttrsToList prepare own)
+                  ++ lib.concatMap prepare groups
                   ++ stated.ensure or [ ];
                   service = sandboxServices target.pkgs ++ stated.service or [ ];
                   base = stated.base or { } // {
