@@ -411,23 +411,6 @@
         "url": "https://www.powershellgallery.com/api/v2/package/ExchangeOnlineManagement/3.11.1",
         "version": "3.11.1"
     },
-    "expiring-quota-first": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-jfgb6H3oOSFULa9BejgPhSYokTPbAYPrN+G1qeL6gMM=",
-                "url": "https://github.com/stavarengo/CLIProxyAPI-Expiring-Quota-First/releases/download/v0.2.1/expiring-quota-first_0.2.1_darwin_arm64.zip"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-B7K11VeGY1i05ikXtQ2rFxirbYv+coTjoTYVo7Orogg=",
-                "url": "https://github.com/stavarengo/CLIProxyAPI-Expiring-Quota-First/releases/download/v0.2.1/expiring-quota-first_0.2.1_linux_arm64.zip"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-mSoyWOSGsBpy4Sd0RL4VkXzmFUhnDXQES4ADc4bSuHU=",
-                "url": "https://github.com/stavarengo/CLIProxyAPI-Expiring-Quota-First/releases/download/v0.2.1/expiring-quota-first_0.2.1_linux_amd64.zip"
-            }
-        },
-        "version": "0.2.1"
-    },
     "expression": {
         "hash": "sha256-mycKdYWECoz/Q6cHdYufPDnXlDhKRaNeGLQXUV4w/3k=",
         "url": "https://files.pythonhosted.org/packages/01/32/cb21e3c6330b55f2ced893105d0cbb11925d3c6b87a1839168b5c2d35650/expression-7.0.0-py3-none-any.whl",

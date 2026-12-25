@@ -8,26 +8,35 @@
 }:
 let
   inherit (config.local) hosts secrets;
-  port = 8317;
+  socket = {
+    address = "127.0.0.1";
+    port = 8317;
+  };
   owner = lib.findSingle (host: lib.elem "cliproxyapi" host.aspects) null null (lib.attrValues hosts);
-  endpoint = "https://${owner.fqdn}:${toString port}";
-  api = "${endpoint}/v1";
+  endpoint =
+    host:
+    if host.name == owner.name then
+      "http://${socket.address}:${toString socket.port}"
+    else
+      "https://${owner.fqdn}:${toString socket.port}";
   provider = "cliproxyapi";
-  bearer = "cliproxyapi";
 in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local.cliproxyapi.codex = mkDerived lib.types.raw {
-    model_providers.${provider} = {
-      name = "OpenAI";
-      base_url = api;
-      model_catalog_url = "${api}/models";
-      experimental_bearer_token = bearer;
-      supports_websockets = false;
-    };
-  };
+  options.local.cliproxyapi.codex = mkDerived (lib.types.functionTo lib.types.raw) (
+    host:
+    lib.optionalAttrs (owner != null) {
+      model_providers.${provider} = rec {
+        name = "OpenAI";
+        base_url = "${endpoint host}/v1";
+        model_catalog_url = "${base_url}/models";
+        experimental_bearer_token = provider;
+        supports_websockets = false;
+      };
+    }
+  );
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
@@ -39,6 +48,9 @@ in
 
   config.flake.modules.generic.base =
     { config, ... }:
+    let
+      url = endpoint config.local.host;
+    in
     {
       local.t3.settings = lib.mkIf (owner != null) {
         providerInstances.value = {
@@ -50,15 +62,15 @@ in
                 sensitive = false;
               })
               {
-                ANTHROPIC_BASE_URL = endpoint;
-                ANTHROPIC_AUTH_TOKEN = bearer;
+                ANTHROPIC_BASE_URL = url;
+                ANTHROPIC_AUTH_TOKEN = provider;
                 ANTHROPIC_DEFAULT_HAIKU_MODEL = "claude-haiku-5-5";
                 CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1";
               };
         };
-        usageLimitSources.value."cliproxy-${owner.fqdn}-${toString port}" = {
+        usageLimitSources.value."cliproxy-${owner.fqdn}-${toString socket.port}" = {
+          inherit url;
           kind = "cliproxy";
-          url = endpoint;
           enabled = true;
           managementKey = {
             provider = lib.head (lib.attrNames config.local.t3.settings.secretProviders.value);
@@ -81,8 +93,6 @@ in
       }:
       let
         inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) cli-proxy-api;
-        inherit (pkgs.local) expiring-quota-first;
-        socket = lib.head config.local.listeners.cliproxyapi;
         opnix = config.programs.onepassword-secrets;
         key = secretName "CLIPROXYAPI_MANAGEMENT_KEY";
       in
@@ -90,7 +100,7 @@ in
 
         # --- [DEFINITIONS]
 
-        local.listeners.cliproxyapi = [ { inherit port; } ];
+        local.listeners.cliproxyapi = [ socket ];
         local.directories."700" = [ (dirOf opnix.templatePaths.cliproxyapi) ];
 
         # --- [SERVICE]
@@ -114,17 +124,21 @@ in
             path = "${config.home.homeDirectory}/.cli-proxy-api/config.yaml";
             mode = "0400";
             content = builtins.toJSON {
+              config-version = 8;
               server = {
                 inherit (socket) port;
                 host = socket.address;
                 trusted-proxies = [ socket.address ];
+                commercial-mode = true;
               };
               management = {
                 allow-remote = true;
                 secret-key = opnix.placeholder.${key};
               };
               routing = {
+                strategy = "round-robin";
                 session-affinity = true;
+                session-affinity-subagents = false;
                 cooldown.save-cooldown-status = true;
                 retry = {
                   request-retry = 1;
@@ -136,14 +150,9 @@ in
                 stream-bootstrap-buffering = true;
                 stream-bootstrap-timeout = "20s";
               };
-              plugins = {
-                enabled = true;
-                dir = "${expiring-quota-first}/lib";
-                configs.${expiring-quota-first.pname} = {
-                  enabled = true;
-                  mode = "active";
-                  state_file = "${config.xdg.stateHome}/${expiring-quota-first.pname}/state.json";
-                };
+              observability.logs = {
+                logging-to-file = true;
+                logs-max-total-size-mb = 512;
               };
             };
           };
@@ -152,7 +161,7 @@ in
         # --- [ACTIVATION]
 
         home.activation.cliproxyapiServe = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run --quiet env PATH=${config.home.profileDirectory}/bin:/run/current-system/sw/bin tailscale serve --bg --https=${toString port} ${toString port}
+          run --quiet ${lib.getExe' pkgs.tailscale "tailscale"} serve --bg --https=${toString socket.port} ${endpoint config.local.host}
         '';
       };
   };

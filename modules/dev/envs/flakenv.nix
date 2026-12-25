@@ -30,7 +30,7 @@ in
       # --- [CODEX]
 
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" (
-        cliproxyapi.codex
+        cliproxyapi.codex host
         // {
           approval_policy = "never";
           sandbox_mode = "danger-full-access";

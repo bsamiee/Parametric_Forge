@@ -197,7 +197,7 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - Hosts with `sandboxes` add `boatparty release` at settle, and Macs among them run `dev-setup` in the background
 - Linux hosts with `sandboxes` run nothing at creation, as a sandbox prepares itself at the first linked command
 
-Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account. Hidden models and model order of each picker, device preferences and keybindings stay in the app.
+Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
 
 Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. A linked machine has its own checkout.
 
@@ -210,11 +210,13 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 
 ### [02.3]-[CLIPROXYAPI]
 
-Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connection. Tailscale Serve controls access to port 8317. [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) keeps a session on an eligible account and favors the earliest weekly reset for new sessions.
+Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connection. Its T3 server uses loopback. Other servers use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) over HTTPS on port 8317. The server running the thread chooses the route, even when a phone starts the thread. On macOS the app owns the tunnel and the separate CLI lets T3 query it during [login](https://github.com/tailscale/tailscale/issues/21825).
 
 Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token`. For a terminal login on that host, run `cli-proxy-api -config ~/.cli-proxy-api/config.yaml` with `-claude-login` or `-codex-login`. Keep WebSockets and HTTP-to-WebSockets off on every Codex account. Both legs use streaming HTTP.
 
-Proxy module adds its endpoint to [T3's policy](#022-t3) on every machine: launch arguments of the Codex instance, environment of the Claude instance, and the [usage hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) with a 1Password reference to its management key. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers at the proxy. The picker selects the model and effort. The proxy selects the account.
+[T3's policy](#022-t3) gives Claude, Codex and the [usage hub](https://t3.codes/docs/usage#connect-a-cliproxyapi-hub) the same origin on each host. The hub reads its management key from 1Password. Both clients send `cliproxyapi` as the bearer value. Codex uses it to discover models and service tiers.
+
+[CLIProxyAPI](https://help.router-for.me/configuration/options) distributes new sessions and subagents across eligible accounts in round-robin order. A session keeps its account while eligible. A rate limit can affect one account while T3 still shows weekly quota across the pool.
 
 After changing the transport, let active turns finish and reopen the provider. The running Codex app server keeps its previous configuration.
 

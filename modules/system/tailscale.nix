@@ -128,6 +128,6 @@ in
 
     # --- [HOME_MANAGER]
 
-    homeManager.darwin.local.applications.tailscale.bins.tailscale.environment.TAILSCALE_BE_CLI = "1";
+    homeManager.darwin = { pkgs, ... }: { home.packages = [ pkgs.tailscale ]; };
   };
 }
