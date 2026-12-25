@@ -149,12 +149,6 @@ in
             "popd"
           ]
         }
-        git() {
-          local status=0
-          command git "$@" || status=$?
-          _flakenv_sync
-          return "$status"
-        }
         [[ $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || _flakenv_sync
       '';
 
