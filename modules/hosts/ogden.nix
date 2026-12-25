@@ -26,8 +26,8 @@
     builder.speedFactor = 8;
     sandboxes.account.defaults = {
       machine = "large";
-      lease_minutes = 30;
-      idle_minutes = 30;
+      lease_minutes = 5;
+      idle_minutes = 15;
       starts_per_hour = 260;
       spares = 4;
       min_thread_mib_per_second = 1536;
