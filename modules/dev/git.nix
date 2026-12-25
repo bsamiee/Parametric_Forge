@@ -96,11 +96,7 @@
             };
 
             commitGraph.changedPaths = true;
-            transfer = {
-              fsckObjects = true;
-              bundleURI = true;
-            };
-            fsck.zeroPaddedFilemode = "ignore";
+            transfer.bundleURI = true;
 
             maintenance.strategy = "geometric";
 
@@ -135,7 +131,6 @@
               prune = true;
               parallel = 0;
               followRemoteHEAD = "always";
-              fsck.zeroPaddedFilemode = "ignore";
             };
 
             submodule.fetchJobs = 0;
