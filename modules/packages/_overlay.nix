@@ -623,7 +623,22 @@ let
       ];
     };
     rhino-compute = deb;
-    rhino-linux = deb;
+    rhino-linux = {
+      nativeBuildInputs = [ bp.dpkg ];
+      buildInputs = [
+        final.libglvnd
+        final.openblas
+        final.tbb
+        final.zlib
+      ];
+      autoPatchelfIgnoreMissingDeps = [ "rdk.rhp" ];
+      install = ''
+        dpkg-deb --extract "$src" .
+        mkdir -p "$out/lib"
+        mv usr/lib/rhino3d "$out/lib/rhino3d"
+        find "$out/lib/rhino3d/runtimes" -mindepth 1 -maxdepth 1 ! -name ${final.dotnetCorePackages.systemToDotnetRid system} -exec rm -r {} +
+      '';
+    };
     rhino-sdk-cpp =
       let
         inherit (manifest.pins) rhino-mac rhino-xcode;

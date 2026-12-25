@@ -779,7 +779,7 @@ let
       rhino-linux = {
         mainProgram = null;
         hydraPlatforms = [ ];
-        description = "Rhino core libraries as McNeel's Debian package, which Rhino Compute loads";
+        description = "Rhino for Linux from McNeel's Debian package, unpacked and patched to run from the store";
         homepage = "https://www.rhino3d.com/";
         source = rhinoRepository // {
           inherit (rhinoDaily) cadence;
