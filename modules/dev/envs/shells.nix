@@ -353,14 +353,15 @@ let
               ++ lib.optional sandbox.docker target.docker;
               paths = map stored installed;
               image = "$HOME/.local/nix/store.sqsh";
+              layer = "/var/tmp${builtins.storeDir}";
               store = {
                 name = "store";
                 check = ''test ! -e "${image}" || mountpoint -q /nix/store'';
                 run = ''
-                  sudo rm -rf /nix/.rw-store /nix/var
-                  mkdir -p /nix/.ro-store /nix/.rw-store/store /nix/.rw-store/work /nix/store /nix/var/nix
+                  sudo rm -rf ${layer} /nix/var
+                  mkdir -p /nix/.ro-store ${layer}/upper ${layer}/work /nix/store /nix/var/nix
                   sudo mount -t squashfs -o loop,ro,threads=multi "${image}" /nix/.ro-store
-                  sudo mount -t overlay overlay -o lowerdir=/nix/.ro-store,upperdir=/nix/.rw-store/store,workdir=/nix/.rw-store/work /nix/store
+                  sudo mount -t overlay overlay -o lowerdir=/nix/.ro-store,upperdir=${layer}/upper,workdir=${layer}/work /nix/store
                   nix-store --load-db < /nix/store/nix-path-registration
                 '';
               };
