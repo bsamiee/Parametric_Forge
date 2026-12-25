@@ -514,6 +514,7 @@ let
                   }
                   // lib.optionalAttrs (part ? check) { inherit (part) check; }
                 );
+              sandboxed = map (row: row // { runs_on = "sandbox"; });
               stated = lib.recursiveUpdate {
                 base.max_age_hours = 24;
                 sandbox.environment = sandbox.definition.project.name;
@@ -585,22 +586,28 @@ let
                     local = sourceCalls ++ stated.run.local or [ ];
                     own = lib.optional sandbox.docker (program pkgs.local.docker-client) ++ stated.run.own or [ ];
                   };
-                  setup = [
-                    store
-                    images
-                  ]
-                  ++ lib.optional sandbox.docker disk
-                  ++ lib.optional (sandbox.sysctl != { }) kernel
-                  ++ stated.setup or [ ];
-                  ensure = [
-                    nix
-                    tools
-                  ]
-                  ++ lib.optional sandbox.docker engine
-                  ++ [ scope ]
-                  ++ lib.concatMap prepare groups
-                  ++ stated.ensure or [ ];
-                  service = sandboxServices target.pkgs ++ stated.service or [ ];
+                  setup =
+                    sandboxed (
+                      [
+                        store
+                        images
+                      ]
+                      ++ lib.optional sandbox.docker disk
+                      ++ lib.optional (sandbox.sysctl != { }) kernel
+                    )
+                    ++ stated.setup or [ ];
+                  ensure =
+                    sandboxed (
+                      [
+                        nix
+                        tools
+                      ]
+                      ++ lib.optional sandbox.docker engine
+                      ++ [ scope ]
+                    )
+                    ++ lib.concatMap prepare groups
+                    ++ stated.ensure or [ ];
+                  service = sandboxed (sandboxServices target.pkgs) ++ stated.service or [ ];
                   base = stated.base or { } // {
                     warm = "${warm}\n${pack}";
                   };
