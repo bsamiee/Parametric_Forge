@@ -113,12 +113,13 @@ in
             common=$(git rev-parse --path-format=absolute --git-common-dir)
             repository=$(basename "''${common%/.git}")
             index=$(mktemp)
-            trap 'rm -f "$index"' EXIT
+            ref=""
+            trap 'rm -f "$index"; [[ -z $ref ]] || git push --quiet --no-verify "$remote" ":$ref" ":$ref-base" 2>/dev/null || :' EXIT
             cp "$(git rev-parse --path-format=absolute --git-path index)" "$index"
             cd "$root"
             GIT_INDEX_FILE=$index git add --all
             sent=$(git commit-tree "$(GIT_INDEX_FILE=$index git write-tree)" -p HEAD -m "$root")
-            ref=refs/run-on/$sent-$$ remote=$machine:$folder/$repository
+            remote=$machine:$folder/$repository ref=refs/run-on/$sent-$$
             git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
 
             script=${lib.escapeShellArg remote}
@@ -126,11 +127,8 @@ in
             exec 3<> <(:)
             status=0
             ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
-            ! git fetch --quiet --no-write-fetch-head "$remote" "$ref:$ref" 2>/dev/null || {
-              git diff --binary "$sent" "$ref" | git apply || status=122
-              git update-ref -d "$ref"
-              git push --quiet --no-verify "$remote" ":$ref"
-            }
+            ! git fetch --quiet --no-write-fetch-head "$remote" "$ref" 2>/dev/null || edited=$(git ls-remote "$remote" "$ref" | cut -f1)
+            [[ ''${edited:-$sent} == "$sent" ]] || git diff --binary "$sent" "$edited" | git apply || status=$((status ? status : 122))
             exit "$status"
           '';
         })

@@ -163,7 +163,7 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 - Git carries the working tree to the machine's own clone, and tracked edits of the command come back the same way
 - One checkout per agent host and repository sits at `<devRoot>/.worktrees/<agent host>/<repository>`, so builds there are incremental
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
-- Exit status is the command's own, and `122` where an edit did not apply to the caller's files
+- Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files, or 255 where the connection failed
 - A caller that stops or loses its connection ends the command on the machine
 - Nx runs there take as many slots as the machine's host row states in `cores`
 
