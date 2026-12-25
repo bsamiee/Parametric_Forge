@@ -1,5 +1,21 @@
 { aspects, ... }:
+let
+  dockerDaemon = {
+    default-address-pools = [
+      {
+        base = "172.16.0.0/12";
+        size = 24;
+      }
+    ];
+    log-driver = "local";
+    userland-proxy = false;
+  };
+in
 {
+
+  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  _module.args = { inherit dockerDaemon; };
 
   # --- [NIXOS] --------------------------------------------------------------------------
 
@@ -70,23 +86,16 @@
       virtualisation.docker = {
         enableOnBoot = lib.mkDefault (lib.elem "agent-host" config.local.host.roles);
         package = lib.mkIf (pkgs ? local.docker) (lib.mkDefault pkgs.local.docker);
-        logDriver = lib.mkDefault "local";
+        logDriver = lib.mkDefault dockerDaemon.log-driver;
         extraPackages = lib.optional config.networking.nftables.enable pkgs.nftables;
         autoPrune = {
           enable = lib.mkDefault true;
           dates = lib.mkDefault "daily";
           flags = lib.mkDefault [ "--filter=until=720h" ];
         };
-        daemon.settings = {
+        daemon.settings = lib.mapAttrs (_: lib.mkDefault) (removeAttrs dockerDaemon [ "log-driver" ]) // {
           live-restore = true;
-          userland-proxy = lib.mkDefault false;
           firewall-backend = lib.mkIf config.networking.nftables.enable (lib.mkDefault "nftables");
-          default-address-pools = lib.mkDefault [
-            {
-              base = "172.16.0.0/12";
-              size = 24;
-            }
-          ];
         };
       };
       systemd.services.docker-prune = lib.mkIf config.virtualisation.docker.enable {
@@ -106,9 +115,6 @@
       pkgFor,
       ...
     }:
-    let
-      inherit (config.local.host) dockerContexts dockerUrl;
-    in
     {
 
       # --- [PACKAGES]
@@ -122,12 +128,8 @@
 
       programs.docker-cli = {
         enable = true;
-        contexts = dockerContexts;
+        contexts = config.local.host.dockerContexts;
       };
-
-      # --- [ENGINE]
-
-      home.sessionVariables = lib.mkIf (dockerUrl != null) { DOCKER_HOST = dockerUrl; };
 
       # --- [CONFIG_FILES]
 

@@ -91,6 +91,7 @@ Repositories state their Boat sandbox once as `perSystem.devSandbox`, and each s
 |  [01]   | `definition` | Content of `boatparty.toml`, any key that file holds, empty for no sandbox     |
 |  [02]   | `programs`   | Programs of dependency folders and tools needing them, as names or packages    |
 |  [03]   | `drivers`    | Whether compile and test drivers of each shell's toolchains link, `true` unset |
+|  [04]   | `docker`     | Whether a sandbox runs Forge's Docker engine over its stock one, `false` unset |
 
 ```nix
 devSandbox = {
@@ -120,6 +121,8 @@ devSandbox = {
 - `store` mounts the Nix store image of a base under an overlay, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
 - `tools` fetches `flakenv`, `sccache` and the `default` shell's profile by store path, and `flakenv` builds a shell no cache holds
+- `docker` adds the engine to `tools` and ensure step `docker`, which starts the sandbox's `docker.service` on it with the hosts' daemon settings
+- Sandboxes mount their store at their first command, so that step starts the engine again after each boot, and no step waits on the stock engine
 - Those paths are x86-64 Linux ones on every caller, so files written on a Mac and on Linux name one base
 - Shell entry on x86-64 Linux builds those paths, so a host's upload puts them in the cache a sandbox reads
 - `[[service]]` `sccache` starts one compiler server after the ensure steps

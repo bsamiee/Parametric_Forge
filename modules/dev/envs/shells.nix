@@ -1,6 +1,7 @@
 {
   cargoHome,
   config,
+  dockerDaemon,
   inputs,
   lib,
   nixFor,
@@ -329,7 +330,7 @@ let
               target = withSystem "x86_64-linux" (
                 { config, pkgs, ... }:
                 {
-                  inherit (pkgs.local) flakenv sccache;
+                  inherit (pkgs.local) docker flakenv sccache;
                   inherit (pkgs.stdenv.hostPlatform) system;
                   inherit (nixFor pkgs) version;
                   shell = config.devShells.default.profile;
@@ -341,8 +342,12 @@ let
                 else
                   package: builtins.unsafeDiscardStringContext "${package}";
               shell = stored target.shell;
-              flakenv = stored target.flakenv;
-              sccache = stored target.sccache;
+              installed = [
+                target.flakenv
+                target.sccache
+              ]
+              ++ lib.optional sandbox.docker target.docker;
+              paths = map stored installed;
               image = "$HOME/.local/nix/store.sqsh";
               store = {
                 name = "store";
@@ -371,12 +376,24 @@ let
               };
               tools = {
                 name = "tools";
-                check = "test -e ${flakenv} -a -e ${sccache}";
+                check = "test ${lib.concatMapStringsSep " -a " (path: "-e ${path}") paths}";
                 run = ''
-                  nix build --no-link ${flakenv} ${sccache}
-                  nix profile remove ${lib.getName target.flakenv} ${lib.getName target.sccache}
-                  nix profile add ${flakenv} ${sccache}
+                  nix build --no-link ${toString paths}
+                  nix profile remove ${toString (map lib.getName installed)}
+                  nix profile add ${toString paths}
                   nix-store --realise --ignore-unknown ${shell}
+                '';
+              };
+              engine = {
+                name = lib.getName target.docker;
+                check = ''test "$(docker version --format '{{.Server.Version}}' 2>/dev/null)" = ${target.docker.version}'';
+                run = ''
+                  printf '%s\n' '${builtins.toJSON dockerDaemon}' | sudo install -D -m 0644 /dev/stdin /etc/docker/daemon.json
+                  printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=${stored target.docker}/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock' |
+                    sudo install -D -m 0644 /dev/stdin /etc/systemd/system/docker.service.d/engine.conf
+                  sudo systemctl daemon-reload
+                  sudo systemctl reset-failed docker.service docker.socket
+                  sudo systemctl restart docker.socket docker.service
                 '';
               };
               stated = lib.recursiveUpdate {
@@ -409,6 +426,7 @@ let
                     nix
                     tools
                   ]
+                  ++ lib.optional sandbox.docker engine
                   ++ stated.ensure or [ ];
                   service = sandboxServices pkgs ++ stated.service or [ ];
                   base = stated.base or { } // {
@@ -459,6 +477,7 @@ let
             definition = option toml.type { };
             programs = option (types.listOf (types.coercedTo types.package program types.str)) [ ];
             drivers = option types.bool true;
+            docker = option types.bool false;
           };
           options.devEnvs = option (types.lazyAttrsOf environment) {
             default = lib.concatMapAttrs (
