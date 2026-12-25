@@ -376,11 +376,7 @@ impl<'a> Checkout<'a> {
         let stale = held.as_ref().is_none_or(|held| !held.current);
         (stale && self.failure(&attr, held.as_ref()).is_none())
             .then(|| self.wait(|held| held.current))
-            .and_then(|built| {
-                built
-                    .inspect_err(crate::warn)
-                    .ok()
-            })
+            .and_then(|built| built.inspect_err(crate::warn).ok())
             .map_or_else(|| self.serve(), |(attr, held)| (attr, Ok(held)))
     }
 
