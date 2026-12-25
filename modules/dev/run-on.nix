@@ -45,7 +45,7 @@ let
     set -euo pipefail
     exec 3<&0
     set -m
-    build-lock bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null 3<&- &
+    BUILD_LABEL="run-on ''${*:6}" build-lock bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null 3<&- &
     command=$!
     { cat; kill -TERM -- "-$command"; } <&3 >/dev/null 2>&1 &
     watcher=$!
@@ -126,7 +126,7 @@ in
             arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository" "$directory" "''${slots[$system]}" "$@")
             exec 3<> <(:)
             status=0
-            ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
+            ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec env BUILD_CALLER=''${HOSTNAME@Q}:''${root@Q} bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
             left=$(git ls-remote "$remote" "$ref" "$ref-base") || status=255
             case "$status $left" in
               255\ * | *"$ref-base"*)

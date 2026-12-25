@@ -10,19 +10,19 @@
       ...
     }:
     let
-      lock = "${config.xdg.stateHome}/build.lock";
+      state = "${config.xdg.stateHome}/build-lock";
 
       # --- [PROGRAM]
 
       build-lock = pkgs.writeShellApplication {
         name = "build-lock";
-        meta.description = "Run a command while no other build of this machine runs, below the priority of work at its desk";
+        meta.description = "Run a command with at most one long and one short build of this machine at a time, below the priority of work at its desk";
         bashOptions = [
           "errexit"
           "nounset"
         ];
         text = ''
-          shopt -s extglob
+          shopt -s extglob nullglob
           name=''${0##*/} command=("$@")
           [[ $name == build-lock ]] || {
             mapfile -t found < <(type -aP "$name")
@@ -48,27 +48,63 @@
           [[ $name == build-lock || -n ''${BOATPARTY_ROUTE-}''${BOATPARTY-}''${SSH_CONNECTION-} ]] || build=""
           [[ -n $build && -z ''${BUILD_LOCK-} ]] || exec "''${command[@]}"
 
-          # --- [LOCK]
+          # --- [ANCESTORS]
 
-          exec {lock}<>${lock}
-          ${lib.getExe pkgs.flock} -n "$lock" || {
-            read -r holder running <${lock} || :
-            ancestor=$PPID
-            until ((ancestor <= 1)); do
-              [[ $ancestor != "$holder" ]] || exec "''${command[@]}"
-              ancestor=$(($(/bin/ps -o ppid= -p "$ancestor")))
+          mkdir -p ${state}/seconds ${state}/queues
+          holders=" $(cat /dev/null ${state}/queues/*/* | cut -d ' ' -f 1 | tr '\n' ' ') "
+          ancestor=$PPID
+          until ((ancestor <= 1)); do
+            [[ $holders != *" $ancestor "* ]] || exec "''${command[@]}"
+            ancestor=$(($(/bin/ps -o ppid= -p "$ancestor")))
+          done
+
+          # --- [QUEUES]
+
+          caller=''${BUILD_CALLER:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}
+          label="$caller: ''${BUILD_LABEL:-$PWD $name $*}"
+          read -r key _ < <(cksum <<<"$label")
+          read -r place _ < <(cksum <<<"$caller")
+          seconds=$(cat "${state}/seconds/$key" 2>/dev/null) || seconds=60
+          lane=long
+          [[ -n ''${BUILD_CALLER-} ]] || ((seconds >= 30)) || lane=short
+
+          tickets=() places=() said=""
+          turn() {
+            local queue=${state}/queues/$1 gate ticket each earlier
+            mkdir -p "$queue"
+            exec {gate}<>"${state}/queues/$1.gate"
+            ${lib.getExe pkgs.flock} "$gate"
+            earlier=("$queue"/*)
+            each=''${earlier[*]: -1}
+            each=''${each##*/}
+            each=$(printf '%s/%09d' "$queue" "$((10#''${each:-0} + 1))")
+            exec {ticket}>"$each"
+            ${lib.getExe pkgs.flock} "$ticket"
+            tickets+=("$ticket") places+=("$each")
+            printf '%s %.300s\n' "$$" "''${label//$'\n'/ }" >&"$ticket"
+            exec {gate}>&-
+            for each in "''${earlier[@]}"; do
+              { exec {ticket}<"$each"; } 2>/dev/null || continue
+              ${lib.getExe pkgs.flock} -s -n "$ticket" || {
+                [[ -n $said ]] || echo "build-lock: waiting for $(cut -d ' ' -f 2- "$each")" >&2
+                said=1
+                ${lib.getExe pkgs.flock} -s "$ticket"
+              }
+              exec {ticket}<&-
+              rm -f "$each"
             done
-            echo "build-lock: waiting for $running" >&2
-            ${lib.getExe pkgs.flock} "$lock"
           }
-          printf '%s %s: %s\n' "$$" "$PWD" "$name $*" | head -c 300 >${lock}
+          turn "$lane-$place"
+          turn "$lane"
           export BUILD_LOCK=$$
+          began=$SECONDS
 
           # --- [COMMAND]
 
           child=""
+          inner=''${tickets[0]} outer=''${tickets[1]}
           trap 'kill -TERM "$child" 2>/dev/null || :' HUP INT TERM
-          /usr/bin/nice -n 10 /usr/sbin/taskpolicy -c utility "''${command[@]}" <&0 {lock}>&- &
+          /usr/bin/nice -n 10 /usr/sbin/taskpolicy -c utility "''${command[@]}" <&0 {inner}>&- {outer}>&- &
           child=$!
           status=0
           wait "$child" || status=$?
@@ -76,6 +112,9 @@
             status=0
             wait "$child" || status=$?
           done
+          echo "$((SECONDS - began))" >"${state}/seconds/$key"
+          rm -f "''${places[@]}"
+          find ${state}/seconds -type f -mtime +7 -delete
           exit "$status"
         '';
       };

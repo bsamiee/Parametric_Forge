@@ -167,11 +167,13 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 - A caller that stops or loses its connection ends the command on the machine
 - Nx runs there take as many slots as the machine's host row states in `cores`
 
-A Mac runs one build, suite or install of its agents at a time, at utility priority, whichever session started it. flakenv puts `BUILD_PROGRAMS` on `PATH`, where `nx`, `cargo`, `swift`, `xcodebuild`, `dotnet` and the other build programs wait for one lock and then run. [Build lock](modules/dev/build-lock.nix)
+A Mac runs at most one long and one short build, suite or install of its agents at a time, at utility priority, whichever session started it. flakenv puts `BUILD_PROGRAMS` on `PATH`, where `nx`, `cargo`, `swift`, `xcodebuild`, `dotnet` and the other build programs wait for their lock and then run. [Build lock](modules/dev/build-lock.nix)
 
 - Calls of agents and SSH sessions take the lock, and calls from a terminal or editor at the desk do not
 - `build-lock <command>` runs any other heavy program under it (Blender, a script of several builds)
-- `cat ~/.local/state/build.lock` names the process, folder and command that last took it
+- A command is short when it took under 30 seconds in the same folder last time, and `run-on` calls are always long, as they share one checkout
+- The longest waiter goes next, and each checkout holds one place in the line, so its own calls wait for each other first
+- `cat ~/.local/state/build-lock/queues/{long,short}/*` lists the running call and those next in line
 - Queries and servers (`nx show`, `nx serve`, `dotnet --info`) take no lock
 - Each command of a Claude Code agent on a Mac runs at utility priority with its children, build or not, and its sccache server at nice 10
 
