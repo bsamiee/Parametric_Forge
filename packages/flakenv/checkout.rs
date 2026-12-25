@@ -57,7 +57,7 @@ pub(crate) struct Facts {
 
 #[derive(Debug, Deserialize, Serialize)]
 enum Record {
-    Built(Option<u64>),
+    Built(u64),
     Failed { stamp: u64, error: String },
 }
 
@@ -242,7 +242,7 @@ impl<'a> Checkout<'a> {
                 .map_or_else(|| self.attempt(None), |facts| facts.stamp(&self.root));
             let built = read(&folder.join(RECORD));
             Held {
-                current: matches!(built, Some(Record::Built(Some(built))) if built == stamp),
+                current: matches!(built, Some(Record::Built(built)) if built == stamp),
                 inputs,
                 script,
                 stamp,
@@ -423,15 +423,18 @@ impl<'a> Checkout<'a> {
         let attempt = self.attempt(known.as_ref());
         let folder = self.folder(attr);
         let absent = || at(&folder)(io::ErrorKind::NotFound.into());
-        self.source(known.as_ref().and_then(|held| held.inputs.as_ref()))
-            .and_then(|source| {
-                self.produce(attr, &source)?;
-                let settled = || {
-                    let stamp = self.held(attr).ok_or_else(absent)?.stamp;
-                    Ok::<_, Error>((self.source(None)? == source).then_some(stamp))
-                };
-                let built = (known.as_ref()).map_or_else(settled, |known| Ok(Some(known.stamp)))?;
-                self.write(attr, &Record::Built(built))?;
+        let produced = |held: Option<&Held>| {
+            let source = self.source(held.and_then(|held| held.inputs.as_ref()))?;
+            self.produce(attr, &source)?;
+            self.held(attr).ok_or_else(absent)
+        };
+        produced(known.as_ref())
+            .and_then(|first| match (&known, &first.inputs) {
+                (None, Some(_)) => produced(Some(&first)).map(|_| first.stamp),
+                _ => Ok(attempt),
+            })
+            .and_then(|stamp| {
+                self.write(attr, &Record::Built(stamp))?;
                 self.held(attr).ok_or_else(absent)
             })
             .map_err(|cause| self.fail(attr, attempt, &cause))
