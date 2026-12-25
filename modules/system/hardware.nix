@@ -49,6 +49,10 @@ in
       {
         imports = [ (modulesPath + "/installer/scan/not-detected.nix") ];
         services.fwupd.enable = true;
+        systemd.timers.fwupd-refresh.timerConfig.OnCalendar = [
+          ""
+          "weekly"
+        ];
       };
 
     # --- [HOSTINGER] --------------------------------------------------------------------
