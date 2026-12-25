@@ -134,11 +134,7 @@ let
               packages = lib.unique (all "packages");
               variables = every "variables";
               links = every "links" // definition;
-              steps =
-                every "setup"
-                // lib.optionalAttrs (sandbox.definition != { }) {
-                  sandbox.run = "${lib.getExe pkgs.local.boatparty} start";
-                };
+              steps = every "setup";
               launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
                 lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
               );
@@ -399,6 +395,19 @@ let
                   XDG_CACHE_HOME = "$HOME/.local/cache";
                 };
               } sandbox.definition;
+              sourceCalls =
+                lib.mergeAttrsList (lib.catAttrs "local" (lib.attrValues rows))
+                |> lib.mapAttrsToList (
+                  driver: calls:
+                  map (call: "${driver} ${call}") (
+                    calls
+                    ++ [
+                      "--help"
+                      "--version"
+                    ]
+                  )
+                )
+                |> lib.concatLists;
               pack = ''
                 install -D -m 0644 "$(nix build --impure --no-link --print-out-paths --argstr paths "$(
                   readlink -f ~/.nix-profile .cache/${lib.getName target.flakenv}/*/shell ${builtins.storeDir}/*-source
@@ -417,6 +426,9 @@ let
               "boatparty.toml" = "${toml.generate "boatparty.toml" (
                 stated
                 // {
+                  run = stated.run // {
+                    local = sourceCalls ++ stated.run.local or [ ];
+                  };
                   setup = [ store ] ++ stated.setup or [ ];
                   ensure = [
                     nix

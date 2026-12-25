@@ -76,6 +76,7 @@ in
       "CMakeLists.txt"
       "CMakePresets.json"
     ];
+    local.cmake = [ ];
     launchers =
       platform:
       map (lang: "CMAKE_${lang}_COMPILER_LAUNCHER") (
@@ -153,6 +154,10 @@ in
 
   dotnet = {
     manifests = [ "global.json" ];
+    local.dotnet = [
+      "--info"
+      "--list-sdks"
+    ];
     defaults = _: {
       sdk = lib.defaultTo pkgs.local.dotnet-sdk (
         lib.mapNullable (
@@ -225,6 +230,11 @@ in
     {
       inherit settings;
       manifests = [ "package.json" ];
+      local.pnpm = [
+        "config"
+        "install --lockfile-only"
+        "view"
+      ];
       defaults = _: {
         package = lib.defaultTo pkgs.local.nodejs (
           lib.mapNullable (found: pkgs."nodejs_${found}") (
@@ -291,6 +301,13 @@ in
     {
       pyproject = documents.python;
       manifests = [ "pyproject.toml" ];
+      local.uv = [
+        "export"
+        "lock"
+        "run --script"
+        "tool"
+        "tree"
+      ];
       defaults = _: {
         project = ".";
         sync = true;
@@ -455,6 +472,15 @@ in
     manifests = [
       "Cargo.toml"
       "rust-toolchain.toml"
+    ];
+    local.cargo = [
+      "add"
+      "config"
+      "fmt"
+      "metadata"
+      "remove"
+      "tree"
+      "update"
     ];
     launchers = _: [ "RUSTC_WRAPPER" ];
     defaults =

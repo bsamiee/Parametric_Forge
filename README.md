@@ -114,7 +114,8 @@ devSandbox = {
 - Values are per system, so `drivers = isLinux` links no driver on macOS
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
-- `dev-setup` gains step `sandbox`, which runs `boatparty start`, and its other steps resolve real programs
+- `[run] local` lists driver calls that need sources alone (`cargo fmt`, `uv lock`, `<driver> --version`), which run on the calling machine
+- [Toolchains](modules/dev/envs/_toolchains.nix) state those calls beside each driver, and rows a repository states in `run.local` join them
 - `[run.env]` receives the cache and telemetry settings hosts use, and keys a repository states replace them
 - `[run.env]` sets `FLAKENV_CURRENT`, so each step and command runs in the shell of the files the sandbox received
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
@@ -169,7 +170,7 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
 - [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell holds it, and a host row replaces it
-- Hosts with `sandboxes` add `boatparty release` at settle, and agent hosts among them run `dev-setup` in the background
+- Hosts with `sandboxes` add `boatparty release` at settle and run `dev-setup` in the background
 
 Only the default T3 Claude and Codex instances use CLIProxyAPI. Desktop apps and terminals keep their own sign-ins. Antigravity uses one native instance per Google account. Hidden models and model order of each picker, device preferences and keybindings stay in the app.
 
