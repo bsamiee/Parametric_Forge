@@ -234,7 +234,7 @@ local.hosts.<host>.sandboxes.account.defaults.idle_minutes = 5;
 ```
 
 - Home Manager links `~/.config/boatparty/account.toml`, with the row's name as `[account] machine`
-- `[defaults]` holds `max_sandboxes = 200` and `acquire_wait_seconds = 90` for every repository, and no table names one
+- `[defaults]` holds `max_sandboxes` and `acquire_wait_seconds` for every repository, and no table names one
 - `sandboxes = { }` gives a host Forge's values alone
 - `boatparty` reads that file and writes none, so limits change in host rows
 - `acquire_wait_seconds` and `startSeconds` sum to one command wait per host
@@ -301,7 +301,7 @@ To recover without a builder, publish the final identity-bearing revision, run `
 
 Each host sends builds of its own system to builders with a higher `speedFactor`, and builds of another system to every builder of that system. Ogden builds each x86-64 Linux system. CI builds Linux alone, and ARM64 Linux paths come from the cache its runner fills. A Mac builds and publishes its own paths, so no push starts a hosted Mac. Reboot a server with `ssh root@<host> reboot` to start a new kernel.
 
-On the Mac, only explicit upgrades run Homebrew upgrades, App Store updates and the Xcode installer. Changed apps that Homebrew stops by signal reopen in the background. On AC power, activation keeps the Mac awake with 30-minute display sleep without changing battery display sleep. Portable hosts set `local.power.batterySleep` (15 idle minutes on `macbook`), applying battery sleep only when a battery profile exists and leaving desktops untouched. A `launchd` daemon sets the kernel parameters and `maxfiles` at activation and boot, and activation removes `/etc/sysctl.conf` only when its content matches the superseded managed file. The Parallels guest keeps `launchHost = "macbook"` when another Mac joins.
+On the Mac, only explicit upgrades run Homebrew upgrades, App Store updates and the Xcode installer. Changed apps that Homebrew stops by signal reopen in the background. On AC power, activation keeps the Mac awake with 30-minute display sleep without changing battery display sleep. Portable hosts set `local.power.batterySleep` (15 idle minutes on `macbook`), applying battery sleep only when a battery profile exists and leaving desktops untouched. A `launchd` daemon sets the kernel parameters and `maxfiles` at activation and boot. The Parallels guest keeps `launchHost = "macbook"` when another Mac joins.
 
 `redeploy clean` prunes the pnpm and uv caches and .NET workloads, drops uv caches of build ABIs no project environment names, drops Node compile caches older than 30 days, expires `result` links, collects unreferenced store paths, and hard-links identical files. Between cleanups `min-free` collects paths before a build fills the disk. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
 

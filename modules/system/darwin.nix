@@ -17,7 +17,6 @@ in
         "kern.maxvnodes" = 1048576;
         "kern.ipc.somaxconn" = 2048;
       };
-      supersededSysctlHash = builtins.hashString "sha256" (lib.generators.toKeyValue { } sysctl);
       previewCA = config.services.onepassword-secrets.secretPaths.previewCA;
     in
     {
@@ -52,7 +51,6 @@ in
           lib.optional (batterySleep != null)
             "[[ \${ /usr/bin/pmset -g custom; } != *'Battery Power:'* ]] || /usr/bin/pmset -b sleep ${toString batterySleep}"
         ++ [
-          "[[ ! -f /etc/sysctl.conf || -L /etc/sysctl.conf ]] || [[ \${ /usr/bin/shasum -a 256 /etc/sysctl.conf; } != ${supersededSysctlHash}\\ * ]] || /bin/rm -f -- /etc/sysctl.conf"
           "[[ ! -r ${previewCA} ]] || /usr/bin/security verify-cert -q -c ${previewCA} ||"
           "  /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl -p basic -k /Library/Keychains/System.keychain ${previewCA}"
         ]
