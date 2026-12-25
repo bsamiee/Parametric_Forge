@@ -357,14 +357,14 @@ let
               };
               nix = {
                 name = "nix";
-                check = ''test "$(nix --version 2>/dev/null)" = "nix (Nix) ${target.version}"'';
+                check = ''test -f /etc/nix/nix.conf -a "$(nix --version 2>/dev/null)" = "nix (Nix) ${target.version}"'';
                 run = ''
                   sudo install -d -o "$(id -u)" -g "$(id -g)" /nix /nix/var /nix/var/nix
                   printf '%s\n' '*' '!.boatignore' > /nix/.boatignore
                   curl -fsSL https://releases.nixos.org/nix/nix-${target.version}/nix-static-${target.system} |
                     install -D -m 0755 /dev/stdin ~/.local/bin/nix
                   ln -sf nix ~/.local/bin/nix-store
-                  install -D -m 0644 /dev/stdin ~/.config/nix/nix.conf <<'END'
+                  sudo install -D -m 0644 /dev/stdin /etc/nix/nix.conf <<'END'
                   ${base}
                   END
                 '';
