@@ -208,8 +208,12 @@ let
                 apply = lib.recursiveUpdate {
                   account.machine = name;
                   defaults = {
+                    machine = "large";
                     max_sandboxes = 200;
+                    idle_minutes = 30;
                     acquire_wait_seconds = 240;
+                    spares = 1;
+                    min_thread_mib_per_second = 1536;
                   };
                 };
               };

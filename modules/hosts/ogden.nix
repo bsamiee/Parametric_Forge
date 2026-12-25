@@ -24,13 +24,7 @@
     cores = 7;
     jobs = 4;
     builder.speedFactor = 8;
-    sandboxes.account.defaults = {
-      machine = "large";
-      idle_minutes = 30;
-      starts_per_hour = 60;
-      spares = 1;
-      min_thread_mib_per_second = 1536;
-    };
+    sandboxes = { };
     os = [
       {
         boot.kernelModules = [ "kvm-amd" ];

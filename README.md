@@ -265,7 +265,7 @@ local.hosts.<host>.sandboxes.account.defaults.idle_minutes = 5;
 ```
 
 - Home Manager links `~/.config/boatparty/account.toml`, with the row's name as `[account] machine`
-- `[defaults]` holds `max_sandboxes` and `acquire_wait_seconds` for every repository, and no table names one
+- `[defaults]` holds one size, sandbox count, idle window, wait, spare count and speed floor for every repository, and no table names one
 - `sandboxes = { }` gives a host Forge's values alone
 - `boatparty` reads that file and writes none, so limits change in host rows
 - `acquire_wait_seconds` and `startSeconds` sum to one command wait per host

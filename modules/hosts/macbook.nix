@@ -11,13 +11,7 @@
     ];
     cores = 4;
     jobs = 1;
-    sandboxes.account.defaults = {
-      machine = "large";
-      idle_minutes = 30;
-      starts_per_hour = 60;
-      spares = 1;
-      min_thread_mib_per_second = 1536;
-    };
+    sandboxes = { };
     stateVersion = {
       os = 7;
       hm = "27.05";
