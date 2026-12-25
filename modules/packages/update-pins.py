@@ -10,6 +10,7 @@
 import argparse
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import date
 from enum import auto, StrEnum
 from functools import partial, reduce
@@ -31,6 +32,7 @@ lazy import traceback
 lazy import urllib.parse
 
 import anyio
+import anyio.functools
 import anyio.to_thread
 from expression import Error, Ok, Result
 import httpx
@@ -84,18 +86,10 @@ class LockKind(StrEnum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-TIMEOUT = 600.0
-REQUEST_TIMEOUT = 60.0
 REQUEST_CONCURRENCY = 16
 GITHUB_API_HOST = "api.github.com"
-S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
-MARKETPLACE_API = "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery"
-MARKETPLACE_ACCEPT = "application/json;api-version=7.1-preview.1"
-MARKETPLACE_FLAGS = 0x1 | 0x2 | 0x10 | 0x80
-VSIX_ASSET_TYPE = "Microsoft.VisualStudio.Services.VSIXPackage"
-VSIX_SHA256_KEY = "Microsoft.VisualStudio.Services.VsixSha256"
 HASH_BYTES = frozendict({"sha256": 32, "sha512": 64})
-NIGHTLY_UPDATE_FLAGS = frozenset(("--version=branch", "--version=unstable"))
+EXPECTED_ERRORS = (OSError, LookupError, ValueError, httpx.HTTPError, msgspec.DecodeError, subprocess.SubprocessError)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -145,13 +139,11 @@ class Pin(msgspec.Struct, frozen=True, omit_defaults=True, forbid_unknown_fields
     extensions: Mapping[str, Mapping[str, Asset]] | None = None
     checkout: GiteaRevision | None = None
 
-    def cached_assets(self, version: str, /) -> Mapping[str, Asset]:
-        """Return reusable assets when this pin matches the target version."""
-        if self.version != version:
-            return frozendict(())
-        if self.url is not None and self.hash is not None:
-            return frozendict({"": Asset(url=self.url, hash=self.hash)})
-        return self.assets or frozendict(())
+    def reusable(self, version: str, /) -> Mapping[str, Asset]:
+        """Return this pin's assets by URL when it holds the given version."""
+        flat = (Asset(url=self.url, hash=self.hash),) if self.url is not None and self.hash is not None else ()
+        held = (*flat, *(self.assets.values() if self.assets is not None else ()))
+        return {asset.url: asset for asset in held if self.version == version}
 
 
 class SourceBase(msgspec.Struct, frozen=True, rename="camel", tag_field="kind", kw_only=True, forbid_unknown_fields=True):
@@ -194,11 +186,9 @@ class IndexedSource(SourceBase, frozen=True, rename="camel", kw_only=True):
     digest_url: str | None = None
 
     def version_of(self, raw: object, /) -> str | None:
-        """Select a complete version token after stripping the feed's affixes."""
-        if not isinstance(raw, str) or not (text := raw.strip()).startswith(self.prefix) or not text.endswith(self.suffix):
-            return None
-        version = text.removeprefix(self.prefix).removesuffix(self.suffix)
-        return version if version and (not self.version_regex or re.fullmatch(self.version_regex, version)) else None
+        """Select a complete version token between the feed's affixes."""
+        hit = re.fullmatch(f"{re.escape(self.prefix)}({self.version_regex or '.+'}){re.escape(self.suffix)}", raw.strip()) if isinstance(raw, str) else None
+        return str(hit[1]) if hit is not None else None
 
     def candidate(self, version: str, digest: str | None = None, /) -> Candidate:
         """Expand the release URLs and published checksums for all target platforms."""
@@ -337,7 +327,7 @@ class Recipe(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     @property
     def is_nightly(self) -> bool:
         """Report whether the update tracks a branch or unstable channel."""
-        return not NIGHTLY_UPDATE_FLAGS.isdisjoint(self.command)
+        return not {"--version=branch", "--version=unstable"}.isdisjoint(self.command)
 
 
 class CrateLink(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -434,14 +424,56 @@ class HuggingFaceModel(msgspec.Struct, frozen=True):
     siblings: tuple[HuggingFaceSibling, ...] = ()
 
 
+class MarketplaceFile(msgspec.Struct, frozen=True, rename="camel"):
+    """One downloadable file of a Marketplace release, named by its asset type."""
+
+    asset_type: str = ""
+    source: str = ""
+
+
+class MarketplaceProperty(msgspec.Struct, frozen=True):
+    """One keyed fact of a Marketplace release."""
+
+    key: str = ""
+    value: str = ""
+
+
 class MarketplaceVersion(msgspec.Struct, frozen=True, rename="camel"):
     """One release entry returned by the Visual Studio Marketplace gallery query API."""
 
     version: str
     flags: str = ""
     target_platform: str | None = None
-    files: tuple[Mapping[str, object], ...] = ()
-    properties: tuple[Mapping[str, object], ...] = ()
+    files: tuple[MarketplaceFile, ...] = ()
+    properties: tuple[MarketplaceProperty, ...] = ()
+
+    @property
+    def package(self) -> str:
+        """URL of this release's VSIX package, empty where it lists none."""
+        return next((file.source for file in self.files if file.asset_type == "Microsoft.VisualStudio.Services.VSIXPackage"), "")
+
+    @property
+    def digest(self) -> str | None:
+        """SHA-256 this release publishes for its VSIX package, as a Nix SRI."""
+        return valid_sri(next((fact.value for fact in self.properties if fact.key == "Microsoft.VisualStudio.Services.VsixSha256"), None))
+
+
+class MarketplaceExtension(msgspec.Struct, frozen=True):
+    """One extension of a Marketplace query result with its releases."""
+
+    versions: tuple[MarketplaceVersion, ...] = ()
+
+
+class MarketplaceResult(msgspec.Struct, frozen=True):
+    """One result page of a Marketplace gallery query."""
+
+    extensions: tuple[MarketplaceExtension, ...] = ()
+
+
+class MarketplaceReply(msgspec.Struct, frozen=True):
+    """Visual Studio Marketplace gallery query response."""
+
+    results: tuple[MarketplaceResult, ...] = ()
 
 
 class FlakeNode(msgspec.Struct, frozen=True):
@@ -472,18 +504,13 @@ class LivecheckEntry(msgspec.Struct, frozen=True):
     messages: tuple[str, ...] | None = None
 
 
-# --- [ERRORS] ---------------------------------------------------------------------------
-
-EXPECTED_ERRORS = (OSError, LookupError, ValueError, httpx.HTTPError, msgspec.DecodeError, subprocess.SubprocessError)
-
-
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
 async def run(*command: str, cwd: Path | None = None, env: Mapping[str, str] | None = None, capture: bool = True, check: bool = True) -> str:
-    """Run a command under TIMEOUT, killing it on timeout or cancellation."""
+    """Run a command for at most 10 minutes, killing it on timeout or cancellation."""
     stream = subprocess.PIPE if capture else None
-    with anyio.fail_after(TIMEOUT):
+    with anyio.fail_after(600):
         ran = await anyio.run_process(command, cwd=cwd, env=env, stdout=stream, stderr=stream, check=False)
     if check and ran.returncode:
         error = subprocess.CalledProcessError(ran.returncode, command, ran.stdout, ran.stderr)
@@ -498,22 +525,6 @@ async def effect(*command: str, cwd: Path, env: Mapping[str, str], dry_run: bool
         sys.stdout.write(f"[dry-run] {' '.join(command)}\n")
     else:
         await run(*command, cwd=cwd, env=env, capture=False)
-
-
-async def gather_map[K, V](items: Sequence[tuple[K, Callable[[], Awaitable[V]]]], /) -> dict[K, V]:
-    """Evaluate keyed async computations concurrently under structured concurrency, preserving key order."""
-    if not items:
-        return {}
-    slots: list[V | None] = [None] * len(items)
-
-    async def execute(index: int, step: Callable[[], Awaitable[V]]) -> None:
-        slots[index] = await step()
-
-    async with anyio.create_task_group() as group:
-        for index, (_, step) in enumerate(items):
-            group.start_soon(execute, index, step)
-
-    return {key: value for (key, _), value in zip(items, slots, strict=True) if value is not None}
 
 
 def failure_detail(error: Exception, /) -> str:
@@ -536,22 +547,18 @@ async def caught[T](label: str, step: Callable[[], Awaitable[T]], /) -> Result[T
         return Error(StageFailure(label=label, detail=failure_detail(matched)))
 
 
-async def run_all[T](tasks: Sequence[tuple[str, Callable[[], Awaitable[T]]]], /) -> tuple[tuple[str, Result[T, StageFailure]], ...]:
-    """Execute independent async units concurrently, collecting expected failures as Error values."""
-    resolved = await gather_map(tuple((index, partial(caught, label, step)) for index, (label, step) in enumerate(tasks)))
-    return tuple((label, resolved[index]) for index, (label, _) in enumerate(tasks))
+async def settled[T](tasks: Iterable[tuple[str, Callable[[], Awaitable[T]]]], /) -> tuple[dict[str, T], tuple[StageFailure, ...]]:
+    """Run labelled steps concurrently, returning each value by its label beside every expected failure."""
+    held = tuple(tasks)
+    outcomes = await anyio.amap(lambda task: caught(*task), held)
+    values = {label: outcome.ok for (label, _), outcome in zip(held, outcomes, strict=True) if isinstance(outcome, Ok)}
+    return values, tuple(outcome.error for outcome in outcomes if isinstance(outcome, Error))
 
 
-def partition_results[K, V](outcomes: Iterable[tuple[K, Result[V, StageFailure]]], /) -> tuple[dict[K, V], tuple[StageFailure, ...]]:
-    """Split keyed Result outcomes into succeeded mappings and collected StageFailures."""
-    held = tuple(outcomes)
-    return ({key: outcome.ok for key, outcome in held if isinstance(outcome, Ok)}, tuple(outcome.error for _, outcome in held if isinstance(outcome, Error)))
-
-
-async def collect_failures(tasks: Sequence[tuple[str, Callable[[], Awaitable[Sequence[StageFailure]]]]], /) -> tuple[StageFailure, ...]:
-    """Run failure-returning tasks concurrently and flatten both returned and caught expected failures."""
-    nested, raised = partition_results(await run_all(tasks))
-    return (*(failure for group in nested.values() for failure in group), *raised)
+async def collect_failures(tasks: Iterable[tuple[str, Callable[[], Awaitable[Sequence[StageFailure] | None]]]], /) -> tuple[StageFailure, ...]:
+    """Run labelled steps concurrently, joining the failures each returns with the expected failure each raises."""
+    outcomes = await anyio.amap(lambda task: caught(*task), tuple(tasks))
+    return tuple(failure for outcome in outcomes for failure in ((outcome.error,) if isinstance(outcome, Error) else () if outcome.ok is None else outcome.ok))
 
 
 @contextmanager
@@ -565,7 +572,9 @@ def locked(path: Path, /) -> Generator[None]:
         os.close(fd)
 
 
-async def whole(root: Path, env: Mapping[str, str], locks: dict[Path, anyio.Lock], paths: Sequence[str], step: Callable[[], Awaitable[Sequence[StageFailure]]], /) -> Sequence[StageFailure]:
+async def whole(
+    root: Path, env: Mapping[str, str], locks: dict[Path, anyio.Lock], paths: Sequence[str], step: Callable[[], Awaitable[Sequence[StageFailure] | None]], /
+) -> Sequence[StageFailure] | None:
     """Run one update unit, returning the files under its paths to their state before it unless every part succeeds."""
 
     async def present() -> dict[Path, bytes]:
@@ -579,7 +588,7 @@ async def whole(root: Path, env: Mapping[str, str], locks: dict[Path, anyio.Lock
         complete = False
         try:
             failures = await step()
-            complete = not failures
+            complete = failures is None or not failures
             return failures
         finally:
             if not complete:
@@ -592,28 +601,23 @@ async def whole(root: Path, env: Mapping[str, str], locks: dict[Path, anyio.Lock
                         file.write_bytes(content)
 
 
+@dataclass(frozen=True, kw_only=True, eq=False)
 class Resolver:
     """Pooled HTTP/2 client, metadata cache and bounded asset hasher."""
 
-    def __init__(self, *, client: httpx.AsyncClient, limiter: anyio.CapacityLimiter, dry_run: bool, nixpkgs: str, env: Mapping[str, str]) -> None:
-        """Initialize resolver state and shared HTTP/2 client."""
-        self.client = client
-        self.limiter = limiter
-        self.dry_run = dry_run
-        self.nixpkgs = nixpkgs
-        self.env = env
-        self._metadata: dict[tuple[str, str], tuple[anyio.Lock, list[bytes]]] = {}
+    client: httpx.AsyncClient
+    limiter: anyio.CapacityLimiter
+    dry_run: bool
+    nixpkgs: str
+    env: Mapping[str, str]
 
+    @anyio.functools.cache
     async def content(self, url: str, /, *, accept: str = "*/*") -> bytes:
         """Read each metadata document once in a run."""
-        lock, held = self._metadata.setdefault((url, accept), (anyio.Lock(), []))
-        async with lock:
-            if not held:
-                token = self.env.get("GITHUB_TOKEN", "") if httpx.URL(url).host == GITHUB_API_HOST else ""
-                async with self.limiter:
-                    response = await self.client.get(url, headers={"Accept": accept} | ({"Authorization": f"Bearer {token}"} if token else {}))
-                held.append(response.raise_for_status().content)
-        return held[0]
+        token = self.env.get("GITHUB_TOKEN", "") if httpx.URL(url).host == GITHUB_API_HOST else ""
+        async with self.limiter:
+            response = await self.client.get(url, headers={"Accept": accept} | ({"Authorization": f"Bearer {token}"} if token else {}))
+        return response.raise_for_status().content
 
     async def page_batches(self, route: str, /) -> AsyncIterator[tuple[GitHubRelease, ...]]:
         """Yield GitHub API release pages on demand, stopping at the first empty page."""
@@ -621,12 +625,6 @@ class Resolver:
             if not (records := msgspec.json.decode(await self.content(f"https://{GITHUB_API_HOST}/repos/{route}?page={page}"), type=tuple[GitHubRelease, ...])):
                 return
             yield records
-
-    async def pages(self, route: str, /) -> AsyncIterator[GitHubRelease]:
-        """Yield GitHub API releases in order, reading further pages only on demand."""
-        async for records in self.page_batches(route):
-            for record in records:
-                yield record
 
     async def published(self, urls: Iterable[str], /) -> bool:
         """Report whether every URL is published, reading one byte of each, as a body left unread stalls its HTTP/2 connection."""
@@ -636,7 +634,7 @@ class Resolver:
                 response = await self.client.get(url, headers={"Range": "bytes=0-0"})
             return response.status_code != HTTPStatus.NOT_FOUND and response.raise_for_status().is_success
 
-        return all((await gather_map(tuple((url, partial(present, url)) for url in dict.fromkeys(urls)))).values())
+        return all(await anyio.amap(present, dict.fromkeys(urls)))
 
     async def stream_sri(self, url: str, /) -> str:
         """Stream one asset asynchronously and return its SHA-256 SRI hash."""
@@ -684,18 +682,22 @@ class Resolver:
     async def select(self, source: GitHubSource | IndexedSource | MarketplaceSource | HuggingFaceSource, candidates: Iterable[Candidate], old: Pin | None, /) -> Pin:
         """Select the first complete release by feed order or version precedence."""
         ranked = isinstance(source, (MarketplaceSource, HuggingFaceSource)) or source.semver_sort
+        verified = isinstance(source, IndexedSource) and source.verify_assets
         ordered = sorted(candidates, key=lambda row: precedence(row.version), reverse=True) if ranked else candidates
-        for row in ordered:
-            if not isinstance(source, IndexedSource) or not source.verify_assets or await self.published(row.urls.values()):
+        match await anext((row for row in ordered if not verified or await self.published(row.urls.values())), None):
+            case None:
+                raise LookupError(f"{source} lists no version with every asset published")
+            case row:
                 return await self.pin(source, row.version, row.urls, old, digests=row.digests, digest_urls=row.digest_urls)
-        raise LookupError(f"{source} lists no version with every asset published")
 
     async def pin(
         self, source: SourceBase, version: str, urls: Mapping[str, str], old: Pin | None, /, *, digests: Mapping[str, str] = frozendict(), digest_urls: Mapping[str, str] = frozendict()
     ) -> Pin:
         """Build one flat Pin or a per-platform Pin with concurrently hashed assets."""
-        cached = {asset.url: asset for asset in old.cached_assets(version).values()} if old is not None else {}
-        found = await gather_map(tuple((url, partial(self.asset, source, url, cached.get(url), digests.get(url), digest_url=digest_urls.get(url))) for url in dict.fromkeys(urls.values())))
+        cached = old.reusable(version) if old is not None else {}
+        unique = tuple(dict.fromkeys(urls.values()))
+        hashed = await anyio.amap(lambda url: self.asset(source, url, cached.get(url), digests.get(url), digest_url=digest_urls.get(url)), unique)
+        found = dict(zip(unique, hashed, strict=True))
         if "" in urls:
             flat = found[urls[""]]
             return Pin(version=version, url=flat.url, hash=flat.hash)
@@ -795,18 +797,25 @@ def release_assets(release: GitHubRelease, platforms: Mapping[str, str], templat
 async def released(r: Resolver, source: GitHubSource, old: Pin | None, /) -> Pin:
     """Select from the first release page with all requested assets."""
     platforms = source.platforms or {"": ""}
-    async for records in r.page_batches(f"{source.repo}/releases"):
-        candidates = tuple(
-            Candidate(version, urls, digests)
-            for release in records
-            if not release.draft and release.tag_name.startswith(source.tag_prefix) and re.match(source.tag_regex, release.tag_name)
-            for version in (release.tag_name.removeprefix(source.tag_prefix),)
-            for urls, digests in (release_assets(release, platforms, source.asset, version),)
-            if urls.keys() == platforms.keys()
+    pages = (
+        candidates
+        async for records in r.page_batches(f"{source.repo}/releases")
+        if (
+            candidates := tuple(
+                Candidate(version, urls, digests)
+                for release in records
+                if not release.draft and release.tag_name.startswith(source.tag_prefix) and re.match(source.tag_regex, release.tag_name)
+                for version in (release.tag_name.removeprefix(source.tag_prefix),)
+                for urls, digests in (release_assets(release, platforms, source.asset, version),)
+                if urls.keys() == platforms.keys()
+            )
         )
-        if candidates:
+    )
+    match await anext(pages, None):
+        case None:
+            raise LookupError(f"{source.repo} holds no release with an asset for every platform")
+        case candidates:
             return await r.select(source, candidates, old)
-    raise LookupError(f"{source.repo} holds no release with an asset for every platform")
 
 
 async def indexed(r: Resolver, source: JsonSource | XmlSource | GitSource, /) -> Iterable[Candidate]:
@@ -853,40 +862,28 @@ async def marketplace(r: Resolver, source: MarketplaceSource, old: Pin | None, /
     """Pin the newest validated Marketplace extension version for the required target platforms."""
     async with r.limiter:
         response = await r.client.post(
-            MARKETPLACE_API, headers={"Accept": MARKETPLACE_ACCEPT}, json={"filters": [{"criteria": [{"filterType": 7, "value": source.extension}]}], "flags": MARKETPLACE_FLAGS}
+            "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery",
+            headers={"Accept": "application/json;api-version=7.1-preview.1"},
+            json={"filters": [{"criteria": [{"filterType": 7, "value": source.extension}]}], "flags": 0x1 | 0x2 | 0x10 | 0x80},
         )
-        response.raise_for_status()
-    payload = msgspec.json.decode(response.content)
-    grouped: dict[str, dict[str | None, MarketplaceVersion]] = {}
-    for page in payload.get("results", ()) if isinstance(payload, dict) else ():
-        for ext in page.get("extensions", ()) if isinstance(page, dict) else ():
-            for item in msgspec.convert(ext.get("versions", ()), tuple[MarketplaceVersion, ...]) if isinstance(ext, dict) else ():
-                if "validated" in {flag.strip() for flag in item.flags.split(",")}:
-                    grouped.setdefault(item.version, {}).setdefault(item.target_platform, item)
+    reply = msgspec.json.decode(response.raise_for_status().content, type=MarketplaceReply)
     targets: Mapping[str, str | None] = source.platforms if source.platforms is not None else {"": None}
-
-    def candidate_for(version: str, rows: Mapping[str | None, MarketplaceVersion]) -> Candidate | None:
-        if not all(plat in rows for plat in targets.values()):
-            return None
-        urls = {system: url for system, plat in targets.items() if isinstance(url := next((file.get("source") for file in rows[plat].files if file.get("assetType") == VSIX_ASSET_TYPE), None), str)}
-        if urls.keys() != targets.keys():
-            return None
-        digests = {
-            urls[system]: digest
-            for system, plat in targets.items()
-            if (digest := valid_sri(next((prop.get("value") for prop in rows[plat].properties if prop.get("key") == VSIX_SHA256_KEY), None))) is not None
-        }
-        return Candidate(version=version, urls=urls, digests=digests)
-
-    return await r.select(source, (candidate for version, rows in grouped.items() if (candidate := candidate_for(version, rows)) is not None), old)
+    listed = (item for result in reply.results for extension in result.extensions for item in extension.versions if "validated" in map(str.strip, item.flags.split(",")))
+    rows = {(item.version, item.target_platform): item for item in reversed(tuple(listed)) if item.package}
+    candidates = (
+        Candidate(version, {system: item.package for system, item in items.items()}, {item.package: digest for item in items.values() for digest in (item.digest,) if digest is not None})
+        for version in dict.fromkeys(version for version, _ in rows)
+        for items in ({system: rows[version, platform] for system, platform in targets.items() if (version, platform) in rows},)
+        if items.keys() == targets.keys()
+    )
+    return await r.select(source, candidates, old)
 
 
 async def blender_daily(r: Resolver, source: BlenderDailySource, old: Pin | None, /) -> Pin:
     """Pin the newest alpha whose commit is published for every platform the source names, with that commit's source checkout."""
-    feeds = await gather_map(tuple((url, partial(r.content, url)) for url in source.feeds))
     builds = tuple(
         row
-        for feed in feeds.values()
+        for feed in await anyio.amap(r.content, source.feeds)
         for row in msgspec.json.decode(feed, type=tuple[BlenderBuild, ...])
         if (row.risk_id, row.branch) == ("alpha", "main") and (row.architecture, row.file_extension) == source.builds.get(row.platform)
     )
@@ -904,7 +901,8 @@ async def duckdb(r: Resolver, source: DuckDBSource, old: Pin | None, /) -> Pin:
     """Pin a CLI release together with every extension published for its ABI."""
     rows = (
         (version, urls, digests, extension_urls)
-        async for release in r.pages(f"{source.repo}/releases")
+        async for records in r.page_batches(f"{source.repo}/releases")
+        for release in records
         if not release.draft
         for version in (release.tag_name.removeprefix("v"),)
         for urls, digests in (release_assets(release, source.cli_platforms, source.asset, version),)
@@ -914,33 +912,32 @@ async def duckdb(r: Resolver, source: DuckDBSource, old: Pin | None, /) -> Pin:
         )
         if await r.published(extension_urls.values())
     )
-    if (latest := await anext(rows, None)) is None:
-        raise LookupError(f"{source.repo} holds no release with every extension published")
-    version, urls, digests, extension_urls = latest
-    cached_exts = old.extensions or frozendict() if old is not None and old.version == version else frozendict()
-    cli_pin = await r.pin(source, version, urls, old, digests=digests)
-    found = await gather_map(
-        tuple(((extension, system), partial(r.asset, source, url, cached_exts.get(extension, frozendict()).get(system), None)) for (extension, system), url in extension_urls.items())
-    )
-    return Pin(version=cli_pin.version, assets=cli_pin.assets, extensions={extension: {system: found[extension, system] for system in source.ext_platforms} for extension in source.extensions})
+    match await anext(rows, None):
+        case None:
+            raise LookupError(f"{source.repo} holds no release with every extension published")
+        case version, urls, digests, extension_urls:
+            held = old.extensions or frozendict() if old is not None and old.version == version else frozendict()
+            cli = await r.pin(source, version, urls, old, digests=digests)
+            hashed = await anyio.amap(lambda key: r.asset(source, extension_urls[key], held.get(key[0], frozendict()).get(key[1]), None), extension_urls)
+            found = dict(zip(extension_urls, hashed, strict=True))
+            return Pin(version=cli.version, assets=cli.assets, extensions={extension: {system: found[extension, system] for system in source.ext_platforms} for extension in source.extensions})
 
 
 async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> Pin:
     """Pin the newest published Windows build through the Mac daily, starting with the newest index."""
-    match next((version.strip() for version, _ in xml_extract(await r.content(source.url), source.url, source.xpath, attribute=source.attribute)), None):
-        case None:
-            raise LookupError(f"{source.url} lists no Rhino daily")
-        case daily:
-            pass
+    dailies = (version.strip() for version, _ in xml_extract(await r.content(source.url), source.url, source.xpath, attribute=source.attribute))
+    if not (daily := next(dailies, "")):
+        raise LookupError(f"{source.url} lists no Rhino daily")
     major, minor, stamp, _ = daily.split(".")
     built = date.strptime(stamp, "%y%j")
     pinned = date.strptime(old.version.split(".")[2], "%y%j") if old is not None else built
     days = map(date.fromordinal, range(built.toordinal(), min(pinned, built).toordinal() - 1, -1))
     line = f"{major}.{minor}"
     indexes = (source.index.format(day=f"{day:%Y%m%d}", month=f"{day:%Y%m}", line=line, series=major + minor) for day in days)
+    s3 = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 
     async def latest(index: str, /) -> tuple[str, str] | None:
-        keys = (key for key, _ in xml_extract(await r.content(index), index, f"{S3_NS}Contents/{S3_NS}Key"))
+        keys = (key for key, _ in xml_extract(await r.content(index), index, f"{s3}Contents/{s3}Key"))
         return max(
             ((hit[1], key) for key in keys if (hit := re.fullmatch(r".+_([0-9.]+)\.(?:exe|msi)", key)) is not None and hit[1].startswith(f"{line}.") and precedence(hit[1]) <= precedence(daily)),
             key=lambda pair: precedence(pair[0]),
@@ -956,16 +953,14 @@ async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> 
 
 async def apt(r: Resolver, source: AptSource, /) -> Pin:
     """Pin the newest release every architecture lists, a release being the part of a version the source's regex captures."""
-    indexes = await gather_map(
-        tuple((system, partial(r.content, f"{source.url}/dists/{source.suite}/{source.component}/binary-{architecture}/Packages")) for system, architecture in source.platforms.items())
-    )
+    indexes = await anyio.amap(r.content, (f"{source.url}/dists/{source.suite}/{source.component}/binary-{architecture}/Packages" for architecture in source.platforms.values()))
     listed = {
         system: {
             hit[1]: row
             for row in sorted(debian.deb822.Packages.iter_paragraphs(index, use_apt_pkg=False), key=lambda row: debian.debian_support.Version(row["Version"]))
             if row["Package"] == source.package and (hit := re.fullmatch(source.version_regex, row["Version"])) is not None
         }
-        for system, index in indexes.items()
+        for system, index in zip(source.platforms, indexes, strict=True)
     }
     match max(frozenset.intersection(*map(frozenset, listed.values())), key=debian.debian_support.Version, default=None):
         case None:
@@ -1024,25 +1019,24 @@ def written(path: Path, text: str, label: str, /, *, dry_run: bool) -> None:
 # --- [STAGES] ---------------------------------------------------------------------------
 
 
-async def update_flake(root: Path, r: Resolver, pattern: re.Pattern[str], /) -> bool:
-    """Update the flake inputs matching pattern and report whether an update ran."""
+async def update_flake(root: Path, r: Resolver, pattern: re.Pattern[str], /) -> frozenset[Mode]:
+    """Update the flake inputs matching pattern and return the stages a moved lock calls for."""
     lock = msgspec.json.decode((root / "flake.lock").read_bytes(), type=FlakeLock)
     root_inputs = lock.nodes[lock.root].inputs
     inputs = tuple(filter(pattern.search, root_inputs)) if pattern.pattern else ()
     if pattern.pattern and not inputs:
         sys.stdout.write(f"nix flake update: no flake input matches {pattern.pattern}\n")
-        return False
+        return frozenset()
     await effect("nix", "flake", "update", *inputs, cwd=root, env=r.env, dry_run=r.dry_run)
-    return True
+    return frozenset({Mode.GENERATED})
 
 
-async def write_generated(root: Path, r: Resolver, /) -> tuple[StageFailure, ...]:
+async def write_generated(root: Path, r: Resolver, /) -> None:
     """Write each file the checkout's flake generates from its configuration and current lock."""
     built = anyio.Path((await run("nix", "build", "--no-link", "--print-out-paths", ".#generated-files", cwd=root, env=r.env)).strip())
     files = sorted([Path(entry.relative_to(built)) async for entry in built.rglob("*") if await entry.is_file()])
     for rel in files:
         written(root / rel, await (built / rel).read_text(encoding="utf-8"), "generated file", dry_run=r.dry_run)
-    return ()
 
 
 async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[str], cadence: Cadence, /) -> tuple[StageFailure, ...]:
@@ -1050,7 +1044,7 @@ async def update_pins(root: Path, cfg: Config, r: Resolver, pattern: re.Pattern[
     path = root / cfg.pins
     pins = msgspec.json.decode(path.read_bytes(), type=dict[str, Pin])
     selected = {name: source for name, source in cfg.spec.items() if pattern.search(name) and cadence.matches(nightly=source.is_nightly)}
-    resolved, failures = partition_results(await run_all(tuple((name, partial(resolve, r, source, pins.get(name))) for name, source in selected.items())))
+    resolved, failures = await settled((name, partial(resolve, r, source, pins.get(name))) for name, source in selected.items())
     updates = {name: pin for name, pin in resolved.items() if pin != pins.get(name)}
     refused = {name: pin for name, pin in updates.items() if regressed(pins.get(name), pin, selected[name])}
     sys.stderr.writelines(f"{name}: refusing downgrade {pins[name].version if name in pins else '<none>'} -> {pin.version}\n" for name, pin in refused.items())
@@ -1081,26 +1075,18 @@ async def update_tools(
     rows = {kind: tuple(row for row in matching if row.kind is kind) for kind in LockKind}
     locks: dict[Path, anyio.Lock] = {}
 
-    async def hash_holds(recipe: str) -> bool:
-        """Report whether the recipe's fetch hash fits its lock, which names the fetched store path."""
-        try:
-            await run("nix", "build", "--no-link", f".#{recipe}.pnpmDeps", cwd=root, env=env)
-        except subprocess.CalledProcessError:
-            return False
-        return True
+    async def moved(row: LockRow) -> bool:
+        lock = root / row.dir / row.kind
+        before = lock.read_bytes()
+        await effect("pnpm", "update", "--lockfile-only", cwd=lock.parent, env=env, dry_run=dry_run)
+        return lock.read_bytes() != before
 
-    async def pnpm_update(pnpm_root: str) -> tuple[StageFailure, ...]:
-        pnpm_rows = tuple(row for row in rows[LockKind.PNPM] if row.root == pnpm_root)
-        changed = False
-        for row in pnpm_rows:
-            lock = root / row.dir / row.kind
-            before = lock.read_bytes()
-            await effect("pnpm", "update", "--lockfile-only", cwd=root / row.dir, env=env, dry_run=dry_run)
-            changed = changed or lock.read_bytes() != before
-        recipe = pnpm_rows[0].recipe
-        if dry_run or changed or not await hash_holds(recipe):
+    async def pnpm_update(pnpm_root: str) -> None:
+        recipe, *_ = (row.recipe for row in rows[LockKind.PNPM] if row.root == pnpm_root)
+        changed = [await moved(row) for row in rows[LockKind.PNPM] if row.root == pnpm_root]
+        fetched = partial(run, "nix", "build", "--no-link", f".#{recipe}.pnpmDeps", cwd=root, env=env)
+        if dry_run or any(changed) or (await caught(recipe, fetched)).is_error():
             await effect("nix-update", "--flake", "--version=skip", "--no-src", "--override-filename", f"{pnpm_root}/package.nix", recipe, cwd=root, env=env, dry_run=dry_run)
-        return ()
 
     async def git_hashes(uv_root: str) -> tuple[StageFailure, ...]:
         path = root / uv_root / "git-hashes.json"
@@ -1121,72 +1107,56 @@ async def update_tools(
                 command = ("nurl", "--hash", "--fetcher", "fetchgit", "--nixpkgs", cfg.nixpkgs, repo_url, parsed.fragment)
                 return (await run(*command, env=env)).strip()
 
-        hashes, failures = partition_results(await run_all(tuple((source, partial(hash_source, source)) for source in sources)))
-        if failures:
-            return failures
-        if hashes or path.exists():
+        hashes, failures = await settled((source, partial(hash_source, source)) for source in sources)
+        if not failures and (hashes or path.exists()):
             written(path, msgspec.json.format(msgspec.json.encode(hashes, order="sorted"), indent=4).decode() + "\n", "uv git sources", dry_run=dry_run)
-        return ()
+        return failures
 
     async def uv_update(uv_root: str) -> tuple[StageFailure, ...]:
-        uv_rows = tuple(row for row in rows[LockKind.UV] if row.root == uv_root)
-        if lock_failures := await collect_failures(
-            tuple((f"tools:{row.dir}", partial(_run_effect, ("uv", "lock", "--no-config", "--upgrade"), root / row.dir, env, dry_run=dry_run)) for row in uv_rows)
-        ):
-            return lock_failures
-        return await collect_failures(((f"tools:{uv_root}:git", partial(git_hashes, uv_root)),))
+        relocked = await collect_failures(
+            (f"tools:{row.dir}", partial(effect, "uv", "lock", "--no-config", "--upgrade", cwd=root / row.dir, env=env, dry_run=dry_run)) for row in rows[LockKind.UV] if row.root == uv_root
+        )
+        return relocked or await collect_failures(((f"tools:{uv_root}:git", partial(git_hashes, uv_root)),))
 
-    cargo_rows = tuple(row for row in rows[LockKind.CARGO] if f"{row.dir}/Cargo.toml" not in deferred_manifests)
-    tasks: list[tuple[str, Callable[[], Awaitable[Sequence[StageFailure]]]]] = [
+    return await collect_failures((
         *(
             (
                 f"tools:{row.dir}",
-                partial(whole, root, env, locks, (f"{row.dir}/{row.kind}",), partial(_run_effect, ("cargo", "update", "--manifest-path", f"{row.dir}/Cargo.toml"), root, env, dry_run=dry_run)),
+                partial(whole, root, env, locks, (f"{row.dir}/{row.kind}",), partial(effect, "cargo", "update", "--manifest-path", f"{row.dir}/Cargo.toml", cwd=root, env=env, dry_run=dry_run)),
             )
-            for row in cargo_rows
+            for row in rows[LockKind.CARGO]
+            if f"{row.dir}/Cargo.toml" not in deferred_manifests
         ),
         *((f"tools:{pnpm_root}", partial(whole, root, env, locks, (pnpm_root,), partial(pnpm_update, pnpm_root))) for pnpm_root in dict.fromkeys(row.root for row in rows[LockKind.PNPM])),
         *((f"tools:{uv_root}", partial(whole, root, env, locks, (uv_root,), partial(uv_update, uv_root))) for uv_root in dict.fromkeys(row.root for row in rows[LockKind.UV])),
-    ]
-    return await collect_failures(tasks)
+    ))
 
 
-async def _run_effect(command: Sequence[str], cwd: Path, env: Mapping[str, str], *, dry_run: bool) -> tuple[StageFailure, ...]:
-    """Execute one side-effecting command and report no failures on success."""
-    await effect(*command, cwd=cwd, env=env, dry_run=dry_run)
-    return ()
-
-
-async def update_packages(
-    root: Path, cfg: Config, env: Mapping[str, str], pattern: re.Pattern[str], cadence: Cadence, named: Sequence[str], /, *, jobs: int, dry_run: bool
-) -> tuple[StageFailure, ...]:
+async def update_packages(root: Path, cfg: Config, env: Mapping[str, str], selected: Sequence[str], named: Sequence[str], /, *, jobs: int, dry_run: bool) -> tuple[StageFailure, ...]:
     """Run each selected recipe's updateScript, then sync crates linked to its release."""
-    unknown = tuple(StageFailure(label=name, detail=f"no recipe with an updateScript on {cfg.system}") for name in named if name not in cfg.recipes)
     limit = anyio.CapacityLimiter(jobs)
+    locks: dict[Path, anyio.Lock] = {}
 
-    async def update_one(name: str) -> tuple[StageFailure, ...]:
+    async def update_one(name: str) -> None:
         async with limit:
             await effect(*cfg.recipes[name].command, cwd=root, env=env, dry_run=dry_run)
-        match cfg.crate_links.get(name):
-            case CrateLink(manifest=manifest, crates=(crate, *dependents)) if not dry_run:
-                version = (await run("nix", "eval", "--raw", f".#packages.{cfg.system}.{name}.version", cwd=root, env=env)).strip()
-                await run("cargo", "add", "--manifest-path", manifest, f"{crate}@={version}", cwd=root, env=env, capture=False)
-                for dependent in dependents:
-                    await run("cargo", "update", "--manifest-path", manifest, "-p", dependent, "--precise", version, cwd=root, env=env, capture=False)
-            case _:
-                pass
-        return ()
+        if (link := cfg.crate_links.get(name)) is not None and not dry_run:
+            crate, *dependents = link.crates
+            version = (await run("nix", "eval", "--raw", f".#packages.{cfg.system}.{name}.version", cwd=root, env=env)).strip()
+            await run("cargo", "add", "--manifest-path", link.manifest, f"{crate}@={version}", cwd=root, env=env, capture=False)
+            for dependent in dependents:
+                await run("cargo", "update", "--manifest-path", link.manifest, "-p", dependent, "--precise", version, cwd=root, env=env, capture=False)
 
-    selected = (
-        tuple(name for name in named if name in cfg.recipes) if named else tuple(name for name, recipe in cfg.recipes.items() if pattern.search(name) and cadence.matches(nightly=recipe.is_nightly))
+    def paths(name: str) -> tuple[str, ...]:
+        return (cfg.recipes[name].path, *(str(Path(link.manifest).parent) for link in (cfg.crate_links.get(name),) if link is not None))
+
+    return (
+        *(StageFailure(label=name, detail=f"no recipe with an updateScript on {cfg.system}") for name in named if name not in cfg.recipes),
+        *await collect_failures((name, partial(whole, root, env, locks, paths(name), partial(update_one, name))) for name in selected),
     )
-    locks: dict[Path, anyio.Lock] = {}
-    links = {name: (str(Path(link.manifest).parent),) for name, link in cfg.crate_links.items()}
-    failures = await collect_failures(tuple((name, partial(whole, root, env, locks, (cfg.recipes[name].path, *links.get(name, ())), partial(update_one, name))) for name in selected))
-    return (*unknown, *failures)
 
 
-async def update_actions(root: Path, cfg: Config, env: Mapping[str, str], /, *, dry_run: bool) -> tuple[StageFailure, ...]:
+async def update_actions(root: Path, cfg: Config, env: Mapping[str, str], /, *, dry_run: bool) -> None:
     """Move workflow action refs to their newest releases and relock every transitive action in a staged copy, then publish both together."""
     github = root / ".github"
     lock = root / cfg.actions_lock
@@ -1198,7 +1168,6 @@ async def update_actions(root: Path, cfg: Config, env: Mapping[str, str], /, *, 
         if not dry_run:
             await run("gh-actions-lock", "--no-narrow", cwd=staged, env=env, capture=False)
             shutil.copytree(staged / github.name, github, dirs_exist_ok=True)
-    return ()
 
 
 async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern: re.Pattern[str], /, *, dry_run: bool) -> tuple[StageFailure, ...]:
@@ -1245,7 +1214,7 @@ async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern:
         async def check_one(token: str) -> tuple[StageFailure, ...]:
             async with limit:
                 raw = await run("brew", "livecheck", "--json", "--cask", f"{tap}/{token}", env=brew_env, check=False)
-            return await collect_failures(tuple((f"cask:{token}", partial(bump_entry, token, entry)) for entry in msgspec.json.decode(raw.encode(), type=tuple[LivecheckEntry, ...])))
+            return await collect_failures((f"cask:{token}", partial(bump_entry, token, entry)) for entry in msgspec.json.decode(raw.encode(), type=tuple[LivecheckEntry, ...]))
 
         def prepare_tap() -> None:
             tap_dir.mkdir(parents=True, exist_ok=True)
@@ -1255,7 +1224,7 @@ async def update_casks(root: Path, cfg: Config, env: Mapping[str, str], pattern:
             await anyio.to_thread.run_sync(prepare_tap)
             await run("git", "init", "--quiet", cwd=tap_dir, env=brew_env)
             await run("brew", "trust", "--tap", tap, env=brew_env)
-            return await collect_failures(tuple((f"cask:{token}", partial(check_one, token)) for token in tokens))
+            return await collect_failures((f"cask:{token}", partial(check_one, token)) for token in tokens)
         finally:
             shutil.rmtree(tap_dir, ignore_errors=True)
 
@@ -1273,51 +1242,39 @@ async def updated(args: argparse.Namespace, /) -> int:
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or (await run("gh", "auth", "token", check=False)).strip()
         env = frozendict(os.environ | ({"GITHUB_TOKEN": token} if token else {}))
         limiter = anyio.CapacityLimiter(REQUEST_CONCURRENCY)
-
-        selected_recipes = (
-            frozenset(name for name in args.packages if name in cfg.recipes)
+        recipes = (
+            tuple(name for name in args.packages if name in cfg.recipes)
             if args.packages
-            else frozenset(name for name, recipe in cfg.recipes.items() if args.filter.search(name) and args.cadence.matches(nightly=recipe.is_nightly))
+            else tuple(name for name, recipe in cfg.recipes.items() if args.filter.search(name) and args.cadence.matches(nightly=recipe.is_nightly))
         )
-        deferred_manifests = frozenset(link.manifest for name, link in cfg.crate_links.items() if name in selected_recipes) if Mode.PACKAGES in selected else frozenset()
+        deferred_manifests = frozenset(link.manifest for name, link in cfg.crate_links.items() if name in recipes) if Mode.PACKAGES in selected else frozenset()
 
         async with httpx.AsyncClient(
             http2=True,
             follow_redirects=True,
-            timeout=REQUEST_TIMEOUT,
+            timeout=60,
             headers={"User-Agent": "update-pins"},
             limits=httpx.Limits(max_connections=REQUEST_CONCURRENCY * 2, max_keepalive_connections=REQUEST_CONCURRENCY),
         ) as client:
             r = Resolver(client=client, limiter=limiter, dry_run=args.dry_run, nixpkgs=cfg.nixpkgs, env=env)
-            match await caught(str(Mode.FLAKE), partial(update_flake, root, r, args.filter)) if Mode.FLAKE in selected else None:
-                case None:
-                    flake_failures, after_flake = (), selected
-                case Ok(updated_lock):
-                    flake_failures, after_flake = (), selected | ({Mode.GENERATED} if updated_lock else set())
-                case Error(failure):
-                    flake_failures, after_flake = (failure,), selected
-            stages: Mapping[Mode, Callable[[], Awaitable[tuple[StageFailure, ...]]]] = {
+            stages: Mapping[Mode, Callable[[], Awaitable[Sequence[StageFailure] | None]]] = {
                 Mode.PINS: partial(update_pins, root, cfg, r, args.filter, args.cadence),
                 Mode.TOOLS: partial(update_tools, root, cfg, env, limiter, args.filter, deferred_manifests, dry_run=args.dry_run),
-                Mode.PACKAGES: partial(update_packages, root, cfg, env, args.filter, args.cadence, args.packages, jobs=args.jobs, dry_run=args.dry_run),
+                Mode.PACKAGES: partial(update_packages, root, cfg, env, recipes, args.packages, jobs=args.jobs, dry_run=args.dry_run),
                 Mode.GENERATED: partial(write_generated, root, r),
                 Mode.ACTIONS: partial(update_actions, root, cfg, env, dry_run=args.dry_run),
                 Mode.CASKS: partial(update_casks, root, cfg, env, args.filter, dry_run=args.dry_run),
             }
-
-            async def staged(mode: Mode, /) -> tuple[StageFailure, ...]:
-                match await caught(str(mode), stages[mode]):
-                    case Ok(stage_failures):
-                        return stage_failures
-                    case Error(failure):
-                        return (failure,)
-
-            failures = [*flake_failures, *[failure for mode in Mode if mode is not Mode.FLAKE and mode in after_flake for failure in await staged(mode)]]
+            relocked = await caught(str(Mode.FLAKE), partial(update_flake, root, r, args.filter)) if Mode.FLAKE in selected else Ok(frozenset[Mode]())
+            later = selected | relocked.default_value(frozenset())
+            failures = (
+                *relocked.swap().map(lambda failure: (failure,)).default_value(()),
+                *[failure for mode in stages if mode in later for failure in await collect_failures(((str(mode), stages[mode]),))],
+            )
 
     sys.stderr.writelines(f"{failure.label}: {failure.detail}\n" for failure in failures)
-    if failures:
-        sys.stderr.write(f"update-pins failed for: {' '.join(failure.label for failure in failures)}\n")
-    return 1 if failures else 0
+    sys.stderr.writelines(f"update-pins failed for: {' '.join(failure.label for failure in failures)}\n" for _ in failures[:1])
+    return int(bool(failures))
 
 
 def main() -> int:
