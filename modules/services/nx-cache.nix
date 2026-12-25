@@ -12,7 +12,7 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  local.secrets.refs.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = true;
+  local.secrets.refs.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN.session = platform: platform.isLinux;
   local.sandboxVariables = _: client;
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

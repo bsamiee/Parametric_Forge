@@ -70,7 +70,7 @@ in
                 default = "token";
               };
               session = mkOption {
-                type = types.bool;
+                type = types.coercedTo types.bool lib.const (types.functionTo types.bool);
                 default = false;
               };
               ref = mkDerived types.str "op://${vault}/${config.item}/${config.field}";
@@ -265,7 +265,8 @@ in
       let
         inherit (config.local) host;
         opnix = config.programs.onepassword-secrets;
-        sessionNames = refs |> lib.filterAttrs (_: row: row.session) |> lib.attrNames;
+        sessionNames =
+          refs |> lib.filterAttrs (_: row: row.session pkgs.stdenv.hostPlatform) |> lib.attrNames;
         sessionPaths = lib.genAttrs sessionNames (name: opnix.secretPaths.${secretName name}) // {
           OP_SERVICE_ACCOUNT_TOKEN = opnix.tokenFile;
         };
