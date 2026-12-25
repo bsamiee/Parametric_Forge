@@ -134,11 +134,7 @@ let
               packages = lib.unique (all "packages");
               variables = every "variables";
               links = every "links" // definition;
-              steps =
-                every "setup"
-                // lib.optionalAttrs (sandbox.definition != { }) {
-                  sandbox.run = "${lib.getExe pkgs.local.boatparty} start";
-                };
+              steps = every "setup";
               launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
                 lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
               );
@@ -336,11 +332,7 @@ let
                   shell = config.devShells.default.profile;
                 }
               );
-              stored =
-                if pkgs.stdenv.hostPlatform.system == target.system then
-                  toString
-                else
-                  package: builtins.unsafeDiscardStringContext "${package}";
+              stored = package: builtins.unsafeDiscardStringContext "${package}";
               shell = stored target.shell;
               installed = [
                 target.flakenv
@@ -421,6 +413,9 @@ let
               "boatparty.toml" = "${toml.generate "boatparty.toml" (
                 stated
                 // {
+                  run = stated.run // {
+                    local = lib.concatMap (row: row.local or [ ]) (lib.attrValues rows) ++ stated.run.local or [ ];
+                  };
                   setup = [ store ] ++ stated.setup or [ ];
                   ensure = [
                     nix
