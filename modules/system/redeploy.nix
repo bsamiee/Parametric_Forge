@@ -158,6 +158,7 @@ in
         runtimeInputs = [
           pkgs.coreutils
           pkgs.flock
+          pkgs.git
           pkgs.jq
           config.programs.parallel.package
           pkgs.openssh
@@ -174,6 +175,9 @@ in
           child_pid=""
           child_target=""
           active_bypass=""
+          claims=${lib.escapeShellArg "${config.xdg.stateHome}/redeploy"}
+          asked=""
+          checkout=""
           remote_pid=""
           remote_in=""
           remote_out=""
@@ -229,11 +233,27 @@ in
             return "$status"
           }
           Lock.local() {
-            exec 9</nix/var/nix/profiles || return 1
-            flock -n 9 || {
-              echo "redeploy: waiting for another run" >&2
-              run_child flock 9
-            }
+            mkdir -p -- "$claims" && exec 9</nix/var/nix/profiles || return 1
+            flock -n 9 || Lock.queue || return
+            printf '%s\n' "$asked" >"$claims/running"
+          }
+          Lock.queue() {
+            exec 8<>"$claims/waiting" || return 1
+            Lock.yield running
+            flock -n 8 || Lock.yield waiting
+            printf '%s\n' "$asked" >"$claims/waiting"
+            echo "redeploy: waiting for another run" >&2
+            run_child flock 8 9<&- || return
+            until flock -w 1 9; do [[ $(<"$claims/waiting") == "$asked" ]] || Lock.yield waiting; done
+            exec 8>&-
+          }
+          Lock.yield() {
+            local held
+            read -r held <"$claims/$1" || return 0
+            [[ -n $asked && -n $held ]] || return 0
+            git -C "$checkout" merge-base --is-ancestor "$asked" "$held" 2>/dev/null || return 0
+            printf 'redeploy: revision %s is %s and holds %s, so this run ends\n' "$held" "$1" "$asked" >&2
+            exit 0
           }
 
           ${lib.optionalString isDarwin ''
@@ -387,6 +407,7 @@ in
               printf 'redeploy: local options require ${host.name}\n' >&2
               return 64
             fi
+            read -r asked checkout < <(${nix} flake metadata --json "$NH_FLAKE" | jq -r '"\(.revision // "") \(.locked.url // "" | ltrimstr("file://"))"') || :
             for name in "''${ordered[@]}"; do
               local -i rc=0
               switch_host "$name" "$@" || rc=$?
