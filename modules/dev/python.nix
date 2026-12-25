@@ -1,4 +1,3 @@
-{ pythonFor, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -50,7 +49,7 @@
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
-        (pythonFor pkgs)
+        pkgs.local.python
         (toApp ps.trafilatura)
         pkgs.local.uv-tools
       ]
