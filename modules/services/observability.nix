@@ -7,7 +7,6 @@
 }:
 let
   inherit (config.local) theme;
-  inherit (config.local.secrets) refs;
   loopback = "127.0.0.1";
 
   # --- [SIGNALS] ------------------------------------------------------------------------
@@ -69,7 +68,6 @@ let
 
   collectorListener.opentelemetry-collector = [ { port = 14318; } ];
   ingress = "otlp";
-  notice = "alert";
   ignoredServices = "^(buildx|core:.*)$";
   readMetrics =
     lib.concatMap (view: lib.concatMap (panel: panel.targets) view.panels) (lib.attrValues views)
@@ -806,8 +804,9 @@ let
     "A sandbox's disk is 95% full" = ''
       max by ("boat.sandbox.name") ({"boat.sandbox.filesystem.utilization"}) / 0.95
     '';
-    "A sandbox start failed" = ''
+    "A sandbox start failed while Boat's day still held starts" = ''
       sum by ("host.name") (sum_over_time({"${runs}",start=~"created|none",outcome="engine failed"}[10m]))
+        unless on () (max(max_over_time({"boatparty.starts.used"}[10m])) >= max(last_over_time({"boatparty.starts.limit"}[10m])))
     '';
     "A host ran ten minutes with under one thread idle" = ''
       sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"}[10m])) / (sum by ("host.name") (rate({"system.cpu.time"}[10m])) - 1)
@@ -817,49 +816,45 @@ let
         max by ("host.name",device) (86400 * (-deriv(${free}[1h]) - on ("host.name") group_left () max by ("host.name") (deriv({"cache.disk.usage"}[1h]))) / ${free})
       '';
   };
-  alerts =
-    lib.mapAttrsToList (
-      title: near: metricAlert title "(${near}) >= 1" // { notification_settings.receiver = notice; }
-    ) watched
-    ++ [
+  alerts = lib.mapAttrsToList (title: near: metricAlert title "(${near}) >= 1") watched ++ [
+    (
+      metricAlert "A sandbox ran an hour with nothing to do" ''
+        {"boat.sandbox.cpu.utilization"} < 0.05
+      ''
+      // {
+        for = "1h";
+      }
+    )
+    (alert "logs" { queryType = "stats"; } "Boat reports a sandbox in error or out of reach" ''
+      service.name:=boat event.name:in(sandbox.error,sandbox.degraded) | stats by (boat.sandbox.name,event.name) count_uniq(boat.event.id) events
+    '')
+    (metricAlert "A step or the engine failed a command, or a run ended with processes killed for memory" ''
       (
-        metricAlert "A sandbox ran an hour with nothing to do" ''
-          {"boat.sandbox.cpu.utilization"} < 0.05
-        ''
-        // {
-          for = "1h";
-        }
-      )
-      (alert "logs" { queryType = "stats"; } "Boat reports a sandbox in error or out of reach" ''
-        service.name:=boat event.name:in(sandbox.error,sandbox.degraded) | stats by (boat.sandbox.name,event.name) count_uniq(boat.event.id) events
-      '')
-      (metricAlert "A step or the engine failed a command, or a run ended with processes killed for memory" ''
-        (
-          sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed"}[1h])),
-          label_set(${hourly ''"${measured.kills}_sum"''}, "outcome", "killed for memory")
-        ) > 0
-      '')
-      (metricAlert "Sandbox starts today take longer than 19 in 20 of the week before" (
-        unusual "preparation" '',start="waited"'' "0.5" "0.95"
-      ))
-      (metricAlert
-        "Other machines take more CPU from sandbox runs today than in 19 of 20 runs of the week before"
-        (unusual "steal" "" "0.5" "0.95")
-      )
-      (metricAlert "A sync today is larger than every sync of the week before" (
-        unusual "sync" "" "1" "1"
-      ))
-      (metricAlert "A machine or the sandboxes read a compiler cache level they never write and find nothing in" ''
-        sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="miss"}[1d])) > 0
-          unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
-          and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
-      '')
-      (metricAlert "The store host's free disk space is under the level at which its Nix daemon collects garbage" ''
-        min by ("host.name") (${free}) < ${
-          toString self.nixosConfigurations.${holder.name}.config.nix.settings.min-free
-        }
-      '')
-    ];
+        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed"}[1h])),
+        label_set(${hourly ''"${measured.kills}_sum"''}, "outcome", "killed for memory")
+      ) > 0
+    '')
+    (metricAlert "Sandbox starts today take longer than 19 in 20 of the week before" (
+      unusual "preparation" '',start="waited"'' "0.5" "0.95"
+    ))
+    (metricAlert
+      "Other machines take more CPU from sandbox runs today than in 19 of 20 runs of the week before"
+      (unusual "steal" "" "0.5" "0.95")
+    )
+    (metricAlert "A sync today is larger than every sync of the week before" (
+      unusual "sync" "" "1" "1"
+    ))
+    (metricAlert "A machine or the sandboxes read a compiler cache level they never write and find nothing in" ''
+      sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="miss"}[1d])) > 0
+        unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
+        and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
+    '')
+    (metricAlert "The store host's free disk space is under the level at which its Nix daemon collects garbage" ''
+      min by ("host.name") (${free}) < ${
+        toString self.nixosConfigurations.${holder.name}.config.nix.settings.min-free
+      }
+    '')
+  ];
   views = {
     Compute = {
       title = "Hosts against sandboxes";
@@ -1289,23 +1284,7 @@ in
       let
         inherit (config.local) host;
         inherit (config.local.site.network.tailnet) services;
-        inherit (config.services) webhook;
         urls = origins config.local;
-        notify = pkgs.writeShellApplication {
-          name = "notify";
-          runtimeInputs = [
-            pkgs.coreutils
-            pkgs.curl
-            pkgs.openssl
-            pkgs.xxd
-          ];
-          bashOptions = [ ];
-          excludeShellChecks = [ "SC1091" ];
-          text = ''
-            source ${config.services.onepassword-secrets.secretPaths.shellfishRc}
-            notify "$@"
-          '';
-        };
         dashboards = pkgs.linkFarm "grafana-dashboards" (
           lib.mapAttrs' (
             folder: view:
@@ -1334,7 +1313,6 @@ in
               }
             ];
             ${ingress} = [ { port = 4318; } ];
-            ${notice} = [ { port = 9318; } ];
           };
         local.routes.${ingress} = { };
 
@@ -1356,33 +1334,6 @@ in
               service.pipelines = lib.mapAttrs' (signal: lib.nameValuePair "${signal}/${ingress}") (
                 pipelines [ "filter" ] (lib.mapAttrs (_: _: [ "otlp/${ingress}" ]) sinks)
               );
-            };
-
-            # --- [WEBHOOK]
-
-            onepassword-secrets.secrets.shellfishRc = {
-              reference = refs.SHELLFISH_RC.ref;
-              owner = webhook.user;
-              services = [ "webhook" ];
-            };
-            webhook = {
-              enable = true;
-              ip = (lib.head config.local.listeners.${notice}).address;
-              inherit (lib.head config.local.listeners.${notice}) port;
-              hooks.${notice} = {
-                execute-command = lib.getExe notify;
-                include-command-output-in-response = true;
-                pass-arguments-to-command =
-                  map
-                    (name: {
-                      source = "payload";
-                      inherit name;
-                    })
-                    [
-                      "title"
-                      "message"
-                    ];
-              };
             };
 
             # --- [VICTORIAMETRICS]
@@ -1491,36 +1442,15 @@ in
                     };
                   }
                 ];
-                alerting = {
-                  rules.settings.groups = [
-                    {
-                      orgId = 1;
-                      name = views.Compute.title;
-                      folder = "Compute";
-                      interval = "1m";
-                      rules = alerts;
-                    }
-                  ];
-                  contactPoints.settings.contactPoints = [
-                    {
-                      name = notice;
-                      receivers = [
-                        {
-                          uid = notice;
-                          type = "webhook";
-                          disableResolveMessage = true;
-                          settings = {
-                            url = "http://${socket config.local notice}/${webhook.urlPrefix}/${notice}";
-                            title = "{{ .CommonLabels.alertname }}";
-                            message = ''
-                              {{ range .Alerts.Firing }}{{ (.Labels.Remove (stringSlice "alertname" "grafana_folder")).Values | join " " }}
-                              {{ end }}'';
-                          };
-                        }
-                      ];
-                    }
-                  ];
-                };
+                alerting.rules.settings.groups = [
+                  {
+                    orgId = 1;
+                    name = views.Compute.title;
+                    folder = "Compute";
+                    interval = "1m";
+                    rules = alerts;
+                  }
+                ];
               };
             };
 
