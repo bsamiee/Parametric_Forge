@@ -1,5 +1,5 @@
 diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-index bc03854..26ffa62 100644
+index bc03854..19c25bc 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 @@ -71,8 +71,12 @@ struct UnusedDeclarationRule: AnalyzerRule, CollectingRule {
@@ -43,7 +43,7 @@ index bc03854..26ffa62 100644
                               configuration: configuration)
          })
      }
-@@ -132,6 +145,8 @@ private extension SwiftLintFile {
+@@ -132,11 +145,15 @@ private extension SwiftLintFile {
              .functionDestructor,
              .functionSubscript,
              .genericTypeParam,
@@ -52,7 +52,14 @@ index bc03854..26ffa62 100644
          ]
  
          guard let stringKind = indexEntity.kind,
-@@ -155,7 +170,7 @@ private extension SwiftLintFile {
+               stringKind.starts(with: "source.lang.swift.decl."),
+               !stringKind.contains(".accessor."),
++              // The index states a `_modify` or `_read` accessor as a method without a name
++              indexEntity.name != nil,
+               let usr = indexEntity.usr,
+               let line = indexEntity.line,
+               let column = indexEntity.column,
+@@ -155,7 +172,7 @@ private extension SwiftLintFile {
          }
  
          if !configuration.includePublicAndOpen,
@@ -61,19 +68,19 @@ index bc03854..26ffa62 100644
              return nil
          }
  
-@@ -261,6 +276,24 @@ private extension SourceKittenDictionary {
+@@ -261,6 +278,29 @@ private extension SourceKittenDictionary {
          value["key.is_implicit"] as? Bool == true
      }
  
 +    /// Whether synthesized code of this type reads a member, which the index leaves without a reference: stored
-+    /// properties written by a synthesized `encode(to:)`, the `main()` an `@main` type starts at, and overloads of
-+    /// the keyed container members synthesized coders call.
++    /// properties a synthesized `encode(to:)` or `hash(into:)` reads, the `projectedValue` behind `$name`, the
++    /// `main()` an `@main` type starts at, and overloads of the keyed container members synthesized coders call.
 +    func reads(implicitly member: Self) -> Bool {
 +        switch member.declarationKind {
 +        case .varInstance:
-+            !member.entities.contains { $0.declarationKind == .functionAccessorGetter && !$0.isImplicit }
-+                && entities.contains { ["s:SE", "s:s7Codablea"].contains($0.usr) }
-+                && !entities.contains { $0.name == "encode(to:)" && !$0.isImplicit }
++            member.name == "projectedValue"
++                || !member.entities.contains { $0.declarationKind == .functionAccessorGetter && !$0.isImplicit }
++                && (synthesizes("encode(to:)", for: ["s:SE", "s:s7Codablea"]) || synthesizes("hash(into:)", for: ["s:SH"]))
 +        case .functionMethodStatic:
 +            member.name == "main()" && enclosedSwiftAttributes.contains(.main)
 +        case .functionMethodInstance:
@@ -83,6 +90,20 @@ index bc03854..26ffa62 100644
 +        }
 +    }
 +
++    private func synthesizes(_ method: String, for protocols: Set<String>) -> Bool {
++        entities.contains { $0.usr.map(protocols.contains) == true }
++            && !entities.contains { $0.name == method && !$0.isImplicit }
++    }
++
      func propertyAtOffset<T>(_ offset: ByteCount, property: KeyPath<Self, T?>) -> T? {
          if let nameOffset,
             nameOffset == offset,
+@@ -331,7 +371,7 @@ private extension SourceKittenDictionary {
+     func extends(reference other: Self) -> Bool {
+         if let kind, kind.starts(with: "source.lang.swift.decl.extension") {
+             let extendedKind = kind.components(separatedBy: ".").last
+-            return extendedKind != nil && extendedKind == other.referencedKind
++            return extendedKind != nil && extendedKind == other.referencedKind && name == other.name
+         }
+         return false
+     }
