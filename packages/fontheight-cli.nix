@@ -1,5 +1,6 @@
 {
   fetchFromGitHub,
+  lib,
   nix-update-script,
   rustPlatform,
 }:
@@ -26,5 +27,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     description = "Vertical extents a font reaches on shaped words of each language";
     homepage = "https://github.com/googlefonts/fontheight";
     mainProgram = "fontheight";
+    platforms = lib.platforms.darwin;
   };
 })

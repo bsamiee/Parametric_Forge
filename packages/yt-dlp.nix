@@ -29,5 +29,8 @@ mkPackageOverride (pkgs.yt-dlp.override { ffmpeg-headless = ffmpeg-full; }) (
         ];
       };
     };
+    meta = old.meta // {
+      platforms = lib.platforms.darwin;
+    };
   }
 )

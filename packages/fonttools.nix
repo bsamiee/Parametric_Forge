@@ -19,5 +19,8 @@ mkPackageOverride pkgs.fonttools (
     passthru.dependencies =
       old.passthru.dependencies
       ++ lib.concatLists (lib.attrVals [ "woff" "unicode" ] old.passthru.optional-dependencies);
+    meta = old.meta // {
+      platforms = lib.platforms.darwin;
+    };
   }
 )

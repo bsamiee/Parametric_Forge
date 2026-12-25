@@ -31,6 +31,7 @@ mkPackageOverride
           finalAttrs.outputBin
         ];
         pkgConfigModules = old.meta.pkgConfigModules ++ [ "harfbuzz-gpu" ];
+        platforms = lib.platforms.darwin;
       };
     }
   )

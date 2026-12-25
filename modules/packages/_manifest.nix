@@ -931,25 +931,14 @@ let
   # --- [DOTNET_TOOLS] -------------------------------------------------------------------
 
   dotnetTools = {
-    ilspycmd = {
-      nugetName = "ilspycmd.any";
-      envOnly = true;
-      runtimeOnly = true;
-    };
+    ilspycmd = "ilspycmd.any";
   }
-  //
-    lib.genAttrs
-      [
-        "dotnet-counters"
-        "dotnet-dump"
-        "dotnet-stack"
-        "dotnet-trace"
-      ]
-      (nugetName: {
-        inherit nugetName;
-        envOnly = true;
-        runtimeOnly = true;
-      });
+  // lib.genAttrs [
+    "dotnet-counters"
+    "dotnet-dump"
+    "dotnet-stack"
+    "dotnet-trace"
+  ] lib.id;
 
   # --- [DOTNET_SDK] ---------------------------------------------------------------------
 
@@ -1167,26 +1156,14 @@ let
       "grasshopper2"
       "rhinocommon"
     ] nugetSource
-    // lib.mapAttrs (_: tool: nugetSource (lib.toLower tool.nugetName)) dotnetTools
+    // lib.mapAttrs (_: nugetName: nugetSource (lib.toLower nugetName)) dotnetTools
   );
-  darwinOnlyPackages = [
-    "aio-cli"
-    "fontheight-cli"
-    "fonttools"
-    "gallery-dl"
-    "harfbuzz"
-    "hops"
-    "mermaid-cli"
-    "npm-tools-workstation"
-    "swiftlint"
-    "yt-dlp"
-  ];
 in
 
 # --- [MANIFEST] -------------------------------------------------------------------------
 
 {
-  inherit darwinOnlyPackages pins sources;
+  inherit pins sources;
 
   recipes = lib.filesystem.packagesFromDirectoryRecursive {
     callPackage = lib.const;
@@ -1209,6 +1186,6 @@ in
   ) packageDefs;
 
   tools.powershell = lib.mapAttrs (name: pin: pins.${pin} // { inherit name; }) psModules;
-  tools.dotnet = lib.mapAttrs (name: tool: tool // pins.${name}) dotnetTools;
+  tools.dotnet = lib.mapAttrs (name: nugetName: pins.${name} // { inherit nugetName; }) dotnetTools;
   grafanaPlugins = lib.mapAttrs (id: _: pins."grafana-plugin-${id}") grafanaPlugins;
 }

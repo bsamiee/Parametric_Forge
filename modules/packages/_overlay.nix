@@ -1,11 +1,10 @@
-flakeInputs@{ nixFor, packageManifest, ... }:
+flakeInputs@{ manifest, nixFor, ... }:
 final: prev:
 let
   inherit (prev) lib;
   inherit (final.stdenv) buildPlatform hostPlatform;
   inherit (hostPlatform) isDarwin isLinux system;
   bp = final.buildPackages;
-  manifest = packageManifest;
   newest =
     set: pattern:
     lib.attrNames set
@@ -52,7 +51,6 @@ let
       root,
       toolchain ? null,
       cargo ? { },
-      deps ? { },
       package,
     }:
     let
@@ -77,7 +75,7 @@ let
       build
       // package
       // {
-        cargoArtifacts = crane.buildDepsOnly (build // { doCheck = false; } // deps);
+        cargoArtifacts = crane.buildDepsOnly (build // { doCheck = false; });
         doCheck = false;
       }
     );
@@ -199,8 +197,8 @@ let
       inherit pname;
       inherit (row) nugetName version;
       nugetHash = row.hash;
-      dotnet-sdk = if row.runtimeOnly or false then sdk_10_0-bin else dotnetSdk;
-      dotnet-runtime = if row.runtimeOnly or false then runtime_10_0-bin else dotnetSdk;
+      dotnet-sdk = sdk_10_0-bin;
+      dotnet-runtime = runtime_10_0-bin;
     }).overrideAttrs
       (old: {
         useDotnetFromEnv = false;
@@ -473,7 +471,7 @@ let
               ${lib.concatMapAttrsStringSep "\n" (
                 file: asset: ''install -D -m 644 ${final.fetchurl asset} "$TMPDIR/host-sources/${file}"''
               ) sources.assets}
-              patch -d "$TMPDIR/host-sources" -p1 -i ${./patches/swift-toolchain-host.patch}
+              patch -d "$TMPDIR/host-sources" -p1 -i ${./swift-toolchain-host.patch}
               ${lib.concatMapAttrsStringSep "\n" (module: library: ''
                 "$bundle/usr/bin/swiftc" -sdk ${bp.apple-sdk_27.sdkroot} -target arm64-apple-macos15.0 -swift-version 5 -O \
                   -module-cache-path "$TMPDIR/module-cache" -ld-path=${bp.ld64}/bin/ld \
@@ -952,7 +950,9 @@ in
         dotnet-sdk = dotnetSdk;
         powershell = withModules lib.attrValues;
         jre = final."temurin-jre-bin-${newest prev "temurin-jre-bin-([0-9]+)"}";
-        mpv = final.mpv.override { yt-dlp = self.yt-dlp or final.yt-dlp; };
+        mpv = final.mpv.override {
+          yt-dlp = lib.findFirst (lib.meta.availableOn hostPlatform) final.yt-dlp [ self.yt-dlp ];
+        };
         ocrmypdf = mkPackageOverride (final.ocrmypdf.override { inherit (self) tesseract; }) { };
         tesseract = final.tesseract.override {
           enableLanguages = [
@@ -972,9 +972,7 @@ in
           ];
         })
       )
-      // lib.mapAttrs (_: path: callRecipe path { }) (
-        removeAttrs manifest.recipes (lib.optionals (!isDarwin) manifest.darwinOnlyPackages)
-      );
+      // lib.mapAttrs (_: path: callRecipe path { }) manifest.recipes;
   };
 
   # --- [GRAFANA_PLUGINS] ----------------------------------------------------------------

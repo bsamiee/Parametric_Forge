@@ -47,7 +47,7 @@
         inputs
         // {
           inherit nixFor;
-          packageManifest = config.local.manifest;
+          inherit (config.local) manifest;
         }
       );
       default = lib.composeExtensions config.flake.overlays.local config.flake.overlays.wrappers;
