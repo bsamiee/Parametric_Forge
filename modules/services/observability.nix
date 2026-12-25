@@ -249,7 +249,7 @@ let
         { type = "json_parser"; }
       ]
       ++ derive {
-        start = ''attributes["kind"] == "supply" ? "created" : attributes["started_member"] == true ? "waited" : "running"'';
+        start = ''attributes["kind"] == "supply" ? "created" : attributes["kind"] == "local" ? "local" : attributes["started_member"] == true ? "waited" : "running"'';
         outcome = ''attributes["error"] != nil ? "engine failed" : attributes["kind"] == "supply" ? "success" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
       };
     };
@@ -646,6 +646,7 @@ let
     }
   );
   unstated = "records without a value";
+  sandboxed = ''start!="local"'';
   hourly = selector: "sum(sum_over_time({${selector}}[1h]))";
   spread =
     measure: selector: range:
@@ -657,8 +658,8 @@ let
   };
   distributed = lib.mapAttrs (
     measure: figures: {
-      valued = ''"${measured.${measure}}_count"'';
-      figures = lib.mapAttrs (_: figure: figure (spread measure "" "[1h]")) figures;
+      valued = ''"${measured.${measure}}_count",${sandboxed}'';
+      figures = lib.mapAttrs (_: figure: figure (spread measure ",${sandboxed}" "[1h]")) figures;
     }
   );
   recorded =
@@ -673,7 +674,11 @@ let
               lib.mapAttrsToList (figure: expr: ''label_set(${expr}, "figure", "${subject} ${figure}")'') (
                 figures
                 // {
-                  ${unstated} = "${hourly ''"${runs}"''} - (${hourly valued} or 0 * ${hourly ''"${runs}"''})";
+                  ${unstated} =
+                    let
+                      sent = hourly ''"${runs}",${sandboxed}'';
+                    in
+                    "${sent} - (${hourly valued} or 0 * ${sent})";
                 }
               )
             ) subjects
@@ -836,8 +841,14 @@ let
         '')
         (lines "Sandbox starts per 100 routed commands, by hour" "short" "{{host.name}} {{start}}" ''
           100 * sum by ("host.name",start) (sum_over_time({"${runs}",start="created"}[1h]))
-            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}",start!="created"}[1h]))
+            / on ("host.name") group_left () sum by ("host.name") (sum_over_time({"${runs}",start=~"running|waited"}[1h]))
         '')
+        (lines "Linked commands a host ran itself and commands it sent to a sandbox, by hour" "short"
+          "{{host.name}} {{start}}"
+          ''
+            sum by ("host.name",start) (sum_over_time({"${runs}",start!="created"}[1h]))
+          ''
+        )
         (recorded "Seconds of a sandbox run, before its command and in each phase before it, by hour" "s" (
           distributed (
             lib.genAttrs
