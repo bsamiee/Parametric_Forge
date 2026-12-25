@@ -101,7 +101,6 @@ in
           EnvironmentVariables.HOME = host.homeDir;
           KeepAlive = true;
           ProcessType = "Interactive";
-          StandardErrorPath = "/var/log/cliproxyapi.log";
         };
       };
     };
