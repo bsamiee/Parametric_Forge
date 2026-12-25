@@ -220,6 +220,7 @@ let
   # --- [RUN_RECORDS] --------------------------------------------------------------------
 
   runs = "boatparty.runs";
+  failureWindow = "10m";
   removals = "boatparty.removals";
   starts = {
     "boatparty.starts.used" = "starts_day_used";
@@ -266,6 +267,7 @@ let
       ++ derive {
         start = ''attributes["kind"] == "supply" ? (attributes["started_member"] == true ? "created" : "none") : attributes["kind"] == "local" ? "local" : attributes["started_member"] == true ? "waited" : "running"'';
         served = ''(attributes["commands"] ?? 0) > 0 ? "commands" : "none"'';
+        delayed = ''attributes["seconds"] != nil and (now() - date(attributes["at"])).Seconds() - attributes["seconds"] >= duration("${failureWindow}").Seconds()'';
         outcome = ''attributes["error"] != nil ? "engine failed" : attributes["kind"] == "supply" ? "success" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
       };
     };
@@ -281,6 +283,7 @@ let
             [
               "start"
               "outcome"
+              "delayed"
               "acquired"
               "project"
               "paid_start"
@@ -810,7 +813,7 @@ let
     '';
     "A step or the engine failed a command, or a run ended with processes killed for memory" = ''
       (
-        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed"}[10m])),
+        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed",delayed!="true"}[${failureWindow}])),
         label_set(sum by ("host.name") (sum_over_time({"${measured.kills}_sum"}[10m])), "outcome", "killed for memory")
       )
     '';
