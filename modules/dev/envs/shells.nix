@@ -466,6 +466,16 @@ let
                   toString (lib.mapAttrsToList (key: value: "${key}=${toString value}") sandbox.sysctl)
                 }";
               };
+              identity = {
+                name = "machine-id";
+                check = ''cmp -s "$HOME/.local/state/machine-id" /etc/machine-id'';
+                run = ''
+                  set -eu
+                  kept="$HOME/.local/state/machine-id"
+                  test -s "$kept" || install -D -m 444 /etc/machine-id "$kept"
+                  sudo mount --bind "$kept" /etc/machine-id
+                '';
+              };
               scope = {
                 name = "snapshot-scope";
                 check = ''test -f "$HOME/.boatignore"'';
@@ -611,6 +621,7 @@ let
                   ]
                   ++ lib.optional sandbox.docker disk
                   ++ lib.optional (sandbox.sysctl != { }) kernel
+                  ++ [ identity ]
                   ++ placed (stated.setup or [ ]);
                   ensure = [
                     nix
