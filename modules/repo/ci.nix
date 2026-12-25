@@ -46,34 +46,34 @@ in
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
-  config.flake.hydraJobs =
-    lib.genAttrs (lib.filter (system: (lib.systems.elaborate system).isLinux) config.systems)
-      (
-        system:
-        let
-          enrolled = lib.filterAttrs (
-            name: _: hosts.${name}.system == system && hosts.${name}.install != null
-          ) self.nixosConfigurations;
-        in
-        {
-          inherit (self.legacyPackages.${system}) ci-plan;
-          shells = self.devShells.${system};
-          tools = self.legacyPackages.${system}.ci-tools;
-          packages = lib.filterAttrs (_: cached system) self.packages.${system};
-          apps = withSystem system ({ config, ... }: lib.filterAttrs (_: cached system) config.local.apps);
-        }
-        // lib.optionalAttrs (enrolled != { }) {
-          recovery = withSystem system (
-            { pkgs, ... }:
-            pkgs.linkFarm "install-${system}" (
-              lib.concatMapAttrs (name: os: {
-                "${name}/disko" = os.config.system.build.diskoScript;
-                "${name}/toplevel" = os.config.system.build.toplevel;
-              }) enrolled
-            )
-          );
-        }
+  config.flake.hydraJobs = lib.genAttrs config.systems (
+    system:
+    let
+      enrolled = lib.filterAttrs (
+        name: _: hosts.${name}.system == system && hosts.${name}.install != null
+      ) self.nixosConfigurations;
+    in
+    {
+      tools = self.legacyPackages.${system}.ci-tools;
+      packages = lib.filterAttrs (_: cached system) self.packages.${system};
+    }
+    // lib.optionalAttrs (lib.systems.elaborate system).isLinux {
+      inherit (self.legacyPackages.${system}) ci-plan;
+      shells = self.devShells.${system};
+      apps = withSystem system ({ config, ... }: lib.filterAttrs (_: cached system) config.local.apps);
+    }
+    // lib.optionalAttrs (enrolled != { }) {
+      recovery = withSystem system (
+        { pkgs, ... }:
+        pkgs.linkFarm "install-${system}" (
+          lib.concatMapAttrs (name: os: {
+            "${name}/disko" = os.config.system.build.diskoScript;
+            "${name}/toplevel" = os.config.system.build.toplevel;
+          }) enrolled
+        )
       );
+    }
+  );
 
   config.flake.lib.ciPlan = { inherit runners; };
 
