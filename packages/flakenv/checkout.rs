@@ -27,7 +27,6 @@ const FLAKE: [&str; 2] = ["flake.nix", "flake.lock"];
 const CACHE: &str = concat!(".cache/", env!("CARGO_PKG_NAME"));
 const SHELL: &str = "shell";
 const ENTRY: &str = "entry";
-const BUILD_PROGRAMS: &str = "BUILD_PROGRAMS";
 const RECORD: &str = "record.json";
 const SHELL_OWN: [&str; 8] = [
     "BASH_ENV",
@@ -483,18 +482,12 @@ impl<'a> Checkout<'a> {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
                 && !(attribute || key.starts_with("__") || SHELL_OWN.contains(&key))
         };
-        let mut path = (exported.get(PATH).into_iter())
-            .flat_map(|path| path.split(':'))
-            .filter(|entry| !entry.is_empty() && *entry != "/path-not-set")
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let routed = path
-            .iter()
-            .position(|entry| entry.ends_with("/sandbox/bin"));
-        let at = routed.map_or(0, |index| index + 1);
-        path.splice(at..at, self.caller.get(BUILD_PROGRAMS).cloned());
         Ok(Shell {
-            path,
+            path: (exported.get(PATH).into_iter())
+                .flat_map(|path| path.split(':'))
+                .filter(|entry| !entry.is_empty() && *entry != "/path-not-set")
+                .map(str::to_owned)
+                .collect(),
             unset: (self.caller.keys())
                 .filter(|key| named(key) && !exported.contains_key(key.as_str()))
                 .cloned()
