@@ -82,10 +82,22 @@ in
           '';
         };
       };
+      systemd.services.nginx.unitConfig.RequiresMountsFor = root;
+
+      # --- [RETENTION]
+
+      fileSystems.${root} = {
+        device = root;
+        fsType = "none";
+        options = [
+          "bind"
+          "relatime"
+        ];
+      };
       systemd.tmpfiles.settings.${store}.${root}.d = {
         inherit (nginx) user group;
         mode = "0750";
-        age = "mM:14d";
+        age = "amM:3d";
       };
     };
 }
