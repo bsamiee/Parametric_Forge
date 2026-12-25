@@ -64,7 +64,7 @@ let
             |> map (spec: spec.project or ".")
             |> lib.unique;
           toml = pkgs.formats.toml { };
-          program = package: package.meta.mainProgram;
+          program = package: package.meta.mainProgram or package;
           concat = field: lib.concatMap (part: part.${field} or [ ]);
           setup = "dev-setup";
           out = placeholder "out";

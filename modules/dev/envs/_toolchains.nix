@@ -696,10 +696,13 @@ in
 
   swift = {
     manifests = [ "Package.swift" ];
-    local.swift = [
-      "format"
-      "package dump-package"
-    ];
+    local = {
+      swift = [
+        "format"
+        "package dump-package"
+      ];
+      swiftc = [ ];
+    };
     defaults = _: { toolchain = pkgs.local.swift-toolchain; };
     render =
       spec:
@@ -709,7 +712,10 @@ in
           TOOLCHAINS = ''$(<"$EXTERNAL_TOOLCHAINS_DIR/bundle-id")'';
         };
         linux = {
-          drivers = [ spec.toolchain ];
+          drivers = [
+            spec.toolchain
+            "swiftc"
+          ];
           packages = [ (lib.lowPrio spec.toolchain) ];
           variables = {
             NIX_LD_LIBRARY_PATH = "\${NIX_LD_LIBRARY_PATH:+$NIX_LD_LIBRARY_PATH:}${lib.makeLibraryPath spec.toolchain.libraries}";
