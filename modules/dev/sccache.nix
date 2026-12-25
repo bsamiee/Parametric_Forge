@@ -20,20 +20,23 @@ let
     pkgs:
     let
       inherit (pkgs.local.sccache.meta) mainProgram;
-      directory = "$HOME/.local/cache/${mainProgram}";
+      folder = "$HOME/.local/cache";
+      server = "${mainProgram}-${
+        builtins.substring 0 8 (baseNameOf (builtins.unsafeDiscardStringContext "${pkgs.local.sccache}"))
+      }";
     in
     {
       variables = {
-        SCCACHE_DIR = directory;
+        SCCACHE_DIR = "${folder}/${mainProgram}";
         SCCACHE_MULTILEVEL_CHAIN = lib.concatStringsSep "," chain;
-        SCCACHE_SERVER_UDS = "${directory}.sock";
+        SCCACHE_SERVER_UDS = "${folder}/${server}.sock";
         SCCACHE_WEBDAV_DISABLE_CREATE_DIR = "1";
         SCCACHE_WEBDAV_ENDPOINT = endpoint mainProgram;
         SCCACHE_WEBDAV_USERNAME = store;
       };
       services = [
         {
-          name = mainProgram;
+          name = server;
           start = "${
             lib.concatMapAttrsStringSep " " (name: value: "${name}=${value}") (
               supervised // { SCCACHE_START_SERVER = "1"; }

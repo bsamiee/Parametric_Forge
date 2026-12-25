@@ -328,6 +328,7 @@ let
               target = withSystem "x86_64-linux" (
                 { config, pkgs, ... }:
                 {
+                  inherit pkgs;
                   inherit (pkgs.local) docker flakenv sccache;
                   inherit (pkgs.stdenv.hostPlatform) system;
                   inherit (nixFor pkgs) version;
@@ -392,7 +393,7 @@ let
                 '';
               };
               stated = lib.recursiveUpdate {
-                run.env = sandboxVariables pkgs // {
+                run.env = sandboxVariables target.pkgs // {
                   FLAKENV_CURRENT = "true";
                   PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
                   XDG_CACHE_HOME = "$HOME/.local/cache";
@@ -439,7 +440,7 @@ let
                   ]
                   ++ lib.optional sandbox.docker engine
                   ++ stated.ensure or [ ];
-                  service = sandboxServices pkgs ++ stated.service or [ ];
+                  service = sandboxServices target.pkgs ++ stated.service or [ ];
                   base = stated.base or { } // {
                     warm = "${stated.base.warm or ""}\n${pack}";
                   };
