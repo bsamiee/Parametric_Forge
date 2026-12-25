@@ -490,6 +490,7 @@ let
                 lib.optional (part.steps != { }) (
                   {
                     inherit (part) name;
+                    runs_on = [ "sandbox" ] ++ lib.optional hosted "host";
                     run = ''
                       ${lib.optionalString (
                         part ? repair
@@ -506,7 +507,10 @@ let
                   }
                   // lib.optionalAttrs (part ? check) { inherit (part) check; }
                 );
-              sandboxed = map (row: row // { runs_on = "sandbox"; });
+              hosted = lib.all (row: lib.elem "host" (lib.toList row.runs_on or [ ])) (stated.ensure or [ ]);
+              members =
+                row: lib.subtractLists (lib.optional (!hosted) "host") (lib.toList row.runs_on or [ "sandbox" ]);
+              placed = lib.concatMap (row: lib.optional (members row != [ ]) (row // { runs_on = members row; }));
               stated = lib.recursiveUpdate {
                 base.max_age_hours = 24;
                 sandbox.environment = sandbox.definition.project.name;
@@ -578,28 +582,22 @@ let
                     local = sourceCalls ++ stated.run.local or [ ];
                     own = lib.optional sandbox.docker (program pkgs.local.docker-client) ++ stated.run.own or [ ];
                   };
-                  setup =
-                    sandboxed (
-                      [
-                        store
-                        images
-                      ]
-                      ++ lib.optional sandbox.docker disk
-                      ++ lib.optional (sandbox.sysctl != { }) kernel
-                    )
-                    ++ stated.setup or [ ];
-                  ensure =
-                    sandboxed (
-                      [
-                        nix
-                        tools
-                      ]
-                      ++ lib.optional sandbox.docker engine
-                      ++ [ scope ]
-                    )
-                    ++ lib.concatMap prepare groups
-                    ++ stated.ensure or [ ];
-                  service = sandboxed (sandboxServices target.pkgs) ++ stated.service or [ ];
+                  setup = [
+                    store
+                    images
+                  ]
+                  ++ lib.optional sandbox.docker disk
+                  ++ lib.optional (sandbox.sysctl != { }) kernel
+                  ++ placed (stated.setup or [ ]);
+                  ensure = [
+                    nix
+                    tools
+                  ]
+                  ++ lib.optional sandbox.docker engine
+                  ++ [ scope ]
+                  ++ lib.concatMap prepare groups
+                  ++ placed (stated.ensure or [ ]);
+                  service = sandboxServices target.pkgs ++ placed (stated.service or [ ]);
                   base = stated.base // {
                     warm = "${warm}\n${pack}";
                   };
