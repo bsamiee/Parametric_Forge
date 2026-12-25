@@ -39,22 +39,10 @@ let
   renderKnownHosts = lib.concatMapAttrsStringSep "" (
     name: entry: "${lib.concatStringsSep "," (entry.hostNames or [ name ])} ${entry.publicKey}\n"
   );
-  peerKeys =
-    option:
+  sshAuthorizedKeys =
     { site, ... }:
-    lib.attrValues site.hosts
-    |> lib.filter (peer: peer.keys.user != null)
-    |> map (peer: option peer + peer.keys.user)
-    |> lib.uniqueStrings;
-  sshAuthorizedKeys = peerKeys (_: "");
-  utilityClamp = ''command="exec /usr/sbin/taskpolicy -c utility \"$SHELL\" ''${SSH_ORIGINAL_COMMAND:+-c} \"''${SSH_ORIGINAL_COMMAND:--l}\"" '';
-  sshLoginKeys =
-    local:
-    peerKeys (
-      peer:
-      lib.optionalString (local.host.class == "darwin" && lib.elem "agent-host" peer.roles) utilityClamp
-    ) local
-    ++ local.user.sshClientKeys;
+    lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts |> lib.remove null |> lib.uniqueStrings;
+  sshLoginKeys = local: sshAuthorizedKeys local ++ local.user.sshClientKeys;
 
   # --- [SERVER_SETTINGS] ----------------------------------------------------------------
 

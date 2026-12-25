@@ -157,7 +157,7 @@ Docker on each agent host listens on its local socket and on `network.tailnet.do
 
 Administer that engine from the Mac or the guest with `docker --context <host>`, which connects over SSH. Each new network takes a `/24` of `172.16.0.0/12`. Existing networks keep their subnets, and `docker0` keeps its own until the next boot.
 
-NixOS agent hosts with `threads` in their row keep an eighth of their physical cores, at least one, free for system services. User sessions, the Nix daemon and Docker's containers run on the remaining cores and their sibling threads (`0-13,16-29` on Ogden), and slice `batch` holds that daemon and those containers. Containers running at a switch stay outside `batch` until they restart. A Mac runs each session that an agent host opens over SSH at utility priority through `taskpolicy`, so work at its desk keeps its speed. [Slices](modules/system/nixos.nix) · [Login keys](modules/system/ssh.nix)
+NixOS agent hosts with `threads` in their row keep an eighth of their physical cores, at least one, free for system services. User sessions, the Nix daemon and Docker's containers run on the remaining cores and their sibling threads (`0-13,16-29` on Ogden), and slice `batch` holds that daemon and those containers. Containers running at a switch stay outside `batch` until they restart. [Slices](modules/system/nixos.nix)
 
 `run-on <system> <command>` on an agent host runs a command on the Mac in the files of the checkout it is called from, uncommitted edits included (`run-on darwin xcodebuild -list`). `REMOTE_PLATFORMS` names the systems it reaches. [Remote runs](modules/dev/run-on.nix)
 
@@ -172,14 +172,13 @@ A Mac admits the builds, suites and installs of its agents by the cores they too
 
 - Calls of agents and SSH sessions wait, and calls from a terminal or editor at the desk do not
 - `build-lock <command>` admits any other heavy program (Blender, a script of several builds)
-- Builds, calls that took 2 cores or more, hold two thirds of the performance cores together and run at nice 20
-- Other calls hold as many cores as the machine has efficiency cores, at utility priority
-- A call takes the cores of the past command most like it, file names aside, and one like none before counts as a full build once. `BUILD_LABEL` names a command whose words say too little
-- The longest waiter of each kind goes next, and each checkout holds one place in the line
-- A process cannot leave the priority limit it was started under, so launchd agent `build-lock` starts the builds, and ends one whose caller is gone
+- Admitted calls hold as many cores together as the machine has performance cores, and run at nice 20 with their children
+- A call takes the cores of the past command most like it, file names aside, and one like none before counts as a full build once, three quarters of that room. `BUILD_LABEL` names a command whose words say too little
+- The longest waiter goes next, and each checkout holds one place in the line. Smaller calls pass a waiting build only in the cores it leaves free
+- Calls an older version still holds count as one full build until the last one ends
 - `cat ~/.local/state/builds/calls/*` lists the running and waiting calls
 - Queries and servers (`nx show`, `nx serve`, `dotnet --info`) take no lock
-- Other commands of a Claude Code agent on a Mac run at utility priority with their children, and its sccache server and Nix daemon in launchd's interactive band at nice 20
+- A Mac's sccache server and Nix daemon start compilers, so both run in launchd's interactive band at nice 20, as its daemon band runs them at a quarter of the speed
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 

@@ -103,7 +103,7 @@ in
       ''
     );
     "%ProgramData%\\ssh\\administrators_authorized_keys" = pkgs.writeText "authorized_keys" (
-      lib.concatLines (sshLoginKeys (config.local // { host = row; }))
+      lib.concatLines (sshLoginKeys config.local)
     );
     "%ProgramData%\\ssh\\ssh_known_hosts" = pkgs.writeText "ssh_known_hosts" (
       renderKnownHosts (sshKnownHosts config.local.site)

@@ -43,14 +43,6 @@
     in
     {
       home.packages = [ build-lock ];
-      home.services.build-lock.process.argv = [
-        (lib.getExe' build-lock "build-lock")
-        "--serve"
-      ];
-      launchd.agents.build-lock.config = {
-        ProcessType = "Interactive";
-        SoftResourceLimits.NumberOfFiles = 65536;
-      };
       home.sessionVariables.BUILD_PROGRAMS = "${programs}";
     };
 }

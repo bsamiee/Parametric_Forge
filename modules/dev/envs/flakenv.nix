@@ -149,14 +149,6 @@ in
         [[ $PWD != ${lib.escapeShellArg host.devRoot}/* ]] || _flakenv_sync
       '';
 
-      agentShell =
-        if isDarwin then
-          pkgs.writeShellScriptBin "bash" ''
-            exec /usr/bin/nice -n 10 /usr/sbin/taskpolicy -c utility ${lib.getExe pkgs.bashInteractive} "$@"
-          ''
-        else
-          pkgs.bashInteractive;
-
       claudeEnv = pkgs.writeText "claude-env.sh" ''
         [[ -z ''${_flakenv_path-} || $PATH == "$_flakenv_path" ]] || {
           ${dedupBashPath "$_flakenv_path:$PATH"}
@@ -191,7 +183,7 @@ in
           agentVariables
           // {
             inherit (config.home.sessionVariables) BASH_ENV;
-            CLAUDE_CODE_SHELL = lib.getExe agentShell;
+            CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
             CLAUDE_ENV_FILE = "${claudeEnv}";
             MCP_DISCOVERY_CACHE = "1";
             USE_BUILTIN_RIPGREP = "0";
