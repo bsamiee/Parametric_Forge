@@ -134,7 +134,11 @@ let
               packages = lib.unique (all "packages");
               variables = every "variables";
               links = every "links" // definition;
-              steps = every "setup";
+              steps =
+                every "setup"
+                // lib.optionalAttrs (sandbox.definition != { }) {
+                  sandbox.run = "${lib.getExe pkgs.local.boatparty} start";
+                };
               launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
                 lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
               );
@@ -413,9 +417,6 @@ let
               "boatparty.toml" = "${toml.generate "boatparty.toml" (
                 stated
                 // {
-                  run = stated.run // {
-                    local = lib.concatMap (row: row.local or [ ]) (lib.attrValues rows) ++ stated.run.local or [ ];
-                  };
                   setup = [ store ] ++ stated.setup or [ ];
                   ensure = [
                     nix
