@@ -1,14 +1,11 @@
 {
   config,
   lib,
-  secretName,
-  self,
   webPorts,
   ...
 }:
 let
   inherit (config.local) theme;
-  inherit (config.local.secrets) refs;
   loopback = "127.0.0.1";
 
   # --- [SIGNALS] ------------------------------------------------------------------------
@@ -75,7 +72,6 @@ let
     lib.concatMap (
       view: lib.concatMap (section: lib.concatMap (panel: panel.targets) section.panels) view.sections
     ) (lib.attrValues views)
-    ++ lib.concatMap (rule: lib.catAttrs "model" rule.data) alerts
     |> lib.catAttrs "expr"
     |> lib.concatLines;
   niks3Severity = {
@@ -222,7 +218,6 @@ let
   # --- [RUN_RECORDS] --------------------------------------------------------------------
 
   runs = "boatparty.runs";
-  failureWindow = "10m";
   removals = "boatparty.removals";
   starts = {
     "boatparty.starts.used" = "starts_day_used";
@@ -242,7 +237,6 @@ let
     prepare = ''["prepare_seconds"]'';
     steal = ''["cpu_steal_percent"]'';
     parts = ''["command_seconds"]'';
-    kills = ''["resources"]["oom_kills_since_last_run"]'';
     repeats = ''["repeats"]'';
     speed = ''["thread_mib_per_second"]'';
   };
@@ -269,7 +263,6 @@ let
       ++ derive {
         start = ''{"shards": "split", "local": "local", "supply": attributes["started_member"] == true ? "created" : "none"}[attributes["kind"]] ?? (attributes["started_member"] == true ? "waited" : "running")'';
         served = ''(attributes["commands"] ?? 0) > 0 ? "commands" : "none"'';
-        delayed = ''attributes["seconds"] != nil and (now() - date(attributes["at"])).Seconds() - attributes["seconds"] >= duration("${failureWindow}").Seconds()'';
         outcome = ''attributes["error"] != nil ? "engine failed" : attributes["kind"] == "supply" ? "success" : attributes["failed_step"] != nil ? "step failed" : attributes["cancelled"] == true or attributes["exit_code"] == nil ? "cancelled" : attributes["exit_code"] == 0 ? "success" : "failure"'';
       };
     };
@@ -285,7 +278,6 @@ let
             [
               "start"
               "outcome"
-              "delayed"
               "acquired"
               "project"
               "slow_machine"
@@ -600,25 +592,6 @@ let
         fixedColor = "blue";
       };
     };
-    watched = shapes.ranks // {
-      fieldConfig.defaults = {
-        max = 1;
-        color.mode = "thresholds";
-        thresholds = {
-          mode = "absolute";
-          steps = [
-            {
-              color = "green";
-              value = null;
-            }
-            {
-              color = "red";
-              value = 1;
-            }
-          ];
-        };
-      };
-    };
     records = {
       type = "logs";
       options = {
@@ -741,125 +714,10 @@ let
         lib.mapAttrsToList (figure: expr: ''label_set(${expr}, "figure", "${figure}")'') rows
       )
     })";
-  exhausts =
-    used: limit: by:
-    "(last_over_time(max by (${by}) (${used})[1h:1m]) + 3600 * deriv(max by (${by}) (${used})[1h:1m])) / last_over_time(max by (${by}) (${limit})[1h:1m])";
-  alert = title: near: {
-    inherit title;
-    uid = builtins.hashString "md5" title;
-    condition = "C";
-    noDataState = "OK";
-    data = [
-      {
-        refId = "A";
-        datasourceUid = datasources.metrics.uid;
-        relativeTimeRange = {
-          from = 3600;
-          to = 0;
-        };
-        model = {
-          expr = "(${near}) >= 1";
-          instant = true;
-          refId = "A";
-        };
-      }
-      {
-        refId = "C";
-        datasourceUid = "__expr__";
-        model = {
-          refId = "C";
-          type = "threshold";
-          expression = "A";
-          conditions = [
-            {
-              evaluator = {
-                type = "gt";
-                params = [ 0 ];
-              };
-            }
-          ];
-        };
-      }
-    ];
-  };
-  routing = lib.filter (host: host.sandboxes != null) (lib.attrValues config.local.hosts);
-  holder = lib.findSingle (host: lib.elem "compiler-cache" host.aspects) null null (
-    lib.attrValues config.local.hosts
-  );
-  free = ''{"system.filesystem.usage",state="free",mountpoint="/","host.name"="${holder.name}"}'';
-  watched = {
-    "A command waited as long as its machine lets a command wait for a sandbox" = "(${
-      lib.concatMapStringsSep ", " (
-        host:
-        let
-          selector = ''"host.name"="${host.name}",${sandboxed}'';
-          limit = lib.last (
-            lib.filter (bound: bound <= host.sandboxes.account.defaults.acquire_wait_seconds) bounds
-          );
-        in
-        ''label_set((1 - histogram_share(${toString limit}, sum by (le) (sum_over_time({"${measured.wait}_bucket",${selector}}[10m])))) * sum(sum_over_time({"${measured.wait}_count",${selector}}[10m])), "host.name", "${host.name}")''
-      ) routing
-    })";
-    "The helper passed with nothing to start more often than commands ran" = ''
-      sum by ("host.name") (sum_over_time({"${runs}",start="none",outcome="success"}[10m])) / sum by ("host.name") (sum_over_time({"${runs}",${sandboxed}}[10m]))
-    '';
-    "Boat's starts of the day run out within the hour at the last hour's rate" =
-      exhausts ''{"boatparty.starts.used"}'' ''{"boatparty.starts.limit"}''
-        "";
-    "1Password's requests of a window run out within the hour at the last hour's rate" =
-      exhausts ''{"onepassword.requests.used"}'' ''{"onepassword.requests.limit"}''
-        ''"onepassword.limit.type","onepassword.limit.action"'';
-    "A unit of a host is in its failed state" = ''
-      max by ("host.name","systemd.unit.name") ({"systemd.unit.state","systemd.unit.name"!~"run-.+"})
-    '';
-    "A sandbox's disk is 95% full" = ''
-      max by ("boat.sandbox.name") ({"boat.sandbox.filesystem.utilization"}) / 0.95
-    '';
-    "A host's disk is 95% full" = ''
-      (1 - sum by ("host.name",mountpoint) ({"system.filesystem.usage",state="free",mountpoint=~"/|/home"}) / sum by ("host.name",mountpoint) ({"system.filesystem.usage",mountpoint=~"/|/home"})) / 0.95
-    '';
-    "A sandbox start failed while Boat's day still held starts" = ''
-      sum by ("host.name") (sum_over_time({"${runs}",start=~"created|none",outcome="engine failed"}[10m]))
-        unless on () (max(max_over_time({"boatparty.starts.used"}[10m])) >= max(last_over_time({"boatparty.starts.limit"}[10m])))
-    '';
-    "A step or the engine failed a command, or a run ended with processes killed for memory" = ''
-      (
-        sum by ("host.name",project,outcome) (sum_over_time({"${runs}",${sandboxed},outcome=~"step failed|engine failed",delayed!="true"}[${failureWindow}])),
-        label_set(sum by ("host.name") (sum_over_time({"${measured.kills}_sum"}[${failureWindow}])), "outcome", "killed for memory")
-      )
-    '';
-    "A host ran ten minutes with under one thread idle" = ''
-      sum by ("host.name") (rate({"system.cpu.time",state!~"idle|wait"}[10m])) / (sum by ("host.name") (rate({"system.cpu.time"}[10m])) - 1)
-    '';
-    "A machine or the sandboxes read a compiler cache level they never write and find nothing in" = ''
-      sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"="miss"}[1d])) > 0
-        unless sum by ("host.name","compiler.cache.level") (increase({"compiler.cache.level.requests","compiler.cache.outcome"=~"hit|write"}[1d])) > 0
-        and on ("host.name","compiler.cache.level") group by ("host.name","compiler.cache.level") ({"compiler.cache.level.requests","compiler.cache.outcome"="write"})
-    '';
-    "The store host's disk is full within a day at the last hour's rate, growth of the cache server aside" =
-      ''
-        max by ("host.name",device) (86400 * (-deriv(${free}[1h]) - on ("host.name") group_left () max by ("host.name") (deriv({"cache.disk.usage"}[1h]))) / ${free})
-      '';
-    "The store host's free disk space is under the level at which its Nix daemon collects garbage" = ''
-      ${
-        toString self.nixosConfigurations.${holder.name}.config.nix.settings.min-free
-      } / min by ("host.name") (${free})
-    '';
-  };
-  alerts = lib.mapAttrsToList alert watched;
-  receiver = "agent";
   views = {
     Compute = {
       title = "Hosts against sandboxes";
       sections = [
-        (section "Rules" [
-          (panel "metrics" { instant = true; } shapes.watched
-            "Highest figure of each rule as a share of the level that alerts"
-            "percentunit"
-            "{{figure}}"
-            "max by (figure) (${figures watched})"
-          )
-        ])
         (section "Hosts" [
           (lines "Load per logical CPU" "short" "{{host.name}}" ''
             max by ("host.name") ({"system.cpu.load_average.1m"})
@@ -1248,7 +1106,6 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  local.secrets.refs.COMPUTE_ALERT_WEBHOOK = { };
   local.sandboxVariables = _: {
     OTEL_EXPORTER_OTLP_ENDPOINT = config.local.network.services.${ingress}.url;
     OTEL_EXPORTER_OTLP_TIMEOUT = "2000";
@@ -1311,7 +1168,6 @@ in
         inherit (config.local) host;
         inherit (config.local.site.network.tailnet) services;
         urls = origins config.local;
-        webhook = secretName "COMPUTE_ALERT_WEBHOOK";
         dashboards = pkgs.linkFarm "grafana-dashboards" (
           lib.mapAttrs' (
             folder: view:
@@ -1386,11 +1242,6 @@ in
 
             # --- [GRAFANA]
 
-            onepassword-secrets.secrets.${webhook} = {
-              reference = refs.COMPUTE_ALERT_WEBHOOK.ref;
-              owner = config.systemd.services.grafana.serviceConfig.User;
-              services = [ "grafana" ];
-            };
             grafana = {
               enable = true;
               declarativePlugins = with pkgs.grafanaPlugins; [
@@ -1474,41 +1325,6 @@ in
                     };
                   }
                 ];
-                alerting = {
-                  rules.settings.groups = [
-                    {
-                      orgId = 1;
-                      name = views.Compute.title;
-                      folder = "Compute";
-                      interval = "1m";
-                      rules = alerts;
-                    }
-                  ];
-                  contactPoints.settings.contactPoints = [
-                    {
-                      name = receiver;
-                      receivers = [
-                        {
-                          uid = receiver;
-                          type = "webhook";
-                          disableResolveMessage = true;
-                          settings = {
-                            url = "$__file{${config.services.onepassword-secrets.secretPaths.${webhook}}}";
-                            message = ''
-                              {{ range .Alerts.Firing }}{{ .Labels.alertname }}{{ range (.Labels.Remove (stringSlice "alertname" "grafana_folder")).SortedPairs }}, {{ .Name }} {{ .Value }}{{ end }}, {{ index .Values "A" | printf "%.2f" }} of its level
-                              {{ end }}'';
-                          };
-                        }
-                      ];
-                    }
-                  ];
-                  policies.settings.policies = [
-                    {
-                      inherit receiver;
-                      group_by = [ "grafana_folder" ];
-                    }
-                  ];
-                };
               };
             };
 
