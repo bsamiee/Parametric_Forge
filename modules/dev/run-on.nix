@@ -14,7 +14,7 @@ let
     mkdir -p "$pool"
     claim() { exec {held}>>"$1" && /usr/bin/lockf -s -t 0 "$held"; }
     checkout=""
-    for lock in $(grep -lxF -- "$caller" /dev/null "$pool"/*.lock || :) $(ls -tr -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
+    for lock in $(grep -lxF -- "$caller" /dev/null "$pool"/*.lock || :) $(ls -t -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
       [[ $lock != /dev/null ]] && claim "$lock" && checkout=''${lock%.lock} && break
     done
     printf '%s\n' "$caller" "$ref" >"$checkout.lock"
@@ -53,6 +53,14 @@ let
     cd "$checkout"
     git add --all
     git diff --cached --quiet || git update-ref "$ref" "$(git commit-tree "$(git write-tree)" -p HEAD -m run-on)"
+
+    # --- [IDLE_CHECKOUTS]
+
+    cd "$repository"
+    find "$pool" -name '*.lock' -mmin +720 | while read -r lock; do
+      idle=''${lock%.lock}
+      [[ -e $idle/.git ]] && claim "$lock" && git worktree remove --force "$idle" || :
+    done
     exit "$status"
   '';
 

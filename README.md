@@ -177,7 +177,8 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 
 - Git carries the working tree to the machine's own clone, and tracked edits of the command come back the same way
 - Checkouts sit at `<devRoot>/.worktrees/<agent host>/<repository>-checkouts/<n>`, one per call running at once
-- Calls take the checkout their own checkout used last, then the one idle longest
+- Calls take the checkout their own checkout used last, then the one used last of those idle, so a pool fills no more checkouts than run at once
+- Each call that ends removes checkouts idle for 12 hours
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
 - Commands run in the login session of the Mac's user, as its keychain, pasteboard and other per-user services refuse a process SSH started
 - Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files
