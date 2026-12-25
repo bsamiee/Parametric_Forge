@@ -160,12 +160,18 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 `run-on <system> <command>` on an agent host runs a command on the Mac in the files of the checkout it is called from, uncommitted edits included (`run-on darwin xcodebuild -list`). `REMOTE_PLATFORMS` names the systems it reaches. [Remote runs](modules/dev/run-on.nix)
 
 - Git carries the working tree to the machine's own clone, and tracked edits of the command come back the same way
-- Checkouts sit under `<devRoot>/.worktrees/<agent host>/<repository>/<n>` and stay for the next command, so builds there are incremental
-- Overlapping commands each take a checkout of their own. A command takes the checkout its caller used last, then the one idle longest
+- One checkout per agent host and repository sits at `<devRoot>/.worktrees/<agent host>/<repository>`, so builds there are incremental
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
 - Exit status is the command's own, and `122` where an edit did not apply to the caller's files
 - A caller that stops or loses its connection ends the command on the machine
 - Nx runs there take as many slots as the machine's host row states in `cores`
+
+A Mac runs one build, suite or install of its agents at a time, at utility priority, whichever session started it. flakenv puts `BUILD_PROGRAMS` on `PATH`, where `nx`, `cargo`, `swift`, `xcodebuild`, `dotnet` and the other build programs wait for one lock and then run. [Build lock](modules/dev/build-lock.nix)
+
+- Calls of agents and SSH sessions take the lock, and calls from a terminal or editor at the desk do not
+- `build-lock <command>` runs any other heavy program under it (Blender, a script of several builds)
+- `cat ~/.local/state/build.lock` names the process, folder and command that last took it
+- Queries and servers (`nx show`, `nx serve`, `dotnet --info`) take no lock
 
 Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. `BOAT_API_KEY` holds the Boat API key in every shell, where the `boat` CLI and the Boat SDKs read it. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 

@@ -3,26 +3,13 @@ let
 
   # --- [REMOTE_SCRIPT] ------------------------------------------------------------------
 
-  remote = ''
+  body = ''
     set -euo pipefail
-    shopt -s inherit_errexit nullglob
-    repository=$1 ref=$2 pool=$3 caller=$4 directory=$5 slots=$6
-    shift 6
-    exec 3<&0
-    claim() { exec {lock}>>"$pool/$1.lock" && /usr/bin/lockf -s -t 0 "$lock"; }
+    repository=$1 ref=$2 checkout=$3 directory=$4 slots=$5
+    shift 5
 
     # --- [CHECKOUT]
 
-    mkdir -p "$pool"
-    cd "$pool"
-    slot=""
-    for held in $(grep -lx -- "$caller" /dev/null *.lock || :) $(ls -tr -- /dev/null *.lock); do
-      [[ $held != /dev/null ]] && claim "''${held%.lock}" && slot=''${held%.lock} && break
-    done
-    for ((next = 1; ! ''${#slot}; next++)); do claim "$next" && slot=$next; done
-    checkout=$pool/$slot
-    ready=$(sed -n 2p "$slot.lock")
-    printf '%s\n' "$caller" "$ready" >"$slot.lock"
     cd "$repository"
     [[ -e $checkout/.git ]] || git worktree add --quiet --force --detach --no-checkout "$checkout" "$ref"
     ! git merge-base --is-ancestor refs/remotes/origin/HEAD "$ref-base" || git update-ref refs/remotes/origin/HEAD "$ref-base"
@@ -36,27 +23,36 @@ let
     # --- [COMMAND]
 
     export BOATPARTY=1
+    ready=$(git rev-parse --git-path run-on-setup)
     inputs=$(git ls-files --stage -- '*.lock' '*-lock.*' .config flake.nix | git hash-object --stdin)
-    [[ $ready == "$inputs" ]] || {
-      flakenv exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup' </dev/null >&2 {lock}>&-
-      printf '%s\n' "$caller" "$inputs" >"$pool/$slot.lock"
+    [[ $(cat "$ready" 2>/dev/null) == "$inputs" ]] || {
+      flakenv exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup' >&2
+      printf '%s\n' "$inputs" >"$ready"
     }
     cd "$checkout/$directory"
-    set -m
-    caffeinate -i flakenv exec -- env NX_PARALLEL="$slots" "$@" </dev/null 3<&- {lock}>&- &
-    command=$!
-    { cat; kill -TERM -- "-$command"; } <&3 >/dev/null 2>&1 {lock}>&- &
-    watcher=$!
-    disown "$watcher"
     status=0
-    wait "$command" || status=$?
-    kill -KILL -- "-$watcher" 2>/dev/null || :
+    caffeinate -i flakenv exec -- env NX_PARALLEL="$slots" "$@" || status=$?
 
     # --- [EDITS]
 
     cd "$checkout"
     git add --all
-    git diff --cached --quiet || git update-ref "$ref" "$(git commit-tree "$(git write-tree)" -p HEAD -m "$caller")"
+    git diff --cached --quiet || git update-ref "$ref" "$(git commit-tree "$(git write-tree)" -p HEAD -m run-on)"
+    exit "$status"
+  '';
+
+  remote = ''
+    set -euo pipefail
+    exec 3<&0
+    set -m
+    build-lock bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null 3<&- &
+    command=$!
+    { cat; kill -TERM -- "-$command"; } <&3 >/dev/null 2>&1 &
+    watcher=$!
+    disown "$watcher"
+    status=0
+    wait "$command" || status=$?
+    kill -KILL -- "-$watcher" 2>/dev/null || :
     exit "$status"
   '';
 in
@@ -97,6 +93,7 @@ in
           name = "run-on";
           meta.description = "Run a command in this checkout's files on a machine of another system";
           excludeShellChecks = [
+            "SC1003"
             "SC2016"
             "SC2029"
           ];
@@ -124,7 +121,7 @@ in
             git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
 
             script=${lib.escapeShellArg remote}
-            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository" "$root" "$directory" "''${slots[$system]}" "$@")
+            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository" "$directory" "''${slots[$system]}" "$@")
             exec 3<> <(:)
             status=0
             ssh "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
