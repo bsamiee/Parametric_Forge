@@ -278,6 +278,7 @@ in
 
         # --- [ACTIVATION]
 
+        local.activationStamps.t3Projects = { };
         home.activation.t3Projects = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           t3=${state}/runtime/versions/$(${lib.getExe pkgs.jq} -r .serverVersion ${state}/userdata/server-runtime.json 2>/dev/null)/t3
           [[ -x $t3 ]] && "$t3" mcp url >/dev/null 2>&1 || exit 0
