@@ -101,6 +101,17 @@ def _render(ffmpeg: tuple[str, ...], video: Path, work: Path, /, *, threshold: f
 
 
 def _publish(ffmpeg: tuple[str, ...], video: Path, output: Path, /, *, threshold: float, gap: int, floor: int) -> tuple[int, int]:
+    """Render into a folder of its own, then switch the output's links to it and remove the generation before it.
+
+    Runs on one output folder can overlap while they render. Two that switch in the same instant can fail the later one or leave one unused generation.
+
+    Returns:
+        Counts of kept frames and of sheets.
+
+    Raises:
+        ValueError: The video lies inside the output's own paths, or the output's generation link names no generation.
+        FileExistsError: An output path holds something other than a generation's link.
+    """
     current = output / CURRENT
     aliases = {output / name: Path(CURRENT, name) for name in (*DIRECTORIES, SCORES)}
     ancestors = {(st.st_dev, st.st_ino) for path in (video, *video.parents) for st in (path.stat(),)}
