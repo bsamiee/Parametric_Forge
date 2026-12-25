@@ -97,15 +97,7 @@ in
 
       config.local.apps.update-pins =
         let
-          python = pkgs.local.python.withPackages (p: [
-            p.anyio
-            p.defusedxml
-            p.expression
-            p.h2
-            p.httpx
-            p.msgspec
-            p.python-debian
-          ]);
+          script = inputs.pyproject-nix.lib.scripts.loadScript { script = ./update-pins.py; };
         in
         pkgs.runCommandLocal "update-pins"
           {
@@ -116,8 +108,10 @@ in
             };
           }
           ''
-            makeBinaryWrapper ${lib.getExe python} "$out/bin/update-pins" \
-              --add-flag ${./update-pins.py} --add-flag --config --add-flag ${configFile} \
+            makeBinaryWrapper ${
+              pkgs.writeScript script.name (script.renderWithPackages { python = pkgs.local.python; })
+            } "$out/bin/update-pins" \
+              --add-flag --config --add-flag ${configFile} \
               ${
                 lib.concatMapAttrsStringSep " " (name: value: "--set ${name} ${value}")
                   (toolchainsFor pkgs).node.settings

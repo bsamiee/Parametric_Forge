@@ -1,5 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
+# dependencies = ["anyio", "defusedxml", "expression", "httpx[http2]", "msgspec", "python-debian"]
 #
 # [tool.ty.environment]
 # python-platform = "darwin"
