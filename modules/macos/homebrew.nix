@@ -130,8 +130,7 @@ in
             ${asUser} /bin/mkdir -p ${lib.escapeShellArg (dirOf tapDir)} &&
               ${asUser} /bin/ln -sfh /etc/${tapEtc} ${lib.escapeShellArg tapDir}
           }
-          { [[ ! -s ${lib.escapeShellArg home.local.activationBypass} ]] ||
-            ! kill -0 "$(<${lib.escapeShellArg home.local.activationBypass})" 2>/dev/null; } &&
+          ! ${home.local.activationForced} &&
           [[ -f ${stamp} && $(<${stamp}) == ${key}${
             lib.concatMapStrings (dir: " && ! ${cfg.prefix}/${dir} -nt ${stamp}") [
               "Caskroom"
