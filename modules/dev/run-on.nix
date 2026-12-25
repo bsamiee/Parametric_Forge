@@ -104,7 +104,8 @@ in
           ];
           text = ''
             declare -Ar machines=(${table "name"}) folders=(${table "devRoot"}) slots=(${table "cores"})
-            system=''${1:?usage: run-on <system> <command> [args]}
+            system=''${1:-none}
+            [[ -v machines[$system] && $# -gt 1 ]] || { echo "usage: run-on {${lib.concatStringsSep "|" (lib.attrNames machines)}} <command> [args]" >&2; exit 2; }
             machine=''${machines[$system]} folder=''${folders[$system]}
             shift
             root=$(git rev-parse --show-toplevel)
