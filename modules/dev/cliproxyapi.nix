@@ -20,6 +20,12 @@ let
     else
       "https://${owner.fqdn}:${toString socket.port}";
   provider = "cliproxyapi";
+  inherit (inputs.llm-agents.packages.${owner.system}) cli-proxy-api;
+  argv = opnix: [
+    (lib.getExe cli-proxy-api)
+    "-config"
+    opnix.templatePaths.cliproxyapi
+  ];
 in
 {
 
@@ -80,6 +86,26 @@ in
       };
     };
 
+  # --- [DARWIN]
+
+  config.flake.modules.darwin.cliproxyapi =
+    { config, ... }:
+    let
+      inherit (config.local) host;
+    in
+    {
+      launchd.daemons.cliproxyapi = {
+        command = lib.escapeShellArgs (argv config.home-manager.users.${host.user}.programs.onepassword-secrets);
+        serviceConfig = {
+          UserName = host.user;
+          EnvironmentVariables.HOME = host.homeDir;
+          KeepAlive = true;
+          ProcessType = "Interactive";
+          StandardErrorPath = "/var/log/cliproxyapi.log";
+        };
+      };
+    };
+
   # --- [HOME_MANAGER]
 
   config.flake.modules.homeManager = {
@@ -92,7 +118,6 @@ in
         ...
       }:
       let
-        inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) cli-proxy-api;
         opnix = config.programs.onepassword-secrets;
         key = secretName "CLIPROXYAPI_MANAGEMENT_KEY";
       in
@@ -105,14 +130,8 @@ in
 
         # --- [SERVICE]
 
-        home.services.cliproxyapi.process.argv = [
-          (lib.getExe cli-proxy-api)
-          "-config"
-          opnix.templatePaths.cliproxyapi
-        ];
-        launchd.agents.cliproxyapi.config = {
-          EnvironmentVariables = lib.mkForce { };
-          ProcessType = "Interactive";
+        home.services.cliproxyapi = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+          process.argv = argv opnix;
         };
 
         # --- [PACKAGES]
