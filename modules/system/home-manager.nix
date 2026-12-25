@@ -49,6 +49,7 @@ in
         ''
           [[ -z ''${_force_activation-} && -f ${stamp} && $(<${stamp}) == ${sig} ]] || {
             _stamp_write=1
+            [[ -v DRY_RUN ]] || rm -f -- ${stamp}
             ${body}
             (( ! _stamp_write )) || [[ -v DRY_RUN ]] || { mkdir -p ${lib.escapeShellArg activationStampDir} && printf '%s' ${sig} >${stamp}; }
           }
