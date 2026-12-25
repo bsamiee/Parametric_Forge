@@ -40,6 +40,7 @@
           enableUserSlices = true;
           settings.OOM.DefaultMemoryPressureDurationSec = "20s";
         };
+        systemd.slices."-".sliceConfig.ManagedOOMSwap = "kill";
         zramSwap = {
           enable = true;
           memoryPercent = 100;
