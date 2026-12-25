@@ -150,9 +150,7 @@ let
       processors = {
         filter = {
           log_conditions = [ ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")'' ];
-          metric_conditions = [
-            "metric.name != \"system.cpu.logical.count\" and Index(${builtins.toJSON readMetrics}, metric.name) < 0"
-          ];
+          metric_conditions = [ "Index(${builtins.toJSON readMetrics}, metric.name) < 0" ];
           trace_conditions = [
             ''IsMatch(resource.attributes["service.name"], "${ignoredServices}")''
             "span.status.code != STATUS_CODE_ERROR and Len(span.events) == 0 and span.end_time_unix_nano - span.start_time_unix_nano < 10000000"
@@ -1171,7 +1169,6 @@ in
         inherit (config.local) host;
         inherit (config.local.site.network.tailnet) services;
         urls = origins config.local;
-        grafanaKeyPath = "${config.services.grafana.dataDir}/secret-key";
         dashboards = pkgs.linkFarm "grafana-dashboards" (
           lib.mapAttrs' (
             folder: view:
@@ -1186,14 +1183,6 @@ in
             }/dashboards/vm/${name}.json"
           )
         );
-        ensureGrafanaKey = pkgs.writeShellApplication {
-          name = "grafana-secret-key";
-          runtimeInputs = [ pkgs.coreutils ];
-          text = ''
-            key=${lib.escapeShellArg grafanaKeyPath}
-            [[ -s "$key" ]] || { umask 077; od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$key"; }
-          '';
-        };
       in
       {
         # --- [PORTS]
@@ -1275,7 +1264,7 @@ in
                 auth.disable_login_form = true;
                 users.default_theme = theme.polarity;
                 database.path = "${dirOf config.services.grafana.settings.server.socket}/grafana.db";
-                security.secret_key = "$__file{${grafanaKeyPath}}";
+                security.secret_key = "SW2YcwTIb9zpOOhoPsMm";
               };
               provision = {
                 enable = true;
@@ -1352,9 +1341,6 @@ in
           }
         ];
 
-        systemd.services.grafana.serviceConfig.ExecStartPre = lib.mkBefore [
-          (lib.getExe ensureGrafanaKey)
-        ];
         systemd.services.opentelemetry-collector.after = map (name: "${name}.service") stores;
       };
 
