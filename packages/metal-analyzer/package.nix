@@ -2,7 +2,9 @@
   fetchFromGitHub,
   lib,
   nix-update-script,
+  pkg-config,
   rustPlatform,
+  zstd,
 }:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -18,6 +20,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
   cargoHash = "sha256-oMQL5icDbl3DxQ0GpklW2U0yQ9/L9kwAdXDczhc+5Ok=";
   buildAndTestSubdir = "crates/metal-analyzer";
+  nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ zstd ];
   doCheck = false;
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
   meta = {
