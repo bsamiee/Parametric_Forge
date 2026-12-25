@@ -179,8 +179,8 @@ NixOS agent hosts with `threads` in their row keep an eighth of their physical c
 - Status `125` means the machine never ran the command to an end
 - Callers that stop or lose their connection end their command on the machine
 - `run-on <system> --detach <command>` leaves the command running there and returns once it holds a checkout
-- `run-on <system>` alone prints that command's output, waits for its end, and returns its status and edits
-- Output of a detached command lasts until another command takes its checkout
+- `run-on <system>` alone prints the output of a checkout's oldest detached command, waits for its end, and returns its status and edits
+- Results stay until such a call fetches them, whatever else that checkout runs meanwhile
 
 Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 

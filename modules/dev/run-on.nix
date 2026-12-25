@@ -19,10 +19,11 @@ let
     done
     printf '%s\n' "$caller" "$ref" >"$checkout.lock"
     [[ -z $detached ]] || {
-      echo 125 >"$checkout.status"
-      trap 'echo "$?" >"$checkout.status"' EXIT
+      output=$pool/''${ref##*/}
+      echo 125 >"$output.status"
+      trap 'echo "$?" >"$output.status"' EXIT
       echo "$checkout"
-      exec >"$checkout.log" 2>&1
+      exec >"$output.log" 2>&1
     }
     cd "$repository"
     [[ -e $checkout/.git ]] || git worktree add --quiet --force --detach --no-checkout "$checkout" "$ref"
@@ -79,15 +80,17 @@ let
   result = ''
     set -euo pipefail
     shopt -s nullglob
-    lock=$(grep -lxF -- "$2" /dev/null "$1"/*.lock) || {
-      echo "run-on: another command took that checkout on $HOSTNAME, so its output is gone" >&2
-      exit 125
-    }
-    exec 4<"''${lock%.lock}.log" {ended}<"$lock"
+    output=$1/''${2##*/}
+    exec 4<"$output.log"
     cat <&4
-    /usr/bin/lockf -s "$ended"
+    for lock in $(grep -lxF -- "$2" /dev/null "$1"/*.lock || :); do
+      exec {ended}<"$lock"
+      /usr/bin/lockf -s "$ended"
+    done
     cat <&4
-    exit "$(<"''${lock%.lock}.status")"
+    status=$(<"$output.status")
+    rm -- "$output.log" "$output.status"
+    exit "$status"
   '';
 in
 {
@@ -134,12 +137,13 @@ in
           runtimeInputs = [
             pkgs.coreutils
             pkgs.git
+            pkgs.gnused
             pkgs.openssh
           ];
           text = ''
             declare -Ar machines=(${table "name"}) folders=(${table "devRoot"})
             system=''${1:-none}
-            usage() { echo "usage: run-on {${lib.concatStringsSep "|" (lib.attrNames machines)}} [--detach] <command> [args], or without a command for the result of this checkout's detached one" >&2; exit 2; }
+            usage() { echo "usage: run-on {${lib.concatStringsSep "|" (lib.attrNames machines)}} [--detach] <command> [args], or without a command for the result of this checkout's oldest detached one" >&2; exit 2; }
             [[ -v machines[$system] ]] || usage
             machine=''${machines[$system]} folder=''${folders[$system]}
             shift
@@ -149,11 +153,9 @@ in
             repository=$(basename "''${common%/.git}")
             record=$(git rev-parse --path-format=absolute --git-path "run-on-$system")
             remote=$machine:$folder/$repository pool=$folder/.worktrees/${host.name}/$repository-checkouts
-            drop() { [[ -z ''${ref-} ]] || git push --quiet --no-verify "$remote" ":$ref" ":$ref-base" 2>/dev/null || :; }
-            trap 'rm -f "''${index-}"; drop' EXIT
+            trap 'rm -f "''${index-}"; [[ -z ''${ref-} ]] || git push --quiet --no-verify "$remote" ":$ref" ":$ref-base" 2>/dev/null || :' EXIT
             reach() { ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${1@Q} run-on ''${*:2}"; }
             send() {
-              ! read -r ref sent 2>/dev/null <"$record" || { drop; rm -f "$record"; }
               index=$(mktemp)
               cp "$(git rev-parse --path-format=absolute --git-path index)" "$index"
               cd "$root"
@@ -169,14 +171,14 @@ in
                 read -r kept sent 2>/dev/null <"$record" || { echo "run-on: this checkout left no detached command on $machine" >&2; exit 2; }
                 reach ${lib.escapeShellArg result} "''${pool@Q}" "''${kept@Q}" || status=$?
                 (( status != 255 )) || { echo "run-on: $machine gave no result, as the connection failed" >&2; exit 125; }
-                rm -f "$record"
+                sed -i 1d "$record"
                 ref=$kept
                 ;;
               1,--detach) usage ;;
               *,--detach)
                 send 1 "''${@:2}"
                 reach ${lib.escapeShellArg detached} "''${arguments[*]@Q}"
-                printf '%s %s\n' "$ref" "$sent" >"$record"
+                printf '%s %s\n' "$ref" "$sent" >>"$record"
                 ref=""
                 exit
                 ;;
