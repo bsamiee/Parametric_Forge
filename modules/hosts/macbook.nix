@@ -14,7 +14,7 @@
     sandboxes.account.defaults = {
       machine = "large";
       lease_minutes = 5;
-      idle_minutes = 15;
+      idle_minutes = 20;
       starts_per_hour = 260;
       spares = 1;
       min_thread_mib_per_second = 1536;
