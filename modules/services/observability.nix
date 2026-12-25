@@ -1313,6 +1313,7 @@ in
               inherit (lib.head config.local.listeners.${notice}) port;
               hooks.${notice} = {
                 execute-command = lib.getExe notify;
+                include-command-output-in-response = true;
                 pass-arguments-to-command =
                   map
                     (name: {
