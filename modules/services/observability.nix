@@ -839,15 +839,15 @@ let
       title = "Hosts against sandboxes";
       panels = [
         (panel "metrics" { instant = true; } shapes.watched
-          "Each watched figure as a share of the level that alerts"
+          "Highest figure of each rule as a share of the level that alerts"
           "percentunit"
-          "{{figure}} {{host.name}} {{boat.sandbox.name}}"
+          "{{figure}}"
           ''
-            (
+            max by (figure) ((
               ${lib.concatStringsSep ",\n" (
                 lib.mapAttrsToList (title: near: ''label_set(${near}, "figure", "${title}")'') watched
               )}
-            )
+            ))
           ''
         )
         (lines "Hours of sandbox machines, of commands in them and of preparation before commands, by hour"
