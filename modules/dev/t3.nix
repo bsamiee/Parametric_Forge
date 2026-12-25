@@ -236,11 +236,16 @@ in
     # --- [HOME_MANAGER] -----------------------------------------------------------------
 
     homeManager.dev =
-      { config, lib, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (config.local) host user;
         opnix = config.programs.onepassword-secrets;
-        t3 = lib.escapeShellArg "${config.xdg.binHome}/t3";
+        state = lib.escapeShellArg "${config.home.homeDirectory}/.t3";
       in
       {
 
@@ -274,7 +279,8 @@ in
         # --- [ACTIVATION]
 
         home.activation.t3Projects = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          [[ -x ${t3} ]] && ${t3} mcp url >/dev/null 2>&1 || exit 0
+          t3=${state}/runtime/versions/$(${lib.getExe pkgs.jq} -r .serverVersion ${state}/userdata/server-runtime.json 2>/dev/null)/t3
+          [[ -x $t3 ]] && "$t3" mcp url >/dev/null 2>&1 || exit 0
           ${
             user.repositories
             |> lib.filterAttrs (_: repository: repository.project)
@@ -284,7 +290,7 @@ in
               let
                 root = lib.escapeShellArg "${host.devRoot}/${name}";
               in
-              "[[ ! -d ${root} ]] || ${t3} thread list --project ${root} >/dev/null 2>&1 || run ${t3} project add ${root}"
+              "[[ ! -d ${root} ]] || \"$t3\" thread list --project ${root} >/dev/null 2>&1 || run \"$t3\" project add ${root}"
             )
           }
         '';
