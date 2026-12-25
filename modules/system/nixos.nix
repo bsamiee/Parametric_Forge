@@ -119,6 +119,17 @@
           enableDefaultPackages = true;
         };
 
+        # --- [TEMP_FOLDERS]
+
+        systemd.tmpfiles.settings.temp = lib.genAttrs [ "/tmp" "/var/tmp" ] (_: {
+          q = {
+            mode = "1777";
+            user = "root";
+            group = "root";
+            age = "1d";
+          };
+        });
+
         # --- [MEMORY]
 
         systemd = {
