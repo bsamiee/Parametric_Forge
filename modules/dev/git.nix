@@ -133,7 +133,6 @@
 
             fetch = {
               prune = true;
-              writeCommitGraph = true;
               parallel = 0;
               followRemoteHEAD = "always";
               fsck.zeroPaddedFilemode = "ignore";
