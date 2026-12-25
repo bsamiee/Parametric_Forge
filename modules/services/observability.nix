@@ -721,6 +721,10 @@ let
     }
   );
   section = title: panels: { inherit title panels; };
+  project = "boat.sandbox.label.boatparty.project";
+  byProject =
+    aggregate: metric:
+    ''label_map(${aggregate} by ("${project}") ({"${metric}"}), "${project}", "", "no project")'';
   sandboxed = ''start=~"running|waited"'';
   hourly = selector: "sum(sum_over_time({${selector}}[1h]))";
   spread =
@@ -878,15 +882,16 @@ let
           )
         ])
         (section "Sandboxes" [
-          (lines "Sandboxes running, and CPU in use counted in whole sandboxes, by project" "short"
-            "{{boat.sandbox.label.boatparty.project}} {{state}}"
+          (lines "Sandboxes running, by project" "short" "{{${project}}}" (
+            byProject "count" "boat.sandbox.cpu.utilization"
+          ))
+          (lines "CPU in use counted in whole sandboxes, by project" "short" "{{${project}}}" (
+            byProject "sum" "boat.sandbox.cpu.utilization"
+          ))
+          (lines "Sandboxes running on the account, as a share of the plan's limit" "percentunit"
+            "share of the limit"
             ''
-              (
-                label_set(count by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "running"),
-                label_set(sum by ("boat.sandbox.label.boatparty.project") ({"boat.sandbox.cpu.utilization"}), "state", "busy"),
-                label_set(max({"boat.account.sandboxes.active"}), "state", "running on the account"),
-                label_set(max({"boat.account.sandboxes.limit"}), "state", "limit of the plan")
-              )
+              max({"boat.account.sandboxes.active"}) / max({"boat.account.sandboxes.limit"})
             ''
           )
           (lines "Hours of sandbox machines, of commands in them and of preparation before commands, by hour"
@@ -899,18 +904,15 @@ let
               preparation = "${hourly ''"${measured.preparation}_sum",${sandboxed}''} / 3600";
             })
           )
-          (lines "Fullest memory and disk, and most time stalled on disk I/O, among sandboxes of each project"
-            "percentunit"
-            "{{boat.sandbox.label.boatparty.project}} {{figure}}"
-            (
-              figures (
-                lib.mapAttrs (_: metric: ''max by ("boat.sandbox.label.boatparty.project") ({"${metric}"})'') {
-                  memory = "boat.sandbox.memory.utilization";
-                  disk = "boat.sandbox.filesystem.utilization";
-                  "disk I/O stall" = "boat.sandbox.io.pressure";
-                }
-              )
-            )
+          (lines "Fullest memory among sandboxes of each project" "percentunit" "{{${project}}}" (
+            byProject "max" "boat.sandbox.memory.utilization"
+          ))
+          (lines "Fullest disk among sandboxes of each project" "percentunit" "{{${project}}}" (
+            byProject "max" "boat.sandbox.filesystem.utilization"
+          ))
+          (lines "Most time stalled on disk I/O among sandboxes of each project" "percentunit"
+            "{{${project}}}"
+            (byProject "max" "boat.sandbox.io.pressure")
           )
           (logBars "Sandbox events" "short" "{{event.name}}" ''
             service.name:=boat event.name:* | stats by (event.name) count_uniq(boat.event.id) events
