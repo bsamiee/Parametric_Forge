@@ -739,7 +739,7 @@ let
     })";
   exhausts =
     used: limit: by:
-    "3600 * max by (${by}) (deriv(${used}[1h])) / (max by (${by}) (last_over_time(${limit}[1h])) - max by (${by}) (last_over_time(${used}[1h])))";
+    "(max by (${by}) (last_over_time(${used}[1h])) + 3600 * max by (${by}) (deriv(${used}[1h]))) / max by (${by}) (last_over_time(${limit}[1h]))";
   alert = title: near: {
     inherit title;
     uid = builtins.hashString "md5" title;
