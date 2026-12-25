@@ -3,7 +3,12 @@
   # --- [DARWIN] -------------------------------------------------------------------------
 
   flake.modules.homeManager.darwin =
-    { config, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       lock = "${config.xdg.stateHome}/build.lock";
 
@@ -46,7 +51,7 @@
           # --- [LOCK]
 
           exec {lock}<>${lock}
-          /usr/bin/lockf -s -t 0 "$lock" || {
+          ${lib.getExe pkgs.flock} -n "$lock" || {
             read -r holder running <${lock} || :
             ancestor=$PPID
             until ((ancestor <= 1)); do
@@ -54,7 +59,7 @@
               ancestor=$(($(/bin/ps -o ppid= -p "$ancestor")))
             done
             echo "build-lock: waiting for $running" >&2
-            /usr/bin/lockf -s "$lock"
+            ${lib.getExe pkgs.flock} "$lock"
           }
           printf '%s %s: %s\n' "$$" "$PWD" "$name $*" | head -c 300 >${lock}
           export BUILD_LOCK=$$
