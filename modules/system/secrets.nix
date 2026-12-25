@@ -130,6 +130,7 @@ in
           "DIGITALOCEAN_ACCESS_TOKEN"
           "DOPPLER_TOKEN"
           "DOCKER_AUTH_CONFIG"
+          "RHINO_TOKEN"
         ] (_: { })
         // {
           TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
