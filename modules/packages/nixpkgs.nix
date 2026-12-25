@@ -20,7 +20,6 @@
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  config._module.args.pythonFor = pkgs: pkgs.local.python;
   config.perSystem =
     { system, ... }:
     {
