@@ -266,7 +266,7 @@ in
             path = "${config.home.homeDirectory}/.t3/service.env";
             mode = "0600";
             content = lib.concatMapAttrsStringSep "" (name: value: "${name}=${value}\n") (
-              agentVariables pkgs.stdenv.hostPlatform
+              agentVariables
               // {
                 inherit (config.home.sessionVariables) BASH_ENV;
                 T3CODE_FEATURE_FLAGS = "secret_providers";
