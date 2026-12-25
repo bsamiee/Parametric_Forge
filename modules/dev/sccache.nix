@@ -6,6 +6,7 @@
   ...
 }:
 let
+  inherit (config.local.secrets.refs.SCCACHE_WEBDAV_PASSWORD) session;
   store = "compiler-cache";
   chain = [
     "disk"
@@ -89,19 +90,23 @@ in
       configuration =
         lib.generators.toINI
           { mkKeyValue = lib.generators.mkKeyValueDefault { mkValueString = builtins.toJSON; } " = "; }
-          {
-            "cache.multilevel" = { inherit chain; };
-            "cache.disk" = {
-              dir = directory;
-              size = "64G";
-            };
-            "cache.webdav" = {
-              endpoint = endpoint mainProgram;
-              username = store;
-              password = opnix.placeholder.${secretName "SCCACHE_WEBDAV_PASSWORD"};
-              disable_create_dir = true;
-            };
-          };
+          (
+            {
+              "cache.disk" = {
+                dir = directory;
+                size = "64G";
+              };
+            }
+            // lib.optionalAttrs (session pkgs.stdenv.hostPlatform) {
+              "cache.multilevel" = { inherit chain; };
+              "cache.webdav" = {
+                endpoint = endpoint mainProgram;
+                username = store;
+                password = opnix.placeholder.${secretName "SCCACHE_WEBDAV_PASSWORD"};
+                disable_create_dir = true;
+              };
+            }
+          );
     in
     {
 

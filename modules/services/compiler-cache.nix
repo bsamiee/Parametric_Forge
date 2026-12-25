@@ -19,17 +19,18 @@ in
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   local.secrets.refs.SCCACHE_WEBDAV_PASSWORD = {
-    inherit (refs.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) item field;
-    session = true;
+    inherit (refs.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) item field session;
   };
   local.sandboxVariables = _: shared "base64";
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.modules.homeManager.dev =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
-      local.secrets.derived = shared "${pkgs.coreutils}/bin/base64";
+      local.secrets.derived = lib.mkIf (refs.SCCACHE_WEBDAV_PASSWORD.session pkgs.stdenv.hostPlatform) (
+        shared "${pkgs.coreutils}/bin/base64"
+      );
     };
 
   flake.modules.nixos.${store} =
