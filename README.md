@@ -123,6 +123,7 @@ devSandbox = {
 - Setup step `images` mounts each package store and build folder a base packed, under an overlay
 - Each toolchain with a lockfile gets a step named for its setup step (`pnpm`, `uv`, a folder's own)
 - Such steps run `dev-setup <step>` where their lock or their own script moved
+- Each records the digests of its lock and script once it ran, and its check compares them, so an install of another lock never passes for this one
 - Step `dev-setup` runs once the setup steps no lockfile keys
 - `snapshot-scope` keeps packed folders, Cargo's target folder and the compiler server's files out of a base
 - Commands of `warm` compile with warnings allowed, so a lint finding ends no base
