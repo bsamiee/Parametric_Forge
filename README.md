@@ -59,7 +59,7 @@ Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for on
 
 ### [01.1]-[FLAKENV]
 
-Prompts under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Agents, scripts and commands over SSH wait for the shell their files state, as a command in an older one reads other tools and feeds. A failed build prints its error once and leaves the held shell in use. [CLI source](packages/flakenv/main.rs)
+Prompts under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Agents, scripts and commands over SSH wait for the shell their files state, as a command in an older one reads other tools and feeds. Their shells enter it again after each `cd` and `git`, so commands behind a rebase in one script run in the new one. A failed build prints its error once and leaves the held shell in use. [CLI source](packages/flakenv/main.rs)
 
 | [INDEX] | [COMMAND]                   | [EFFECT]                                                                                 |
 | :-----: | :-------------------------- | :--------------------------------------------------------------------------------------- |
