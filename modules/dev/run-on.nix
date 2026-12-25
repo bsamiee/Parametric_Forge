@@ -6,8 +6,8 @@ let
   body = ''
     set -euo pipefail
     shopt -s nullglob
-    repository=$1 ref=$2 pool=$3 directory=$4 caller=$5
-    shift 5
+    repository=$1 ref=$2 pool=$3 directory=$4 caller=$5 detached=$6
+    shift 6
 
     # --- [CHECKOUT]
 
@@ -17,7 +17,13 @@ let
     for lock in $(grep -lxF -- "$caller" /dev/null "$pool"/*.lock || :) $(ls -tr -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
       [[ $lock != /dev/null ]] && claim "$lock" && checkout=''${lock%.lock} && break
     done
-    printf '%s\n' "$caller" >"$checkout.lock"
+    printf '%s\n' "$caller" "$ref" >"$checkout.lock"
+    [[ -z $detached ]] || {
+      echo 125 >"$checkout.status"
+      trap 'echo "$?" >"$checkout.status"' EXIT
+      echo "$checkout"
+      exec >"$checkout.log" 2>&1
+    }
     cd "$repository"
     [[ -e $checkout/.git ]] || git worktree add --quiet --force --detach --no-checkout "$checkout" "$ref"
     ! git merge-base --is-ancestor refs/remotes/origin/HEAD "$ref-base" || git update-ref refs/remotes/origin/HEAD "$ref-base"
@@ -49,7 +55,7 @@ let
     exit "$status"
   '';
 
-  remote = ''
+  attached = ''
     set -euo pipefail
     exec 3<&0
     set -m
@@ -62,6 +68,26 @@ let
     wait "$command" || status=$?
     kill -KILL -- "-$watcher" 2>/dev/null || :
     exit "$status"
+  '';
+
+  detached = ''
+    set -euo pipefail
+    read -r checkout < <(exec bash -c ${lib.escapeShellArg body} run-on "$@" </dev/null)
+    echo "run-on: $HOSTNAME:$checkout runs detached" >&2
+  '';
+
+  result = ''
+    set -euo pipefail
+    shopt -s nullglob
+    lock=$(grep -lxF -- "$2" /dev/null "$1"/*.lock) || {
+      echo "run-on: another command took that checkout on $HOSTNAME, so its output is gone" >&2
+      exit 125
+    }
+    exec 4<"''${lock%.lock}.log" {ended}<"$lock"
+    cat <&4
+    /usr/bin/lockf -s "$ended"
+    cat <&4
+    exit "$(<"''${lock%.lock}.status")"
   '';
 in
 {
@@ -113,28 +139,53 @@ in
           text = ''
             declare -Ar machines=(${table "name"}) folders=(${table "devRoot"})
             system=''${1:-none}
-            [[ -v machines[$system] && $# -gt 1 ]] || { echo "usage: run-on {${lib.concatStringsSep "|" (lib.attrNames machines)}} <command> [args]" >&2; exit 2; }
+            usage() { echo "usage: run-on {${lib.concatStringsSep "|" (lib.attrNames machines)}} [--detach] <command> [args], or without a command for the result of this checkout's detached one" >&2; exit 2; }
+            [[ -v machines[$system] ]] || usage
             machine=''${machines[$system]} folder=''${folders[$system]}
             shift
             root=$(git rev-parse --show-toplevel)
             directory=$(git rev-parse --show-prefix)
             common=$(git rev-parse --path-format=absolute --git-common-dir)
             repository=$(basename "''${common%/.git}")
-            index=$(mktemp)
-            ref=""
-            trap 'rm -f "$index"; [[ -z $ref ]] || git push --quiet --no-verify "$remote" ":$ref" ":$ref-base" 2>/dev/null || :' EXIT
-            cp "$(git rev-parse --path-format=absolute --git-path index)" "$index"
-            cd "$root"
-            GIT_INDEX_FILE=$index git add --all
-            sent=$(git commit-tree "$(GIT_INDEX_FILE=$index git write-tree)" -p HEAD -m "$root")
-            remote=$machine:$folder/$repository ref=refs/run-on/$sent-$$
-            git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
-
-            script=${lib.escapeShellArg remote}
-            arguments=("$folder/$repository" "$ref" "$folder/.worktrees/${host.name}/$repository-checkouts" "$directory" "$HOSTNAME:$root" "$@")
-            exec 3<> <(:)
+            record=$(git rev-parse --path-format=absolute --git-path "run-on-$system")
+            remote=$machine:$folder/$repository pool=$folder/.worktrees/${host.name}/$repository-checkouts
+            drop() { [[ -z ''${ref-} ]] || git push --quiet --no-verify "$remote" ":$ref" ":$ref-base" 2>/dev/null || :; }
+            trap 'rm -f "''${index-}"; drop' EXIT
+            reach() { ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${1@Q} run-on ''${*:2}"; }
+            send() {
+              ! read -r ref sent 2>/dev/null <"$record" || { drop; rm -f "$record"; }
+              index=$(mktemp)
+              cp "$(git rev-parse --path-format=absolute --git-path index)" "$index"
+              cd "$root"
+              GIT_INDEX_FILE=$index git add --all
+              sent=$(git commit-tree "$(GIT_INDEX_FILE=$index git write-tree)" -p HEAD -m "$root")
+              ref=refs/run-on/$sent-$$
+              git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
+              arguments=("$folder/$repository" "$ref" "$pool" "$directory" "$HOSTNAME:$root" "$1" "''${@:2}")
+            }
             status=0
-            ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec bash -c ''${script@Q} run-on ''${arguments[*]@Q}" <&3 || status=$?
+            case $#,''${1-} in
+              0,)
+                read -r kept sent 2>/dev/null <"$record" || { echo "run-on: this checkout left no detached command on $machine" >&2; exit 2; }
+                reach ${lib.escapeShellArg result} "''${pool@Q}" "''${kept@Q}" || status=$?
+                (( status != 255 )) || { echo "run-on: $machine gave no result, as the connection failed" >&2; exit 125; }
+                rm -f "$record"
+                ref=$kept
+                ;;
+              1,--detach) usage ;;
+              *,--detach)
+                send 1 "''${@:2}"
+                reach ${lib.escapeShellArg detached} "''${arguments[*]@Q}"
+                printf '%s %s\n' "$ref" "$sent" >"$record"
+                ref=""
+                exit
+                ;;
+              *)
+                send "" "$@"
+                exec 3<> <(:)
+                reach ${lib.escapeShellArg attached} "''${arguments[*]@Q}" <&3 || status=$?
+                ;;
+            esac
             left=$(git ls-remote "$remote" "$ref" "$ref-base") || status=255
             case "$status $left" in
               255\ * | *"$ref-base"*)
