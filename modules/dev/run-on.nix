@@ -58,18 +58,21 @@ let
 
     cd "$repository"
     kept=0
-    for lock in $(ls -t -- /dev/null "$pool"/*.lock); do
-      [[ $lock == /dev/null ]] && continue
-      idle=''${lock%.lock}
-      [[ $idle == "$checkout" ]] && continue
-      if ( claim "$lock" ); then
-        if (( kept >= 2 )) || [[ -n $(find "$lock" -mmin +180) ]]; then
-          ( claim "$lock" && { [[ ! -e $idle/.git ]] || git worktree remove --force "$idle"; } && rm -f "$lock" ) || :
-        else
-          (( kept += 1 ))
+    locks=("$pool"/*.lock)
+    if (( ''${#locks[@]} )); then
+      while IFS= read -r line; do
+        lock=''${line#* }
+        idle=''${lock%.lock}
+        [[ $idle == "$checkout" ]] && continue
+        if ( claim "$lock" ); then
+          if (( kept >= 2 )) || [[ -n $(find "$lock" -mmin +180) ]]; then
+            ( claim "$lock" && { [[ -e $idle/.git ]] && git worktree remove --force "$idle" || rm -rf -- "$idle"; } && rm -f -- "$lock" ) || :
+          else
+            (( kept += 1 ))
+          fi
         fi
-      fi
-    done
+      done < <(stat -f '%m %N' "''${locks[@]}" | sort -rn)
+    fi
     git worktree prune
     exit "$status"
   '';
