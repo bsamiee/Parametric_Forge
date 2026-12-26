@@ -29,7 +29,6 @@
 
       local.redeploy.cleaners.uv = ''
         shopt -s nullglob
-        local cache token activate
         declare -A live=( [${lib.escapeShellArg uvCache}]=1 )
         while IFS= read -r token; do
           live[${lib.escapeShellArg "${xdg.cacheHome}/"}$token]=1

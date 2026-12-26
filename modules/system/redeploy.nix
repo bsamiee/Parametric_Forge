@@ -112,13 +112,41 @@
         cleaners
         // lib.optionalAttrs isDarwin {
           brew = ''
+            brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
+            Casks.upgrade() (
+              mapfile -t cask < <(brew info --installed --cask --json=v2 | jq -rc '
+                def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));
+                [.casks[] | {key: .full_token, value: {time: .installed_time, ids: [signalled | .signal[]?[1]]}}
+                  | select(.value.ids != [])] | from_entries | tojson, keys[]
+              ')
+              wait "$!"
+              (( ''${#cask[@]} == 1 )) || trap 'Casks.reopen "''${cask[@]}"' EXIT
+              trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+              brew upgrade --greedy-latest
+            )
+            Casks.reopen() {
+              brew info --cask --json=v2 "''${@:2}" |
+                jq -r --argjson before "$1" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} '
+                  .casks[] | $before[.full_token] as $old
+                  | select($old.time and .installed_time and .installed_time != $old.time)
+                  | $old.ids[] | ["-g", "-b", .] + ($background[.] // [] | if . == [] then . else ["--args"] + . end) | @sh
+                ' | xargs -r -L 1 /usr/bin/open
+            }
             brew update --quiet
             Casks.upgrade
           '';
           mas = "sudo ${lib.getExe pkgs.mas} upgrade";
           xcode = lib.getExe osConfig.local.xcode.installer;
         };
-      jobNames = names: lib.escapeShellArgs (map (name: "Job.${name}") names);
+      jobScripts = pkgs.linkFarm "redeploy-jobs" (
+        lib.mapAttrs (
+          name: body:
+          pkgs.writeShellScript name ''
+            set -o errexit -o nounset -o pipefail
+            ${body}
+          ''
+        ) jobs
+      );
 
       # --- [COMMANDS]
 
@@ -206,26 +234,6 @@
             return "$status"
           }
           ${lib.optionalString isDarwin ''
-            brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
-            Casks.upgrade() (
-              mapfile -t cask < <(brew info --installed --cask --json=v2 | jq -rc '
-                def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));
-                [.casks[] | {key: .full_token, value: {time: .installed_time, ids: [signalled | .signal[]?[1]]}}
-                  | select(.value.ids != [])] | from_entries | tojson, keys[]
-              ')
-              wait "$!"
-              (( ''${#cask[@]} == 1 )) || trap 'Casks.reopen "''${cask[@]}"' EXIT
-              trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-              brew upgrade --greedy-latest
-            )
-            Casks.reopen() {
-              brew info --cask --json=v2 "''${@:2}" |
-                jq -r --argjson before "$1" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} '
-                  .casks[] | $before[.full_token] as $old
-                  | select($old.time and .installed_time and .installed_time != $old.time)
-                  | $old.ids[] | ["-g", "-b", .] + ($background[.] // [] | if . == [] then . else ["--args"] + . end) | @sh
-                ' | xargs -r -L 1 /usr/bin/open
-            }
             Cmd.upgrade() {
               local -i status=0
               (( ! $# )) || { Cmd.help >&2; return 64; }
@@ -238,14 +246,7 @@
 
           # --- [JOBS]
 
-          ${lib.concatMapAttrsStringSep "\n" (name: body: ''
-            Job.${name}() (
-              set -o errexit -o nounset -o pipefail
-              ${body}
-            )
-          '') jobs}
-          export -f ${lib.optionalString isDarwin "brew Casks.upgrade Casks.reopen"} ${jobNames (lib.attrNames jobs)}
-          Jobs.run() { run_child parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 'Job.{}' ::: "$@"; }
+          Jobs.run() { run_child parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 ${jobScripts}/{} ::: "$@"; }
 
           # --- [COMMANDS]
 
