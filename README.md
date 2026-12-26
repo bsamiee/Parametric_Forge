@@ -91,7 +91,7 @@ Repositories state their Boat sandbox once as `perSystem.devSandbox`. Each shell
 
 | [INDEX] | [ATTRIBUTE]  | [VALUE]                                                                        |
 | :-----: | :----------- | :----------------------------------------------------------------------------- |
-|  [01]   | `definition` | Keys of `boatparty.toml` a repository alone knows, empty for no sandbox        |
+|  [01]   | `definition` | Keys of `navgan.toml` a repository alone knows, empty for no sandbox           |
 |  [02]   | `programs`   | Programs of `node_modules/.bin` and `.venv/bin`, as names or packages          |
 |  [03]   | `drivers`    | Whether build programs and checkers of each toolchain link, Linux alone unset  |
 |  [04]   | `docker`     | Whether a sandbox runs Forge's Docker engine over its stock one, `false` unset |
@@ -106,12 +106,13 @@ devSandbox = {
 };
 ```
 
-- Shell entry links `boatparty.toml` at the checkout root, a path each repository lists in `.gitignore`
-- Linked names lead every other `PATH` entry and point to `/run/current-system/sw/bin/navgan`. Forge builds the `navgan` package from Rasm's locked Rust workspace with its `dist_fat_lto` profile
+- Shell entry links `navgan.toml` at the checkout root, a path each repository lists in `.gitignore`
+- Linked names come first on `PATH` and point to `/run/current-system/sw/bin/navgan`
+- Forge builds `navgan` from Rasm's locked Rust workspace with the `dist_fat_lto` profile
 - Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
 - Drivers are `cmake`, `dotnet`, `pnpm`, `uv`, `cargo` and on Linux `swift` and `swiftc`, linked in shells holding their toolchain
 - `ty` and `dev-setup` link beside them
-- `npx`, `tsc`, and on Linux `oxlint` link where a lockfile pins pnpm's packages, `pytest` where a lockfile pins uv's packages, and `docker` with `docker = true`
+- Repositories with a pnpm lockfile link `npx`, `tsc` and, on Linux, `oxlint`. A uv lockfile adds `pytest`. Set `docker = true` for `docker`
 - `bash`, `git`, `nix`, `sh` and `ssh` never run in a sandbox: the engine runs the next program of each name
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
@@ -134,7 +135,7 @@ devSandbox = {
 - `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
 - `definition.sandbox.environment` takes the project's name where a repository states none
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
-- `store` mounts the Nix store image of a base under `/run/bp/nix-ro` with an overlay whose writable layer sits in `/var/tmp`, and passes where a sandbox holds none
+- When a base has a Nix store image, `store` mounts it under `/run/bp/nix-ro` with a writable layer in `/var/tmp`
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
 - `tools` fetches `flakenv`, `sccache` and the `default` shell's profile by store path, and `flakenv` builds a shell no cache holds
 - Shells linking that file on x86-64 Linux hold the packages `tools` names, so an agent host builds and uploads a package no cache holds
@@ -178,7 +179,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 - Git carries the working tree to the machine's own clone, and tracked edits of the command come back the same way
 - Checkouts sit at `<devRoot>/.worktrees/<agent host>/<repository>-checkouts/<n>`, one per call running at once
 - Calls take the checkout their own checkout used last, then the one used last of those idle, so a pool fills no more checkouts than run at once
-- Each call that ends keeps at most two idle checkouts and removes checkouts idle for 3 hours
+- Each call that ends keeps at most 2 idle checkouts and removes checkouts idle for 3 hours
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
 - Commands run in the login session of the Mac's user, as its keychain, pasteboard and other per-user services refuse a process SSH started
 - Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files
@@ -268,7 +269,7 @@ Host rows with `sandboxes` run linked program names in Boat sandboxes, and rows 
 | [INDEX] | [ATTRIBUTE]    | [VALUE]                                                       |
 | :-----: | :------------- | :------------------------------------------------------------ |
 |  [01]   | `account`      | Tables of `account.toml` this host sets beyond Forge's values |
-|  [02]   | `startSeconds` | Extra time for agent commands, `180` seconds by default        |
+|  [02]   | `startSeconds` | Extra time for agent commands, `180` seconds by default       |
 
 ```nix
 local.hosts.<host>.sandboxes.account.defaults.spares = 2;
@@ -278,7 +279,8 @@ local.hosts.<host>.sandboxes.account.defaults.spares = 2;
 - `[defaults]` holds one size, wait, spare count and speed floor for every repository, and no table names one
 - `sandboxes = { }` gives a host Forge's values alone
 - Navgan reads that file and keeps leases and helper locks in `~/.local/state/boatparty`. Configure the account in the host row
-- A waiting command can request a new worker when ready and incoming workers cannot serve it. `spares` controls how many previously used secondary workers can remain available for active checkouts
+- Waiting commands can request a worker when no ready or incoming worker can serve them
+- `spares` controls how many previously used secondary workers stay available to active checkouts
 - Navgan waits up to `acquire_wait_seconds` for a worker. Forge adds `startSeconds` to that wait when setting the agent command timeout
 - Claude Code takes that wait as `BASH_DEFAULT_TIMEOUT_MS` and Codex as `background_terminal_max_timeout`
 - Antigravity has no setting for command time

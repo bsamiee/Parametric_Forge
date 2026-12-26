@@ -339,6 +339,7 @@ let
           sandbox = config.devSandbox;
           definition =
             let
+              filename = "${program pkgs.local.navgan}.toml";
               target = withSystem "x86_64-linux" (
                 { config, pkgs, ... }:
                 {
@@ -434,7 +435,8 @@ let
                 mountpoint -q "$lower" || sudo mount -t squashfs -o loop,ro,threads=multi "$image" "$lower"
                 sudo chown --reference="$lower" "$upper/upper"
                 sudo chmod --reference="$lower" "$upper/upper"
-                mountpoint -q "$mount" || sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$mount"
+                layers="lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work"
+                mountpoint -q "$mount" || sudo mount -t overlay overlay -o "''${layers//[\\:]/\\&}" "$mount"
                 if test "$(readlink "$root" 2>/dev/null)" != "$mount"; then
                   case "$root" in
                     "$HOME"/*) rm -rf "$root" && mkdir -p "$(dirname "$root")" && ln -sfn "$mount" "$root" ;;
@@ -637,7 +639,7 @@ let
               '';
             in
             lib.optionalAttrs (sandbox.definition != { }) {
-              "boatparty.toml" = "${toml.generate "boatparty.toml" (
+              ${filename} = "${toml.generate filename (
                 stated
                 // {
                   run = stated.run // {
