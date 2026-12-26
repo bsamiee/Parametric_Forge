@@ -322,6 +322,7 @@ let
                 activation
                 needs
                 profile
+                programs
                 steps
                 ;
               stores = lib.catAttrs "store" packages;
@@ -339,7 +340,7 @@ let
           sandbox = config.devSandbox;
           definition =
             let
-              filename = "${program pkgs.local.navgan}.toml";
+              filename = "${pkgs.local.navgan.pname}.toml";
               target = withSystem "x86_64-linux" (
                 { config, pkgs, ... }:
                 {
@@ -562,38 +563,29 @@ let
                   }
                   // lib.optionalAttrs (part ? check) { inherit (part) check; }
                 );
-              stated =
-                let
-                  merged = lib.recursiveUpdate {
-                    base.max_age_hours = 24;
-                    sandbox.environment = sandbox.definition.project.name;
-                    run = {
-                      env =
-                        sandboxVariables target.pkgs
-                        // every "variables"
-                        // {
-                          FLAKENV_CURRENT = "true";
-                          PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
-                          SHLVL = "2";
-                          XDG_CACHE_HOME = "$HOME/.cache";
-                        };
-                      github_token = true;
-                      script = "flakenv exec --";
-                      shards = every "shards";
+              stated = lib.recursiveUpdate {
+                base.max_age_hours = 24;
+                sandbox.environment = sandbox.definition.project.name;
+                run = {
+                  env =
+                    sandboxVariables target.pkgs
+                    // every "variables"
+                    // {
+                      FLAKENV_CURRENT = "true";
+                      PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
+                      SHLVL = "2";
+                      XDG_CACHE_HOME = "$HOME/.cache";
                     };
-                  } sandbox.definition;
-                  cache = merged.run.env.XDG_CACHE_HOME or "$HOME/.cache";
-                in
-                merged
-                // {
-                  run = merged.run // {
-                    env = lib.mapAttrs (
-                      _: lib.replaceStrings [ "$XDG_CACHE_HOME" "\${XDG_CACHE_HOME}" ] [ cache cache ]
-                    ) merged.run.env;
-                  };
+                  github_token = true;
+                  script = "flakenv exec --";
+                  shards = every "shards";
                 };
+              } sandbox.definition;
+              cache = stated.run.env.XDG_CACHE_HOME;
+              linked = concat "programs" (lib.attrValues config.devShells);
               sourceCalls =
-                lib.mergeAttrsList (lib.catAttrs "local" (lib.attrValues rows))
+                merged "local" (lib.attrValues rows)
+                |> lib.filterAttrs (driver: _: lib.elem driver linked)
                 |> lib.mapAttrsToList (
                   driver: calls:
                   map (call: "${driver} ${call}") (
@@ -643,6 +635,9 @@ let
                 stated
                 // {
                   run = stated.run // {
+                    env = lib.mapAttrs (
+                      _: lib.replaceStrings [ "$XDG_CACHE_HOME" "\${XDG_CACHE_HOME}" ] [ cache cache ]
+                    ) stated.run.env;
                     local = sourceCalls ++ stated.run.local or [ ];
                     own = lib.optional sandbox.docker (program pkgs.local.docker-client) ++ stated.run.own or [ ];
                   };
