@@ -4,6 +4,11 @@ let
   inherit (config.local.network.services.${store}) host url;
   store = "compiler-cache";
   writer = "\${SCCACHE_WEBDAV_PASSWORD:+";
+  readonly = {
+    CTCACHE_HOST = host;
+    CTCACHE_HOST_READ_ONLY = "1";
+    VCPKG_BINARY_SOURCES = "http,${url}/vcpkg/{sha}.zip,read";
+  };
   shared = {
     CTCACHE_HOST = "${writer}${store}:$SCCACHE_WEBDAV_PASSWORD@}${host}";
     CTCACHE_HOST_READ_ONLY = "$((\${#SCCACHE_WEBDAV_PASSWORD} == 0))";
@@ -22,9 +27,10 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.modules.homeManager.dev =
-    { lib, pkgs, ... }:
+    { pkgs, ... }:
     {
-      local.secrets.derived = lib.mkIf (refs.SCCACHE_WEBDAV_PASSWORD.session pkgs.stdenv.hostPlatform) shared;
+      local.secrets.derived =
+        if refs.SCCACHE_WEBDAV_PASSWORD.session pkgs.stdenv.hostPlatform then shared else readonly;
     };
 
   flake.modules.nixos.${store} =

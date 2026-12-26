@@ -812,8 +812,7 @@ let
           (lines "Linked commands by where they ran, by hour" "short" "{{host.name}} {{figure}}" (
             figures (
               lib.mapAttrs (_: selector: ''sum by ("host.name") (sum_over_time({"${runs}",${selector}}[1h]))'') {
-                "in a sandbox" = ''${sandboxed},acquired!="host"'';
-                "on the host under its grant" = ''${sandboxed},acquired="host"'';
+                "in a sandbox" = sandboxed;
                 "on the calling machine" = ''start="local"'';
               }
             )

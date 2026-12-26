@@ -20,12 +20,12 @@ in
 }).buildRustPackage
   (finalAttrs: {
     pname = "boatparty";
-    version = "0.8.0-unstable-2026-12-25";
+    version = "0.8.0-unstable-2026-12-26";
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "boatparty";
-      rev = "a3706229d851522631e5da6b26198be5525b4b0b";
-      hash = "sha256-c8G7i3BgEU98PnN01upnGKOQVS4pNhKcSJSfXDQfXzI=";
+      rev = "70e1e77eb17b57b4e342747e870bc4f7ce23838c";
+      hash = "sha256-shC1nuz7AnXfP0svXjb2dMHJiDumuYTTXjeuw+ohvi8=";
     };
     cargoDeps = stdenvNoCC.mkDerivation {
       name = "${finalAttrs.pname}-${finalAttrs.version}-vendor";

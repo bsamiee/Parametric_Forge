@@ -200,7 +200,7 @@ let
         sandboxes = nullable (
           types.submodule (sandboxes: {
             options = {
-              startSeconds = defaultOption types.ints.positive 360;
+              startSeconds = defaultOption types.ints.positive 180;
               account = mkOption {
                 type = types.attrsOf types.anything;
                 default = { };
@@ -208,7 +208,9 @@ let
                   account.machine = name;
                   defaults = {
                     machine = "large";
-                    acquire_wait_seconds = 240;
+                    acquire_wait_seconds = 120;
+                    idle_minutes = 30;
+                    max_sandboxes = 16;
                     spares = 1;
                     min_thread_mib_per_second = 1536;
                   };

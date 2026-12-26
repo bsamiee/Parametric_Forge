@@ -111,7 +111,7 @@ devSandbox = {
 - Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
 - Drivers are `cmake`, `dotnet`, `pnpm`, `uv`, `cargo` and on Linux `swift` and `swiftc`, linked in shells holding their toolchain
 - `ty` and `dev-setup` link beside them
-- `npx` links where a lockfile pins pnpm's packages, and `docker` with `docker = true`
+- `npx`, `tsc`, and on Linux `oxlint` link where a lockfile pins pnpm's packages, `pytest` where a lockfile pins uv's packages, and `docker` with `docker = true`
 - `bash`, `git`, `nix`, `sh` and `ssh` never run in a sandbox: the engine runs the next program of each name
 - Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
@@ -123,9 +123,9 @@ devSandbox = {
 - Rows of `run.local` join a toolchain's, and keys of `run.env` and `run.shards` a repository states replace them
 - `[run.env]` sets `FLAKENV_CURRENT`, so each step and command runs in the shell of the files the sandbox received
 - `[run.env]` sets `SHLVL`, as Ubuntu's Bash reads Boat's `~/.bashrc` over the shell's variables at a level below 2
-- Setup step `images` mounts each package store and build folder a base packed, under an overlay
-- Setup step `machine-id` binds a sandbox's first machine id over each later machine's, as Boat changes it on every resume
-- Step `outputs` returns each build folder to its base when another checkout takes a sandbox or a host's workspace, so no outputs pile up
+- Setup step `images` mounts each package store and build folder a base packed under `/run/bp/mounts` and symlinks its path, surviving lazy hydration
+- Setup step `machine-id` binds a sandbox's first machine id via `/run/bp/machine-id` over each later machine's, as Boat changes it on every resume
+- Step `outputs` returns each build folder to its base when another checkout takes a sandbox, so no outputs pile up
 - Each toolchain with a lockfile gets a step named for its setup step (`pnpm`, `uv`, a folder's own)
 - Such steps run `dev-setup <step>` where their lock or their own script moved
 - Step `dev-setup` runs once the setup steps no lockfile keys
@@ -134,12 +134,7 @@ devSandbox = {
 - `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
 - `definition.sandbox.environment` takes the project's name where a repository states none
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
-- Rows run on a host only where they name it, and one that states no `runs_on` is a sandbox's alone
-- Repositories state `runs_on = ["sandbox", "host"]` on each `ensure` row of their own that a machine already set up can run
-- Install steps name the host where every such row does, and otherwise no row of the definition names it
-- Hosts so take a checkout's commands only where they prepare a workspace as fully as a sandbox
-- Steps `store`, `images`, `disk`, `sysctl`, `nix`, `tools`, the Docker engine step, `snapshot-scope` and service `sccache` name none
-- `store` mounts the Nix store image of a base under an overlay whose writable layer sits in `/var/tmp`, and passes where a sandbox holds none
+- `store` mounts the Nix store image of a base under `/run/bp/nix-ro` with an overlay whose writable layer sits in `/var/tmp`, and passes where a sandbox holds none
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
 - `tools` fetches `flakenv`, `sccache` and the `default` shell's profile by store path, and `flakenv` builds a shell no cache holds
 - Shells linking that file on x86-64 Linux hold the packages `tools` names, so an agent host builds and uploads a package no cache holds
@@ -183,7 +178,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 - Git carries the working tree to the machine's own clone, and tracked edits of the command come back the same way
 - Checkouts sit at `<devRoot>/.worktrees/<agent host>/<repository>-checkouts/<n>`, one per call running at once
 - Calls take the checkout their own checkout used last, then the one used last of those idle, so a pool fills no more checkouts than run at once
-- Each call that ends removes checkouts idle for 12 hours
+- Each call that ends keeps at most two idle checkouts and removes checkouts idle for 3 hours
 - `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
 - Commands run in the login session of the Mac's user, as its keychain, pasteboard and other per-user services refuse a process SSH started
 - Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files
@@ -273,7 +268,7 @@ Host rows with `sandboxes` run linked program names in Boat sandboxes, and rows 
 | [INDEX] | [ATTRIBUTE]    | [VALUE]                                                       |
 | :-----: | :------------- | :------------------------------------------------------------ |
 |  [01]   | `account`      | Tables of `account.toml` this host sets beyond Forge's values |
-|  [02]   | `startSeconds` | Longest start of one sandbox with its restore, `360` unset    |
+|  [02]   | `startSeconds` | Longest start of one sandbox, `180` unset                     |
 
 ```nix
 local.hosts.<host>.sandboxes.account.defaults.spares = 2;

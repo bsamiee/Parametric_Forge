@@ -57,18 +57,21 @@ in
 
 pkgs.runCommand "playwright-nix-ld"
   {
-    passthru.variables = {
-      GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
-      GST_PLUGIN_SYSTEM_PATH_1_0 = lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" [
-        pkgs.gst_all_1.gstreamer
-        pkgs.gst_all_1.gst-plugins-base
-        pkgs.gst_all_1.gst-plugins-good
-        pkgs.gst_all_1.gst-plugins-bad
-        pkgs.gst_all_1.gst-libav
-      ];
-      PLAYWRIGHT_BROWSERS_PATH = folder;
-      PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = "ubuntu24.04-${pkgs.stdenv.hostPlatform.node.arch}";
-      PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
+    passthru = {
+      store = folder;
+      variables = {
+        GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
+        GST_PLUGIN_SYSTEM_PATH_1_0 = lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" [
+          pkgs.gst_all_1.gstreamer
+          pkgs.gst_all_1.gst-plugins-base
+          pkgs.gst_all_1.gst-plugins-good
+          pkgs.gst_all_1.gst-plugins-bad
+          pkgs.gst_all_1.gst-libav
+        ];
+        PLAYWRIGHT_BROWSERS_PATH = folder;
+        PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = "ubuntu24.04-${pkgs.stdenv.hostPlatform.node.arch}";
+        PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
+      };
     };
     meta = {
       description = "Sets nix-ld as loader of the browsers Playwright downloads, with the libraries they load";

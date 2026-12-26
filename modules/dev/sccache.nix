@@ -30,7 +30,7 @@ let
       variables = {
         SCCACHE_DIR = "${folder}/${mainProgram}";
         SCCACHE_MULTILEVEL_CHAIN = lib.concatStringsSep "," chain;
-        SCCACHE_SERVER_UDS = "${folder}/${server}.sock";
+        SCCACHE_SERVER_UDS = "/tmp/${server}.sock";
         SCCACHE_WEBDAV_DISABLE_CREATE_DIR = "1";
         SCCACHE_WEBDAV_ENDPOINT = endpoint mainProgram;
         SCCACHE_WEBDAV_USERNAME = store;
@@ -56,7 +56,6 @@ in
   local.sandboxServices = pkgs: (sandbox pkgs).services;
   local.sandboxIgnores = [
     "/.local/cache/sccache/"
-    "/.local/cache/sccache-*.sock*"
   ];
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

@@ -11,7 +11,6 @@
     ];
     cores = 8;
     jobs = 2;
-    sandboxes = { };
     stateVersion = {
       os = 7;
       hm = "27.05";

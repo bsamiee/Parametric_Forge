@@ -57,10 +57,20 @@ let
     # --- [IDLE_CHECKOUTS]
 
     cd "$repository"
-    find "$pool" -name '*.lock' -mmin +720 | while read -r lock; do
+    kept=0
+    for lock in $(ls -t -- /dev/null "$pool"/*.lock); do
+      [[ $lock == /dev/null ]] && continue
       idle=''${lock%.lock}
-      [[ -e $idle/.git ]] && claim "$lock" && git worktree remove --force "$idle" || :
+      [[ $idle == "$checkout" ]] && continue
+      if ( claim "$lock" ); then
+        if (( kept >= 2 )) || [[ -n $(find "$lock" -mmin +180) ]]; then
+          ( claim "$lock" && { [[ ! -e $idle/.git ]] || git worktree remove --force "$idle"; } && rm -f "$lock" ) || :
+        else
+          (( kept += 1 ))
+        fi
+      fi
     done
+    git worktree prune
     exit "$status"
   '';
 

@@ -243,7 +243,11 @@ in
         lib.optionalAttrs (spec.packageManager != null && locked) {
           stores = [ store ];
           locks = [ "pnpm-lock.yaml" ];
-          programs = [ "npx" ];
+          programs = [
+            "npx"
+            "tsc"
+          ]
+          ++ lib.optional isLinux "oxlint";
           setup = [ "pnpm" ];
           variables.pnpm_config_store_dir = "${store}/store";
           warm = [ "pnpm store prune" ];
@@ -350,6 +354,7 @@ in
         lib.optionalAttrs (spec.sync && exists "${spec.project}/uv.lock") {
           stores = [ "$PWD/${relative "${spec.project}/.venv"}" ];
           locks = [ (relative "${spec.project}/uv.lock") ];
+          programs = [ "pytest" ];
           setup = [ (step spec.project) ];
           checkers = [ pkgs.local.ty ];
           variables = {
@@ -668,6 +673,8 @@ in
           cargo-home.run = ''[[ -d $CARGO_HOME ]] || sudo install -d -o "$UID" -g "$GROUPS" -- "$CARGO_HOME"'';
         };
         variables = {
+          RUST_BACKTRACE = "1";
+          RUST_LIB_BACKTRACE = "0";
           RUSTUP_HOME = "${pkgs.linkFarm "rustup-home" {
             "settings.toml" = generate "settings.toml" {
               version = "12";

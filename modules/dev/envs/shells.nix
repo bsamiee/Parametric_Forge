@@ -146,6 +146,7 @@ let
                 };
               links =
                 every "links"
+                // lib.optionalAttrs (name == "default") { ".cache/editor-tools" = "${profile}/editor-tools"; }
                 // lib.optionalAttrs (lib.elem name ([ "default" ] ++ lib.attrValues enter)) definition;
               steps = every "setup";
               launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
@@ -323,6 +324,7 @@ let
                 profile
                 steps
                 ;
+              stores = lib.catAttrs "store" packages;
               editorTools = "${profile}/editor-tools";
               setup = "${activation}/bin/${setup}";
               versions = lib.listToAttrs (
@@ -363,9 +365,10 @@ let
                 check = ''test ! -e "${image}" || mountpoint -q /nix/store'';
                 run = ''
                   sudo rm -rf ${layer} /nix/var
-                  mkdir -p /nix/.ro-store ${layer}/upper ${layer}/work /nix/store /nix/var/nix
-                  sudo mount -t squashfs -o loop,ro,threads=multi "${image}" /nix/.ro-store
-                  sudo mount -t overlay overlay -o lowerdir=/nix/.ro-store,upperdir=${layer}/upper,workdir=${layer}/work /nix/store
+                  sudo mkdir -p /run/bp/nix-ro
+                  mkdir -p ${layer}/upper ${layer}/work /nix/store /nix/var/nix
+                  mountpoint -q /run/bp/nix-ro || sudo mount -t squashfs -o loop,ro,threads=multi "${image}" /run/bp/nix-ro
+                  sudo mount -t overlay overlay -o lowerdir=/run/bp/nix-ro,upperdir=${layer}/upper,workdir=${layer}/work /nix/store
                   nix-store --load-db < /nix/store/nix-path-registration
                 '';
               };
@@ -413,24 +416,31 @@ let
                   lib.concatMap parts (lib.unique (lib.attrValues enter))
                 );
               every = field: merged field needs;
-              stores = lib.unique (concat "stores" needs);
+              stores = lib.unique (concat "stores" needs ++ target.shells.default.stores);
               outputs = lib.unique (concat "outputs" needs);
               each = roots: command: ''
                 for root in ${lib.concatMapStringsSep " " (root: ''"${root}"'') roots}; do
-                  image="$HOME/.local/images/$(systemd-escape -p "$root").sqsh"
+                  esc=$(systemd-escape -p "$root")
+                  image="$HOME/.local/images/$esc.sqsh"
+                  mount="/run/bp/mounts/$esc"
                   ${command}
                 done
               '';
               eachImage = each (stores ++ outputs);
-              mounted = ''test ! -e "$image" || mountpoint -q "$root" || exit 1'';
+              mounted = ''test ! -e "$image" || { mountpoint -q "$mount" && test "$(readlink "$root" 2>/dev/null)" = "$mount"; } || exit 1'';
               mount = ''
-                lower="/run/images$root" upper="/var/tmp/images$root"
-                sudo mkdir -p "$lower" "$upper/upper" "$upper/work"
-                mkdir -p "$root" 2>/dev/null || sudo mkdir -p "$root"
+                lower="/run/images/$esc" upper="/var/tmp/images/$esc"
+                sudo mkdir -p "$lower" "$upper/upper" "$upper/work" "$mount"
                 mountpoint -q "$lower" || sudo mount -t squashfs -o loop,ro,threads=multi "$image" "$lower"
                 sudo chown --reference="$lower" "$upper/upper"
                 sudo chmod --reference="$lower" "$upper/upper"
-                sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$root"
+                mountpoint -q "$mount" || sudo mount -t overlay overlay -o "lowerdir=$lower,upperdir=$upper/upper,workdir=$upper/work" "$mount"
+                if test "$(readlink "$root" 2>/dev/null)" != "$mount"; then
+                  case "$root" in
+                    "$HOME"/*) rm -rf "$root" && mkdir -p "$(dirname "$root")" && ln -sfn "$mount" "$root" ;;
+                    *) sudo rm -rf "$root" && sudo mkdir -p "$(dirname "$root")" && sudo ln -sfn "$mount" "$root" ;;
+                  esac
+                fi
               '';
               images = {
                 name = "images";
@@ -438,7 +448,7 @@ let
                 run = ''
                   set -eu
                   ${eachImage ''
-                    if test -e "$image" && ! mountpoint -q "$root"; then
+                    if test -e "$image" && { ! mountpoint -q "$mount" || test "$(readlink "$root" 2>/dev/null)" != "$mount"; }; then
                       ${mount}
                     fi
                   ''}
@@ -447,15 +457,18 @@ let
               renew = {
                 name = "outputs";
                 key_checkout = true;
-                runs_on = [ "sandbox" ] ++ lib.optional hosted "host";
                 check = each outputs mounted;
                 run = ''
                   set -eu
                   ${each outputs ''
-                    layer="/var/tmp/images$root"
-                    mountpoint -q "$root" && sudo umount -l "$root"
+                    layer="/var/tmp/images/$esc"
+                    mountpoint -q "$mount" && sudo umount -l "$mount"
                     test ! -d "$layer" || { sudo mv "$layer" "$layer.$$" && setsid -f sudo rm -rf "$layer.$$"; }
-                    test ! -d "$root" || { mv "$root" "$root.$$" && setsid -f rm -rf "$root.$$"; }
+                    if test -L "$root"; then
+                      rm -f "$root"
+                    elif test -d "$root"; then
+                      mv "$root" "$root.$$" && setsid -f rm -rf "$root.$$"
+                    fi
                     if test -e "$image"; then
                       ${mount}
                     fi
@@ -480,7 +493,8 @@ let
                   set -eu
                   kept="$HOME/.local/state/machine-id"
                   test -s "$kept" || install -D -m 444 /etc/machine-id "$kept"
-                  sudo mount --bind "$kept" /etc/machine-id
+                  sudo install -D -m 444 "$kept" /run/bp/machine-id
+                  sudo mount --bind /run/bp/machine-id /etc/machine-id
                 '';
               };
               scope = {
@@ -530,7 +544,6 @@ let
                 lib.optional (part.steps != { }) (
                   {
                     inherit (part) name;
-                    runs_on = [ "sandbox" ] ++ lib.optional hosted "host";
                     run = ''
                       ${lib.optionalString (
                         part ? repair
@@ -547,10 +560,6 @@ let
                   }
                   // lib.optionalAttrs (part ? check) { inherit (part) check; }
                 );
-              hosted = lib.all (row: lib.elem "host" (lib.toList row.runs_on or [ ])) (stated.ensure or [ ]);
-              members =
-                row: lib.subtractLists (lib.optional (!hosted) "host") (lib.toList row.runs_on or [ "sandbox" ]);
-              placed = lib.concatMap (row: lib.optional (members row != [ ]) (row // { runs_on = members row; }));
               stated = lib.recursiveUpdate {
                 base.max_age_hours = 24;
                 sandbox.environment = sandbox.definition.project.name;
@@ -592,11 +601,12 @@ let
                 mkdir -p "$HOME/.local/images"
                 ${eachImage ''
                   if test -d "$root"; then
-                    find "$root" -type d -name incremental -path "$PWD/*" -prune -exec rm -rf {} +
-                    sudo mksquashfs "$root" "$image.new" -comp zstd -Xcompression-level 3 -b 1M -noappend -no-progress -quiet
+                    real=$(readlink -f "$root")
+                    find "$real" -type d -name incremental -path "$PWD/*" -prune -exec rm -rf {} +
+                    sudo mksquashfs "$real" "$image.new" -comp zstd -Xcompression-level 3 -b 1M -noappend -no-progress -quiet
                     sudo chown "$(id -u):$(id -g)" "$image.new"
                     mv "$image.new" "$image"
-                    mountpoint -q "$root" || sudo find "$root" -mindepth 1 -delete
+                    mountpoint -q "$real" || sudo find "$real" -mindepth 1 -delete
                   fi
                 ''}
               '';
@@ -629,7 +639,7 @@ let
                   ++ lib.optional sandbox.docker disk
                   ++ lib.optional (sandbox.sysctl != { }) kernel
                   ++ [ identity ]
-                  ++ placed (stated.setup or [ ]);
+                  ++ (stated.setup or [ ]);
                   ensure = [
                     nix
                     tools
@@ -638,8 +648,8 @@ let
                   ++ [ scope ]
                   ++ lib.optional (outputs != [ ]) renew
                   ++ lib.concatMap prepare groups
-                  ++ placed (stated.ensure or [ ]);
-                  service = sandboxServices target.pkgs ++ placed (stated.service or [ ]);
+                  ++ (stated.ensure or [ ]);
+                  service = sandboxServices target.pkgs ++ (stated.service or [ ]);
                   base = stated.base // {
                     warm = "${warm}\n${pack}";
                   };
