@@ -194,7 +194,7 @@ let
                   ''}
                   mkdir -p "$out/editor-tools/bin" "$out/sandbox/bin"
                   for path in "$out"/bin/*; do ln -s ../dev-exec "$out/editor-tools/bin/''${path##*/}"; done
-                  for called in ${lib.escapeShellArgs programs}; do ln -s /run/current-system/sw/bin/${program pkgs.local.boatparty} "$out/sandbox/bin/$called"; done
+                  for called in ${lib.escapeShellArgs programs}; do ln -s /run/current-system/sw/bin/${program pkgs.local.navgan} "$out/sandbox/bin/$called"; done
                 '';
               };
               sorted = lib.toposort (

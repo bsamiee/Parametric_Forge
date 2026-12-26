@@ -498,7 +498,7 @@ let
             (label_set(histogram_quantile(0.5, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p50"),
               label_set(histogram_quantile(0.95, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p95"))
           '')
-          (spanLines "Boatparty prep, wait and CPU steal (p95)" "short" "{{figure}}" ''
+          (spanLines "Navgan prep, wait and CPU steal (p95)" "short" "{{figure}}" ''
             "resource_attr:service.name":=boatparty name:="boatparty.run"
               | stats quantile(0.95, "span_attr:boatparty.prep_seconds") prep_s, quantile(0.95, "span_attr:boatparty.waited_seconds") wait_s, quantile(0.95, "span_attr:boatparty.cpu_steal_percent") steal_pct
           '')

@@ -23,9 +23,9 @@ in
     in
     lib.mkIf host.homeManager {
 
-      # --- [BOATPARTY]
+      # --- [NAVGAN]
 
-      environment.systemPackages = [ pkgs.local.boatparty ];
+      environment.systemPackages = [ pkgs.local.navgan ];
 
       # --- [CODEX]
 
@@ -60,7 +60,7 @@ in
         ++ lib.optional (host.sandboxes != null) {
           id = "release";
           name = "Release";
-          command = "${pkgs.local.boatparty.meta.mainProgram} release";
+          command = "${pkgs.local.navgan.meta.mainProgram} release";
           icon = "configure";
           runOnWorktreeCreate = false;
           runOnSettle = true;
