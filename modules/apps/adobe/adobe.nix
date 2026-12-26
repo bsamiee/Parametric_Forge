@@ -135,9 +135,6 @@ in
       );
     in
     {
-
-      # --- [ACTIVATION]
-
       local.activationStamps.seedAcrobatJsPrefs.key = builtins.toJSON {
         inherit id retry jsPrefsData;
         script = builtins.readFile ./acrobat.js;
@@ -149,10 +146,11 @@ in
             (toString retry)
             "${jsPrefs}"
           ]
-        } || case $? in
-          ${toString retry}) _stamp_write=0 ;;
-          *) exit "$?" ;;
-        esac
+        } || {
+          _seed_status=$?
+          (( _seed_status == ${toString retry} )) || exit "$_seed_status"
+          _stamp_write=0
+        }
       '';
     };
 }
