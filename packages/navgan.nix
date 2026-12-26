@@ -1,9 +1,12 @@
 {
   buildPackages,
   fetchFromGitHub,
+  lib,
   makeRustPlatform,
   mkBuildToolchain,
   nix-update-script,
+  rustPlatform,
+  stdenv,
 }:
 let
   toolchain = mkBuildToolchain buildPackages { channel = "nightly-2026-12-17"; };
@@ -25,6 +28,7 @@ in
       hash = "sha256-fBHhAFvnVeHr9QyF5bcnQzMB5r1Enp/3tYfRQlz35UI=";
     };
     cargoHash = "sha256-Af9D8KNF9G3x2oOCxF5d6OLaC/6PrTRMf/i8MdvvnaI=";
+    nativeBuildInputs = lib.optional stdenv.hostPlatform.isDarwin rustPlatform.bindgenHook;
     buildType = "dist_fat_lto";
     cargoBuildFlags = [
       "--package"
