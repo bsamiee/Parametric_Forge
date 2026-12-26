@@ -190,7 +190,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 
 Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan reads `BOATPARTY_BOAT_API_KEY` from the managed session environment. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. The Boat CLI and SDKs read `BOAT_API_KEY`. Navgan reads the same credential as `BOATPARTY_BOAT_API_KEY`. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
 
@@ -203,7 +203,7 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
 - [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell holds it, and a host row replaces it
-- Hosts with `sandboxes` add `navgan release` at settle, and Macs among them run `dev-setup` in the background
+- Hosts with `sandboxes` run `/run/current-system/sw/bin/navgan release` at settle. Macs among them run `dev-setup` in the background
 - Linux hosts with `sandboxes` run nothing at creation, as a sandbox prepares itself at the first linked command
 
 Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
@@ -255,7 +255,7 @@ Derby exposes Atuin, the cache server, niks3 and OTLP ingest through public Trae
 
 GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby.
 
-Grafana and the telemetry stores use tailnet Services. Grafana's Compute, Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Grafana keeps its database in its runtime directory, so each start holds the provisioned dashboards and sources alone. Boat's export and Nx in sandboxes send to route `otlp` without a token, and keep the host they state. Navgan exports its spans and metrics over OTLP under the `boatparty` service name. Run counters and durations cover launched commands. Provisioning, serving and local work have separate spans. Every host reads Nix's own databases each five minutes for the lookups each binary cache answered and the paths it built or substituted. Each Linux host's collector reads the units systemd holds in their failed state. Derby reads 1Password's own count of requests against each limit every five minutes, and that read uses no request. The cache server counts its own requests by store, operation and outcome. Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events and spans of 10 ms or more. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
+Grafana and the telemetry stores use tailnet Services. Grafana's Compute, Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Grafana keeps its database in its runtime directory, so each start holds the provisioned dashboards and sources alone. Boat's export and Nx in sandboxes send to route `otlp` without a token, and keep the host they state. Navgan exports its spans and metrics over OTLP under the `boatparty` service name. Only launched runs contribute to run counters and duration histograms. The `boatparty.run` spans also cover serving, sessions and failures before launch. Provisioning, local hand-back and sharding have their own spans. Every host reads Nix's own databases each five minutes for the lookups each binary cache answered and the paths it built or substituted. Each Linux host's collector reads the units systemd holds in their failed state. Derby reads 1Password's own count of requests against each limit every five minutes, and that read uses no request. The cache server counts its own requests by store, operation and outcome. Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events and spans of 10 ms or more. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
 
 Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token through the upstream automatic uploader. Each host queues fetched sources and the outputs of derivations that neither refuse substitution nor prefer a local build, which leaves out its system, units and Home Manager files. For a build another host sent, the builder queues outputs of 64 MiB or more and the sender queues the rest.
 
@@ -268,7 +268,7 @@ Host rows with `sandboxes` run linked program names in Boat sandboxes, and rows 
 | [INDEX] | [ATTRIBUTE]    | [VALUE]                                                       |
 | :-----: | :------------- | :------------------------------------------------------------ |
 |  [01]   | `account`      | Tables of `account.toml` this host sets beyond Forge's values |
-|  [02]   | `startSeconds` | Longest start of one sandbox, `180` unset                     |
+|  [02]   | `startSeconds` | Extra time for agent commands, `180` seconds by default        |
 
 ```nix
 local.hosts.<host>.sandboxes.account.defaults.spares = 2;
@@ -279,7 +279,7 @@ local.hosts.<host>.sandboxes.account.defaults.spares = 2;
 - `sandboxes = { }` gives a host Forge's values alone
 - Navgan reads that file and keeps leases and helper locks in `~/.local/state/boatparty`. Configure the account in the host row
 - A waiting command can request a new worker when ready and incoming workers cannot serve it. `spares` controls how many previously used secondary workers can remain available for active checkouts
-- `acquire_wait_seconds` and `startSeconds` sum to one command wait per host
+- Navgan waits up to `acquire_wait_seconds` for a worker. Forge adds `startSeconds` to that wait when setting the agent command timeout
 - Claude Code takes that wait as `BASH_DEFAULT_TIMEOUT_MS` and Codex as `background_terminal_max_timeout`
 - Antigravity has no setting for command time
 

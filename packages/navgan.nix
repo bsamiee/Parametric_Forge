@@ -37,7 +37,10 @@ in
     ];
     env.CARGO_TARGET_DIR = "target";
     doCheck = false;
-    passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
+    passthru = {
+      systemExecutable = "/run/current-system/sw/bin/${finalAttrs.pname}";
+      updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
+    };
     meta = {
       description = "Run a Git checkout on Boat, stream the command and bring its changes back";
       homepage = "https://github.com/bsamiee/Rasm/tree/main/products/developer/boat/navgan";

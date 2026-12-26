@@ -60,7 +60,7 @@ in
         ++ lib.optional (host.sandboxes != null) {
           id = "release";
           name = "Release";
-          command = "${pkgs.local.navgan.meta.mainProgram} release";
+          command = "${pkgs.local.navgan.systemExecutable} release";
           icon = "configure";
           runOnWorktreeCreate = false;
           runOnSettle = true;
