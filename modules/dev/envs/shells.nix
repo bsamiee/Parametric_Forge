@@ -560,24 +560,36 @@ let
                   }
                   // lib.optionalAttrs (part ? check) { inherit (part) check; }
                 );
-              stated = lib.recursiveUpdate {
-                base.max_age_hours = 24;
-                sandbox.environment = sandbox.definition.project.name;
-                run = {
-                  env =
-                    sandboxVariables target.pkgs
-                    // every "variables"
-                    // {
-                      FLAKENV_CURRENT = "true";
-                      PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
-                      SHLVL = "2";
-                      XDG_CACHE_HOME = "$HOME/.cache";
+              stated =
+                let
+                  merged = lib.recursiveUpdate {
+                    base.max_age_hours = 24;
+                    sandbox.environment = sandbox.definition.project.name;
+                    run = {
+                      env =
+                        sandboxVariables target.pkgs
+                        // every "variables"
+                        // {
+                          FLAKENV_CURRENT = "true";
+                          PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
+                          SHLVL = "2";
+                          XDG_CACHE_HOME = "$HOME/.cache";
+                        };
+                      github_token = true;
+                      script = "flakenv exec --";
+                      shards = every "shards";
                     };
-                  github_token = true;
-                  script = "flakenv exec --";
-                  shards = every "shards";
+                  } sandbox.definition;
+                  cache = merged.run.env.XDG_CACHE_HOME or "$HOME/.cache";
+                in
+                merged
+                // {
+                  run = merged.run // {
+                    env = lib.mapAttrs (
+                      _: lib.replaceStrings [ "$XDG_CACHE_HOME" "\${XDG_CACHE_HOME}" ] [ cache cache ]
+                    ) merged.run.env;
+                  };
                 };
-              } sandbox.definition;
               sourceCalls =
                 lib.mergeAttrsList (lib.catAttrs "local" (lib.attrValues rows))
                 |> lib.mapAttrsToList (
