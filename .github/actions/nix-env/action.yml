@@ -36,7 +36,7 @@ runs:
                 "upload=\(.upload)",
                 "cache=\(.cache)",
                 "config<<END",
-                (.conf | .base, .runner, (select($ENV.STRICT == "true") | .strictEval), (.[$ENV.RUNNER_OS] // empty)),
+                (.conf | .base, (select($ENV.STRICT == "true") | .strictEval), (.[$ENV.RUNNER_OS] // empty)),
                 "END"
               ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
         - name: Install Nix

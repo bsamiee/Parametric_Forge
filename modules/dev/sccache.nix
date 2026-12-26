@@ -21,7 +21,7 @@ let
     pkgs:
     let
       inherit (pkgs.local.sccache.meta) mainProgram;
-      folder = "$HOME/.local/cache";
+      folder = "$HOME/.cache";
       server = "${mainProgram}-${
         builtins.substring 0 8 (baseNameOf (builtins.unsafeDiscardStringContext "${pkgs.local.sccache}"))
       }";
@@ -55,7 +55,7 @@ in
   local.sandboxVariables = pkgs: (sandbox pkgs).variables;
   local.sandboxServices = pkgs: (sandbox pkgs).services;
   local.sandboxIgnores = [
-    "/.local/cache/sccache/"
+    "/.cache/sccache/"
   ];
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

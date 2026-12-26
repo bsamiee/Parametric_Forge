@@ -4,9 +4,6 @@
   self,
   ...
 }:
-let
-  retire = "clean all --keep 0 --no-gc --no-gcroots";
-in
 {
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
@@ -69,14 +66,22 @@ in
           ]
           ++ lib.optional (remote && (!buildRemote || builder.name != name)) "--use-substitutes";
           peerOs = self."${peer.class}Configurations".${name}.config;
-          retirePeer = builtins.unsafeDiscardStringContext (lib.getExe peerOs.programs.nh.package);
+          cleanPeer =
+            if peer.homeManager then
+              "${
+                builtins.unsafeDiscardStringContext (
+                  lib.getExe peerOs.home-manager.users.${peer.user}.local.redeploy.package
+                )
+              } clean"
+            else
+              "${builtins.unsafeDiscardStringContext (lib.getExe peerOs.programs.nh.package)} clean all --keep 0 --optimise";
           login = "${deployUser peer}@${peer.fqdn}";
           post =
             if remote then
-              "run_child ssh -n -oControlMaster=no -oControlPath=none ${
+              "run_child ssh -n ${
                 lib.escapeShellArgs [
                   "${if peer.homeManager then peer.user else deployUser peer}@${peer.fqdn}"
-                  "readlink /run/current-system && ${retirePeer} ${retire}"
+                  "readlink /run/current-system && ${cleanPeer}"
                 ]
               }"
             else
@@ -106,7 +111,6 @@ in
       jobs =
         cleaners
         // lib.optionalAttrs isDarwin {
-          generations = "${nh} ${retire}";
           brew = ''
             brew update --quiet
             Casks.upgrade
@@ -247,8 +251,8 @@ in
 
           retire_local() {
             readlink /run/current-system || return
-            ${lib.optionalString isDarwin "(( ! upgrade )) || { Jobs.run generations brew mas xcode; return; }"}
-            run_child ${nh} ${retire}
+            ${lib.optionalString isDarwin "(( ! upgrade )) || Jobs.run brew mas xcode || return"}
+            clean
           }
           Cmd.pins() {
             (( ! $# )) || { Cmd.help >&2; return 64; }

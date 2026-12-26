@@ -54,7 +54,6 @@ let
   # --- [SSH] ----------------------------------------------------------------------------
 
   sshOptions = [
-    "ControlPath=none"
     "ServerAliveInterval=5"
   ];
   deploySshOpts = lib.cli.toCommandLineGNU { } { o = sshOptions; };

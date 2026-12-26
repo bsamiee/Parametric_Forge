@@ -91,6 +91,9 @@
           };
         };
       };
+      virtualisation.docker.daemon.settings.data-root = lib.mkIf (
+        homeDisk != null && config.virtualisation.docker.enable
+      ) "/home/var/lib/docker";
       fileSystems = lib.mkIf (homeDisk != null && !config.boot.tmp.useTmpfs) (
         lib.genAttrs [ "/tmp" "/var/tmp" ] (path: {
           device = "/home${path}";

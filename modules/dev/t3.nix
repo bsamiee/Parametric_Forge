@@ -45,6 +45,21 @@ let
         asghar = "Asghar";
       };
 
+  # --- [DESKTOP_MCPS] -------------------------------------------------------------------
+
+  desktopMcpServers = [
+    "plugin:adobe:atelier"
+    "plugin:blender:blender"
+    "plugin:blender:mcp-for-blender"
+    "plugin:cpp:unreal-mcp"
+    "plugin:media:voicebox"
+    "plugin:rhino:rhino-mcp-platform"
+    "plugin:tool:airtable"
+    "plugin:tool:parallels"
+    "plugin:tool:rasad"
+    "plugin:tool:raycast"
+  ];
+
   # --- [SERVICE_ENVIRONMENT] ------------------------------------------------------------
 
   tokens = [
@@ -107,112 +122,120 @@ in
 
         # --- [DEFINITIONS]
 
-        config.local.t3.settings = lib.mapAttrs (_: value: { inherit value; }) {
+        config.local.t3.settings = lib.mapAttrs (_: value: { inherit value; }) (
+          {
 
-          # --- [WORKTREES]
+            # --- [IDENTITY]
 
-          addProjectBaseDirectory = host.devRoot;
-          worktreesDirectory = "${host.devRoot}/.worktrees/t3";
-          defaultThreadEnvMode = "worktree";
-          fastWorktreeCheckout = true;
-          worktreeCleanup = {
-            mode = "custom";
-            rules = {
-              worktreeKeepWhen = "uncommitted-changes";
-              worktreeAfterDays = null;
-              worktreeSettledAfterDays = 0;
-              worktreeOnMerge = true;
-              worktreeOnDelete = true;
-              worktreeUnchanged = true;
+            environmentName = host.name;
+
+            # --- [WORKTREES]
+
+            addProjectBaseDirectory = host.devRoot;
+            worktreesDirectory = "${host.devRoot}/.worktrees/t3";
+            defaultThreadEnvMode = "worktree";
+            fastWorktreeCheckout = true;
+            worktreeCleanup = {
+              mode = "custom";
+              rules = {
+                worktreeKeepWhen = "uncommitted-changes";
+                worktreeAfterDays = null;
+                worktreeSettledAfterDays = 0;
+                worktreeOnMerge = true;
+                worktreeOnDelete = true;
+                worktreeUnchanged = true;
+              };
             };
-          };
-          "storageCleanup.browserArtifactsAfterDays" = 7;
-          "storageCleanup.logsAfterDays" = 1;
+            "storageCleanup.browserArtifactsAfterDays" = 7;
+            "storageCleanup.logsAfterDays" = 1;
 
-          # --- [POWER]
+            # --- [POWER]
 
-          keepAwakeWhileAgentsWork = !lib.elem "server" host.roles;
-          "backgroundActivity.profile" = "performance";
+            keepAwakeWhileAgentsWork = !lib.elem "server" host.roles;
+            "backgroundActivity.profile" = "performance";
 
-          # --- [THREADS]
+            # --- [THREADS]
 
-          idleCompaction = "beforeCacheExpires";
-          backgroundCompactionEnabled = true;
-          deleteOldToolCalls = true;
-          snoozeLimitedThreads = true;
-          autoResumeLimitedThreads = true;
-          promptSuggestionsEnabled = false;
-          threadGroupsEnabled = true;
-          workflowsEnabled = true;
-          sidebarAutoSettleKeepPullRequests = true;
+            idleCompaction = "beforeCacheExpires";
+            backgroundCompactionEnabled = true;
+            deleteOldToolCalls = true;
+            snoozeLimitedThreads = true;
+            autoResumeLimitedThreads = true;
+            promptSuggestionsEnabled = false;
+            threadGroupsEnabled = true;
+            workflowsEnabled = true;
+            sidebarAutoSettleKeepPullRequests = true;
 
-          # --- [MODELS]
+            # --- [MODELS]
 
-          defaultModelSelection = {
-            instanceId = "codex";
-            model = "gpt-6.3-astra";
-            options = [
-              {
-                id = "reasoningEffort";
-                value = "xhigh";
+            defaultModelSelection = {
+              instanceId = "codex";
+              model = "gpt-6.3-astra";
+              options = [
+                {
+                  id = "reasoningEffort";
+                  value = "xhigh";
+                }
+                {
+                  id = "serviceTier";
+                  value = "default";
+                }
+                {
+                  id = "cyberAccessProgram";
+                  value = "standard";
+                }
+              ];
+            };
+            fallbackModelSelection = {
+              instanceId = "claudeAgent";
+              model = "claude-opus-5-6";
+              options = [
+                {
+                  id = "effort";
+                  value = "high";
+                }
+              ];
+            };
+            textGenerationModelSelection = {
+              instanceId = "claudeAgent";
+              model = "claude-sonnet-5-6";
+            };
+
+            # --- [PROVIDERS]
+
+            autoUpdateProviders = true;
+            providerInstances = lib.mapAttrs (
+              _: instance:
+              instance
+              // {
+                enabled = true;
+                usageAccess = "allowed";
               }
-              {
-                id = "serviceTier";
-                value = "default";
-              }
-              {
-                id = "cyberAccessProgram";
-                value = "standard";
-              }
-            ];
-          };
-          fallbackModelSelection = {
-            instanceId = "claudeAgent";
-            model = "claude-opus-5-6";
-            options = [
-              {
-                id = "effort";
-                value = "high";
-              }
-            ];
-          };
-          textGenerationModelSelection = {
-            instanceId = "claudeAgent";
-            model = "claude-sonnet-5-6";
-          };
+            ) instances;
+            secretProviders.onepassword = {
+              kind = "one_password";
+              label = "1Password";
+              config.account = secrets.account;
+            };
 
-          # --- [PROVIDERS]
+            # --- [DEVICES]
 
-          autoUpdateProviders = true;
-          usageHistoryRetentionDays = "unlimited";
-          providerInstances = lib.mapAttrs (
-            _: instance:
-            instance
-            // {
-              enabled = true;
-              usageAccess = "allowed";
-            }
-          ) instances;
-          secretProviders.onepassword = {
-            kind = "one_password";
-            label = "1Password";
-            config.account = "my.1password.com";
-          };
-
-          # --- [DEVICES]
-
-          enableDeviceSupport = true;
-          enableAgentDeviceAccess = true;
-          deviceHosts =
-            lib.attrValues hosts
-            |> lib.filter (peer: peer.class == "darwin" && peer.name != host.name)
-            |> map (peer: {
-              kind = "ssh";
-              id = peer.name;
-              label = peer.name;
-              target = peer.name;
-            });
-        };
+            enableDeviceSupport = true;
+            enableAgentDeviceAccess = true;
+            deviceHosts =
+              lib.attrValues hosts
+              |> lib.filter (peer: peer.class == "darwin" && peer.name != host.name)
+              |> map (peer: {
+                kind = "ssh";
+                id = peer.name;
+                label = peer.name;
+                target = peer.name;
+              });
+          }
+          // lib.optionalAttrs (host.class != "darwin") {
+            disabledAgentMcpServers = desktopMcpServers;
+          }
+        );
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------

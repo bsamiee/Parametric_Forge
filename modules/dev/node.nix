@@ -20,7 +20,26 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.redeploy.cleaners = {
-        node = "[[ ! -d ${lib.escapeShellArg compileCache} ]] || ${lib.getExe pkgs.fd} --type file --hidden --no-ignore --changed-before 30d . ${lib.escapeShellArg compileCache} --exec-batch rm -f --";
+        node = ''
+          shopt -s nullglob
+          for dir in ${lib.escapeShellArg compileCache}/v*; do
+            [[ ''${dir##*/} == v${pkgs.local.nodejs.version}-* ]] || rm -rf -- "$dir"
+          done
+        '';
+        npm = "rm -rf -- ${lib.escapeShellArg "${xdg.cacheHome}/npm"}";
+        nx = ''
+          shopt -s nullglob
+          for dir in ${lib.escapeShellArg "${config.home.homeDirectory}/.nx"}/*; do
+            [[ -d $dir/roots ]] || continue
+            alive=0
+            for root in "$dir"/roots/*; do
+              [[ -d $(<"$root") ]] || { rm -f -- "$root"; continue; }
+              alive=1
+            done
+            (( alive )) || { rm -rf -- "$dir"; continue; }
+            rm -rf -- "$dir/cache"
+          done
+        '';
         pnpm = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${
           lib.concatMapAttrsStringSep " " (name: value: "${name}=${lib.escapeShellArg value}") (
             settings // { PNPM_CONFIG_STORE_DIR = storeDir; }

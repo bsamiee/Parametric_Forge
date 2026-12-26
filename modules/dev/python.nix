@@ -29,20 +29,23 @@
 
       local.redeploy.cleaners.uv = ''
         shopt -s nullglob
-        local cache verb
-        local -a held=()
-        declare -A live=()
-        mapfile -t held < <(
+        local cache token activate
+        declare -A live=( [${lib.escapeShellArg uvCache}]=1 )
+        while IFS= read -r token; do
+          live[${lib.escapeShellArg "${xdg.cacheHome}/"}$token]=1
+        done < <(
           readlink /nix/var/nix/gcroots/auto/* |
-            ${lib.getExe pkgs.jq} -Rr 'capture("^(?<root>.+)/\\.cache/${flakenv.meta.mainProgram}/(?<shell>[^/]+)/(shell|native-[0-9]+-link)$") | "\(.root)\t\(.shell)"' |
-            parallel --colsep '\t' ${lib.getExe flakenv} exec --root '{1}' --dev-shell '{2}' -- printenv UV_CACHE_DIR
+            ${lib.getExe pkgs.jq} -Rr 'select(test("/\\.cache/${flakenv.meta.mainProgram}/[^/]+/shell$")) | "\(.)/activate"' |
+            while IFS= read -r activate; do
+              [[ -r $activate ]] || continue
+              ${lib.getExe pkgs.ripgrep} --no-filename --only-matching 'uv-abi/[0-9a-f]+' "$activate" || :
+            done | sort -u
         )
-        for cache in ${lib.escapeShellArg uvCache} "''${held[@]}"; do live[$cache]=1; done
-        for cache in ${lib.escapeShellArg uvCache} ${lib.escapeShellArg xdg.cacheHome}/uv-abi/*; do
+        for cache in ${lib.escapeShellArg uvCache} ${lib.escapeShellArg "${xdg.cacheHome}/uv-abi"}/*; do
           [[ -d $cache ]] || continue
-          [[ -v live[$cache] ]] && verb=prune || verb=clean
+          [[ -v live[$cache] ]] || { rm -rf -- "$cache"; continue; }
           ${lib.getExe config.programs.uv.package} --directory ${lib.escapeShellArg config.home.homeDirectory} \
-            --cache-dir "$cache" cache "$verb"
+            --cache-dir "$cache" cache prune
         done
       '';
 

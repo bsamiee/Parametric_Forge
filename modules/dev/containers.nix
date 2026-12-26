@@ -101,11 +101,18 @@ in
     {
       config,
       lib,
+      osConfig,
       pkgs,
       pkgFor,
       ...
     }:
     {
+
+      # --- [DEFINITIONS]
+
+      local.redeploy.cleaners = lib.optionalAttrs (osConfig.virtualisation.docker.enable or false) {
+        docker = "${lib.getExe osConfig.virtualisation.docker.package} system prune -af --volumes >/dev/null && ${lib.getExe osConfig.virtualisation.docker.package} builder prune -af >/dev/null";
+      };
 
       # --- [PACKAGES]
 

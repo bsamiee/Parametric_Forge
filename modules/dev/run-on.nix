@@ -175,7 +175,7 @@ in
             record=$(git rev-parse --path-format=absolute --git-path "run-on-$system")
             remote=$machine:$folder/$repository pool=$folder/.worktrees/${host.name}/$repository-checkouts
             trap 'rm -f "''${index-}"; [[ -z ''${ref-} ]] || git push --quiet --no-verify "$remote" ":$ref" ":$ref-base" 2>/dev/null || :' EXIT
-            reach() { ssh -o ControlMaster=no -o ControlPath=none "$machine" "exec sudo -nE launchctl asuser \$UID sudo -nEu \$USER env BASH_ENV=\$BASH_ENV bash -c ''${1@Q} run-on ''${*:2}"; }
+            reach() { ssh "$machine" "exec sudo -nE launchctl asuser \$UID sudo -nEu \$USER env BASH_ENV=\$BASH_ENV bash -c ''${1@Q} run-on ''${*:2}"; }
             send() {
               index=$(mktemp)
               cp "$(git rev-parse --path-format=absolute --git-path index)" "$index"

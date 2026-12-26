@@ -227,7 +227,6 @@ in
               NH_NO_CHECKS
               NH_NO_VALIDATE
               NIX_PATH
-              NIX_SSHOPTS
               ;
 
             # --- [SHELL_AND_CLI]

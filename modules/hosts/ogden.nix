@@ -27,23 +27,7 @@
     os = [
       {
         boot.kernelModules = [ "kvm-amd" ];
-        nix.settings = {
-          min-free = "100G";
-          max-free = "200G";
-        };
         hardware.cpu.amd.updateMicrocode = true;
-        local.t3.settings.disabledAgentMcpServers.value = [
-          "plugin:adobe:atelier"
-          "plugin:blender:blender"
-          "plugin:blender:mcp-for-blender"
-          "plugin:cpp:unreal-mcp"
-          "plugin:media:voicebox"
-          "plugin:rhino:rhino-mcp-platform"
-          "plugin:tool:airtable"
-          "plugin:tool:parallels"
-          "plugin:tool:rasad"
-          "plugin:tool:raycast"
-        ];
       }
     ];
   };

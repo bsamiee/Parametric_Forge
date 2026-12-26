@@ -54,6 +54,10 @@ in
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local.secrets = {
+    account = mkOption {
+      type = types.str;
+      default = "my.1password.com";
+    };
     vault = mkOption { type = types.str; };
     refs = mkOption {
       type = types.attrsOf (
@@ -220,7 +224,7 @@ in
                     host.homeManager && !config.home-manager.startAsUserService
                   ) "home-manager-${utils.escapeSystemdPath user.username}";
                   changeDetection.hashFile = "/run/opnix/secret-hashes.json";
-                  polling.enable = true;
+                  polling.enable = false;
                 };
               }
             ];

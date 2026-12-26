@@ -80,7 +80,7 @@ let
         IdentityAgent none
     ''
     + lib.optionalString (source.class != "windows") ''
-      Match !sessiontype subsystem,none !command "rsync --server*"
+      Match localuser ${source.user} sessiontype shell
         ControlMaster auto
         ControlPath /tmp/ssh-%i-%C
         ControlPersist 10m
@@ -127,7 +127,6 @@ in
         programs.ssh.extraConfig =
           lib.optionalString (builderHosts != [ ]) ''
             Match localuser root originalhost ${lib.concatStringsSep "," builderHosts}
-              ControlPath none
               ServerAliveInterval 5
           ''
           + lib.optionalString (config.local.host.class == "nixos") ''

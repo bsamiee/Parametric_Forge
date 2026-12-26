@@ -159,7 +159,14 @@ in
 
   dotnet = {
     manifests = [ "global.json" ];
-    sandbox = _: { stores = lib.optional (exists "Directory.Packages.props") "$HOME/.nuget/packages"; };
+    sandbox = _: {
+      stores = lib.optional (exists "Directory.Packages.props") "$XDG_CACHE_HOME/nuget/packages";
+      variables = {
+        NUGET_HTTP_CACHE_PATH = "$XDG_CACHE_HOME/nuget/http-cache";
+        NUGET_PLUGINS_CACHE_PATH = "$XDG_CACHE_HOME/nuget/plugins-cache";
+        NUGET_SCRATCH = "$XDG_CACHE_HOME/nuget/scratch";
+      };
+    };
     local.dotnet = [
       "--info"
       "--list-sdks"
@@ -185,6 +192,15 @@ in
         LANGUAGE = null;
       }
       // lib.optionalAttrs isDarwin { MSBUILDDISABLENODEREUSE = "1"; };
+      setup = lib.optionalAttrs (exists "Directory.Packages.props") {
+        nuget-config.run = ''
+          config=''${DOTNET_CLI_HOME:-$HOME}/.nuget/NuGet/config/packages-folder.config
+          [[ -e $config ]] || {
+            mkdir -p -- "''${config%/*}"
+            printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration><config><add key="globalPackagesFolder" value="%s/nuget/packages"/></config></configuration>\n' "$XDG_CACHE_HOME" >"$config"
+          }
+        '';
+      };
     };
   };
 
@@ -233,7 +249,7 @@ in
         (if locked then "" else null)
       ];
       settings.PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
-      store = "$HOME/.local/share/pnpm";
+      store = "$XDG_CACHE_HOME/pnpm";
       manifests = "git ls-files -z -- package.json '*/package.json'";
     in
     {

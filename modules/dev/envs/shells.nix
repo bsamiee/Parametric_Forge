@@ -571,7 +571,7 @@ let
                       FLAKENV_CURRENT = "true";
                       PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
                       SHLVL = "2";
-                      XDG_CACHE_HOME = "$HOME/.local/cache";
+                      XDG_CACHE_HOME = "$HOME/.cache";
                     };
                   github_token = true;
                   script = "flakenv exec --";

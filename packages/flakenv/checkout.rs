@@ -443,7 +443,22 @@ impl<'a> Checkout<'a> {
         let activation = format!("{shell}.activation");
         fs::create_dir_all(&folder).map_err(at(&folder))?;
         run((self.nix("build").arg("--out-link").arg(&link)).arg(activation))
-            .map(drop)
+            .map(|_| {
+                let stale = fs::read_dir(&folder)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| {
+                                name == "native"
+                                    || (name.starts_with("native-") && name.ends_with("-link"))
+                            })
+                    });
+                stale.for_each(|path| _ = fs::remove_file(path));
+            })
             .or_else(|_| {
                 let profile = folder.join("native");
                 let script = run((self.nix("print-dev-env").arg("--profile"))

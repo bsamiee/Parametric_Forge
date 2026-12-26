@@ -52,7 +52,7 @@
         local.redeploy.cleaners = {
           roslyn = ''
             compilers=(${dotnetSdk}/share/dotnet/sdk/*/Roslyn/bincore/VBCSCompiler.dll)
-            ${lib.getExe dotnetSdk} "''${compilers[-1]}" "-purgecache:$(date --utc --date='30 days ago' +%FT%TZ)"
+            ${lib.getExe dotnetSdk} "''${compilers[-1]}" "-purgecache:$(date -u +%FT%TZ)"
           '';
           workloads = ''
             [[ -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || exit 0

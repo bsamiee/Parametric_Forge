@@ -74,10 +74,6 @@ in
         max-jobs = "auto";
         max-substitution-jobs = 64;
       };
-      runner = {
-        min-free = 2 * 1024 * 1024 * 1024;
-        max-free = 6 * 1024 * 1024 * 1024;
-      };
       strictEval = {
         allow-import-from-derivation = false;
         abort-on-warn = true;
@@ -225,8 +221,6 @@ in
           post-build-hook = lib.mkForce (lib.getExe publishOutputs);
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
-          min-free = lib.mkDefault "10G";
-          max-free = lib.mkDefault "30G";
           max-jobs = host.jobs;
           cores = lib.mkIf (host.cores != null) host.cores;
           warn-large-path-threshold = largePath;
@@ -245,7 +239,6 @@ in
       config.environment.variables = {
         NH_NO_CHECKS = "1";
         NH_NO_VALIDATE = "1";
-        NIX_SSHOPTS = "-oControlPath=none";
       }
       // lib.optionalAttrs host.homeManager { NH_ELEVATION_STRATEGY = "passwordless"; };
     };

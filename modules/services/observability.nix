@@ -78,7 +78,7 @@ let
     "compiler\\\\.cache\\\\."
     "cache\\\\."
     "http\\\\.server\\\\.request\\\\.duration"
-    "t3_"
+    "t3_(server_resident_bytes|otlp_export_attempt_failures_total|runs_total|run_queue_wait)"
     "process\\\\.(cpu\\\\.time|memory\\\\.usage)"
     "otelcol_(process_uptime|exporter_(enqueue|send)_failed_)"
   ];
@@ -97,7 +97,12 @@ let
     lib.mapAttrs (
       signal: receivers: {
         inherit receivers;
-        processors = processors ++ lib.optionals (signal == "metrics") [ "resource/metrics" ];
+        processors =
+          processors
+          ++ lib.optionals (signal == "metrics") [
+            "transform/metrics"
+            "resource/metrics"
+          ];
         exporters = [ sinks.${signal} ];
       }
     );
@@ -170,6 +175,9 @@ let
             action = "upsert";
           }
         ];
+        "transform/metrics".metric_statements = [
+          ''set(datapoint.attributes["host.image.version"], resource.attributes["host.image.version"]) where metric.name == "system.uptime" and resource.attributes["host.image.version"] != nil''
+        ];
         "resource/metrics".attributes =
           map
             (key: {
@@ -177,6 +185,7 @@ let
               action = "delete";
             })
             [
+              "host.image.version"
               "service.instance.id"
               "process.pid"
               "process.creation.time"

@@ -3,7 +3,6 @@
   "conf": {
     "base": "builders-use-substitutes = true\nexperimental-features = nix-command flakes pipe-operators\nextra-substituters = https://nix-cache.parametric-arsenal.cloud?priority=45\nextra-trusted-public-keys = nix-cache.parametric-arsenal.cloud-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=\nfallback = true\nflake-registry = \nhttp-connections = 64\nhttp3 = true\nkeep-build-log = false\nkeep-going = true\nlint-short-path-literals = warn\nlint-url-literals = warn\nmax-jobs = auto\nmax-silent-time = 1800\nmax-substitution-jobs = 64\nnarinfo-cache-negative-ttl = 60\nnarinfo-cache-positive-ttl = 3600\nwarn-dirty = false\n",
     "macOS": "sandbox = relaxed\n",
-    "runner": "max-free = 6442450944\nmin-free = 2147483648\n",
     "strictEval": "abort-on-warn = true\nallow-import-from-derivation = false\nlint-short-path-literals = fatal\nlint-url-literals = fatal\n"
   },
   "upload": "https://niks3.parametric-arsenal.cloud",
