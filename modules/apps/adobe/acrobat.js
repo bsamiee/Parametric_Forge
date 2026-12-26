@@ -1,45 +1,34 @@
-ObjC.import("AppKit");
+ObjC.import('AppKit');
+ObjC.import('stdlib');
+ObjC.bindFunction('CFPreferencesCopyMultiple', ['id', ['id', 'id', 'id', 'id']]);
+ObjC.bindFunction('CFPreferencesSetValue', ['void', ['id', 'id', 'id', 'id', 'id']]);
+ObjC.bindFunction('CFPreferencesSynchronize', ['bool', ['id', 'id', 'id']]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-ObjC.bindFunction("CFPreferencesCopyValue", ["id", ["id", "id", "id", "id"]]);
-ObjC.bindFunction("CFPreferencesSetValue", ["void", ["id", "id", "id", "id", "id"]]);
-ObjC.bindFunction("CFPreferencesSynchronize", ["bool", ["id", "id", "id"]]);
-ObjC.bindFunction("exit", ["void", ["int"]]);
-
-const nil = (value) => !value || value.isNil();
-const table = (value) => !nil(value) && value.isKindOfClass($.NSDictionary);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 globalThis.run = ([domain, retry, seedFile]) => {
-    const scope = [$(domain), $("kCFPreferencesCurrentUser"), $("kCFPreferencesAnyHost")];
-    const root = $("DC");
-    const read = () => $.CFPreferencesCopyValue(root, ...scope);
-    const settled = () =>
-        Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier(scope[0]).count) === 0 && $.CFPreferencesSynchronize(...scope);
-    const commit = (updated) => {
-        $.CFPreferencesSetValue(root, updated, ...scope);
-        return $.CFPreferencesSynchronize(...scope) || $.exit(1);
+    const scope = [$(domain), ObjC.castRefToObject($.kCFPreferencesCurrentUser), ObjC.castRefToObject($.kCFPreferencesAnyHost)];
+    const seed = $.NSDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(seedFile), null);
+    const snapshot = () => {
+        const idle = Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier(domain).count) === 0;
+        const current = idle && $.CFPreferencesSynchronize(...scope) && $.CFPreferencesCopyMultiple(seed.allKeys, ...scope);
+        return current.js ?? $.exit(Number(retry));
     };
-    const seeded = (existing) => {
-        const err = Ref();
-        const js = $.NSMutableDictionary.dictionaryWithContentsOfURLError($.NSURL.fileURLWithPath(seedFile), err);
-        return nil(js) ? undefined : nil(existing) ? js : (js.addEntriesFromDictionary(existing), js);
-    };
-    const replaced = (dc, js) => {
-        const updated = dc.mutableCopy;
-        updated.setObjectForKey(js, "JSPrefs");
-        return updated;
-    };
-    const dc = settled() ? read() : undefined;
-    const existing = table(dc) ? dc.objectForKey("JSPrefs") : undefined;
-    const js = table(dc) && (nil(existing) || table(existing)) ? seeded(existing) : undefined;
-    return nil(dc)
-        ? $.exit(Number(retry))
-        : nil(js) || js.isEqual(existing)
-          ? undefined
-          : settled() && dc.isEqual(read())
-            ? commit(replaced(dc, js))
-            : $.exit(Number(retry));
+    const initial = snapshot();
+    Object.entries(seed.js ?? {})
+        .map(([key, groups]) => ({ key, groups, stored: initial[key] ?? $.exit(Number(retry)) }))
+        .filter(({ stored }) => stored.isKindOfClass($.NSDictionary))
+        .map(({ key, groups, stored }) => {
+            const existing = stored.js;
+            const additions = Object.entries(groups.js)
+                .filter(([name]) => existing[name]?.isKindOfClass($.NSDictionary) !== false)
+                .map(([name, settings]) => [name, $({ ...settings.js, ...existing[name]?.js })]);
+            return { key, stored, updated: $({ ...existing, ...Object.fromEntries(additions) }) };
+        })
+        .filter(({ stored, updated }) => !stored.isEqual(updated))
+        .forEach(({ key, stored, updated }) => {
+            stored.isEqual(snapshot()[key]) || $.exit(Number(retry));
+            $.CFPreferencesSetValue($(key), updated, ...scope);
+            $.CFPreferencesSynchronize(...scope) || $.exit(1);
+        });
 };

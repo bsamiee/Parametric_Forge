@@ -11,6 +11,10 @@ insert_final_newline = true
 max_line_length = 150
 trim_trailing_whitespace = true
 
+[*.js]
+max_line_length = 320
+quote_type = single
+
 [*.nix]
 indent_size = 2
 

@@ -1,61 +1,48 @@
-ObjC.import("Foundation");
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-ObjC.bindFunction("_MDSetExclusion", ["int", ["id", "int"]]);
-
-const fm = $.NSFileManager.defaultManager;
+ObjC.import('Foundation');
+ObjC.bindFunction('_MDSetExclusion', ['int', ['id', 'int']]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const key = (path) => path.replace(/\/+$/, "").normalize("NFC");
-
-const isDirectory = (path) => ObjC.deepUnwrap(fm.attributesOfItemAtPathError(path, null))?.NSFileType === "NSFileTypeDirectory";
-
-const isIndexable = (path) => path !== "" && !path.split("/").some((part) => part.startsWith(".") || part.endsWith(".noindex"));
-
-const isQueueable = (path) => {
-    const size = Number($(path).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding)) + 1;
-    return size <= 0x400 && (size & 0x80) === 0;
+const failed = (message) => {
+    throw new Error(message);
 };
 
-const outermost = (volume, paths) =>
-    [...new Set(paths.map(key))]
-        .filter((path) => isIndexable(path) && isQueueable(volume + path))
-        .sort((a, b) => a.length - b.length)
-        .reduce((kept, path) => (kept.some((parent) => path.startsWith(`${parent}/`)) || !isDirectory(path) ? kept : [...kept, path]), []);
-
-const exclusions = (xml) => {
-    const error = Ref();
-    const plist = ObjC.deepUnwrap(
-        $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError($(xml).dataUsingEncoding($.NSUTF8StringEncoding), 0, null, error),
-    );
-    return plist == null
-        ? (() => {
-              throw new Error(`spotlight-exclusions: volume plist | ${error[0] ? ObjC.unwrap(error[0].localizedDescription) : "invalid plist"}`);
-          })()
-        : (plist.Exclusions ?? []);
+const entries = (paths) => {
+    const trimmed = paths.values().map((path) => path.replace(/(?<!\/)\/+$/v, ''));
+    return new Map(trimmed.map((path) => [path.normalize(), path]));
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-globalThis.run = ([volume, volumePlist, ...paths]) => {
-    const stored = [...new Map(exclusions(volumePlist).map((path) => [key(path), path.replace(/\/+$/, "")])).entries()];
-    const storedKeys = new Set(stored.map(([normalized]) => normalized));
-    const desired = outermost(volume, paths);
-    const desiredKeys = new Set(desired);
-    const changes = [
-        ...desired.filter((path) => !storedKeys.has(path)).map((path) => [path, 1]),
-        ...stored
-            .filter(([normalized, path]) => !desiredKeys.has(normalized) && isQueueable(volume + path) && isDirectory(path))
-            .map(([, path]) => [path, 0]),
-    ].map(([path, exclude]) => ({ path, exclude, status: $._MDSetExclusion($(path), exclude) }));
-    const failures = changes.filter(({ status }) => status !== 0);
-    return failures.length > 0
-        ? (() => {
-              throw new Error(
-                  failures.map(({ path, exclude, status }) => `spotlight-exclusions: ${exclude ? "add" : "remove"} ${path} | ${status}`).join("\n"),
-              );
-          })()
-        : `spotlight-exclusions: ${changes.filter(({ exclude }) => exclude).length} added, ${changes.filter(({ exclude }) => !exclude).length} removed`;
+globalThis.run = ([volume, xml, ...paths]) => {
+    const files = $.NSFileManager.defaultManager;
+    const folder = $.NSFileTypeDirectory;
+    const encoding = $.NSUTF8StringEncoding;
+    const error = $();
+    const plist = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError($(xml).dataUsingEncoding(encoding), $.NSPropertyListImmutable, null, error);
+    const state = ObjC.deepUnwrap(plist) ?? failed(`spotlight-exclusions: volume plist | ${error.localizedDescription?.js ?? 'invalid plist'}`);
+    const stored = entries(state.Exclusions ?? []);
+    const queueable = (path) => {
+        const full = volume + path;
+        const size = 1 + (full.match(/^[\p{ASCII}]*$/v)?.[0].length ?? Number($(full).lengthOfBytesUsingEncoding(encoding)));
+        return size <= 0x400 && (size & 0x80) === 0;
+    };
+    const observed = new Map();
+    const directory = (path) => observed.getOrInsertComputed(path, (name) => files.attributesOfItemAtPathError(name, null).fileType?.isEqual(folder));
+    const desired = entries(paths).keys();
+    const eligible = new Set(desired.filter((path) => path && !/(?:^|\/)\.|\.noindex(?:\/|$)/v.test(path) && queueable(path)));
+    const covers = (parent) => eligible.has(parent) && directory(parent);
+    const covered = (path) => path.matchAll(/\//gv).some(({ index }) => covers(path.slice(0, index)));
+    const selected = [...eligible].filter((path) => !covered(path) && directory(path));
+    const roots = new Set(selected.sort((left, right) => left.length - right.length));
+    const added = roots.difference(stored);
+    const removed = [...stored].filter(([key, path]) => !roots.has(key) && queueable(path) && directory(path)).map(([, path]) => path);
+
+    const apply = (items, flag, action) => {
+        const results = Array.from(items, (path) => ({ path, status: $._MDSetExclusion($(path), flag) }));
+        return results.filter(({ status }) => status !== 0).map(({ path, status }) => `spotlight-exclusions: ${action} ${path} | ${status}`);
+    };
+    const failures = [...apply(added, 1, 'add'), ...apply(removed, 0, 'remove')];
+    failures.length === 0 || failed(failures.join('\n'));
+    return `spotlight-exclusions: ${added.size} added, ${removed.length} removed`;
 };

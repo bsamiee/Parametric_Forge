@@ -125,18 +125,11 @@ in
     }:
     let
       inherit (config.local.applications.acrobat) id;
-      acrobatPlist = "${config.home.homeDirectory}/Library/Preferences/${id}.plist";
       retry = 75;
-      jsPrefsData = {
-        EnableDebugger = [
-          0
-          true
-        ];
-        ConsoleInput = [
-          0
-          true
-        ];
-      };
+      jsPrefsData.DC.JSPrefs = lib.genAttrs [ "EnableDebugger" "ConsoleInput" ] (_: [
+        0
+        true
+      ]);
       jsPrefs = pkgs.writeText "acrobat-js-prefs.plist" (
         lib.generators.toPlist { escape = true; } jsPrefsData
       );
@@ -150,20 +143,16 @@ in
         script = builtins.readFile ./acrobat.js;
       };
       home.activation.seedAcrobatJsPrefs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        if [[ ! -f ${lib.escapeShellArg acrobatPlist} ]]; then
-          _stamp_write=0
-        else
-          run /usr/bin/osascript -l JavaScript ${./acrobat.js} ${
-            lib.escapeShellArgs [
-              id
-              (toString retry)
-              "${jsPrefs}"
-            ]
-          } || case $? in
-            ${toString retry}) _stamp_write=0 ;;
-            *) exit "$?" ;;
-          esac
-        fi
+        run /usr/bin/osascript -l JavaScript ${./acrobat.js} ${
+          lib.escapeShellArgs [
+            id
+            (toString retry)
+            "${jsPrefs}"
+          ]
+        } || case $? in
+          ${toString retry}) _stamp_write=0 ;;
+          *) exit "$?" ;;
+        esac
       '';
     };
 }
