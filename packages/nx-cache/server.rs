@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, HttpBody};
-use axum::extract::{MatchedPath, Path, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -64,16 +64,15 @@ impl AppState {
 pub(crate) fn router(state: Arc<AppState>) -> Router {
     let entry = |key: fn(String) -> Result<Key, CacheError>| {
         get(
-            move |State(state): State<Arc<AppState>>,
-                  route: MatchedPath,
-                  Path(raw): Path<String>| { read(state, route, key(raw)) },
+            move |State(state): State<Arc<AppState>>, Path(raw): Path<String>| {
+                read(state, key(raw))
+            },
         )
         .put(
             move |State(state): State<Arc<AppState>>,
-                  route: MatchedPath,
                   headers: HeaderMap,
                   Path(raw): Path<String>,
-                  body: Body| write(state, route, headers, key(raw), body),
+                  body: Body| write(state, headers, key(raw), body),
         )
     };
     Router::new()
@@ -85,12 +84,8 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn read(
-    state: Arc<AppState>,
-    route: MatchedPath,
-    key: Result<Key, CacheError>,
-) -> Result<Response, CacheError> {
-    let mut transfer = state.telemetry.begin(Operation::Get, route);
+async fn read(state: Arc<AppState>, key: Result<Key, CacheError>) -> Result<Response, CacheError> {
+    let mut transfer = state.telemetry.begin(Operation::Get);
     let stored = async {
         let key = key?;
         transfer.namespace(state.store.namespace(&key));
@@ -117,7 +112,6 @@ async fn read(
             ReaderStream::with_capacity(File::from_std(file), BUFFER_BYTES).right_stream(),
         ),
     };
-    transfer.respond();
     let body = content.inspect(move |chunk| transfer.deliver(chunk, size));
     let headers = [
         (
@@ -131,12 +125,11 @@ async fn read(
 
 async fn write(
     state: Arc<AppState>,
-    route: MatchedPath,
     headers: HeaderMap,
     key: Result<Key, CacheError>,
     body: Body,
 ) -> Result<StatusCode, CacheError> {
-    let mut transfer = state.telemetry.begin(Operation::Put, route);
+    let mut transfer = state.telemetry.begin(Operation::Put);
     let size = body.size_hint().lower();
     let stored = async {
         let received = body

@@ -146,6 +146,7 @@ in
       ) users;
       nixCacheUrl = network.caches.private.store;
       nxCacheUrl = network.services.nx-cache-ci.url;
+      otlpUrl = network.services.otlp.url;
     };
   };
 }
