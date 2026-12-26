@@ -15,8 +15,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
   src = fetchFromGitHub {
     owner = "bsamiee";
     repo = "metal-analyzer";
-    rev = "d4e7cceeeb490bc0ea749cd30517db88cf257117";
-    hash = "sha256-Qw2sVoT0WJZGwiaIlRpfVbvATTVZ9qv5H5x5vQU1i0Y=";
+    rev = "2827c63cf63f920c633f83775d00da90cc42200d";
+    hash = "sha256-YfqSAJ61eBTWW3T+BPVMWaaXUZ8MH6UiZBHV1jddrC8=";
   };
   cargoHash = "sha256-oMQL5icDbl3DxQ0GpklW2U0yQ9/L9kwAdXDczhc+5Ok=";
   buildAndTestSubdir = "crates/metal-analyzer";
