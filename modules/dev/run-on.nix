@@ -40,7 +40,7 @@ let
     ready=$(git rev-parse --git-path run-on-setup)
     inputs=$(git ls-files --stage -- '*.lock' '*-lock.*' .config flake.nix | git hash-object --stdin)
     [[ $(cat "$ready" 2>/dev/null) == "$inputs" ]] || {
-      flakenv exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup' >&2 {held}>&-
+      flakenv exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup --assume-old=clangd' >&2 {held}>&-
       printf '%s\n' "$inputs" >"$ready"
     }
     git update-ref -d "$ref-base"
