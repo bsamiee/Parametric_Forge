@@ -78,7 +78,7 @@ let
     "compiler\\\\.cache\\\\."
     "cache\\\\."
     "http\\\\.server\\\\.request\\\\.duration"
-    "t3_(server_resident_bytes|otlp_export_attempt_failures_total|runs_total|run_queue_wait)"
+    "t3_(server_resident_bytes|otlp_export_attempt_failures_total|runs_total|run_queue_wait|process_group_cpu_percent)"
     "process\\\\.(cpu\\\\.time|memory\\\\.usage)"
     "otelcol_(process_uptime|exporter_(enqueue|send)_failed_)"
   ];
@@ -466,9 +466,7 @@ let
   );
   section = title: panels: { inherit title panels; };
   project = "boat.sandbox.label.boatparty.project";
-  byProject =
-    aggregate: metric:
-    ''label_map(${aggregate} by ("${project}") ({"${metric}"}), "${project}", "", "no project")'';
+  commandStart = ''start=~"running|waited"'';
   views = {
     Compute = {
       title = "Hosts and sandboxes";
@@ -487,24 +485,28 @@ let
           '')
         ])
         (section "Sandboxes" [
-          (lines "Sandboxes running and CPU in use, by project" "short" "{{${project}}} {{figure}}" ''
-            (label_set(${byProject "count" "boat.sandbox.cpu.utilization"}, "figure", "running"),
-              label_set(${byProject "sum" "boat.sandbox.cpu.utilization"}, "figure", "active cpu"))
+          (lines "Active sandboxes on the Boat account" "short" "active" ''
+            max({"boat.account.sandboxes.active"})
           '')
-          (lines "Boat starts used in the last day vs limit" "short" "{{__name__}}" ''
-            max by (__name__) (last_over_time({__name__=~"boatparty.starts.(used|limit)"}[1h]))
+          (lines "Mean reported sandbox CPU by project" "percentunit" "{{${project}}}" ''
+            label_map(avg by ("${project}") ({"boat.sandbox.cpu.utilization"}), "${project}", "", "no project")
           '')
-          (lines "Boatparty run duration, median and 95th percentile" "s" "{{start}} {{figure}}" ''
-            (label_set(histogram_quantile(0.5, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket"}[1h]))), "figure", "p50"),
-              label_set(histogram_quantile(0.95, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket"}[1h]))), "figure", "p95"))
+          (lines "Daily starts and limit at last provisioning" "short" "{{__name__}}" ''
+            max by (__name__) ({__name__=~"boatparty[.]starts[.](used|limit)"})
+          '')
+          (lines "Sandbox command duration, median and 95th percentile" "s" "{{start}} {{figure}}" ''
+            (label_set(histogram_quantile(0.5, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p50"),
+              label_set(histogram_quantile(0.95, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p95"))
           '')
           (spanLines "Boatparty prep, wait and CPU steal (p95)" "short" "{{figure}}" ''
             "resource_attr:service.name":=boatparty name:="boatparty.run"
               | stats quantile(0.95, "span_attr:boatparty.prep_seconds") prep_s, quantile(0.95, "span_attr:boatparty.waited_seconds") wait_s, quantile(0.95, "span_attr:boatparty.cpu_steal_percent") steal_pct
           '')
-          (bars "Sandbox runs and removals" "short" "{{project}} {{outcome}} {{reason}}" ''
-            sum by (project,outcome) (sum_over_time({"boatparty.runs"}[$__interval]))
-              or sum by (project,reason) (sum_over_time({"boatparty.removals"}[$__interval]))
+          (bars "Sandbox command attempts" "short" "{{project}} {{outcome}}" ''
+            sum by (project,outcome) (sum_over_time({"boatparty.runs",${commandStart}}[$__interval]))
+          '')
+          (bars "Sandbox removals by reason and prior use" "short" "{{project}} {{reason}} {{served}}" ''
+            sum by (project,reason,served) (sum_over_time({"boatparty.removals"}[$__interval]))
           '')
         ])
       ];
@@ -596,7 +598,10 @@ let
           '')
         ])
         (section "Agents and MCP" [
-          (bars "Agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
+          (lines "T3 process CPU in logical cores" "short" "{{host.name}} {{group}}" ''
+            sum by ("host.name",group) (t3_process_group_cpu_percent) / 100
+          '')
+          (bars "Completed agent runs by provider and outcome" "short" "{{provider}} {{outcome}}" ''
             sum by (provider,outcome) (increase_pure(t3_runs_total[$__interval]))
           '')
           (lines "Agent queue wait (p95)" "ms" "{{provider}}" ''
