@@ -494,7 +494,7 @@ let
           (lines "Daily starts and limit at last provisioning" "short" "{{__name__}}" ''
             max by (__name__) ({__name__=~"boatparty[.]starts[.](used|limit)"})
           '')
-          (lines "Sandbox command duration, median and 95th percentile" "s" "{{start}} {{figure}}" ''
+          (lines "End-to-end sandbox run duration, median and 95th percentile" "s" "{{start}} {{figure}}" ''
             (label_set(histogram_quantile(0.5, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p50"),
               label_set(histogram_quantile(0.95, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p95"))
           '')
@@ -502,7 +502,7 @@ let
             "resource_attr:service.name":=boatparty name:="boatparty.run"
               | stats quantile(0.95, "span_attr:boatparty.prep_seconds") prep_s, quantile(0.95, "span_attr:boatparty.waited_seconds") wait_s, quantile(0.95, "span_attr:boatparty.cpu_steal_percent") steal_pct
           '')
-          (bars "Sandbox command attempts" "short" "{{project}} {{outcome}}" ''
+          (bars "Sandbox run attempts" "short" "{{project}} {{outcome}}" ''
             sum by (project,outcome) (sum_over_time({"boatparty.runs",${commandStart}}[$__interval]))
           '')
           (bars "Sandbox removals by reason and prior use" "short" "{{project}} {{reason}} {{served}}" ''
