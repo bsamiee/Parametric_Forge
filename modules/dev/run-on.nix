@@ -113,6 +113,11 @@ let
     rm -- "$output.log" "$output.status"
     exit "$status"
   '';
+
+  receive = ''
+    common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) &&
+      exec /usr/bin/lockf -kn "$common" git receive-pack "$1"
+  '';
 in
 {
 
@@ -174,7 +179,10 @@ in
             repository=$(basename "''${common%/.git}")
             record=$(git rev-parse --path-format=absolute --git-path "run-on-$system")
             remote=$machine:$folder/$repository pool=$folder/.worktrees/${host.name}/$repository-checkouts
-            trap 'rm -f "''${index-}"; [[ -z ''${ref-} ]] || git push --quiet --no-verify "$remote" ":$ref" ":$ref-base" 2>/dev/null || :' EXIT
+            publish_snapshot() {
+              git push --quiet --no-verify --no-follow-tags --receive-pack=${lib.escapeShellArg "sh -c ${lib.escapeShellArg receive} run-on"} "$remote" "$@"
+            }
+            trap 'rm -f "''${index-}"; [[ -z ''${ref-} ]] || publish_snapshot ":$ref" ":$ref-base" 2>/dev/null || :' EXIT
             reach() { ssh "$machine" "exec sudo -nE launchctl asuser \$UID sudo -nEu \$USER env BASH_ENV=\$BASH_ENV bash -c ''${1@Q} run-on ''${*:2}"; }
             send() {
               index=$(mktemp)
@@ -183,7 +191,7 @@ in
               GIT_INDEX_FILE=$index git add --all
               sent=$(git commit-tree "$(GIT_INDEX_FILE=$index git write-tree)" -p HEAD -m "$root")
               ref=refs/run-on/$sent-$$
-              git push --quiet --no-verify "$remote" "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base"
+              publish_snapshot "$sent:$ref" "refs/remotes/origin/HEAD:$ref-base" || exit 125
               arguments=("$folder/$repository" "$ref" "$pool" "$directory" "$HOSTNAME:$root" "$1" "''${@:2}")
             }
             status=0

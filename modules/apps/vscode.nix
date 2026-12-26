@@ -222,6 +222,8 @@ in
         "powershell.scriptAnalysis.settingsPath" = toolPaths."psscriptanalyzer.psd1";
         "tombi.env".TOMBI_CACHE_HOME = "${config.xdg.cacheHome}/tombi";
         "tombi.path" = toolPaths.tombi;
+        "metal-analyzer.diagnostics.onType" = false;
+        "metal-analyzer.indexing.enable" = false;
       };
       settings = {
 
@@ -350,9 +352,6 @@ in
           "--background-index=false"
           "-j=4"
         ];
-        "metal-analyzer.diagnostics.onType" = false;
-        "metal-analyzer.indexing.enable" = false;
-        "metal-analyzer.threadPool.workerThreads" = 2;
 
         # --- [DOTNET]
 

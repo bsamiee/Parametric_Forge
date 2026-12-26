@@ -11,12 +11,12 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "metal-analyzer";
-  version = "0.1.26-unstable-2026-12-25";
+  version = "0.1.26-unstable-2026-12-26";
   src = fetchFromGitHub {
     owner = "bsamiee";
     repo = "metal-analyzer";
-    rev = "7de646ce33b1f9798f07827a3f7e3d530dd03a0f";
-    hash = "sha256-Yh7f3NLBCrjAjZiSf5VRgB1EIdKnqpMrwiXiQ3rsn/U=";
+    rev = "d4e7cceeeb490bc0ea749cd30517db88cf257117";
+    hash = "sha256-Qw2sVoT0WJZGwiaIlRpfVbvATTVZ9qv5H5x5vQU1i0Y=";
   };
   cargoHash = "sha256-oMQL5icDbl3DxQ0GpklW2U0yQ9/L9kwAdXDczhc+5Ok=";
   buildAndTestSubdir = "crates/metal-analyzer";
