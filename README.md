@@ -134,7 +134,7 @@ devSandbox = {
 - `snapshot-scope` keeps packed folders, Cargo's target folder and the compiler server's files out of a base
 - Commands of `warm` compile with warnings allowed, so a lint finding ends no base
 - `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
-- `definition.sandbox.environment` selects a Boat environment. With no selection, Navgan requests `noEnv`. Set `definition.run.github_token = true` to supply a command-scoped GitHub credential
+- `definition.sandbox.environment` selects the Boat environment for commands. `definition.base.environment` selects it for saved base builds. Each defaults to `noEnv`. Set `definition.run.github_token = true` to supply a command-scoped GitHub credential
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
 - When a base has a Nix store image, `store` mounts it under `/run/bp/nix-ro` with a writable layer in `/var/tmp`
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
