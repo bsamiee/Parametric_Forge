@@ -65,6 +65,7 @@ let
             |> lib.unique;
           toml = pkgs.formats.toml { };
           program = package: package.meta.mainProgram or package;
+          sandboxProfilePath = ".cache/${pkgs.local.navgan.pname}/profile.toml";
           concat = field: lib.concatMap (part: part.${field} or [ ]);
           merged = field: parts: lib.mergeAttrsList (map (part: part.${field} or { }) parts);
           setup = "dev-setup";
@@ -147,12 +148,12 @@ let
               links =
                 every "links"
                 // lib.optionalAttrs (name == "default") { ".cache/editor-tools" = "${profile}/editor-tools"; }
-                // lib.optionalAttrs (lib.elem name ([ "default" ] ++ lib.attrValues enter)) definition;
+                // lib.optionalAttrs sandbox.enable { ${sandboxProfilePath} = toString sandboxProfile; };
               steps = every "setup";
               launchers = lib.concatMap (launchers: launchers pkgs.stdenv.hostPlatform) (
                 lib.catAttrs "launchers" (lib.attrValues (lib.intersectAttrs tools rows))
               );
-              programs = lib.optionals (sandbox.definition != { }) (
+              programs = lib.optionals sandbox.enable (
                 lib.unique (
                   sandbox.programs
                   ++ concat "programs" needs
@@ -228,10 +229,19 @@ let
                       unset ${toString launchers} SCCACHE_BASEDIRS
                     fi
                   ''}
+                  ${lib.optionalString sandbox.enable ''
+                    [[ -e "$PRJ_ROOT/${dirOf sandboxProfilePath}/.gitignore" ]] || {
+                      mkdir -p -- "$PRJ_ROOT/${dirOf sandboxProfilePath}" &&
+                        printf '%s\n' '*' >"$PRJ_ROOT/${dirOf sandboxProfilePath}/.gitignore"
+                    }
+                  ''}
                   ${lib.optionalString (links != { }) ''
-                    link() { [[ -z $2 || $1 -ef $2 ]] || { mkdir -p -- "''${1%/*}" && ln -sfn -- "$2" "$1"; }; }
+                    link() { [[ -z $2 || $1 -ef $2 ]] || { mkdir -p -- "''${1%/*}" && ${lib.getExe' pkgs.coreutils "ln"} -sfT -- "$2" "$1"; }; }
                     ${lib.concatMapAttrsStringSep "\n" (link: target: ''link "$PRJ_ROOT/${link}" "${target}"'') links}
                     unset -f link
+                  ''}
+                  ${lib.optionalString (!sandbox.enable) ''
+                    [[ ! -L "$PRJ_ROOT/${sandboxProfilePath}" ]] || rm -f -- "$PRJ_ROOT/${sandboxProfilePath}"
                   ''}
                 ''
                 + file "entry" ''
@@ -338,9 +348,8 @@ let
           # --- [SANDBOX]
 
           sandbox = config.devSandbox;
-          definition =
+          sandboxProfile =
             let
-              filename = "${pkgs.local.navgan.pname}.toml";
               target = withSystem "x86_64-linux" (
                 { config, pkgs, ... }:
                 {
@@ -548,9 +557,7 @@ let
                   {
                     inherit (part) name;
                     run = ''
-                      ${lib.optionalString (
-                        part ? repair
-                      ) ''[ "''${BOATPARTY_ENSURE_REPAIR:-0}" = 0 ] || ${part.repair}''}
+                      ${lib.optionalString (part ? repair) ''[ "''${NAVGAN_ENSURE_REPAIR:-0}" = 0 ] || ${part.repair}''}
                       : ${builtins.hashString "sha256" (builtins.unsafeDiscardStringContext (builtins.toJSON part.steps))}
                       flakenv exec ${
                         lib.optionalString (part.shell != "default") "--dev-shell ${part.shell} "
@@ -565,7 +572,6 @@ let
                 );
               stated = lib.recursiveUpdate {
                 base.max_age_hours = 24;
-                sandbox.environment = sandbox.definition.project.name;
                 run = {
                   env =
                     sandboxVariables target.pkgs
@@ -576,7 +582,6 @@ let
                       SHLVL = "2";
                       XDG_CACHE_HOME = "$HOME/.cache";
                     };
-                  github_token = true;
                   script = "flakenv exec --";
                   shards = every "shards";
                 };
@@ -630,41 +635,39 @@ let
                 mv "${image}.new" "${image}"
               '';
             in
-            lib.optionalAttrs (sandbox.definition != { }) {
-              ${filename} = "${toml.generate filename (
-                stated
-                // {
-                  run = stated.run // {
-                    env = lib.mapAttrs (
-                      _: lib.replaceStrings [ "$XDG_CACHE_HOME" "\${XDG_CACHE_HOME}" ] [ cache cache ]
-                    ) stated.run.env;
-                    local = sourceCalls ++ stated.run.local or [ ];
-                    own = lib.optional sandbox.docker (program pkgs.local.docker-client) ++ stated.run.own or [ ];
-                  };
-                  setup = [
-                    store
-                    images
-                  ]
-                  ++ lib.optional sandbox.docker disk
-                  ++ lib.optional (sandbox.sysctl != { }) kernel
-                  ++ [ identity ]
-                  ++ (stated.setup or [ ]);
-                  ensure = [
-                    nix
-                    tools
-                  ]
-                  ++ lib.optional sandbox.docker engine
-                  ++ [ scope ]
-                  ++ lib.optional (outputs != [ ]) renew
-                  ++ lib.concatMap prepare groups
-                  ++ (stated.ensure or [ ]);
-                  service = sandboxServices target.pkgs ++ (stated.service or [ ]);
-                  base = stated.base // {
-                    warm = "${warm}\n${pack}";
-                  };
-                }
-              )}";
-            };
+            toml.generate (baseNameOf sandboxProfilePath) (
+              stated
+              // {
+                run = stated.run // {
+                  env = lib.mapAttrs (
+                    _: lib.replaceStrings [ "$XDG_CACHE_HOME" "\${XDG_CACHE_HOME}" ] [ cache cache ]
+                  ) stated.run.env;
+                  local = sourceCalls ++ stated.run.local or [ ];
+                  own = lib.optional sandbox.docker (program pkgs.local.docker-client) ++ stated.run.own or [ ];
+                };
+                setup = [
+                  store
+                  images
+                ]
+                ++ lib.optional sandbox.docker disk
+                ++ lib.optional (sandbox.sysctl != { }) kernel
+                ++ [ identity ]
+                ++ (stated.setup or [ ]);
+                ensure = [
+                  nix
+                  tools
+                ]
+                ++ lib.optional sandbox.docker engine
+                ++ [ scope ]
+                ++ lib.optional (outputs != [ ]) renew
+                ++ lib.concatMap prepare groups
+                ++ (stated.ensure or [ ]);
+                service = sandboxServices target.pkgs ++ (stated.service or [ ]);
+                base = stated.base // {
+                  warm = "${warm}\n${pack}";
+                };
+              }
+            );
 
           # --- [FOLDERS]
 
@@ -704,6 +707,7 @@ let
             _: option (types.listOf types.str) [ ]
           );
           options.devSandbox = {
+            enable = option types.bool (sandbox.definition != { });
             definition = option toml.type { };
             programs = option (types.listOf (types.coercedTo types.package program types.str)) [ ];
             drivers = option types.bool pkgs.stdenv.hostPlatform.isLinux;

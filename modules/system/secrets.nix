@@ -153,10 +153,6 @@ in
           field = "password";
         };
         NIX_CACHE_SIGNING_KEY = { };
-        BOATPARTY_BOAT_API_KEY = {
-          item = "BOAT_API_KEY";
-          session = true;
-        };
         OP_SERVICE_ACCOUNT_TOKEN = { };
         NIKS3_TOKEN.field = "password";
         GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS = { };

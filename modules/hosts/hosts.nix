@@ -209,8 +209,6 @@ let
                   defaults = {
                     machine = "large";
                     acquire_wait_seconds = 120;
-                    idle_minutes = 30;
-                    max_sandboxes = 16;
                     spares = 1;
                     min_thread_mib_per_second = 1536;
                   };

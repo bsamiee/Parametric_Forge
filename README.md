@@ -87,16 +87,17 @@ Shells pass the Home Manager generation through `FLAKENV_STAMP`. Open panes reap
 
 ### [01.2]-[SANDBOXES]
 
-Repositories state their Boat sandbox once as `perSystem.devSandbox`. Each shell derives the project file and linked programs for [Navgan](packages/navgan.nix).
+Set `perSystem.devSandbox.enable = true` to run the development shell’s toolchains on Boat. Each shell supplies a checkout profile and links the programs [Navgan](packages/navgan.nix) can run.
 
 | [INDEX] | [ATTRIBUTE]  | [VALUE]                                                                        |
 | :-----: | :----------- | :----------------------------------------------------------------------------- |
-|  [01]   | `definition` | Keys of `navgan.toml` a repository alone knows, empty for no sandbox           |
+|  [01]   | `definition` | Project settings. A nonempty definition enables the profile by default          |
 |  [02]   | `programs`   | Programs of `node_modules/.bin` and `.venv/bin`, as names or packages          |
 |  [03]   | `drivers`    | Whether build programs and checkers of each toolchain link, Linux alone unset  |
 |  [04]   | `docker`     | Whether a sandbox runs Forge's Docker engine over its stock one, `false` unset |
 |  [05]   | `sysctl`     | Kernel settings of each boot, joined to those `docker` needs                   |
 |  [06]   | `warm`       | Commands a base runs before its folders are packed                             |
+|  [07]   | `enable`     | Explicitly enable or disable the sandbox profile and program links             |
 
 ```nix
 devSandbox = {
@@ -106,7 +107,7 @@ devSandbox = {
 };
 ```
 
-- Shell entry links `navgan.toml` at the checkout root, a path each repository lists in `.gitignore`
+- Shell entry links the immutable profile under `.cache/navgan/profile.toml`. An optional root `navgan.toml` overrides settings by key
 - Linked names come first on `PATH` and point to `/run/current-system/sw/bin/navgan`
 - Forge builds `navgan` from Rasm's locked Rust workspace with the `dist_fat_lto` profile
 - Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
@@ -114,7 +115,7 @@ devSandbox = {
 - `ty` and `dev-setup` link beside them
 - Repositories with a pnpm lockfile link `npx`, `tsc` and, on Linux, `oxlint`. A uv lockfile adds `pytest`. Set `docker = true` for `docker`
 - `bash`, `git`, `nix`, `sh` and `ssh` never run in a sandbox: the engine runs the next program of each name
-- Linked names run in a sandbox for a caller with a terminal or with `BOATPARTY_ROUTE`, which Claude Code, Codex and T3 receive
+- Linked names run in a sandbox for a caller with a terminal or with `NAVGAN_ROUTE`, which Claude Code, Codex and T3 receive
 - `editorTools` drop linked names from `PATH`, so language servers and programs they start run real programs
 - `[run] local` lists calls that run on the calling machine where it holds the program
 - Listed driver calls need sources alone (`cargo fmt`, `uv lock`, `swift format`, `<driver> --version`)
@@ -133,7 +134,7 @@ devSandbox = {
 - `snapshot-scope` keeps packed folders, Cargo's target folder and the compiler server's files out of a base
 - Commands of `warm` compile with warnings allowed, so a lint finding ends no base
 - `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
-- `definition.sandbox.environment` takes the project's name where a repository states none
+- `definition.sandbox.environment` selects a Boat environment. With no selection, Navgan requests `noEnv`. Set `definition.run.github_token = true` to supply a command-scoped GitHub credential
 - Setup step `store` and ensure steps `nix` and `tools` precede a repository's own steps
 - When a base has a Nix store image, `store` mounts it under `/run/bp/nix-ro` with a writable layer in `/var/tmp`
 - `nix` installs the static Nix of Forge's version with Forge's settings, for one user and no daemon
@@ -191,7 +192,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 
 Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. The Boat CLI and SDKs read `BOAT_API_KEY`. Navgan reads the same credential as `BOATPARTY_BOAT_API_KEY`. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan, the Boat CLI and the SDKs read `BOAT_API_KEY`. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
 
 ### [02.2]-[T3]
 
@@ -256,7 +257,7 @@ Derby exposes Atuin, the cache server, niks3 and OTLP ingest through public Trae
 
 GitHub runners reach Nx Cache and niks3 through Cloudflare, as Hostinger drops connections from some of their networks, and machines send Nx uploads past its 100 MB request limit straight to Derby.
 
-Grafana and the telemetry stores use tailnet Services. Grafana's Compute, Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Grafana keeps its database in its runtime directory, so each start holds the provisioned dashboards and sources alone. Boat's export and Nx in sandboxes send to route `otlp` without a token, and keep the host they state. Navgan exports its spans and metrics over OTLP under the `boatparty` service name. Only launched runs contribute to run counters and duration histograms. The `boatparty.run` spans also cover commands launched by `serve` and failures before launch. Fetch, sync and forwarding without a command bypass that span. Provisioning, local hand-back and sharding have their own spans. Every host reads Nix's own databases each five minutes for the lookups each binary cache answered and the paths it built or substituted. Each Linux host's collector reads the units systemd holds in their failed state. Derby reads 1Password's own count of requests against each limit every five minutes, and that read uses no request. The cache server counts its own requests by store, operation and outcome. Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events and spans of 10 ms or more. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
+Grafana and the telemetry stores use tailnet Services. Grafana's Compute, Build, Infrastructure and Services folders hold the [provisioned dashboards](modules/services/observability.nix). Grafana keeps its database in its runtime directory, so each start holds the provisioned dashboards and sources alone. Boat's export and Nx in sandboxes send to route `otlp` without a token, and keep the host they state. Navgan exports its spans and metrics over OTLP under the `navgan` service name. Only launched runs contribute to run counters and duration histograms. The `navgan.run` spans also cover commands launched by `serve` and failures before launch. Fetch, sync and forwarding without a command bypass that span. Provisioning, local hand-back and sharding have their own spans. Every host reads Nix's own databases each five minutes for the lookups each binary cache answered and the paths it built or substituted. Each Linux host's collector reads the units systemd holds in their failed state. Derby reads 1Password's own count of requests against each limit every five minutes, and that read uses no request. The cache server counts its own requests by store, operation and outcome. Programs send every signal to the collector of their host, which queues on disk and retries until the stores answer. It names the host on every signal, drops the metrics no panel reads, and keeps failed spans, spans with events and spans of 10 ms or more. Journals are stored from warning upward, and those of the cache uploader and `systemd-oomd` in full.
 
 Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token through the upstream automatic uploader. Each host queues fetched sources and the outputs of derivations that neither refuse substitution nor prefer a local build, which leaves out its system, units and Home Manager files. For a build another host sent, the builder queues outputs of 64 MiB or more and the sender queues the rest.
 
@@ -275,10 +276,10 @@ Host rows with `sandboxes` run linked program names in Boat sandboxes, and rows 
 local.hosts.<host>.sandboxes.account.defaults.spares = 2;
 ```
 
-- Home Manager links `~/.config/boatparty/account.toml`, with the row's name as `[account] machine`
+- Home Manager links `~/.config/navgan/account.toml`, with the row's name as `[account] machine`
 - `[defaults]` holds one size, wait, spare count and speed floor for every repository, and no table names one
 - `sandboxes = { }` gives a host Forge's values alone
-- Navgan reads that file and keeps leases and helper locks in `~/.local/state/boatparty`. Configure the account in the host row
+- Navgan reads that file and keeps leases and helper locks in `~/.local/state/navgan`. Configure the account in the host row
 - Waiting commands can request a worker when no ready or incoming worker can serve them
 - `spares` controls how many previously used secondary workers stay available to active checkouts
 - Navgan waits up to `acquire_wait_seconds` for a worker. Forge adds `startSeconds` to that wait when setting the agent command timeout

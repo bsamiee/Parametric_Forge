@@ -4,7 +4,7 @@ let
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
   agentVariables = {
-    BOATPARTY_ROUTE = "1";
+    NAVGAN_ROUTE = "1";
     FLAKENV_CURRENT = "true";
   };
 in

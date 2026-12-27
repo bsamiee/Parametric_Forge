@@ -36,7 +36,7 @@ let
 
     # --- [COMMAND]
 
-    export BOATPARTY=1 FLAKENV_CURRENT=true
+    export NAVGAN=1 FLAKENV_CURRENT=true
     ready=$(git rev-parse --git-path run-on-setup)
     inputs=$(git ls-files --stage -- '*.lock' '*-lock.*' .config flake.nix | git hash-object --stdin)
     [[ $(cat "$ready" 2>/dev/null) == "$inputs" ]] || {
@@ -71,7 +71,7 @@ let
             (( kept += 1 ))
           fi
         fi
-      done < <(stat -f '%m %N' "''${locks[@]}" | sort -rn)
+      done < <(/usr/bin/stat -f '%m %N' "''${locks[@]}" | sort -rn)
     fi
     git worktree prune
     exit "$status"

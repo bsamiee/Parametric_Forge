@@ -73,7 +73,7 @@ let
     "node_pressure_"
     "systemd\\\\.(unit\\\\.state|service\\\\.cpu\\\\.time)"
     "boat\\\\."
-    "boatparty\\\\."
+    "navgan\\\\."
     "nx\\\\.tasks"
     "compiler\\\\.cache\\\\."
     "cache\\\\."
@@ -465,7 +465,7 @@ let
     }
   );
   section = title: panels: { inherit title panels; };
-  project = "boat.sandbox.label.boatparty.project";
+  project = "boat.sandbox.label.navgan.project";
   commandStart = ''start=~"running|waited"'';
   views = {
     Compute = {
@@ -492,21 +492,21 @@ let
             label_map(avg by ("${project}") ({"boat.sandbox.cpu.utilization"}), "${project}", "", "no project")
           '')
           (lines "Daily starts and limit at last provisioning" "short" "{{__name__}}" ''
-            max by (__name__) ({__name__=~"boatparty[.]starts[.](used|limit)"})
+            max by (__name__) ({__name__=~"navgan[.]starts[.](used|limit)"})
           '')
           (lines "End-to-end sandbox run duration, median and 95th percentile" "s" "{{start}} {{figure}}" ''
-            (label_set(histogram_quantile(0.5, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p50"),
-              label_set(histogram_quantile(0.95, sum by (vmrange,start) (sum_over_time({"boatparty.run.duration_bucket",${commandStart}}[1h]))), "figure", "p95"))
+            (label_set(histogram_quantile(0.5, sum by (vmrange,start) (sum_over_time({"navgan.run.duration_bucket",${commandStart}}[1h]))), "figure", "p50"),
+              label_set(histogram_quantile(0.95, sum by (vmrange,start) (sum_over_time({"navgan.run.duration_bucket",${commandStart}}[1h]))), "figure", "p95"))
           '')
           (spanLines "Navgan prep, wait and CPU steal (p95)" "short" "{{figure}}" ''
-            "resource_attr:service.name":=boatparty name:="boatparty.run"
-              | stats quantile(0.95, "span_attr:boatparty.prep_seconds") prep_s, quantile(0.95, "span_attr:boatparty.waited_seconds") wait_s, quantile(0.95, "span_attr:boatparty.cpu_steal_percent") steal_pct
+            "resource_attr:service.name":=navgan name:="navgan.run"
+              | stats quantile(0.95, "span_attr:navgan.prep_seconds") prep_s, quantile(0.95, "span_attr:navgan.waited_seconds") wait_s, quantile(0.95, "span_attr:navgan.cpu_steal_percent") steal_pct
           '')
           (bars "Sandbox run attempts" "short" "{{project}} {{outcome}}" ''
-            sum by (project,outcome) (sum_over_time({"boatparty.runs",${commandStart}}[$__interval]))
+            sum by (project,outcome) (sum_over_time({"navgan.runs",${commandStart}}[$__interval]))
           '')
           (bars "Sandbox removals by reason and prior use" "short" "{{project}} {{reason}} {{served}}" ''
-            sum by (project,reason,served) (sum_over_time({"boatparty.removals"}[$__interval]))
+            sum by (project,reason,served) (sum_over_time({"navgan.removals"}[$__interval]))
           '')
         ])
       ];
@@ -630,7 +630,7 @@ in
   local.sandboxVariables = _: {
     OTEL_EXPORTER_OTLP_ENDPOINT = config.local.network.services.${ingress}.url;
     OTEL_EXPORTER_OTLP_TIMEOUT = "2000";
-    OTEL_RESOURCE_ATTRIBUTES = "host.name=boat,boat.sandbox.name=$BOATPARTY_MEMBER";
+    OTEL_RESOURCE_ATTRIBUTES = "host.name=boat,boat.sandbox.name=$NAVGAN_MEMBER";
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

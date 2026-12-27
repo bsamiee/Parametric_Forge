@@ -137,7 +137,7 @@ in
 
         # --- [NAVGAN]
 
-        xdg.configFile."boatparty/account.toml" = lib.mkIf (config.local.host.sandboxes != null) {
+        xdg.configFile."navgan/account.toml" = lib.mkIf (config.local.host.sandboxes != null) {
           source = (pkgs.formats.toml { }).generate "account.toml" config.local.host.sandboxes.account;
         };
 
