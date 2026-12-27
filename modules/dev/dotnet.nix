@@ -51,8 +51,13 @@
 
         local.redeploy.cleaners = {
           roslyn = ''
+            shopt -s nullglob
             compilers=(${dotnetSdk}/share/dotnet/sdk/*/Roslyn/bincore/VBCSCompiler.dll)
-            ${lib.getExe dotnetSdk} "''${compilers[-1]}" "-purgecache:$(date -u +%FT%TZ)"
+            (( ''${#compilers[@]} )) || exit 0
+            TMPDIR=$(mktemp -d)
+            export TMPDIR
+            trap 'rm -rf -- "$TMPDIR"' EXIT
+            DOTNET_EnableDiagnostics=0 ${lib.getExe dotnetSdk} "''${compilers[-1]}" "-purgecache:$(${lib.getExe' pkgs.coreutils "date"} -u +%FT%TZ)"
           '';
           workloads = ''
             [[ -d ${lib.escapeShellArg "${cliHome}/.dotnet/metadata/workloads"} ]] || exit 0

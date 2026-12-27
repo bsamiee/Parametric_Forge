@@ -184,8 +184,8 @@ in
                 stream-bootstrap-timeout = "20s";
               };
               observability.logs = {
-                logging-to-file = true;
-                logs-max-total-size-mb = 512;
+                logging-to-file = false;
+                request-log = false;
               };
             };
           };

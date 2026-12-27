@@ -120,14 +120,25 @@ let
         final.runCommandLocal "build-host-pipe-removal.dll" { nativeBuildInputs = [ sdk_10_0-bin ]; }
           ''
             export DOTNET_CLI_HOME="$TMPDIR"
+            corelibs=(${sdk_10_0-bin}/share/dotnet/shared/Microsoft.NETCore.App/*/System.Private.CoreLib.dll)
             dotnet ${sdk_10_0-bin}${sdkDir sdk_10_0-bin}/Roslyn/bincore/csc.dll -nologo -nostdlib -target:library -out:"$out" \
-              -r:"$(echo ${sdk_10_0-bin}/share/dotnet/shared/Microsoft.NETCore.App/*/System.Private.CoreLib.dll)" \
+              -r:"''${corelibs[0]}" \
               ${final.writeText "StartupHook.cs" ''
                 internal static class StartupHook
                 {
-                    public static void Initialize() =>
-                        System.AppDomain.CurrentDomain.ProcessExit += static (_, _) =>
-                            System.IO.File.Delete(System.IO.Path.Combine("/tmp", System.Environment.GetCommandLineArgs()[1]));
+                    public static void Initialize()
+                    {
+                        var args = System.Environment.GetCommandLineArgs();
+                        var pipe = (System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name, args) switch
+                        {
+                            ("Microsoft.CodeAnalysis.Workspaces.MSBuild.BuildHost", [_, var id, ..]) when System.Guid.TryParse(id, out _) => id,
+                            ("MSBuild", _) when System.Array.Exists(args, static arg => arg == "/nodemode:1") => $"MSBuild{System.Environment.ProcessId}",
+                            _ => null,
+                        };
+                        if (pipe is not null)
+                            System.AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+                                System.IO.File.Delete(System.IO.Path.Combine("/tmp", pipe));
+                    }
                 }
               ''}
           '';
@@ -139,8 +150,8 @@ let
           bp.moreutils
         ];
         postInstall = prevAttrs.postInstall or "" + ''
-          for config in "$out"${sdkDir dailyPin}/DotnetTools/dotnet-format/BuildHost-netcore/*.runtimeconfig.json; do
-            jq '.runtimeOptions.configProperties.STARTUP_HOOKS = "${pipeRemoval}"' "$config" | sponge "$config"
+          for config in "$out"${sdkDir dailyPin}/DotnetTools/dotnet-format/BuildHost-netcore/*.runtimeconfig.json "$out"${sdkDir dailyPin}/MSBuild.runtimeconfig.json; do
+            jq '.runtimeOptions.configProperties.STARTUP_HOOKS = ([.runtimeOptions.configProperties.STARTUP_HOOKS, "${pipeRemoval}"] | map(select(. != null and . != "")) | join(":"))' "$config" | sponge "$config"
           done
         '';
       });
@@ -150,6 +161,7 @@ let
       src = unwrapped;
       passthru = prevAttrs.passthru // {
         inherit unwrapped;
+        buildHostPipeRemoval = pipeRemoval;
       };
     });
   combinedSdk = final.dotnetCorePackages.combinePackages (
@@ -165,6 +177,9 @@ let
       final.buildEnv (
         args
         // {
+          passthru = (args.passthru or { }) // {
+            inherit (dailySdk) buildHostPipeRemoval;
+          };
           pathsToLink = args.pathsToLink ++ map sdkDir args.paths;
           postBuild =
             args.postBuild

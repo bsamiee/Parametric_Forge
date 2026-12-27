@@ -99,14 +99,16 @@
 
         # --- [TEMP_FOLDERS]
 
-        systemd.tmpfiles.settings.temp = lib.genAttrs [ "/tmp" "/var/tmp" ] (_: {
-          q = {
-            mode = "1777";
-            user = "root";
-            group = "root";
-            age = "1d";
-          };
-        });
+        environment.etc."tmpfiles.d/tmp.conf".text = ''
+          q /tmp 1777 root root 1d
+          q /var/tmp 1777 root root 1d
+          x /tmp/systemd-private-%b-*
+          X /tmp/systemd-private-%b-*/tmp
+          x /var/tmp/systemd-private-%b-*
+          X /var/tmp/systemd-private-%b-*/tmp
+          R! /tmp/systemd-private-*
+          R! /var/tmp/systemd-private-*
+        '';
 
         # --- [MEMORY]
 

@@ -1,32 +1,100 @@
 { lib, ... }:
+let
+  managedSettings =
+    pkgs:
+    (pkgs.formats.json { }).generate "claude-managed-settings.json" {
+      cleanupPeriodDays = 1;
+    };
+in
 {
 
   # --- [CLAUDE_CODE] --------------------------------------------------------------------
 
-  flake.modules.homeManager = {
+  flake.modules = {
 
-    dev.programs.claude-code.settings = {
-      promptCacheTtl = "1h";
-      permissions.defaultMode = "bypassPermissions";
-      skipDangerousModePermissionPrompt = true;
-      cleanupPeriodDays = 1;
-    };
+    # --- [NIXOS]
 
-    # --- [AGENTS_MD]
-
-    role-agent-host =
-      { config, ... }:
+    nixos.role-agent-host =
+      { pkgs, ... }:
       {
-        home.file =
-          lib.genAttrs
-            [
-              "${config.programs.claude-code.configDir}/CLAUDE.md"
-              ".gemini/AGENTS.md"
-            ]
-            (_: {
-              source = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.codex/AGENTS.md";
-              force = true;
-            });
+        environment.etc."claude-code/managed-settings.json".source = managedSettings pkgs;
       };
+
+    # --- [DARWIN]
+
+    darwin.base =
+      { pkgs, ... }:
+      {
+        system.activationScripts.postActivation.text = ''
+          ${lib.getExe' pkgs.coreutils "install"} -D -m 0644 ${managedSettings pkgs} ${lib.escapeShellArg "/Library/Application Support/ClaudeCode/managed-settings.json"}
+        '';
+      };
+
+    # --- [HOME_MANAGER]
+
+    homeManager = {
+
+      dev =
+        { config, pkgs, ... }:
+        let
+          home = config.home.homeDirectory;
+          claudeDir = config.programs.claude-code.configDir;
+          pgrep =
+            if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
+        in
+        {
+          programs.claude-code.settings = {
+            promptCacheTtl = "1h";
+            permissions.defaultMode = "bypassPermissions";
+            skipDangerousModePermissionPrompt = true;
+            env.CLAUDE_CODE_TRANSCRIPT_LOCAL_GC = "1";
+            extraKnownMarketplaces.rasm.source = {
+              source = "directory";
+              path = "${config.local.host.devRoot}/Rasm";
+            };
+          };
+          local.redeploy.cleaners = {
+            claude = ''
+              shopt -s nullglob
+              for dir in ${lib.escapeShellArg "${claudeDir}/projects"}/*; do
+                [[ -d $dir ]] || continue
+                logs=("$dir"/*.jsonl "$dir"/*/*.jsonl)
+                (( ''${#logs[@]} )) || continue
+                cwd=$(${lib.getExe pkgs.jq} -rn 'first(inputs.cwd | strings)' -- "''${logs[0]}" 2>/dev/null || :)
+                [[ -n $cwd && ! -d $cwd ]] || continue
+                rm -rf -- "$dir"
+              done
+              ${pgrep} -x claude >/dev/null 2>&1 || rm -rf -- ${lib.escapeShellArg "${claudeDir}/plugins/cache/rasm"}
+            '';
+            codex = ''
+              shopt -s nullglob
+              ${pgrep} -x codex >/dev/null 2>&1 || {
+                rm -rf -- ${lib.escapeShellArg "${home}/.codex/.tmp"}/*
+                for db in ${lib.escapeShellArg "${home}/.codex"}/{.codex-global-state,logs_2,queue_1}.sqlite; do
+                  [[ -f $db ]] || continue
+                  ${lib.getExe pkgs.sqlite} "$db" 'VACUUM;' 2>/dev/null || :
+                done
+              }
+            '';
+          };
+        };
+
+      # --- [AGENTS_MD]
+
+      role-agent-host =
+        { config, ... }:
+        {
+          home.file =
+            lib.genAttrs
+              [
+                "${config.programs.claude-code.configDir}/CLAUDE.md"
+                ".gemini/AGENTS.md"
+              ]
+              (_: {
+                source = config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/.codex/AGENTS.md";
+                force = true;
+              });
+        };
+    };
   };
 }

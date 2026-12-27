@@ -71,6 +71,7 @@ in
       brewEnv = lib.generators.toKeyValue { } {
         HOMEBREW_BUNDLE_FILE_GLOBAL = "/etc/${brewfile}";
         HOMEBREW_BUNDLE_USER_CACHE = "${xdg.cacheHome}/homebrew/bundler";
+        HOMEBREW_CACHE = "${xdg.cacheHome}/homebrew";
         HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY = 1;
         HOMEBREW_BAT = 1;
         HOMEBREW_UPDATE_TO_TAG = 1;

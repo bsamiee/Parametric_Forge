@@ -12,11 +12,15 @@ let
     # --- [CHECKOUT]
 
     mkdir -p "$pool"
+    enable stat
+    GLOBSORT=-mtime
     claim() { exec {held}>>"$1" && /usr/bin/lockf -s -t 0 "$held"; }
     checkout=""
-    for lock in $(grep -lxF -- "$caller" /dev/null "$pool"/*.lock || :) $(ls -t -- /dev/null "$pool"/*.lock) "$pool"/{1..99}.lock; do
+    mapfile -t owned < <(grep -lxF -- "$caller" /dev/null "$pool"/*.lock || :)
+    for lock in "''${owned[@]}" "$pool"/*.lock "$pool"/{1..99}.lock; do
       [[ $lock != /dev/null ]] && claim "$lock" && checkout=''${lock%.lock} && break
     done
+    [[ -n $checkout ]] || exit 125
     printf '%s\n' "$caller" "$ref" >"$checkout.lock"
     [[ -z $detached ]] || {
       output=$pool/''${ref##*/}
@@ -57,22 +61,16 @@ let
     # --- [IDLE_CHECKOUTS]
 
     cd "$repository"
-    kept=0
-    locks=("$pool"/*.lock)
-    if (( ''${#locks[@]} )); then
-      while IFS= read -r line; do
-        lock=''${line#* }
-        idle=''${lock%.lock}
-        [[ $idle == "$checkout" ]] && continue
-        if ( claim "$lock" ); then
-          if (( kept >= 2 )) || [[ -n $(find "$lock" -mmin +180) ]]; then
-            ( claim "$lock" && { [[ -e $idle/.git ]] && git worktree remove --force "$idle" || rm -rf -- "$idle"; } && rm -f -- "$lock" ) || :
-          else
-            (( kept += 1 ))
-          fi
-        fi
-      done < <(/usr/bin/stat -f '%m %N' "''${locks[@]}" | sort -rn)
-    fi
+    kept=1
+    declare -A st=()
+    for lock in "$pool"/*.lock; do
+      idle=''${lock%.lock}
+      [[ $idle == "$checkout" ]] && continue
+      ( claim "$lock" ) || continue
+      stat -A st "$lock" || continue
+      (( kept >= 2 || EPOCHSECONDS - st[mtime] > 10800 )) || { (( kept += 1 )); continue; }
+      ( claim "$lock" && { [[ -e $idle/.git ]] && git worktree remove --force "$idle" || rm -rf -- "$idle"; } && rm -f -- "$lock" ) || :
+    done
     git worktree prune
     exit "$status"
   '';
@@ -120,6 +118,36 @@ let
   '';
 in
 {
+
+  # --- [DARWIN] -------------------------------------------------------------------------
+
+  flake.modules.homeManager.darwin =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      inherit (config.local) host;
+    in
+    {
+      local.redeploy.cleaners.run-on = ''
+        shopt -s nullglob
+        declare -A repos=()
+        for lock in ${lib.escapeShellArg "${host.devRoot}/.worktrees"}/*/*-checkouts/*.lock; do
+          idle=''${lock%.lock}
+          pool=''${lock%/*}
+          name=''${pool##*/}
+          repo=${lib.escapeShellArg "${host.devRoot}/"}''${name%-checkouts}
+          ( exec {held}>>"$lock" && /usr/bin/lockf -s -t 0 "$held" && { [[ -e $idle/.git ]] && ${lib.getExe pkgs.git} -C "$repo" worktree remove --force "$idle" || rm -rf -- "$idle"; } && rm -f -- "$lock" ) || continue
+          [[ ! -d $repo/.git ]] || repos[$repo]=1
+        done
+        for repo in "''${!repos[@]}"; do
+          ${lib.getExe pkgs.git} -C "$repo" worktree prune
+        done
+      '';
+    };
 
   # --- [AGENT_HOST] ---------------------------------------------------------------------
 

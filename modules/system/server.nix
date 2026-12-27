@@ -16,6 +16,12 @@
       system.disableInstallerTools = true;
       system.tools.nixos-version.enable = true;
       users.mutableUsers = false;
+      environment.etc.machine-id = {
+        text = "${
+          builtins.substring 0 32 (builtins.hashString "sha256" "machine-id:${config.networking.hostName}")
+        }\n";
+        mode = "0444";
+      };
 
       # --- [SWITCH_CHECKS]
 
@@ -45,6 +51,7 @@
         pkgs.fd
         pkgs.gitMinimal
         pkgs.jq
+        pkgs.lsof
         pkgs.ripgrep
         pkgs.rsync
       ];

@@ -290,8 +290,12 @@ in
             # --- [TOOLCHAINS]
 
             DYLINT_HOME = "${xdg.cacheHome}/dylint";
+            GOCACHE = "${xdg.cacheHome}/go/build";
+            GOMODCACHE = "${xdg.cacheHome}/go/mod";
+            GOPATH = "${xdg.dataHome}/go";
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
+            PKL_CACHE_DIR = "${xdg.cacheHome}/pkl";
             PULUMI_DISABLE_HINTS = "true";
             PULUMI_HIDE_NOTIFICATIONS = "true";
             PULUMI_HOME = "${xdg.dataHome}/pulumi";
@@ -299,6 +303,26 @@ in
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
             VCPKG_DISABLE_METRICS = "1";
           };
+          config.local.redeploy.cleaners.pulumi = ''
+            shopt -s nullglob
+            declare -A newest_ver=() newest_dir=()
+            plugins=("${xdg.dataHome}/pulumi/plugins"/resource-*)
+            for entry in "''${plugins[@]}"; do
+              [[ -d $entry && ''${entry##*/} =~ ^(resource-.+)-v([0-9].*)$ ]] || continue
+              kind=''${BASH_REMATCH[1]}
+              ver=''${BASH_REMATCH[2]}
+              key=''${ver%%+*}
+              key=''${key/-/\~}
+              [[ -z ''${newest_ver[$kind]-} || $(printf '%s\n%s\n' "''${newest_ver[$kind]}" "$key" | ${lib.getExe' pkgs.coreutils "sort"} -V | ${lib.getExe' pkgs.coreutils "tail"} -n 1) == "$key" ]] && {
+                newest_ver[$kind]=$key
+                newest_dir[$kind]=$entry
+              }
+            done
+            for entry in "''${plugins[@]}"; do
+              [[ -d $entry && ''${entry##*/} =~ ^(resource-.+)-v([0-9].*)$ ]] || continue
+              [[ $entry == "''${newest_dir[''${BASH_REMATCH[1]}]}" ]] || rm -rf -- "$entry"
+            done
+          '';
           config.home.sessionVariablesExtra = ''
             _hm_prev=''${__HM_SESS_VARS_NAMES-}
             while [ -n "$_hm_prev" ]; do
@@ -342,13 +366,35 @@ in
           config,
           lib,
           osConfig,
+          pkgs,
           ...
         }:
         let
+          inherit (config) xdg;
           expandUser = lib.replaceStrings [ "$USER" ] [ config.home.username ];
         in
         {
           disabledModules = [ "targets/darwin/terminfo.nix" ];
+
+          # --- [DEFINITIONS]
+
+          local.redeploy.cleaners = {
+            clang = ''rm -rf -- "$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)clang/ModuleCache"'';
+            metal-air = ''
+              shopt -s nullglob
+              cache=$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)
+              rm -rf -- "''${cache}metal-air" "''${cache}"com.apple.DeveloperTools/*/Xcode/metal-air
+            '';
+            xcode = ''
+              shopt -s nullglob
+              cache=$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)
+              active=$(/usr/bin/xcodebuild -version 2>/dev/null | ${lib.getExe pkgs.gnused} -n 's/^Xcode //p; s/^Build version //p' | ${lib.getExe' pkgs.coreutils "paste"} -sd- - || :)
+              [[ -z $active ]] || for dir in "''${cache}"com.apple.DeveloperTools/*; do
+                [[ ''${dir##*/} == "$active" ]] || rm -rf -- "$dir"
+              done
+              [[ ! -x /usr/bin/xcrun ]] || /usr/bin/xcrun llvm-cas --prune >/dev/null 2>&1 || :
+            '';
+          };
 
           # --- [SESSION_VARIABLES]
 
@@ -362,6 +408,7 @@ in
             // {
               ASC_TELEMETRY_DISABLED = "1";
               PDFM_MCP_TELEMETRY_DISABLED = "true";
+              PLAYWRIGHT_BROWSERS_PATH = "${xdg.cacheHome}/ms-playwright";
               PYMOBILEDEVICE3_NATIVE = "1";
             };
         };

@@ -91,6 +91,16 @@
           };
         };
       };
+      systemd.timers.xfs_scrub_all = lib.mkIf (homeDisk != null) {
+        wantedBy = [ "timers.target" ];
+      };
+      systemd.tmpfiles.settings.xfsprogs = lib.mkIf (homeDisk != null) {
+        "/var/lib/xfsprogs".d = {
+          mode = "0755";
+          user = "root";
+          group = "root";
+        };
+      };
       virtualisation.docker.daemon.settings.data-root = lib.mkIf (
         homeDisk != null && config.virtualisation.docker.enable
       ) "/home/var/lib/docker";

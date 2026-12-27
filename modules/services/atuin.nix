@@ -188,7 +188,10 @@ in
               "command"
             ];
             history_filter = [ "^echo wait(ing)?$" ];
-            cwd_filter = [ "[/\\\\](?:\\.git|node_modules|target[/\\\\](?:debug|release))(?:[/\\\\]|$)" ];
+            cwd_filter = [
+              "[/\\\\](?:\\.git|node_modules|target[/\\\\](?:debug|release))(?:[/\\\\]|$)"
+              "/\\.worktrees/"
+            ];
             history_format = "{time} {directory} ❯ {command}";
             stats = {
               common_prefix = [
@@ -275,16 +278,6 @@ in
           } run ${atuin} login --username ${config.local.site.network.github.owner}
           ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "run systemctl --user try-restart atuin-daemon.service || :"}
         '';
-        local.activationStamps.atuinAgentHistory = lib.mkIf config.programs.claude-code.enable {
-          key = "${config.programs.atuin.package}:${builtins.toJSON config.programs.claude-code.settings}";
-          existPaths = [ "${config.programs.claude-code.configDir}/settings.json" ];
-        };
-        home.activation.atuinAgentHistory = lib.mkIf config.programs.claude-code.enable (
-          lib.hm.dag.entryAfter [ "claudeCodeSettings" ] ''
-            run ${config.home.profileDirectory}/bin/atuin setup --only --agent-history
-          ''
-        );
-
         # --- [LAUNCHD]
 
         launchd.agents.atuin-daemon.config.ProcessType = lib.mkForce "Interactive";

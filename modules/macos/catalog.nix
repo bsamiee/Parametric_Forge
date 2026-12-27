@@ -131,7 +131,10 @@ in
       id = "com.microsoft.OneDrive";
       path = "/Applications/OneDrive.app";
       cask = "onedrive";
-      spotlightExclude = [ "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite" ];
+      spotlightExclude = [
+        "Library/Application Support/OneDrive"
+        "Library/Group Containers/UBF8T346G9.OneDriveStandaloneSuite"
+      ];
     };
     megasync = {
       id = "mega.mac";

@@ -33,16 +33,19 @@
         while IFS= read -r token; do
           live[${lib.escapeShellArg "${xdg.cacheHome}/"}$token]=1
         done < <(
-          readlink /nix/var/nix/gcroots/auto/* |
+          for root in /nix/var/nix/gcroots/auto/*; do
+            [[ -L $root ]] && readlink "$root" || :
+          done |
             ${lib.getExe pkgs.jq} -Rr 'select(test("/\\.cache/${flakenv.meta.mainProgram}/[^/]+/shell$")) | "\(.)/activate"' |
             while IFS= read -r activate; do
               [[ -r $activate ]] || continue
               ${lib.getExe pkgs.ripgrep} --no-filename --only-matching 'uv-abi/[0-9a-f]+' "$activate" || :
-            done | sort -u
+            done | ${lib.getExe' pkgs.coreutils "sort"} -u
         )
+        wait "$!" || exit
         for cache in ${lib.escapeShellArg uvCache} ${lib.escapeShellArg "${xdg.cacheHome}/uv-abi"}/*; do
           [[ -d $cache ]] || continue
-          [[ -v live[$cache] ]] || { rm -rf -- "$cache"; continue; }
+          [[ -v 'live[$cache]' ]] || { rm -rf -- "$cache"; continue; }
           ${lib.getExe config.programs.uv.package} --directory ${lib.escapeShellArg config.home.homeDirectory} \
             --cache-dir "$cache" cache prune
         done

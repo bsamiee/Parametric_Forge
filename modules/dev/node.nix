@@ -20,12 +20,7 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.redeploy.cleaners = {
-        node = ''
-          shopt -s nullglob
-          for dir in ${lib.escapeShellArg compileCache}/v*; do
-            [[ ''${dir##*/} == v${pkgs.local.nodejs.version}-* ]] || rm -rf -- "$dir"
-          done
-        '';
+        node = "rm -rf -- ${lib.escapeShellArg compileCache}";
         npm = "rm -rf -- ${lib.escapeShellArg "${xdg.cacheHome}/npm"}";
         nx = ''
           shopt -s nullglob
@@ -33,11 +28,11 @@
             [[ -d $dir/roots ]] || continue
             alive=0
             for root in "$dir"/roots/*; do
+              [[ -f $root && -r $root ]] || continue
               [[ -d $(<"$root") ]] || { rm -f -- "$root"; continue; }
               alive=1
             done
-            (( alive )) || { rm -rf -- "$dir"; continue; }
-            rm -rf -- "$dir/cache"
+            (( alive )) || rm -rf -- "$dir"
           done
         '';
         pnpm = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${
@@ -65,6 +60,7 @@
       home.sessionVariables = {
         CF_SEND_TELEMETRY = "false";
         NODE_COMPILE_CACHE = compileCache;
+        NODE_COMPILE_CACHE_PORTABLE = "1";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";
         PNPM_CONFIG_NPMRC_AUTH_FILE = "${xdg.configHome}/pnpm/nix-auth.ini";
         PNPM_CONFIG_STORE_DIR = storeDir;

@@ -214,6 +214,11 @@ in
           nixpkgs.expr = "import ${builtins.toJSON toolPaths.nixpkgs} { }";
         };
         "dotnetAcquisitionExtension.sharedExistingDotnetPath" = "${toolPaths.dotnet}/dotnet";
+        "dotnet.server.environmentVariables" = {
+          DOTNET_STARTUP_HOOKS = "${pkgs.local.dotnet-sdk.buildHostPipeRemoval}";
+          DOTNET_EnableDiagnostics_Debugger = "0";
+          DOTNET_EnableDiagnostics_IPC = "0";
+        };
         "pkl.cli.path" = toolPaths.pkl;
         "pkl.lsp.java.path" = toolPaths.java;
         "pkl.lsp.path" = toolPaths."pkl-lsp.jar";

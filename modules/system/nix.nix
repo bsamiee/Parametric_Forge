@@ -217,7 +217,7 @@ in
           );
         distributedBuilds = config.nix.buildMachines != [ ];
         settings = sharedNixSettings // {
-          keep-build-log = host.homeManager;
+          keep-build-log = host.homeManager && host.class == "nixos";
           post-build-hook = lib.mkForce (lib.getExe publishOutputs);
           nix-path = config.nix.nixPath;
           use-xdg-base-directories = true;
@@ -280,6 +280,7 @@ in
             /usr/sbin/diskutil mount nobrowse -mountOptions rw,noatime,nosuid,nodev,owners -mountPoint /nix "$uuid"
             info=$(/usr/sbin/diskutil info -plist /nix)
             [ "$(field VolumeUUID)" = "$uuid" ] || fail "expected $uuid at /nix"
+            rm -rf -- /nix/var/nix/builds/*
           }
           info=$(/usr/sbin/diskutil info -plist "$uuid") || fail "APFS volume $uuid unavailable"
           current=$(field MountPoint)
@@ -329,7 +330,7 @@ in
             );
           };
         };
-        nix.buildLogRetention = "30d";
+        nix.buildLogRetention = lib.mkIf host.homeManager "30d";
         nix.sshServe = lib.mkIf (host.builder != null) {
           enable = true;
           protocol = "ssh-ng";
