@@ -588,7 +588,10 @@ let
         ];
       } row
       // {
-        runtimeDependencies = [ final.libglvnd ];
+        runtimeDependencies = [
+          final.libglvnd
+          final.wayland
+        ];
         autoPatchelfIgnoreMissingDeps = [
           "libGLES_CM.so.1"
           "libamdhip64.so.7"
