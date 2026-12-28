@@ -127,7 +127,7 @@ in
                     pkgs.fetchurl { inherit (rhino-daily) url hash; }
                   } ${resources}/{RhinoCommon.{dll,xml},Rhino.UI.dll,Eto.dll,ManagedPlugIns/{GrasshopperPlugin.rhp/{Grasshopper,GH_IO},Grasshopper2Plugin.rhp/{Grasshopper2,GrasshopperIO}}.{dll,xml}}
                   mv {RhinoCommon,Grasshopper,GH_IO,Grasshopper2,GrasshopperIO}.{dll,xml} Rhino.UI.dll Eto.dll "$out/managed/"
-                  cp ${pkgs.local.rhino-sdk-dotnet}/rhinocommon/*/{lib/net8.0/Eto.xml,Eto-LICENSE.txt} "$out/managed/"
+                  install -m644 ${pkgs.local.rhino-sdk-dotnet}/rhinocommon/*/{lib/net8.0/Eto.xml,Eto-LICENSE.txt} "$out/managed/"
                   ln -s ${pkgs.local.rhino-sdk-cpp} "$out/cpp"
                   sed -n -e 's/^title = "\(.*\)"$/\1/p' -e '1,/^+++$/d' -e 's/{{< year >}}/${year}/g' -e p ${license} > "$out/LICENSE.txt"
                   ${provenance [
@@ -188,7 +188,7 @@ in
               meta.description = "Replace the supplied directory with the ${sdk} SDK reference";
               runtimeInputs = [ pkgs.rsync ];
               text = ''
-                exec rsync -rcL --chmod=u+w --mkpath --delete -- ${reference}/ "''${1:?supply the reference directory}/"
+                exec rsync -rcLp --chmod=u+w --mkpath --delete -- ${reference}/ "''${1:?supply the reference directory}/"
               '';
             }
           )
