@@ -167,7 +167,7 @@
 
       programs.mergiraf = {
         enable = true;
-        enableGitIntegration = true;
+        enableGitIntegration = !lib.elem "server" config.local.host.roles;
       };
 
       # --- [DELTA] ----------------------------------------------------------------------
