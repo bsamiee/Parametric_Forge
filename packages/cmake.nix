@@ -30,6 +30,9 @@ mkPackageOverride pkgs.cmake (old: {
       --replace-fail 'operator"" _s' 'operator""_s'
     substituteInPlace Modules/Internal/CMakeOBJCXXLinkerInformation.cmake \
       --replace-fail 'COMPILER_LINKER_ID}-C' 'COMPILER_LINKER_ID}-OBJCXX'
+    substituteInPlace Source/cmSbomBuilder.cxx \
+      --replace-fail '#include "cmTargetTypes.h"' $'#include "cmTargetTypes.h"\n#include "cmTimestamp.h"' \
+      --replace-fail 'cmSystemTools::GetCurrentDateTime("%FT%TZ")' 'cmTimestamp{}.CurrentTime("%Y-%m-%dT%H:%M:%SZ", true)'
   '';
   configureFlags = old.configureFlags ++ [ (lib.cmakeBool "BUILD_TESTING" false) ];
   passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
