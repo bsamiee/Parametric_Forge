@@ -174,7 +174,7 @@ in
               options = [
                 {
                   id = "reasoningEffort";
-                  value = "xhigh";
+                  value = "high";
                 }
                 {
                   id = "serviceTier";
@@ -192,7 +192,7 @@ in
               options = [
                 {
                   id = "effort";
-                  value = "xhigh";
+                  value = "high";
                 }
               ];
             };
