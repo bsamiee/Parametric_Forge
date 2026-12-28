@@ -24,6 +24,8 @@
       nixEval = "${nix} eval --json --no-update-lock-file --option substitute false";
       nh = lib.getExe osConfig.programs.nh.package;
       nhVariables = lib.filterAttrs (name: _: lib.hasPrefix "NH_" name) osConfig.environment.variables;
+      cleanProfiles = "clean all --keep 0";
+      retire = "${cleanProfiles} --no-gc --no-gcroots";
       os =
         peer:
         {
@@ -66,22 +68,14 @@
           ]
           ++ lib.optional (remote && (!buildRemote || builder.name != name)) "--use-substitutes";
           peerOs = self."${peer.class}Configurations".${name}.config;
-          cleanPeer =
-            if peer.homeManager then
-              "${
-                builtins.unsafeDiscardStringContext (
-                  lib.getExe peerOs.home-manager.users.${peer.user}.local.redeploy.package
-                )
-              } clean"
-            else
-              "${builtins.unsafeDiscardStringContext (lib.getExe peerOs.programs.nh.package)} clean all --keep 0 --optimise";
+          peerNh = builtins.unsafeDiscardStringContext (lib.getExe peerOs.programs.nh.package);
           login = "${deployUser peer}@${peer.fqdn}";
           post =
             if remote then
               "run_child ssh -n ${
                 lib.escapeShellArgs [
                   "${if peer.homeManager then peer.user else deployUser peer}@${peer.fqdn}"
-                  "readlink /run/current-system && ${cleanPeer}"
+                  "readlink /run/current-system && ${peerNh} ${retire}"
                 ]
               }"
             else
@@ -252,8 +246,8 @@
 
           retire_local() {
             readlink /run/current-system || return
-            ${lib.optionalString isDarwin "(( ! upgrade )) || Jobs.run brew mas xcode || return"}
-            clean
+            run_child ${nh} ${retire} || return
+            ${lib.optionalString isDarwin "(( ! upgrade )) || Jobs.run brew mas xcode"}
           }
           Cmd.pins() {
             (( ! $# )) || { Cmd.help >&2; return 64; }
@@ -374,7 +368,7 @@
             local -i status=0
             PARALLEL=''${1:+--dry-run} Jobs.run ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
 
-            run_child ${nh} clean all --keep 0 --optimise "$@" || status=$?
+            run_child ${nh} ${cleanProfiles} --optimise "$@" || status=$?
             return "$status"
           }
           Cmd.clean() {
