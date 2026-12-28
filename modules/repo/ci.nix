@@ -28,6 +28,10 @@ let
       runner = "windows-2025";
       timeout = 30;
     };
+    aarch64-windows = {
+      runner = "windows-11-arm";
+      timeout = 30;
+    };
   };
 
   # --- [CACHED_TOOLS] -------------------------------------------------------------------
