@@ -62,54 +62,51 @@
     "blender-daily-linux": {
         "assets": {
             "x86_64-linux": {
-                "hash": "sha256-y4UKnjLvVvYUoHeodEdB0GJQYCT+QBKevCxODgD4wlg=",
-                "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.fd544825489a-linux.x64-release.tar.xz"
+                "hash": "sha256-AhcfA3Ek1q967nECy0kanjOGcdbqdmWiHZIT6/Ql9sk=",
+                "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.322b32c6356a-linux.x64-release.tar.xz"
             }
         },
         "checkout": {
             "domain": "projects.blender.org",
             "fetchLFS": true,
-            "hash": "sha256-Q8H7DTS7q9LMvl8kCYjBOLOYDvdhANetLPMLgljxtOY=",
+            "hash": "sha256-t257+rvvHTBv3AhtFwEAPc78e8h/Dhk7mMpxq+s6kow=",
             "owner": "blender",
             "repo": "blender",
-            "rev": "fd544825489ae00bc60451a5adcd85de71648eef",
+            "rev": "322b32c6356a3eb85a78b3a3d7151f6478610f55",
             "sparseCheckout": [
                 "doc/python_api",
                 "release/license/spdx",
+                "scripts/addons_core/bl_pkg/cli",
                 "scripts/templates_py",
                 "source/blender/bmesh/intern"
             ]
         },
-        "version": "5.4.0-alpha+main.fd544825489a"
+        "version": "5.4.0-alpha+main.322b32c6356a"
     },
     "blender-debugpy": {
         "hash": "sha256-rMNMiVNm3QNSPnvj/m9niPZofrXgcNIDrTIbb1hjK6I=",
         "url": "https://files.pythonhosted.org/packages/3e/48/e3d80a21a9dc56afdccfb20121c6b18d6158ae550d99d4273db1e00b30a3/debugpy-1.8.23-cp313-cp313-macosx_15_0_universal2.whl",
         "version": "1.8.23"
     },
-    "blender-ext": {
-        "hash": "sha256-87VEW+h8WoQEMJQm6IL4i5SGpd6U4atfuU/UuSvbBpk=",
-        "url": "https://raw.githubusercontent.com/blender/blender/v5.3.1/scripts/addons_core/bl_pkg/cli/blender_ext.py",
-        "version": "5.3.1"
-    },
     "blender-mac": {
         "checkout": {
             "domain": "projects.blender.org",
             "fetchLFS": true,
-            "hash": "sha256-Q8H7DTS7q9LMvl8kCYjBOLOYDvdhANetLPMLgljxtOY=",
+            "hash": "sha256-t257+rvvHTBv3AhtFwEAPc78e8h/Dhk7mMpxq+s6kow=",
             "owner": "blender",
             "repo": "blender",
-            "rev": "fd544825489ae00bc60451a5adcd85de71648eef",
+            "rev": "322b32c6356a3eb85a78b3a3d7151f6478610f55",
             "sparseCheckout": [
                 "doc/python_api",
                 "release/license/spdx",
+                "scripts/addons_core/bl_pkg/cli",
                 "scripts/templates_py",
                 "source/blender/bmesh/intern"
             ]
         },
-        "hash": "sha256-6pwhptw2394TL+wEWSQhPFghJk40e9HlTbWmQL13jHk=",
-        "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.fd544825489a-macos.arm64-release.dmg",
-        "version": "5.4.0-alpha+main.fd544825489a"
+        "hash": "sha256-iZPJHHCY2YwhY56YZ222VRnghA6Ox43PgcKMONkXe7Y=",
+        "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.322b32c6356a-macos.arm64-release.dmg",
+        "version": "5.4.0-alpha+main.322b32c6356a"
     },
     "boat": {
         "assets": {
@@ -818,46 +815,46 @@
     "rhino-linux": {
         "assets": {
             "aarch64-linux": {
-                "hash": "sha256-/5UsydAQEokJMagKS4zfWzYAT4P6ucoohCTNbUDipYk=",
-                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-arm64/rhino3d_9.4.26358.19_arm64.deb"
+                "hash": "sha256-jTdQSBSQLvQcMdfb1KaLoioqNNw4IvhD/AN+hpD05u0=",
+                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-arm64/rhino3d_9.4.26361.189_arm64.deb"
             },
             "x86_64-linux": {
-                "hash": "sha256-Tqwoo1Wf8n0oKvoKZkS2qBK3PzZaQz+k3t73/s3Zd9c=",
-                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-amd64/rhino3d_9.4.26358.8019_amd64.deb"
+                "hash": "sha256-WLayLN/sutQeksQOG4WgZmj/COLj0Y1lGDEXXqWectw=",
+                "url": "https://mcneel-packages.s3.amazonaws.com/deb/dists/stable/main/binary-amd64/rhino3d_9.4.26361.9219_amd64.deb"
             }
         },
-        "version": "9.4.26358"
+        "version": "9.4.26361"
     },
     "rhino-mac": {
-        "hash": "sha256-UuSs37gP/fCITmVxY2W4Svxitoi1e5X+OGiaJqLcdPA=",
-        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26357.22002.dmg",
-        "version": "9.4.26357.22002"
+        "hash": "sha256-T0CTnqSZBBBspLvFeVBKFxiB0oMv8EwTFKILpD3sHSo=",
+        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26361.15292.dmg",
+        "version": "9.4.26361.15292"
     },
     "rhino-sdk-cpp": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-VE47hcMbX+w2lO5aNkWr5jAy0UWkDcFdPd9DQ40kcxw=",
-                "url": "https://files.mcneel.com/dujour/exe/202612/rh94sdk_9.4.26357.22001.msi"
+                "hash": "sha256-ew97tVtmH76fZieFQIMmvx0mYPec4LtN+fKNAJAqJVo=",
+                "url": "https://files.mcneel.com/dujour/exe/202612/rh94sdk_9.4.26361.15291.msi"
             }
         },
-        "version": "9.4.26357.22001"
+        "version": "9.4.26361.15291"
     },
     "rhino-sdk-dotnet": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-ZwiNl597oPAZ+mlhIufxKt/HKj5KpvGHHXABtdxg2tY=",
-                "url": "https://files.mcneel.com/dujour/exe/20261223/rhino_9.4.26357.22001.exe"
+                "hash": "sha256-/nHoO/1UR6gpsLKnEjQ9DCfZXxSks6+qbP/24fcFuZQ=",
+                "url": "https://files.mcneel.com/dujour/exe/20261227/rhino_9.4.26361.15291.exe"
             },
             "aarch64-linux": {
-                "hash": "sha256-ZwiNl597oPAZ+mlhIufxKt/HKj5KpvGHHXABtdxg2tY=",
-                "url": "https://files.mcneel.com/dujour/exe/20261223/rhino_9.4.26357.22001.exe"
+                "hash": "sha256-/nHoO/1UR6gpsLKnEjQ9DCfZXxSks6+qbP/24fcFuZQ=",
+                "url": "https://files.mcneel.com/dujour/exe/20261227/rhino_9.4.26361.15291.exe"
             },
             "x86_64-linux": {
-                "hash": "sha256-ZwiNl597oPAZ+mlhIufxKt/HKj5KpvGHHXABtdxg2tY=",
-                "url": "https://files.mcneel.com/dujour/exe/20261223/rhino_9.4.26357.22001.exe"
+                "hash": "sha256-/nHoO/1UR6gpsLKnEjQ9DCfZXxSks6+qbP/24fcFuZQ=",
+                "url": "https://files.mcneel.com/dujour/exe/20261227/rhino_9.4.26361.15291.exe"
             }
         },
-        "version": "9.4.26357.22001"
+        "version": "9.4.26361.15291"
     },
     "rhino-xcode": {
         "hash": "sha256-0q+ZffpWJNhjx8P+FeH06ctaevHrI9PsKi+Z97p+qcI=",

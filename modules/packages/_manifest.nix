@@ -27,6 +27,16 @@ let
       ""
       "archive/"
     ];
+    builds = {
+      linux = [
+        "x86_64"
+        "xz"
+      ];
+      darwin = [
+        "arm64"
+        "dmg"
+      ];
+    };
     checkout = {
       domain = "projects.blender.org";
       owner = "blender";
@@ -34,6 +44,7 @@ let
       sparseCheckout = [
         "doc/python_api"
         "release/license/spdx"
+        "scripts/addons_core/bl_pkg/cli"
         "scripts/templates_py"
         "source/blender/bmesh/intern"
       ];
@@ -284,26 +295,7 @@ let
           ];
         source = blenderDaily // {
           platforms.x86_64-linux = "linux";
-          builds.linux = [
-            "x86_64"
-            "xz"
-          ];
           unpack = true;
-        };
-      };
-      blender-ext = {
-        raw = true;
-        mainProgram = "blender_ext.py";
-        sourceProvenance = [ "fromSource" ];
-        description = "Blender extensions CLI helper script";
-        source = {
-          kind = "git";
-          url = "https://github.com/blender/blender.git";
-          ref = "refs/tags/v*";
-          tagPrefix = "v";
-          versionRegex = "[0-9]+\\.[0-9]+\\.[0-9]+";
-          semverSort = true;
-          assetUrl = "https://raw.githubusercontent.com/blender/blender/v{ver}/scripts/addons_core/bl_pkg/cli/blender_ext.py";
         };
       };
       boat = {
@@ -1113,10 +1105,7 @@ let
       };
       blender-mac = blenderDaily // {
         platforms."" = "darwin";
-        builds.darwin = [
-          "arm64"
-          "dmg"
-        ];
+        pairedWith = "blender-daily-linux";
       };
       rhino-mac = rhinoDaily;
       rhino-xcode = rhinoProject;

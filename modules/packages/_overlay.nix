@@ -598,7 +598,6 @@ let
           "libcuda.so.1"
           "libsteam_api.so"
         ];
-        passthru.buildHash = lib.last (lib.splitString "." row.version);
       };
     codelldb = {
       nativeBuildInputs = [
