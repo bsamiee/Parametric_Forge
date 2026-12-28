@@ -192,7 +192,7 @@ in
               options = [
                 {
                   id = "effort";
-                  value = "high";
+                  value = "xhigh";
                 }
               ];
             };
