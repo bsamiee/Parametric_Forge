@@ -52,6 +52,7 @@
     |> lib.mergeAttrs (
       {
         POWERSHELL_TELEMETRY_OPTOUT = "1";
+        VCPKG_ROOT = "{drive}:\\vcpkg";
       }
       // lib.genAttrs (lib.concatMap (launchers: launchers (lib.systems.elaborate row.system)) (
         lib.catAttrs "launchers" (lib.attrValues toolchains)

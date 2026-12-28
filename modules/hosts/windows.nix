@@ -7,8 +7,8 @@
     modality = "vm-parallels";
     launchHost = "macbook";
     guest = {
-      cores = 8;
-      memory = 16384;
+      cores = 4;
+      memory = 8192;
       disk = 131072;
     };
   };

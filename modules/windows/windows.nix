@@ -13,10 +13,46 @@
 }:
 let
   inherit (config.local) manifest cliproxyapi;
+  rhino = manifest.pins.rhino-sdk-dotnet;
+  launcher = row: "C:\\ProgramData\\${row.name}-setup\\session.ps1";
 in
 {
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
+
+  flake.modules.homeManager.base =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      inherit (config.local) host;
+      guests = lib.filterAttrs (
+        _: row:
+        row.modality == "vm-parallels" && (row.launchHost == host.name || lib.elem "agent-host" host.roles)
+      ) config.local.site.hosts;
+    in
+    {
+      home.packages = lib.mapAttrsToList (
+        vm: row:
+        pkgs.writeShellApplication {
+          name = vm;
+          runtimeInputs = [
+            pkgs.jq
+            pkgs.openssh
+          ];
+          runtimeEnv = {
+            inherit vm;
+            launch = lib.optionalString (row.launchHost != host.name) row.launchHost;
+            major = lib.versions.major rhino.version;
+            session = launcher row;
+          };
+          text = builtins.readFile ./session.sh;
+        }
+      ) guests;
+    };
 
   flake.modules.homeManager.darwin =
     {
@@ -66,7 +102,7 @@ in
               auto-compress = "on";
               battery-status = "off";
               auto-switch-fullscreen = "off";
-              startup-view = "fullscreen";
+              startup-view = "headless";
               on-window-close = "keep-running";
               fullscreen-optimize-for-games = "on";
               high-resolution = "on";
@@ -159,6 +195,8 @@ in
                 prerelease.nightly = "dotnet-sdk";
               };
               clangsharp.dotnet = "ClangSharpPInvokeGenerator";
+              vcpkg.git = "vcpkg";
+              libcxx.native = "LIBCXX_ROOT";
               svg_to_ico.cargo = "svg_to_ico";
             };
             tools =
@@ -167,6 +205,27 @@ in
                   dotnet = {
                     test = "[bool](Get-Command dotnet -ErrorAction Ignore) -and [bool]((dotnet tool list --global --format json | ConvertFrom-Json).data.Where({ $_.packageId -eq '{id}' -and $_.version -eq '{version}' }))";
                     set = "dotnet tool update --global {id} --version {version} --allow-downgrade {sources}";
+                  };
+                  native = {
+                    dependsOn = [
+                      "msvc"
+                      "Ninja-build.Ninja"
+                      "scoop-apps"
+                      "folder: {id}"
+                    ];
+                    test = "$root = [Environment]::GetEnvironmentVariable('{id}', 'Machine'); Test-Path -LiteralPath \"$root\\lib\\libc++.lib\"";
+                    set = "$root = [Environment]::GetEnvironmentVariable('{id}', 'Machine'); uv run --no-project pwsh -NoProfile -File \"$root\\install.ps1\" $root";
+                  };
+                  git = {
+                    dependsOn = [ "Git.Git" ];
+                    test = "(Test-Path '{drive}:\\{id}\\vcpkg.exe') -and (git -C '{drive}:\\{id}' rev-parse HEAD) -eq '{version}'";
+                    set = ''
+                      $root = '{drive}:\{id}'
+                      git init $root
+                      git -C $root fetch --no-tags https://github.com/microsoft/{id}.git {version}
+                      git -C $root checkout --detach FETCH_HEAD
+                      & "$root\bootstrap-vcpkg.bat" -disableMetrics
+                    '';
                   };
                   nightly = {
                     test = "[bool](Get-Command dotnet -ErrorAction Ignore) -and [bool](@(dotnet --list-sdks).Where({ $_.StartsWith('{version} ') }))";
@@ -188,7 +247,10 @@ in
               in
               {
                 config.scoop_branch = "develop";
-                present = [ "main/sccache" ];
+                present = [
+                  "main/sccache"
+                  "main/jq"
+                ];
                 units = [
                   (unit "WindowsPowerShellScript" "scoop" [ "Git.Git" ]
                     "[bool](Get-Command scoop.cmd -ErrorAction Ignore)"
@@ -287,7 +349,6 @@ in
           };
           script = unit "PowerShellScript";
           scoopfile = "\\\\Mac\\${share}\\scoopfile.json";
-          rhino = manifest.pins.rhino-sdk-dotnet;
           rhinoInstaller = rhino.assets.${pkgs.stdenv.hostPlatform.system};
           debloat = import ./_debloat.nix { inherit lib; };
           debloatStamp = "$os = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'; $stamp = '${builtins.hashString "sha256" "${manifest.pins.win11debloat.hash}${builtins.toJSON debloat}"} {0}.{1}' -f $os.CurrentBuildNumber, $os.UBR";
@@ -331,7 +392,7 @@ in
                   try {
                     $installer = Join-Path $stage.FullName '${baseNameOf rhinoInstaller.url}'
                     Invoke-WebRequest -UseBasicParsing '${rhinoInstaller.url}' -OutFile $installer
-                    $run = Start-Process $installer -Wait -PassThru -ArgumentList '-quiet -norestart'
+                    $run = Start-Process $installer -Wait -PassThru -ArgumentList '-quiet -norestart ENABLE_AUTOMATIC_UPDATES=0 SEND_STATISTICS=0'
                     $null = $run.ExitCode -in 0,3010 -or $(throw "Rhino installer exited $($run.ExitCode)")
                   } finally { $stage.Delete($true) }
                 ''
@@ -425,6 +486,9 @@ in
           };
           files =
             guest.files
+            // {
+              ${launcher row} = ./session.ps1;
+            }
             // lib.mapAttrs' (
               kind: key:
               lib.nameValuePair "${key.path}.pub" (pkgs.writeText "${kind}.pub" "${row.keys.${kind}}\n")
