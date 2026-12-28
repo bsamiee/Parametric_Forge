@@ -54,7 +54,21 @@
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
-        pkgs.local.python
+        (
+          if isDarwin then
+            pkgs.local.python
+          else
+            pkgs.local.python.buildEnv.override {
+              makeWrapperArgs = [
+                "--prefix LD_LIBRARY_PATH : ${
+                  lib.makeLibraryPath [
+                    pkgs.stdenv.cc.cc
+                    pkgs.zlib
+                  ]
+                }"
+              ];
+            }
+        )
         (toApp ps.trafilatura)
         pkgs.local.uv-tools
       ]

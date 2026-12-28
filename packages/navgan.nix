@@ -20,14 +20,14 @@ in
 }).buildRustPackage
   (finalAttrs: {
     pname = "navgan";
-    version = "0.9.3";
+    version = "0.9.4";
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "Rasm";
-      rev = "4c7291bfc1252aec4f19e027ca782ed38c9b1460";
-      hash = "sha256-npiBLpy/YqJoCWYB7jH2/cXoXtGCIwoOUdEFVpK4fvo=";
+      rev = "0b5ab670f97eda3df70b35cc96773da124283ce7";
+      hash = "sha256-pO7oSis8mQDd8IsGrBDzEp8uTtIk2qCrjoXffm4cgy8=";
     };
-    cargoHash = "sha256-aAcwXptEHObMvC+hh+BT/wsFDe+CWoJ/+HcP6GzhTeY=";
+    cargoHash = "sha256-oKVHLMlGIZaBsWbgAlohz702N8kCmhEr3gUBONWQHJs=";
     nativeBuildInputs = lib.optional stdenv.hostPlatform.isDarwin rustPlatform.bindgenHook;
     buildType = "dist_fat_lto";
     cargoBuildFlags = [

@@ -71,6 +71,15 @@
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
+  flake.modules.homeManager.dev =
+    { pkgs, ... }:
+    {
+      home.packages = [
+        pkgs.imagemagickBig
+        pkgs.vips
+      ];
+    };
+
   flake.modules.homeManager.media =
     {
       lib,
@@ -105,7 +114,6 @@
         pkgs.czkawka
         pkgs.wrapped.exiftool
         pkgs.gifski
-        pkgs.imagemagickBig
         pkgs.jpegli
         pkgs.libjpeg_turbo
         pkgs.opencolorio
@@ -116,7 +124,6 @@
         pkgs.resvg
         pkgs.ssimulacra2
         pkgs.wrapped.svgo
-        pkgs.vips
         pkgs.local.vl-convert
         (pkgFor "vtracer")
 

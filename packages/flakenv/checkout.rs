@@ -41,13 +41,13 @@ const SHELL_OWN: [&str; 8] = [
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, PartialEq)]
 struct Input {
     path: PathBuf,
     keys: Vec<Vec<String>>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
 pub(crate) struct Facts {
     read: Vec<Input>,
     list: Vec<PathBuf>,
@@ -425,8 +425,12 @@ impl<'a> Checkout<'a> {
             self.held(attr).ok_or_else(absent)
         };
         produced(known.as_ref())
-            .and_then(|first| match (&known, &first.inputs) {
-                (None, Some(_)) => produced(Some(&first)).map(|_| first.stamp),
+            .and_then(|first| match &first.inputs {
+                Some(inputs)
+                    if known.as_ref().and_then(|held| held.inputs.as_ref()) != Some(inputs) =>
+                {
+                    produced(Some(&first)).map(|_| first.stamp)
+                }
                 _ => Ok(attempt),
             })
             .and_then(|stamp| {

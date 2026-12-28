@@ -54,9 +54,6 @@ in
 
   local.sandboxVariables = pkgs: (sandbox pkgs).variables;
   local.sandboxServices = pkgs: (sandbox pkgs).services;
-  local.sandboxIgnores = [
-    "/.cache/sccache/"
-  ];
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

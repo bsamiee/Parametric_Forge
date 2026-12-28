@@ -41,6 +41,7 @@ let
         "project.requires-python"
         "tool.uv.environments"
         "tool.uv.workspace.members"
+        "tool.uv.workspace.exclude"
       ] "${project}/pyproject.toml";
     rust = project: keyed toml [ "toolchain" ] "${project}/rust-toolchain.toml";
   };
@@ -258,7 +259,11 @@ in
         spec:
         lib.optionalAttrs (spec.packageManager != null && locked) {
           stores = [ store ];
-          locks = [ "pnpm-lock.yaml" ];
+          locks = [
+            "pnpm-lock.yaml"
+            "pnpm-workspace.yaml"
+            "package.json"
+          ];
           programs = [
             "npx"
             "tsc"
@@ -369,7 +374,17 @@ in
         spec:
         lib.optionalAttrs (spec.sync && exists "${spec.project}/uv.lock") {
           stores = [ "$PWD/${relative "${spec.project}/.venv"}" ];
-          locks = [ (relative "${spec.project}/uv.lock") ];
+          locks =
+            let
+              workspace = (documents.python spec.project).value.tool.uv.workspace or { };
+              path = file: relative "${spec.project}/${file}";
+            in
+            map path [
+              "uv.lock"
+              "pyproject.toml"
+            ]
+            ++ map (member: ":(glob)${path "${member}/pyproject.toml"}") (workspace.members or [ ])
+            ++ map (exclude: ":(exclude)${path exclude}") (workspace.exclude or [ ]);
           programs = [ "pytest" ];
           setup = [ (step spec.project) ];
           checkers = [ pkgs.local.ty ];

@@ -49,6 +49,7 @@ Toolchains and the files deciding them:
 - Variables with an empty value stay unset, and `null` removes one a required environment sets
 - `python.project` and `rust.project` name a folder other than the root, which enters that environment with its uv workspace members
 - Native Python builds keep uv's cache per build ABI, as uv keys wheels by interpreter and platform alone
+- On Linux the host Python supplies the C++ runtime and zlib to binary wheels. For a standalone script outside a checkout, `uv run --no-project --with numpy python script.py` uses that interpreter. Project dependencies belong to the checkout’s own environment
 - Shells with `libraries` set `NIX_LD` to their own loader and name those libraries ahead of a host's in `NIX_LD_LIBRARY_PATH`
 - `playwright-nix-ld` sets nix-ld as loader of each browser Playwright downloads, and a shell names it under `libraries` with its `variables`
 - `editorTools` of a shell holds one link per executable for editors outside any shell. Projects link it where their editor settings look
@@ -71,7 +72,7 @@ Prompts under the development folder enter their folder's environment without wa
 |  [03]   | `flakenv status`            | Shows the environment's state and its last error                                         |
 |  [04]   | `flakenv source`            | Prints the flake reference `nix build` takes for recipes Git does not track              |
 
-`flakenv` selects the shell of the deepest matching folder. The first build of a checkout reads its Git revision when clean, and the working copies of tracked files and unignored new files when dirty, including those in initialized submodules. Later builds read a copy of the shell's inputs and every `.nix` file Git sees. A first build then builds its shell again from that copy, so a shell file that reads an undeclared path gives one result in every checkout. Each preserves the index.
+`flakenv` selects the shell of the deepest matching folder. The first build of a checkout reads its Git revision when clean, and the working copies of tracked files and unignored new files when dirty, including those in initialized submodules. Later builds read the shell’s declared inputs and every `.nix` file Git sees. The first build and any build that changes the input list evaluate the shell again with that list. Each preserves the index.
 
 Each shell from the environment module holds its inputs, folder routes and entry script in one output, which `flakenv` links at `.cache/flakenv/<shell>/shell` of its checkout. That link roots the shell for Nix's garbage collector, so a deleted checkout frees its shell at the next collection. Checkouts with equal inputs share one evaluation through Nix's evaluation cache. Bash runs the entry in the caller's environment at each entry, so a value read from that environment or from the checkout is current. Commands start at `SHLVL` 1 or above from `flakenv exec` and `nix develop`, as a `bash -c` at level 0 with a socket for its input reads `/etc/bashrc`, which resets `PATH` on NixOS and nix-darwin. A failed refresh keeps the last working shell. `flakenv exec` waits only where a checkout holds no shell and reports the error if that build fails. Under `--current` or `FLAKENV_CURRENT=true` it builds a stale shell first too, and commands that arrive together wait on one build. Other flakes use `nix print-dev-env`.
 
@@ -107,7 +108,7 @@ devSandbox = {
 };
 ```
 
-- Shell entry links the immutable profile under `.cache/navgan/profile.toml`. An optional root `navgan.toml` overrides settings by key
+- Shell entry links the immutable profile under `.cache/navgan/profile.toml`. Every shell that writes it reads the manifests used by the local and Linux shells that define it. An optional root `navgan.toml` overrides settings by key
 - Linked names come first on `PATH` and point to `/run/current-system/sw/bin/navgan`
 - Forge builds `navgan` from Rasm's locked Rust workspace with the `dist_fat_lto` profile
 - Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
@@ -127,11 +128,11 @@ devSandbox = {
 - `[run.env]` sets `SHLVL`, as Ubuntu's Bash reads Boat's `~/.bashrc` over the shell's variables at a level below 2
 - Setup step `images` mounts each package store and build folder a base packed under `/run/bp/mounts` and symlinks its path, surviving lazy hydration
 - Setup step `machine-id` binds a sandbox's first machine id via `/run/bp/machine-id` over each later machine's, as Boat changes it on every resume
-- Step `outputs` returns each build folder to its base when another checkout takes a sandbox, so no outputs pile up
+- When a different checkout takes a sandbox, `outputs` remounts packed build folders from the base and removes unpacked build results such as Cargo’s target folder
 - Each toolchain with a lockfile gets a step named for its setup step (`pnpm`, `uv`, a folder's own)
-- Such steps run `dev-setup <step>` where their lock or their own script moved
+- A step runs `dev-setup <step>` when its script, lockfile or install inputs change. uv follows the project and its declared workspace members’ `pyproject.toml` files. pnpm follows `package.json` and `pnpm-workspace.yaml` at the root
 - Step `dev-setup` runs once the setup steps no lockfile keys
-- `snapshot-scope` keeps packed folders, Cargo's target folder and the compiler server's files out of a base
+- `snapshot-scope` excludes the unpacked copies of images and Cargo’s target folder. [Boat’s snapshot rules](https://docs.boat.dev/snapshots/whats-saved) already omit the local compiler cache under `~/.cache`
 - Commands of `warm` compile with warnings allowed, so a lint finding ends no base
 - `docker = true` also mounts the disk without write barriers, as its suites sync all the time and a sandbox is thrown away
 - `definition.sandbox.environment` selects the Boat environment for commands. `definition.base.environment` selects it for saved base builds. Each defaults to `noEnv`. Set `definition.run.github_token = true` to supply a command-scoped GitHub credential
@@ -205,6 +206,7 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
 - [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell holds it, and a host row replaces it
+- Setup runs in a separate terminal. Each agent enters its own shell from its working directory. A local Python process sees no packages installed only in a sandbox
 - Hosts with `sandboxes` run `/run/current-system/sw/bin/navgan release` at settle. Macs among them run `dev-setup` in the background
 - Linux hosts with `sandboxes` run nothing at creation, as a sandbox prepares itself at the first linked command
 

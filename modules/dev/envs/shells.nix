@@ -10,7 +10,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.flake.lib.ciNixConf) base;
-  inherit (config.local) sandboxIgnores sandboxServices sandboxVariables;
+  inherit (config.local) sandboxServices sandboxVariables;
   option = type: default: mkOption { inherit type default; };
 
   # --- [MERGE] --------------------------------------------------------------------------
@@ -136,6 +136,7 @@ let
               needs = lib.mapAttrsToList (tool: rows.${tool}.sandbox or (_: { })) specs;
               parts = lib.attrValues tools ++ members;
               all = field: concat field parts;
+              sources = field: if sandbox.enable then concat field profileShells else all field;
               every = field: merged field parts;
               packages = lib.unique (all "packages");
               libraries = lib.unique (all "libraries");
@@ -300,7 +301,7 @@ let
                           lib.unique (
                             devShellInputs.read
                             ++ definitions
-                            ++ all "read"
+                            ++ sources "read"
                             ++ routeInputs
                             ++ [
                               "flake.nix"
@@ -311,7 +312,7 @@ let
                     find = map relative (
                       lib.unique (
                         devShellInputs.find
-                        ++ all "find"
+                        ++ sources "find"
                         ++ lib.optionals (options.devEnvs.highestPrio == (lib.mkOptionDefault null).priority) (
                           lib.concatMap (row: row.manifests) (lib.attrValues rows)
                         )
@@ -346,6 +347,8 @@ let
                 programs
                 steps
                 ;
+              read = all "read";
+              find = all "find";
               stores = lib.catAttrs "store" packages;
               editorTools = "${profile}/editor-tools";
               setup = "${activation}/bin/${setup}";
@@ -359,18 +362,21 @@ let
           # --- [SANDBOX]
 
           sandbox = config.devSandbox;
+          target = withSystem "x86_64-linux" (
+            { config, pkgs, ... }:
+            {
+              inherit pkgs;
+              inherit (pkgs.local) docker flakenv sccache;
+              inherit (pkgs.stdenv.hostPlatform) system;
+              inherit (nixFor pkgs) version;
+              shells = config.devShells;
+            }
+          );
+          profileShells =
+            lib.attrValues config.devShells
+            ++ lib.optionals (pkgs.stdenv.hostPlatform.system != target.system) (lib.attrValues target.shells);
           sandboxProfile =
             let
-              target = withSystem "x86_64-linux" (
-                { config, pkgs, ... }:
-                {
-                  inherit pkgs;
-                  inherit (pkgs.local) docker flakenv sccache;
-                  inherit (pkgs.stdenv.hostPlatform) system;
-                  inherit (nixFor pkgs) version;
-                  shells = config.devShells;
-                }
-              );
               named = package: builtins.unsafeDiscardStringContext "${package}";
               stored = if pkgs.stdenv.hostPlatform.system == target.system then toString else named;
               shell = named target.shells.default.profile;
@@ -440,6 +446,7 @@ let
               every = field: merged field needs;
               stores = lib.unique (concat "stores" needs ++ target.shells.default.stores);
               outputs = lib.unique (concat "outputs" needs);
+              discards = lib.unique (concat "discards" needs);
               each = roots: command: ''
                 for root in ${lib.concatMapStringsSep " " (root: ''"${root}"'') roots}; do
                   esc=$(systemd-escape -p "$root")
@@ -483,7 +490,7 @@ let
                 check = each outputs mounted;
                 run = ''
                   set -eu
-                  ${each outputs ''
+                  ${each (outputs ++ discards) ''
                     layer="/var/tmp/images/$esc"
                     mountpoint -q "$mount" && sudo umount -l "$mount"
                     test ! -d "$layer" || { sudo mv "$layer" "$layer.$$" && setsid -f sudo rm -rf "$layer.$$"; }
@@ -534,8 +541,7 @@ let
                     ''}
                     ${lib.concatMapStrings (folder: ''
                       folder="${folder}" && printf '%s/\n' "''${folder#"$HOME"}"
-                    '') (lib.unique (concat "discards" needs))}
-                    printf '%s\n' ${lib.escapeShellArgs sandboxIgnores}
+                    '') discards}
                   } > "$HOME/.boatignore"
                 '';
               };
@@ -759,7 +765,6 @@ in
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local = {
-    sandboxIgnores = option (types.listOf types.str) [ ];
     sandboxVariables = option (types.functionTo (types.attrsOf types.str)) (_: { });
     sandboxServices = option (types.functionTo (types.listOf (types.attrsOf types.anything))) (_: [ ]);
   };
