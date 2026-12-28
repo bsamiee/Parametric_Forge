@@ -1,5 +1,5 @@
 diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-index bc03854..19c25bc 100644
+index bc03854..57e0d52 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 @@ -71,8 +71,12 @@ struct UnusedDeclarationRule: AnalyzerRule, CollectingRule {
@@ -43,7 +43,7 @@ index bc03854..19c25bc 100644
                               configuration: configuration)
          })
      }
-@@ -132,11 +145,15 @@ private extension SwiftLintFile {
+@@ -132,11 +145,13 @@ private extension SwiftLintFile {
              .functionDestructor,
              .functionSubscript,
              .genericTypeParam,
@@ -53,13 +53,12 @@ index bc03854..19c25bc 100644
  
          guard let stringKind = indexEntity.kind,
                stringKind.starts(with: "source.lang.swift.decl."),
-               !stringKind.contains(".accessor."),
-+              // The index states a `_modify` or `_read` accessor as a method without a name
-+              indexEntity.name != nil,
+-              !stringKind.contains(".accessor."),
++              !indexEntity.isAccessor,
                let usr = indexEntity.usr,
                let line = indexEntity.line,
                let column = indexEntity.column,
-@@ -155,7 +172,7 @@ private extension SwiftLintFile {
+@@ -155,7 +170,7 @@ private extension SwiftLintFile {
          }
  
          if !configuration.includePublicAndOpen,
@@ -68,10 +67,19 @@ index bc03854..19c25bc 100644
              return nil
          }
  
-@@ -261,6 +278,29 @@ private extension SourceKittenDictionary {
+@@ -261,6 +276,38 @@ private extension SourceKittenDictionary {
          value["key.is_implicit"] as? Bool == true
      }
  
++    var isAccessor: Bool {
++        switch declarationKind {
++        case .functionFree, .functionMethodClass, .functionMethodInstance, .functionMethodStatic:
++            name?.prefix(while: { $0 != "(" }).contains(":") ?? true
++        default:
++            kind?.contains(".accessor.") == true
++        }
++    }
++
 +    /// Whether synthesized code of this type reads a member, which the index leaves without a reference: stored
 +    /// properties a synthesized `encode(to:)` or `hash(into:)` reads, the `projectedValue` behind `$name`, the
 +    /// `main()` an `@main` type starts at, and overloads of the keyed container members synthesized coders call.
@@ -98,7 +106,7 @@ index bc03854..19c25bc 100644
      func propertyAtOffset<T>(_ offset: ByteCount, property: KeyPath<Self, T?>) -> T? {
          if let nameOffset,
             nameOffset == offset,
-@@ -331,7 +371,7 @@ private extension SourceKittenDictionary {
+@@ -331,7 +378,7 @@ private extension SourceKittenDictionary {
      func extends(reference other: Self) -> Bool {
          if let kind, kind.starts(with: "source.lang.swift.decl.extension") {
              let extendedKind = kind.components(separatedBy: ".").last
