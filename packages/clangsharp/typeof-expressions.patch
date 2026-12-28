@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Mon, 28 Dec 2026 09:50:00 -0600
+Subject: [PATCH] Name the type of a typeof expression
+
+A field declared by typeof of a function reached the generator as an unsupported type. It takes the type of the expression, as decltype does.
+---
+
+--- a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.Predicates.cs
++++ b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.Predicates.cs
+@@ -645,6 +645,10 @@
+         {
+             return IsFixedSize(cursor, decltypeType.UnderlyingType);
+         }
++        else if (type is TypeOfExprType typeOfExprType)
++        {
++            return IsFixedSize(cursor, typeOfExprType.UnderlyingExpr.Type);
++        }
+         else if (type is EnumType enumType)
+         {
+             return IsFixedSize(cursor, enumType.Decl.IntegerType);
+@@ -857,6 +861,10 @@
+         {
+             return IsType(cursor, decltypeType.UnderlyingType, out value);
+         }
++        else if (type is TypeOfExprType typeOfExprType)
++        {
++            return IsType(cursor, typeOfExprType.UnderlyingExpr.Type, out value);
++        }
+         else if (type is DeducedType deducedType)
+         {
+             return IsType(cursor, deducedType.GetDeducedType, out value);
+--- a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.TypeResolution.cs
++++ b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.TypeResolution.cs
+@@ -297,6 +297,10 @@
+             {
+                 result.typeName = GetTypeName(cursor, context, rootType, decltypeType.UnderlyingType, ignoreTransparentStructsWhereRequired, isTemplate, out _);
+             }
++            else if (type is TypeOfExprType typeOfExprType)
++            {
++                result.typeName = GetTypeName(cursor, context, rootType, typeOfExprType.UnderlyingExpr.Type, ignoreTransparentStructsWhereRequired, isTemplate, out _);
++            }
+             else if (type is DeducedType deducedType)
+             {
+                 result.typeName = GetTypeName(cursor, context, rootType, deducedType.GetDeducedType, ignoreTransparentStructsWhereRequired, isTemplate, out _);
+@@ -921,6 +925,10 @@
+         {
+             GetTypeSize(cursor, decltypeType.UnderlyingType, ref alignment32, ref alignment64, ref has8BytePrimitiveField, out size32, out size64);
+         }
++        else if (type is TypeOfExprType typeOfExprType)
++        {
++            GetTypeSize(cursor, typeOfExprType.UnderlyingExpr.Type, ref alignment32, ref alignment64, ref has8BytePrimitiveField, out size32, out size64);
++        }
+         else if (type is EnumType enumType)
+         {
+             GetTypeSize(cursor, enumType.Decl.IntegerType, ref alignment32, ref alignment64, ref has8BytePrimitiveField, out size32, out size64);
