@@ -127,11 +127,20 @@ in
       config.system.activationScripts.homebrew.text =
         let
           bundle = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
-          install =
-            bundle
-            +
-              lib.optionalString (pinned != [ ])
-                " && ${asUser} -H env HOMEBREW_NO_AUTO_UPDATE=1 ${cfg.prefix}/bin/brew upgrade --cask ${lib.escapeShellArgs pinned}";
+          install = lib.concatStringsSep " && " (
+            [ bundle ]
+            ++ lib.optionals (pinned != [ ]) (
+              map
+                (
+                  command:
+                  "${asUser} -H env HOMEBREW_NO_AUTO_UPDATE=1 ${cfg.prefix}/bin/brew ${command} ${lib.escapeShellArgs pinned}"
+                )
+                [
+                  "upgrade --cask"
+                  "cleanup --prune=all"
+                ]
+            )
+          );
           key = builtins.hashString "sha256" "${install}${tapCasks}${brewEnv}";
           stampFile = "${home.local.activationStampDir}/system/homebrew.stamp";
           stamp = lib.escapeShellArg stampFile;
