@@ -46,7 +46,7 @@ let
       exec {lock}<"${folder}"
       flock "$lock"
       nix build --out-link "$loader" ${pkgs.nix-ld}
-      scanelf --recursive --symlink --nobanner --format '%i|%F' "${folder}" |
+      scanelf --recursive --symlink --nobanner --format '%i|%F' "${folder}/" |
         awk --field-separator='|' --assign own="$loader/libexec/nix-ld" '$1 != "" && $1 != own { print substr($0, length($1) + 2) }' |
         xargs --no-run-if-empty --delimiter='\n' patchelf --no-clobber-old-sections --set-interpreter "$loader/libexec/nix-ld"
     '';
