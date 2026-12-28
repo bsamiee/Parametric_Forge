@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const PATH: &str = "PATH";
+pub(crate) const LEVEL: &str = "SHLVL";
 const STATE: &str = "_FLAKENV_STATE";
 const STAMP: &str = "FLAKENV_STAMP";
 

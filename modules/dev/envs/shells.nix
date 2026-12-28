@@ -335,6 +335,7 @@ let
                 [[ ''${NIX_BUILD_TOP-} != */nix-shell.* ]] || { rmdir -- "$NIX_BUILD_TOP"; export TMPDIR=''${NIX_BUILD_TOP%/*}; }
                 unset NIX_BUILD_CORES NIX_BUILD_TOP NIX_STORE TEMP TEMPDIR TMP builder dontAddDisableDepTrack name out outputs system
                 source ${activation}/entry
+                (( SHLVL > 1 )) || SHLVL=2
               '';
             }
             // {

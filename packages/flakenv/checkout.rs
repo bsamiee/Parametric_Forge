@@ -18,7 +18,7 @@ use serde_json::Value;
 use tempfile::{NamedTempFile, TempDir};
 
 use crate::Error;
-use crate::env::{Env, Layer, PATH, Shell, digest};
+use crate::env::{Env, LEVEL, Layer, PATH, Shell, digest};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ const SHELL_OWN: [&str; 8] = [
     PATH,
     "PWD",
     "SHELL",
-    "SHLVL",
+    LEVEL,
     "_",
 ];
 

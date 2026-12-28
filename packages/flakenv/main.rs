@@ -16,7 +16,7 @@ use clap::Parser;
 use thiserror::Error;
 
 use crate::checkout::{Checkout, Held};
-use crate::env::{Layer, Shell};
+use crate::env::{LEVEL, Layer, Shell};
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -172,10 +172,14 @@ fn run() -> Result<(), Error> {
             let (program, args) = command
                 .split_first()
                 .map_or_else(Default::default, |(head, tail)| (head.clone(), tail));
+            let level = (next.get(LEVEL))
+                .and_then(|level| level.parse::<u32>().ok())
+                .map_or(1, |level| level.max(1));
             let source = Command::new(&program)
                 .args(args)
                 .env_clear()
                 .envs(next)
+                .env(LEVEL, level.to_string())
                 .exec();
             Err(Error::Io {
                 path: program.into(),
