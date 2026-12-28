@@ -43,6 +43,7 @@ in
             blender-daily
             rhino-daily
             rhino-sdk-cpp
+            rhino-sdk-dotnet
             rhino-xcode
             ;
           inherit (pkgs.stdenv) hostPlatform;
@@ -86,7 +87,11 @@ in
               ];
               installPhase = ''
                 mkdir "$out"
-                cp -R doc/python_api/{stubs,sphinx-in,examples} release/license/spdx/GPL-2.0-or-later.txt "$out/"
+                cp -R doc/python_api/{stubs,sphinx-in,examples} scripts/templates_py release/license/spdx/GPL-2.0-or-later.txt "$out/"
+                grep -rlZ ':: __/' "$out/sphinx-in" --include='*.rst' | xargs -0 -r sed -i \
+                  -e 's|:: __/examples/|:: ../examples/|g' -e 's|:: __/__/__/scripts/templates_py/|:: ../templates_py/|g'
+                rm -r "$out/sphinx-in/__"/{examples,__/__/scripts/templates_py}
+                find "$out/sphinx-in/__" -depth -type d -empty -delete
                 ${provenance [
                   {
                     file = ".";
@@ -117,13 +122,13 @@ in
                   meta.platforms = lib.platforms.darwin;
                 }
                 ''
-                  mkdir -p "$out"/{gh2,rhino/managed}
+                  mkdir -p "$out/managed"
                   7zz e -bso0 ${
                     pkgs.fetchurl { inherit (rhino-daily) url hash; }
-                  } ${resources}/{RhinoCommon.{dll,xml},Rhino.UI.dll,Eto.dll,ManagedPlugIns/Grasshopper2Plugin.rhp/{Grasshopper2,GrasshopperIO}.{dll,xml}}
-                  mv RhinoCommon.{dll,xml} Rhino.UI.dll Eto.dll "$out/rhino/managed/"
-                  mv {Grasshopper2,GrasshopperIO}.{dll,xml} "$out/gh2/"
-                  ln -s ${pkgs.local.rhino-sdk-cpp} "$out/rhino/cpp"
+                  } ${resources}/{RhinoCommon.{dll,xml},Rhino.UI.dll,Eto.dll,ManagedPlugIns/{GrasshopperPlugin.rhp/{Grasshopper,GH_IO},Grasshopper2Plugin.rhp/{Grasshopper2,GrasshopperIO}}.{dll,xml}}
+                  mv {RhinoCommon,Grasshopper,GH_IO,Grasshopper2,GrasshopperIO}.{dll,xml} Rhino.UI.dll Eto.dll "$out/managed/"
+                  cp ${pkgs.local.rhino-sdk-dotnet}/rhinocommon/*/{lib/net8.0/Eto.xml,Eto-LICENSE.txt} "$out/managed/"
+                  ln -s ${pkgs.local.rhino-sdk-cpp} "$out/cpp"
                   sed -n -e 's/^title = "\(.*\)"$/\1/p' -e '1,/^+++$/d' -e 's/{{< year >}}/${year}/g' -e p ${license} > "$out/LICENSE.txt"
                   ${provenance [
                     {
@@ -133,28 +138,40 @@ in
                       title = "Rhino SDK and API license";
                     }
                     {
-                      file = "rhino/cpp";
+                      file = "cpp";
                       inherit (cpp) url;
                       revision = rhino-sdk-cpp.version;
                       title = "Rhino C++ SDK";
                     }
                     {
-                      file = "rhino/cpp/XCConfig";
+                      file = "cpp/{XCConfig,samples,script,README.md}";
                       inherit (rhino-xcode) url;
                       revision = rhino-xcode.version;
-                      title = "Xcode settings";
+                      title = "Mac SDK settings, samples and tools";
                     }
                     {
-                      file = "rhino/cpp/lib/*.tbd";
+                      file = "cpp/lib/*.tbd";
                       inherit (rhino-daily) url;
                       revision = rhino-daily.version;
                       title = "Mac link stubs";
                     }
                     {
-                      file = "rhino/managed,gh2";
+                      file = "managed";
                       inherit (rhino-daily) url;
                       revision = rhino-daily.version;
-                      title = "RhinoCommon and Grasshopper 2";
+                      title = "RhinoCommon, Grasshopper and Grasshopper 2";
+                    }
+                    {
+                      file = "managed/Eto.xml";
+                      inherit (rhino-sdk-dotnet.assets.${hostPlatform.system}) url;
+                      revision = rhino-sdk-dotnet.version;
+                      title = "Eto API documentation";
+                    }
+                    {
+                      file = "managed/Eto-LICENSE.txt";
+                      inherit (manifest.pins.rhinocommon) url;
+                      revision = manifest.pins.rhinocommon.version;
+                      title = "Eto license";
                     }
                   ]}
                 '';

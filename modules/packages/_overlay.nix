@@ -682,7 +682,7 @@ let
           msiextract "$src" > /dev/null
           sdk="PFiles64/Rhino ${major} SDK"
           mkdir -p "$out/lib"
-          cp -R "$sdk"/. ${project}/XCConfig "$out/"
+          cp -R "$sdk"/. ${project}/{XCConfig,samples,script,README.md} "$out/"
           7zz e -bso0 ${dmg} ${lib.escapeShellArgs binaries}
           ${lib.concatMapStrings stub frameworks}
         '';
