@@ -1,10 +1,15 @@
 { lib, ... }:
 let
   managedSettings =
-    pkgs:
-    (pkgs.formats.json { }).generate "claude-managed-settings.json" {
-      cleanupPeriodDays = 1;
-    };
+    pkgs: host:
+    (pkgs.formats.json { }).generate "claude-managed-settings.json" (
+      {
+        cleanupPeriodDays = 1;
+      }
+      // lib.optionalAttrs (lib.elem "server" host.roles) {
+        deniedMcpServers = [ { serverName = "plugin:tool:derang"; } ];
+      }
+    );
 in
 {
 
@@ -15,18 +20,18 @@ in
     # --- [NIXOS]
 
     nixos.role-agent-host =
-      { pkgs, ... }:
+      { config, pkgs, ... }:
       {
-        environment.etc."claude-code/managed-settings.json".source = managedSettings pkgs;
+        environment.etc."claude-code/managed-settings.json".source = managedSettings pkgs config.local.host;
       };
 
     # --- [DARWIN]
 
     darwin.base =
-      { pkgs, ... }:
+      { config, pkgs, ... }:
       {
         system.activationScripts.postActivation.text = ''
-          ${lib.getExe' pkgs.coreutils "install"} -D -m 0644 ${managedSettings pkgs} ${lib.escapeShellArg "/Library/Application Support/ClaudeCode/managed-settings.json"}
+          ${lib.getExe' pkgs.coreutils "install"} -D -m 0644 ${managedSettings pkgs config.local.host} ${lib.escapeShellArg "/Library/Application Support/ClaudeCode/managed-settings.json"}
         '';
       };
 
