@@ -159,6 +159,7 @@ in
                     ttl = "168h";
                   };
                   pace.shape = "room";
+                  quota.poll-interval = "5m";
                 };
               };
               routing = {

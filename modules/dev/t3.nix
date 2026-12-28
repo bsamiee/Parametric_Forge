@@ -152,7 +152,9 @@ in
             # --- [POWER]
 
             keepAwakeWhileAgentsWork = !lib.elem "server" host.roles;
-            "backgroundActivity.profile" = "performance";
+            "backgroundActivity.profile" = "custom";
+            "backgroundActivity.baseProfile" = "performance";
+            "backgroundActivity.overrides.providerHealthRefreshInterval" = 10 * 60 * 1000;
 
             # --- [THREADS]
 
