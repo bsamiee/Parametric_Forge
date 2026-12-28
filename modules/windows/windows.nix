@@ -195,8 +195,6 @@ in
                 prerelease.nightly = "dotnet-sdk";
               };
               clangsharp.dotnet = "ClangSharpPInvokeGenerator";
-              vcpkg.git = "vcpkg";
-              libcxx.native = "LIBCXX_ROOT";
               svg_to_ico.cargo = "svg_to_ico";
             };
             tools =
@@ -205,27 +203,6 @@ in
                   dotnet = {
                     test = "[bool](Get-Command dotnet -ErrorAction Ignore) -and [bool]((dotnet tool list --global --format json | ConvertFrom-Json).data.Where({ $_.packageId -eq '{id}' -and $_.version -eq '{version}' }))";
                     set = "dotnet tool update --global {id} --version {version} --allow-downgrade {sources}";
-                  };
-                  native = {
-                    dependsOn = [
-                      "msvc"
-                      "Ninja-build.Ninja"
-                      "scoop-apps"
-                      "folder: {id}"
-                    ];
-                    test = "$root = [Environment]::GetEnvironmentVariable('{id}', 'Machine'); Test-Path -LiteralPath \"$root\\lib\\libc++.lib\"";
-                    set = "$root = [Environment]::GetEnvironmentVariable('{id}', 'Machine'); uv run --no-project pwsh -NoProfile -File \"$root\\install.ps1\" $root";
-                  };
-                  git = {
-                    dependsOn = [ "Git.Git" ];
-                    test = "(Test-Path '{drive}:\\{id}\\vcpkg.exe') -and (git -C '{drive}:\\{id}' rev-parse HEAD) -eq '{version}'";
-                    set = ''
-                      $root = '{drive}:\{id}'
-                      git init $root
-                      git -C $root fetch --no-tags https://github.com/microsoft/{id}.git {version}
-                      git -C $root checkout --detach FETCH_HEAD
-                      & "$root\bootstrap-vcpkg.bat" -disableMetrics
-                    '';
                   };
                   nightly = {
                     test = "[bool](Get-Command dotnet -ErrorAction Ignore) -and [bool](@(dotnet --list-sdks).Where({ $_.StartsWith('{version} ') }))";
