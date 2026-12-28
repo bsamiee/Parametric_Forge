@@ -4,7 +4,7 @@
   ...
 }:
 let
-  rhinoMajor = lib.versions.major config.local.manifest.pins.rhino-mac.version;
+  rhinoMajor = lib.versions.major config.local.manifest.pins.rhino-daily.version;
 in
 {
 

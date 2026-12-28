@@ -29,10 +29,13 @@ in
         |> lib.mapAttrs' (
           file: _: lib.nameValuePair (lib.removeSuffix ".rb" (lib.removeSuffix ".in" file)) file
         );
+      templates = lib.filterAttrs (_: lib.hasSuffix ".in") localCasks;
       templateCask =
         token: file:
         let
-          inherit (pins."${lib.head (lib.splitString "@" token)}-mac") version url hash;
+          pin = pins.${lib.replaceStrings [ "@" ] [ "-" ] token};
+          inherit (pin) version;
+          inherit (pin.assets.${pkgs.stdenv.hostPlatform.system} or pin) url hash;
           sha256 = builtins.convertHash {
             inherit hash;
             toHashFormat = "base16";
@@ -48,7 +51,7 @@ in
       tapCasks = pkgs.runCommandLocal "homebrew-casks" { } ''
         mkdir "$out"
         cp ${./Casks}/*.rb "$out/"
-        ${lib.concatMapAttrsStringSep "" templateCask (lib.filterAttrs (_: lib.hasSuffix ".in") localCasks)}
+        ${lib.concatMapAttrsStringSep "" templateCask templates}
       '';
       caskApps = lib.filter (app: app.cask != null) (lib.attrValues siteApps);
       caskToken = app: app.cask.name or app.cask;
@@ -59,6 +62,9 @@ in
           name = lib.optionalString (localCasks ? ${caskToken app}) "${tap}/" + caskToken app;
         };
       casks = map caskEntry caskApps;
+      pinned = lib.intersectLists (map (entry: entry.name) casks) (
+        map (token: "${tap}/${token}") (lib.attrNames templates)
+      );
       greedyCasks = map (app: baseNameOf (caskToken app)) (lib.filter (app: app.greedy) caskApps);
       masApps =
         siteApps
@@ -121,7 +127,12 @@ in
       config.system.activationScripts.homebrew.text =
         let
           bundle = cfg.onActivation.brewBundleCmd { onlyCheck = false; };
-          key = builtins.hashString "sha256" "${bundle}${tapCasks}${brewEnv}";
+          install =
+            bundle
+            +
+              lib.optionalString (pinned != [ ])
+                " && ${asUser} -H env HOMEBREW_NO_AUTO_UPDATE=1 ${cfg.prefix}/bin/brew upgrade --cask ${lib.escapeShellArgs pinned}";
+          key = builtins.hashString "sha256" "${install}${tapCasks}${brewEnv}";
           stampFile = "${home.local.activationStampDir}/system/homebrew.stamp";
           stamp = lib.escapeShellArg stampFile;
           asUser = "/usr/bin/sudo -u ${lib.escapeShellArg cfg.user}";
@@ -142,7 +153,7 @@ in
             )
           } ]] || {
             echo >&2 "Homebrew bundle..."
-            if ${bundle}; then
+            if ${install}; then
               ${asUser} /bin/mkdir -p ${lib.escapeShellArg (dirOf stampFile)} &&
                 printf %s ${key} | ${asUser} /usr/bin/tee ${stamp} >/dev/null
             else

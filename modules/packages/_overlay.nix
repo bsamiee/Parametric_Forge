@@ -253,17 +253,16 @@ let
   # --- [BUILDERS] -----------------------------------------------------------------------
 
   binsOf = row: row.bin or { ${row.mainProgram} = row.mainProgram; };
+  directories = {
+    archive = ".";
+    unpack = ''"$src"'';
+  };
 
   cli =
     row:
     let
       canComplete = row ? completion && buildPlatform.canExecute hostPlatform;
-      dir =
-        {
-          archive = ".";
-          unpack = ''"$src"'';
-        }
-        .${row.layout} or null;
+      dir = directories.${row.layout} or null;
       complete =
         shell:
         ''--${shell} <("$out/bin/${row.mainProgram}" ${
@@ -308,7 +307,9 @@ let
       install = ''
         shopt -s extglob
         mkdir -p "${root}"
-        cp -a -t "${root}" "$src"/!(${lib.concatStringsSep "|" row.bundle.exclude or [ ]})
+        cp -a -t "${root}" ${directories.${row.layout}}/!(${
+          lib.concatStringsSep "|" row.bundle.exclude or [ ]
+        })
         chmod -R u+w "${root}"
         ${lib.concatMapAttrsStringSep "\n" (
           bin: target:
@@ -552,7 +553,7 @@ let
           --set DOTNET_ROOT "${runtime_10_0-bin}/share/dotnet"
       '';
     };
-    blender-daily-linux =
+    blender-daily =
       row:
       bundle {
         wrap = [
@@ -654,10 +655,10 @@ let
     };
     rhino-sdk-cpp =
       let
-        inherit (manifest.pins) rhino-mac rhino-xcode;
-        dmg = bp.fetchurl { inherit (rhino-mac) url hash; };
+        inherit (manifest.pins) rhino-daily rhino-xcode;
+        dmg = bp.fetchurl { inherit (rhino-daily) url hash; };
         project = bp.fetchzip { inherit (rhino-xcode) url hash; };
-        major = lib.versions.major rhino-mac.version;
+        major = lib.versions.major rhino-daily.version;
         frameworks = [
           "RhCore"
           "OpenNURBS"
@@ -733,12 +734,13 @@ let
         '';
         passthru.macAssemblies =
           let
-            inherit (manifest.pins) rhino-mac;
+            inherit (manifest.pins) rhino-daily;
           in
-          final.runCommand "rhino-mac-assemblies-${rhino-mac.version}" { nativeBuildInputs = [ bp._7zz ]; } ''
-            7zz e -bso0 -o"$out" ${bp.fetchurl { inherit (rhino-mac) url hash; }} \
-              '*/Rhino ${lib.versions.major rhino-mac.version}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources/System.Drawing.Common.dll'
-          '';
+          final.runCommand "rhino-mac-assemblies-${rhino-daily.version}" { nativeBuildInputs = [ bp._7zz ]; }
+            ''
+              7zz e -bso0 -o"$out" ${bp.fetchurl { inherit (rhino-daily) url hash; }} \
+                '*/Rhino ${lib.versions.major rhino-daily.version}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources/System.Drawing.Common.dll'
+            '';
       };
   };
 
@@ -764,7 +766,7 @@ let
         ]
       }
       ) (row // { inherit layout pname; });
-      unpack = recipe ? sourceRoot;
+      unpack = recipe ? sourceRoot || row ? bundle && layout == "archive";
       fetch =
         {
           unpack = args: final.fetchzip (args // { stripRoot = row.source.stripRoot or true; });

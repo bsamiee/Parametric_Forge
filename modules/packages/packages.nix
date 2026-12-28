@@ -40,9 +40,8 @@ in
       config.local.apps =
         let
           inherit (manifest.pins)
-            blender-daily-linux
-            blender-mac
-            rhino-mac
+            blender-daily
+            rhino-daily
             rhino-sdk-cpp
             rhino-xcode
             ;
@@ -63,30 +62,26 @@ in
           '';
           blender =
             {
-              darwin = {
-                pin = blender-mac;
-                program = "${
-                  pkgs.runCommand "blender-${blender-mac.version}" { nativeBuildInputs = [ pkgs._7zz ]; } ''
-                    7zz x -bso0 -snl -o"$out" ${pkgs.fetchurl { inherit (blender-mac) url hash; }} Blender/Blender.app
-                  ''
-                }/Blender/Blender.app/Contents/MacOS/Blender";
-              };
-              linux = {
-                pin = blender-daily-linux;
-                program = lib.getExe pkgs.local.blender-daily-linux;
-              };
+              darwin = "${
+                pkgs.runCommand "blender-${blender-daily.version}" { nativeBuildInputs = [ pkgs._7zz ]; } ''
+                  7zz x -bso0 -snl -o"$out" ${
+                    pkgs.fetchurl blender-daily.assets.${hostPlatform.system}
+                  } Blender/Blender.app
+                ''
+              }/Blender/Blender.app/Contents/MacOS/Blender";
+              linux = lib.getExe pkgs.local.blender-daily;
             }
             .${hostPlatform.parsed.kernel.name};
           references = available {
             blender = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
               pname = "blender-python-api";
-              inherit (blender.pin) version;
-              src = pkgs.fetchFromGitea blender.pin.checkout;
+              inherit (blender-daily) version;
+              src = pkgs.fetchFromGitea blender-daily.checkout;
               env.BLENDER_DOC_OFFLINE = 1;
               preBuild = ''export HOME="$TMPDIR"'';
               buildFlags = [ "python_stubs" ];
               makeFlags = [
-                "BLENDER_BIN=${blender.program}"
+                "BLENDER_BIN=${blender}"
                 "PYTHON=${lib.getExe (pkgs.python3.withPackages (p: [ p.docutils ]))}"
               ];
               installPhase = ''
@@ -102,7 +97,7 @@ in
                 ]}
               '';
               dontFixup = true;
-              meta.platforms = lib.platforms.darwin ++ pkgs.local.blender-daily-linux.meta.platforms;
+              meta.platforms = lib.attrNames blender-daily.assets;
             });
             rhino =
               let
@@ -112,11 +107,11 @@ in
                   url = "https://raw.githubusercontent.com/mcneel/developer.rhino3d.com/${revision}/content/en/license/index.md";
                   hash = "sha256-TfuJm1ZvuwOYI1YEuQStIx9rNlHpdRchh74HXY8Q6QA=";
                 };
-                year = "20${builtins.substring 0 2 (lib.versions.patch rhino-mac.version)}";
-                major = lib.versions.major rhino-mac.version;
+                year = "20${builtins.substring 0 2 (lib.versions.patch rhino-daily.version)}";
+                major = lib.versions.major rhino-daily.version;
                 resources = lib.escapeShellArg "*/Rhino ${major}.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources";
               in
-              pkgs.runCommand "rhino-api-reference-${rhino-mac.version}"
+              pkgs.runCommand "rhino-api-reference-${rhino-daily.version}"
                 {
                   nativeBuildInputs = [ pkgs._7zz ];
                   meta.platforms = lib.platforms.darwin;
@@ -124,7 +119,7 @@ in
                 ''
                   mkdir -p "$out"/{gh2,rhino/managed}
                   7zz e -bso0 ${
-                    pkgs.fetchurl { inherit (rhino-mac) url hash; }
+                    pkgs.fetchurl { inherit (rhino-daily) url hash; }
                   } ${resources}/{RhinoCommon.{dll,xml},Rhino.UI.dll,Eto.dll,ManagedPlugIns/Grasshopper2Plugin.rhp/{Grasshopper2,GrasshopperIO}.{dll,xml}}
                   mv RhinoCommon.{dll,xml} Rhino.UI.dll Eto.dll "$out/rhino/managed/"
                   mv {Grasshopper2,GrasshopperIO}.{dll,xml} "$out/gh2/"
@@ -151,14 +146,14 @@ in
                     }
                     {
                       file = "rhino/cpp/lib/*.tbd";
-                      inherit (rhino-mac) url;
-                      revision = rhino-mac.version;
+                      inherit (rhino-daily) url;
+                      revision = rhino-daily.version;
                       title = "Mac link stubs";
                     }
                     {
                       file = "rhino/managed,gh2";
-                      inherit (rhino-mac) url;
-                      revision = rhino-mac.version;
+                      inherit (rhino-daily) url;
+                      revision = rhino-daily.version;
                       title = "RhinoCommon and Grasshopper 2";
                     }
                   ]}

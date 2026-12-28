@@ -27,6 +27,10 @@ let
       ""
       "archive/"
     ];
+    platforms = {
+      x86_64-linux = "linux";
+      aarch64-darwin = "darwin";
+    };
     builds = {
       linux = [
         "x86_64"
@@ -282,8 +286,9 @@ let
           platforms = targets.go;
         };
       };
-      blender-daily-linux = {
+      blender-daily = {
         bundle = { };
+        assets = { inherit (pins.blender-daily.assets) x86_64-linux; };
         mainProgram = "blender";
         description = "Blender daily alpha release for headless Linux CI";
         homepage = "https://builder.blender.org/";
@@ -293,10 +298,7 @@ let
             url
             "${lib.removeSuffix "/archive" (dirOf url)}/archive/${baseNameOf url}"
           ];
-        source = blenderDaily // {
-          platforms.x86_64-linux = "linux";
-          unpack = true;
-        };
+        source = blenderDaily;
       };
       boat = {
         raw = true;
@@ -1103,11 +1105,7 @@ let
         pkg = "expression";
         wheel = "py3-none-any.whl";
       };
-      blender-mac = blenderDaily // {
-        platforms."" = "darwin";
-        pairedWith = "blender-daily-linux";
-      };
-      rhino-mac = rhinoDaily;
+      rhino-daily = rhinoDaily;
       rhino-xcode = rhinoProject;
       swift-host-sources = swiftHostSources;
     }

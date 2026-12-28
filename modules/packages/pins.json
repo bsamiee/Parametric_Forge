@@ -59,10 +59,14 @@
         },
         "version": "0.4.0"
     },
-    "blender-daily-linux": {
+    "blender-daily": {
         "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-iZPJHHCY2YwhY56YZ222VRnghA6Ox43PgcKMONkXe7Y=",
+                "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.322b32c6356a-macos.arm64-release.dmg"
+            },
             "x86_64-linux": {
-                "hash": "sha256-AhcfA3Ek1q967nECy0kanjOGcdbqdmWiHZIT6/Ql9sk=",
+                "hash": "sha256-DqdoHG0vV7JFtzCdRvJ5SD+EQvRdrjdGeHmCmD1a/Jc=",
                 "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.322b32c6356a-linux.x64-release.tar.xz"
             }
         },
@@ -87,26 +91,6 @@
         "hash": "sha256-rMNMiVNm3QNSPnvj/m9niPZofrXgcNIDrTIbb1hjK6I=",
         "url": "https://files.pythonhosted.org/packages/3e/48/e3d80a21a9dc56afdccfb20121c6b18d6158ae550d99d4273db1e00b30a3/debugpy-1.8.23-cp313-cp313-macosx_15_0_universal2.whl",
         "version": "1.8.23"
-    },
-    "blender-mac": {
-        "checkout": {
-            "domain": "projects.blender.org",
-            "fetchLFS": true,
-            "hash": "sha256-t257+rvvHTBv3AhtFwEAPc78e8h/Dhk7mMpxq+s6kow=",
-            "owner": "blender",
-            "repo": "blender",
-            "rev": "322b32c6356a3eb85a78b3a3d7151f6478610f55",
-            "sparseCheckout": [
-                "doc/python_api",
-                "release/license/spdx",
-                "scripts/addons_core/bl_pkg/cli",
-                "scripts/templates_py",
-                "source/blender/bmesh/intern"
-            ]
-        },
-        "hash": "sha256-iZPJHHCY2YwhY56YZ222VRnghA6Ox43PgcKMONkXe7Y=",
-        "url": "https://cdn.builder.blender.org/download/daily/blender-5.4.0-alpha+main.322b32c6356a-macos.arm64-release.dmg",
-        "version": "5.4.0-alpha+main.322b32c6356a"
     },
     "boat": {
         "assets": {
@@ -812,6 +796,11 @@
         },
         "version": "1.77.0-beta.10947.8c7410122"
     },
+    "rhino-daily": {
+        "hash": "sha256-T0CTnqSZBBBspLvFeVBKFxiB0oMv8EwTFKILpD3sHSo=",
+        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26361.15292.dmg",
+        "version": "9.4.26361.15292"
+    },
     "rhino-linux": {
         "assets": {
             "aarch64-linux": {
@@ -824,11 +813,6 @@
             }
         },
         "version": "9.4.26361"
-    },
-    "rhino-mac": {
-        "hash": "sha256-T0CTnqSZBBBspLvFeVBKFxiB0oMv8EwTFKILpD3sHSo=",
-        "url": "https://files.mcneel.com/dujour/dmg/rhino_9.4.26361.15292.dmg",
-        "version": "9.4.26361.15292"
     },
     "rhino-sdk-cpp": {
         "assets": {

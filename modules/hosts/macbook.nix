@@ -1,3 +1,4 @@
+{ withSystem, ... }:
 {
 
   # --- [MACBOOK] ------------------------------------------------------------------------
@@ -24,6 +25,26 @@
     ];
     hm = [
       { home.sessionVariables.BAMBU_MODEL = "h2c"; }
+      (
+        { config, lib, ... }:
+        let
+          inherit (config.local) host;
+          root = "${host.devRoot}/Rasm-Assets/sdks";
+          references = withSystem host.system (
+            { config, ... }: lib.filterAttrs (name: _: lib.hasSuffix "-sdk-reference" name) config.local.apps
+          );
+        in
+        {
+          local.activationStamps.sdkReferences.existPaths = [ root ];
+          home.activation.sdkReferences = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            [[ -d ${lib.escapeShellArg root} ]] || exit 0
+            ${lib.concatMapAttrsStringSep "\n" (
+              name: app:
+              "run ${lib.getExe app} ${lib.escapeShellArg "${root}/${lib.removeSuffix "-sdk-reference" name}"}"
+            ) references}
+          '';
+        }
+      )
     ];
   };
 }

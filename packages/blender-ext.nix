@@ -5,7 +5,7 @@
   runCommand,
 }:
 let
-  inherit (pins.blender-daily-linux) version checkout;
+  inherit (pins.blender-daily) version checkout;
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
