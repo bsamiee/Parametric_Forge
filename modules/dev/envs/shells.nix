@@ -251,10 +251,19 @@ let
                 + file "bin/${setup}" ''
                   #!${pkgs.runtimeShell}
                   source ${out}/activate
-                  exec ${lib.getExe pkgs.gnumake} --jobs --no-builtin-rules --no-print-directory --file=${out}/setup.mk "$@"
+                  PATH+=:${lib.getBin pkgs.coreutils}/bin
+                  SETUP_LOGS=$(mktemp -d) && export SETUP_LOGS
+                  trap 'rm -rf -- "$SETUP_LOGS"' EXIT
+                  ${lib.getExe pkgs.gnumake} --jobs --no-builtin-rules --no-print-directory --file=${out}/setup.mk "$@" || {
+                    status=$? failed=("$SETUP_LOGS"/*)
+                    [[ ! -e ''${failed[0]} ]] || tail --lines=20 -- "''${failed[@]}" >&2
+                    exit "$status"
+                  }
                 ''
                 + file "setup.mk" (
                   ''
+                    SHELL := ${pkgs.runtimeShell}
+                    .SHELLFLAGS := -o pipefail -c
                     .SILENT:
                     .PHONY: all ${toString (lib.attrNames steps)}
                     all: ${toString (lib.attrNames steps)}
@@ -263,7 +272,7 @@ let
                     step: row:
                     "${step}: ${
                       toString (lib.filter (need: steps ? ${need}) (row.needs or [ ]))
-                    }\n\t${out}/steps/${step}"
+                    }\n\t${out}/steps/${step} 2>&1 | tee \"$$SETUP_LOGS/${step}\" && rm -- \"$$SETUP_LOGS/${step}\""
                   ) steps
                 )
                 + lib.concatMapAttrsStringSep "" (
@@ -271,6 +280,7 @@ let
                   file "steps/${step}" ''
                     #!${pkgs.runtimeShell}
                     set -Eeuo pipefail
+                    trap 'status=$?; (( status == 0 )) || printf "%s: exit status %s at: %s\n" "$0" "$status" "$BASH_COMMAND" >&2' EXIT
                     unset -v MAKEFLAGS MAKELEVEL MFLAGS
                     cd -- "$PRJ_ROOT/${row.dir or "."}"
                     ${row.run}
