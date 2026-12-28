@@ -1,38 +1,69 @@
 diff --git a/LanguageExt.Core/Effects/IO/Resources.cs b/LanguageExt.Core/Effects/IO/Resources.cs
-index c021b93..23ddc39 100644
+index c021b93..db04dae 100644
 --- a/LanguageExt.Core/Effects/IO/Resources.cs
 +++ b/LanguageExt.Core/Effects/IO/Resources.cs
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,7 @@
  using System;
++using System.Collections.Generic;
 +using System.Linq;
++using System.Runtime.ExceptionServices;
  using System.Threading;
  using static LanguageExt.Prelude;
  
-@@ -30,9 +31,9 @@ public class Resources : IDisposable
+@@ -30,11 +33,25 @@ public class Resources : IDisposable
          if(resources.IsEmpty) return unit;
          using var source = new CancellationTokenSource();
          var disposeEnv = new EnvIO(envIO.Resources, CancellationToken.None, source, envIO.SyncContext, null, 0);
 -        foreach (var item in resources)
-+        foreach (var item in resources.Values.OrderByDescending(resource => resource.Acquired))
++        return ReleaseEach(resources.Values, disposeEnv);
++    }
++
++    static Unit ReleaseEach(IEnumerable<TrackedResource> held, EnvIO envIO)
++    {
++        var failures = new List<Exception>();
++        foreach (var item in held.OrderByDescending(resource => resource.Acquired))
          {
 -            item.Value.Release().Run(disposeEnv);
-+            item.Release().Run(disposeEnv);
++            try
++            {
++                item.Release().Run(envIO);
++            }
++            catch (Exception failure)
++            {
++                failures.Add(failure);
++            }
          }
-         return default;
+-        return default;
++        if (failures.Count == 1) ExceptionDispatchInfo.Capture(failures[0]).Throw();
++        return failures.Count == 0 ? unit : throw new AggregateException(failures);
      }
-@@ -88,9 +89,9 @@ public class Resources : IDisposable
-                     resources.Swap(
-                         r =>
-                         {
+ 
+     public Unit DisposeU()
+@@ -85,16 +102,13 @@ public class Resources : IDisposable
+     public IO<Unit> ReleaseAll() =>
+         IO.lift(envIO =>
+                 {
+-                    resources.Swap(
+-                        r =>
+-                        {
 -                            foreach (var kv in r)
-+                            foreach (var item in r.Values.OrderByDescending(resource => resource.Acquired))
-                             {
+-                            {
 -                                kv.Value.Release().Run(envIO);
-+                                item.Release().Run(envIO);
-                             }
-                             return [];
-                         });
-@@ -103,6 +104,10 @@ public class Resources : IDisposable
+-                            }
+-                            return [];
+-                        });
+-                    return unit;
++                    IEnumerable<TrackedResource> held = [];
++                    resources.Swap(r =>
++                                   {
++                                       held = r.Values;
++                                       return [];
++                                   });
++                    return ReleaseEach(held, envIO);
+                 });
+     
+     internal Unit Merge(Resources rhs) =>
+@@ -103,6 +117,10 @@ public class Resources : IDisposable
  
  abstract record TrackedResource
  {
