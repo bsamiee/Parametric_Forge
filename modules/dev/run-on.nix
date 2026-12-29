@@ -103,8 +103,7 @@ let
     exec 4<"$output.log"
     cat <&4
     for lock in $(grep -lxF -- "$2" /dev/null "$1"/*.lock || :); do
-      exec {ended}<"$lock"
-      /usr/bin/lockf -s "$ended"
+      /usr/bin/lockf -kn "$lock" /usr/bin/true
     done
     cat <&4
     status=$(<"$output.status")
