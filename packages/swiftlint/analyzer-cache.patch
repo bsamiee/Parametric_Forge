@@ -1,0 +1,170 @@
+diff --git a/Source/SwiftLintCore/Extensions/SwiftLintFile+Cache.swift b/Source/SwiftLintCore/Extensions/SwiftLintFile+Cache.swift
+index 1a848c4..144a687 100644
+--- a/Source/SwiftLintCore/Extensions/SwiftLintFile+Cache.swift
++++ b/Source/SwiftLintCore/Extensions/SwiftLintFile+Cache.swift
+@@ -49,6 +49,8 @@ final class FileCache: @unchecked Sendable {
+     fileprivate var linesWithTokens = Cached<Set<Int>>.notComputed
+     fileprivate var commentLines = Cached<Set<Int>>.notComputed
+     fileprivate var emptyLines = Cached<Set<Int>>.notComputed
++    fileprivate var sourceIndexes = [[String]: Cached<SourceKittenDictionary?>]()
++    fileprivate var document: String?
+     fileprivate var response = Cached<SourceKitResponse?>.notComputed
+     fileprivate var structureDictionary = Cached<SourceKittenDictionary?>.notComputed
+     fileprivate var foldedSyntaxTree = Cached<SourceFileSyntax?>.notComputed
+@@ -121,7 +123,7 @@ final class FileCache: @unchecked Sendable {
+     }
+ 
+     /// Resets all slots to `.notComputed`, forcing recomputation on next access.
+-    fileprivate func invalidateAll() {
++    fileprivate func invalidateAll() -> String? {
+         queue.sync(flags: .barrier) {
+             syntaxTree = .notComputed
+             locationConverter = .notComputed
+@@ -130,19 +132,35 @@ final class FileCache: @unchecked Sendable {
+             linesWithTokens = .notComputed
+             commentLines = .notComputed
+             emptyLines = .notComputed
++            sourceIndexes.removeAll()
+             response = .notComputed
+             structureDictionary = .notComputed
+             foldedSyntaxTree = .notComputed
+             syntaxMap = .notComputed
+             swiftSyntaxTokens = .notComputed
+             assertHandlerSlot = .notComputed
++            defer { document = nil }
++            return document
+         }
+     }
+ }
+ 
+ extension SwiftLintFile {
++    package func sourceIndex(compilerArguments: [String]) -> SourceKittenDictionary? {
++        fileCache.getOrCompute {
++            path.flatMap { try? Request.index(file: $0.filepath, arguments: compilerArguments).sendIfNotDisabled() }
++                .map(SourceKittenDictionary.init)
++        } get: { fileCache.sourceIndexes[compilerArguments] ?? .notComputed } set: {
++            fileCache.sourceIndexes[compilerArguments] = $0
++        }
++    }
++
++    package func sourcekitdFailed(compilerArguments: [String]) -> Bool {
++        cachedResponse(compilerArguments: compilerArguments) == nil
++    }
++
+     public var sourcekitdFailed: Bool {
+-        get { cachedResponse == nil }
++        get { sourcekitdFailed(compilerArguments: []) }
+         set {
+             fileCache.queue.sync(flags: .barrier) {
+                 fileCache.response = newValue ? .computed(nil) : .notComputed
+@@ -180,7 +198,7 @@ extension SwiftLintFile {
+ 
+     public var structureDictionary: SourceKittenDictionary {
+         let value = fileCache.getOrCompute
+-            { cachedResponse.map(Structure.init).map { SourceKittenDictionary($0.dictionary) } }
++            { cachedResponse(compilerArguments: []).map(Structure.init).map { SourceKittenDictionary($0.dictionary) } }
+             get: { fileCache.structureDictionary }
+             set: { fileCache.structureDictionary = $0 }
+         guard let value else {
+@@ -202,7 +220,7 @@ extension SwiftLintFile {
+ 
+     public var syntaxMap: SwiftLintSyntaxMap {
+         let value = fileCache.getOrCompute
+-            { cachedResponse.map { SwiftLintSyntaxMap(value: SyntaxMap(sourceKitResponse: $0)) } }
++            { cachedResponse(compilerArguments: []).map { SwiftLintSyntaxMap(value: SyntaxMap(sourceKitResponse: $0)) } }
+             get: { fileCache.syntaxMap }
+             set: { fileCache.syntaxMap = $0 }
+         guard let value else {
+@@ -270,17 +288,35 @@ extension SwiftLintFile {
+         if !isVirtual {
+             file.clearCaches()
+         }
+-        fileCache.invalidateAll()
++        if let document = fileCache.invalidateAll() {
++            CurrentRule.$allowSourceKitRequestWithoutRule.withValue(true) {
++                _ = try? Request.customRequest(request: [
++                    "key.request": UID("source.request.editor.close"),
++                    "key.name": document,
++                    "key.removecache": 1,
++                ]).sendIfNotDisabled()
++            }
++        }
+     }
+ 
+     // MARK: - Private helpers
+ 
+     /// The raw SourceKit response for this file (cached).
+-    private var cachedResponse: SourceKitResponse? {
++    private func cachedResponse(compilerArguments: [String]) -> SourceKitResponse? {
+         fileCache.getOrCompute
+             {
+                 do {
+-                    return try Request.editorOpen(file: file).sendIfNotDisabled()
++                    guard !compilerArguments.isEmpty, let path = path?.filepath else {
++                        return try Request.editorOpen(file: file).sendIfNotDisabled()
++                    }
++                    fileCache.queue.sync(flags: .barrier) { fileCache.document = path }
++                    return try Request.customRequest(request: [
++                        "key.request": UID("source.request.editor.open"),
++                        "key.name": path,
++                        "key.sourcefile": path,
++                        "key.compilerargs": compilerArguments,
++                        "key.syntactic_only": 1,
++                    ]).sendIfNotDisabled()
+                 } catch let error as Request.Error {
+                     queuedPrintError(error.description)
+                     return nil
+diff --git a/Source/SwiftLintFramework/Models/Linter.swift b/Source/SwiftLintFramework/Models/Linter.swift
+index feb1429..4ab072f 100644
+--- a/Source/SwiftLintFramework/Models/Linter.swift
++++ b/Source/SwiftLintFramework/Models/Linter.swift
+@@ -67,7 +67,7 @@ private extension Rule {
+         return superfluousDisableCommandViolations
+     }
+ 
+-    func shouldRun(onFile file: SwiftLintFile) -> Bool {
++    func shouldRun(onFile file: SwiftLintFile, compilerArguments: [String]) -> Bool {
+         // We shouldn't lint if the current Swift version is not supported by the rule
+         guard SwiftVersion.current >= Self.description.minSwiftVersion else {
+             return false
+@@ -86,7 +86,7 @@ private extension Rule {
+             }
+             // Only check `sourcekitdFailed` if the rule requires SourceKit. This avoids triggering SourceKit
+             // initialization for effectively SourceKit-free rules.
+-            if file.sourcekitdFailed {
++            if file.sourcekitdFailed(compilerArguments: compilerArguments) {
+                 warnSourceKitFailedOnce()
+                 return false
+             }
+@@ -108,7 +108,7 @@ private extension Rule {
+ 
+         // Wrap entire lint process including shouldRun check in rule context
+         return CurrentRule.$identifier.withValue(ruleID) {
+-            guard shouldRun(onFile: file) else {
++            guard shouldRun(onFile: file, compilerArguments: compilerArguments) else {
+                 return LintResult(violations: [], ruleTime: nil, deprecatedToValidIDPairs: [])
+             }
+ 
+@@ -292,6 +292,7 @@ public struct Linter {
+                 rule.collectInfo(for: file, into: storage, compilerArguments: compilerArguments)
+             }
+         }
++        if !compilerArguments.isEmpty { file.invalidateCache() }
+         return CollectedLinter(from: self)
+     }
+ }
+@@ -423,12 +424,13 @@ public struct CollectedLinter {
+             return [:]
+         }
+ 
++        defer { if !compilerArguments.isEmpty { file.invalidateCache() } }
+         var corrections = [String: Int]()
+         let globalConfiguration = configuration.globalConfiguration
+         for rule in rules.compactMap({ $0 as? any CorrectableRule }) {
+             // Set rule context before checking shouldRun to allow file property access
+             let ruleCorrections = CurrentRule.$identifier.withValue(type(of: rule).identifier) { () -> Int? in
+-                guard rule.shouldRun(onFile: file) else {
++                guard rule.shouldRun(onFile: file, compilerArguments: compilerArguments) else {
+                     return nil
+                 }
+                 return CurrentRule.$configuration.withValue(globalConfiguration) {

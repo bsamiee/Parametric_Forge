@@ -27,6 +27,7 @@ mkPackageOverride (pkgs.swiftlint.override { stdenvNoCC = pkgs.stdenv; }) (
     dontBuild = false;
     patches = [
       ./compiler-log-unescape.patch
+      ./analyzer-cache.patch
       ./unused-declaration-implicit-reads.patch
       ./unused-import-uses.patch
     ];

@@ -1,23 +1,93 @@
 diff --git a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-index bc03854..57e0d52 100644
+index bc03854..0f21cc9 100644
 --- a/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
 +++ b/Source/SwiftLintBuiltInRules/Rules/Lint/UnusedDeclarationRule.swift
-@@ -71,8 +71,12 @@ struct UnusedDeclarationRule: AnalyzerRule, CollectingRule {
-         // Unused declarations are:
-         // 1. all declarations
-         // 2. minus all references
-+        // 3. minus enums whose cases are referenced, as the index leaves out a type named inside generic arguments
-         declaredUSRs
--            .filter { !allReferencedUSRs.contains($0.usr) }
+@@ -1,5 +1,6 @@
+ import Foundation
+ import SourceKittenFramework
++import SwiftLintCore
+ 
+ struct UnusedDeclarationRule: AnalyzerRule, CollectingRule {
+     struct FileUSRs: Hashable {
+@@ -12,6 +13,7 @@ struct UnusedDeclarationRule: AnalyzerRule, CollectingRule {
+     struct DeclaredUSR: Hashable {
+         let usr: String
+         let nameOffset: ByteCount
++        let hasRelated: Bool
+     }
+ 
+     typealias FileInfo = FileUSRs
+@@ -34,63 +36,53 @@ struct UnusedDeclarationRule: AnalyzerRule, CollectingRule {
+             return .empty
+         }
+ 
+-        guard let index = file.index(compilerArguments: compilerArguments), index.value.isNotEmpty else {
++        guard let index = file.sourceIndex(compilerArguments: compilerArguments), index.value.isNotEmpty else {
+             Issue.indexingError(path: file.path, ruleID: Self.identifier).print()
+             return .empty
+         }
+ 
+-        guard let editorOpen = (try? Request.editorOpen(file: file.file).sendIfNotDisabled())
+-                .map(SourceKittenDictionary.init) else {
++        guard !file.sourcekitdFailed(compilerArguments: compilerArguments) else {
+             Issue.fileNotReadable(path: file.path, ruleID: Self.identifier).print()
+             return .empty
+         }
+ 
++        let editorOpen = file.structureDictionary
+         return FileUSRs(
+             referenced: file.referencedUSRs(index: index, editorOpen: editorOpen),
+             declared: file.declaredUSRs(index: index,
+                                         editorOpen: editorOpen,
+-                                        compilerArguments: compilerArguments,
+                                         configuration: configuration)
+         )
+     }
+ 
+     func validate(file: SwiftLintFile,
+                   collectedInfo: [SwiftLintFile: Self.FileUSRs],
+-                  compilerArguments _: [String]) -> [StyleViolation] {
++                  compilerArguments: [String]) -> [StyleViolation] {
+         let allReferencedUSRs = collectedInfo.values.reduce(into: Set()) { $0.formUnion($1.referenced) }
+-        return violationOffsets(declaredUSRs: collectedInfo[file]?.declared ?? [],
+-                                allReferencedUSRs: allReferencedUSRs)
++        return (collectedInfo[file]?.declared ?? [])
 +            .filter { declared in
 +                !allReferencedUSRs.contains(declared.usr)
 +                    && !(declared.usr.hasSuffix("O") && allReferencedUSRs.contains { $0.hasPrefix(declared.usr) })
++                    && !file.isOverride(declared, compilerArguments: compilerArguments)
 +            }
-             .map(\.nameOffset)
-             .sorted()
++            .map(\.nameOffset)
++            .sorted()
+             .map {
+                 StyleViolation(ruleDescription: Self.description,
+                                severity: configuration.severityConfiguration.severity,
+                                location: Location(file: file, byteOffset: $0))
+             }
      }
-@@ -91,6 +95,9 @@ private extension SwiftLintFile {
+-
+-    private func violationOffsets(declaredUSRs: Set<DeclaredUSR>, allReferencedUSRs: Set<String>) -> [ByteCount] {
+-        // Unused declarations are:
+-        // 1. all declarations
+-        // 2. minus all references
+-        declaredUSRs
+-            .filter { !allReferencedUSRs.contains($0.usr) }
+-            .map(\.nameOffset)
+-            .sorted()
+-    }
+ }
  
+ // MARK: - File Extensions
+ 
+ private extension SwiftLintFile {
+-    func index(compilerArguments: [String]) -> SourceKittenDictionary? {
+-        path
+-            .flatMap { path in
+-                try? Request.index(file: path.filepath, arguments: compilerArguments).sendIfNotDisabled()
+-            }
+-            .map(SourceKittenDictionary.init)
+-    }
+-
      func referencedUSRs(index: SourceKittenDictionary, editorOpen: SourceKittenDictionary) -> Set<String> {
          Set(index.traverseEntitiesDepthFirst { parent, entity -> String? in
 +            // A conforming type states each default implementation it takes as an implicit entity related to its requirement
@@ -26,12 +96,15 @@ index bc03854..57e0d52 100644
              if let usr = entity.usr,
                 let kind = entity.kind,
                 kind.starts(with: "source.lang.swift.ref"),
-@@ -110,8 +117,14 @@ private extension SwiftLintFile {
+@@ -108,17 +100,20 @@ private extension SwiftLintFile {
+ 
+     func declaredUSRs(index: SourceKittenDictionary,
                        editorOpen: SourceKittenDictionary,
-                       compilerArguments: [String],
+-                      compilerArguments: [String],
                        configuration: UnusedDeclarationConfiguration) -> Set<UnusedDeclarationRule.DeclaredUSR> {
 -        Set(index.traverseEntitiesDepthFirst { _, indexEntity in
 -            self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, compilerArguments: compilerArguments,
+-                             configuration: configuration)
 +        // `$name` reads a wrapped property through a declaration of its own, which the index names and nothing declares
 +        let projected = Set(index.traverseEntitiesDepthFirst { _, entity -> String? in
 +            entity.kind?.hasPrefix("source.lang.swift.ref") == true && entity.name?.hasPrefix("$") == true
@@ -39,11 +112,17 @@ index bc03854..57e0d52 100644
 +        })
 +        return Set(index.traverseEntitiesDepthFirst { parent, indexEntity in
 +            parent.reads(implicitly: indexEntity) || indexEntity.name.map(projected.contains) == true
-+                ? nil : self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, compilerArguments: compilerArguments,
-                              configuration: configuration)
++                ? nil : self.declaredUSR(indexEntity: indexEntity, editorOpen: editorOpen, configuration: configuration)
          })
      }
-@@ -132,11 +145,13 @@ private extension SwiftLintFile {
+ 
+     func declaredUSR(indexEntity: SourceKittenDictionary,
+                      editorOpen: SourceKittenDictionary,
+-                     compilerArguments: [String],
+                      configuration: UnusedDeclarationConfiguration) -> UnusedDeclarationRule.DeclaredUSR? {
+         // Skip initializers, deinit, enum cases and subscripts since we can't reliably detect if they're used.
+         let declarationKindsToSkip: Set<SwiftDeclarationKind> = [
+@@ -132,11 +127,13 @@ private extension SwiftLintFile {
              .functionDestructor,
              .functionSubscript,
              .genericTypeParam,
@@ -58,7 +137,7 @@ index bc03854..57e0d52 100644
                let usr = indexEntity.usr,
                let line = indexEntity.line,
                let column = indexEntity.column,
-@@ -155,7 +170,7 @@ private extension SwiftLintFile {
+@@ -155,7 +152,7 @@ private extension SwiftLintFile {
          }
  
          if !configuration.includePublicAndOpen,
@@ -67,7 +146,63 @@ index bc03854..57e0d52 100644
              return nil
          }
  
-@@ -261,6 +276,38 @@ private extension SourceKittenDictionary {
+@@ -178,34 +175,15 @@ private extension SwiftLintFile {
+             }
+         }
+ 
+-        let cursorInfo = cursorInfo(at: nameOffset, compilerArguments: compilerArguments)
+-
+-        if cursorInfo?.annotatedDeclaration?.contains("@objc ") == true {
+-            return nil
+-        }
+-
+-        // This works for both subclass overrides & protocol extension overrides.
+-        if cursorInfo?.value["key.overrides"] != nil {
+-            return nil
+-        }
+-
+-        // Sometimes default protocol implementations don't have `key.overrides` set but they do have
+-        // `key.related_decls`. The apparent exception is that related declarations also includes declarations
+-        // with "related names", which appears to be similarly named declarations (i.e. overloads) that are
+-        // programmatically unrelated to the current cursor-info declaration. Those similarly named declarations
+-        // aren't in `key.related` so confirm that that one is also populated.
+-        if cursorInfo?.value["key.related_decls"] != nil, indexEntity.value["key.related"] != nil {
+-            return nil
+-        }
+-
+-        return .init(usr: usr, nameOffset: nameOffset)
++        return .init(usr: usr, nameOffset: nameOffset, hasRelated: indexEntity.value["key.related"] != nil)
+     }
+ 
+-    func cursorInfo(at byteOffset: ByteCount, compilerArguments: [String]) -> SourceKittenDictionary? {
++    func isOverride(_ declared: UnusedDeclarationRule.DeclaredUSR, compilerArguments: [String]) -> Bool {
+         let request = Request.cursorInfoWithoutSymbolGraph(
+-            file: path!.filepath, offset: byteOffset, arguments: compilerArguments
++            file: path!.filepath, offset: declared.nameOffset, arguments: compilerArguments
+         )
+-        return (try? request.sendIfNotDisabled()).map(SourceKittenDictionary.init)
++        let cursor = try? request.sendIfNotDisabled()
++        return cursor?["key.overrides"] != nil || declared.hasRelated && cursor?["key.related_decls"] != nil
+     }
+ 
+     private func shouldIgnoreEntity(_ indexEntity: SourceKittenDictionary, relatedUSRsToSkip: Set<String>) -> Bool {
+@@ -214,6 +192,7 @@ private extension SwiftLintFile {
+             .ibaction,
+             .main,
+             .nsApplicationMain,
++            .objc,
+             .override,
+             .uiApplicationMain,
+         ]
+@@ -253,14 +232,42 @@ private extension SourceKittenDictionary {
+         value["key.usr"] as? String
+     }
+ 
+-    var annotatedDeclaration: String? {
+-        value["key.annotated_decl"] as? String
+-    }
+-
+     var isImplicit: Bool {
          value["key.is_implicit"] as? Bool == true
      }
  
@@ -106,7 +241,7 @@ index bc03854..57e0d52 100644
      func propertyAtOffset<T>(_ offset: ByteCount, property: KeyPath<Self, T?>) -> T? {
          if let nameOffset,
             nameOffset == offset,
-@@ -331,7 +378,7 @@ private extension SourceKittenDictionary {
+@@ -331,7 +338,7 @@ private extension SourceKittenDictionary {
      func extends(reference other: Self) -> Bool {
          if let kind, kind.starts(with: "source.lang.swift.decl.extension") {
              let extendedKind = kind.components(separatedBy: ".").last
