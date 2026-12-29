@@ -1,7 +1,7 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
 name: Update pins
-run-name: ${{ format('Update pins ({0}){1}{2}', inputs.cadence || 'stable', case(github.event_name == 'workflow_dispatch' && !inputs.flake, ' without flake inputs', ''), case(inputs.dry-run, ' (dry run)', '')) }}
+run-name: ${{ format('Update pins ({0}){1}{2}', inputs.cadence || 'stable', case(github.event_name == 'workflow_dispatch' && !inputs.flake, ' without flake inputs', ''), case(inputs.dry-run == true, ' (dry run)', '')) }}
 
 on:
     schedule:
@@ -65,7 +65,7 @@ jobs:
                   HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
                   CADENCE: ${{ inputs.cadence || 'stable' }}
                   FLAKE: ${{ case(github.event_name == 'schedule' || inputs.flake, 'true', '') }}
-                  DRY_RUN: ${{ case(inputs.dry-run, 'true', '') }}
+                  DRY_RUN: ${{ case(inputs.dry-run == true, 'true', '') }}
               run: PATH="$PATH:/home/linuxbrew/.linuxbrew/bin" nix run .#update-pins -- --cadence="$CADENCE" --pins --tools --packages --actions --casks ${FLAKE:+--flake} ${DRY_RUN:+--dry-run}
             - name: Create pins App token
               id: app-token
