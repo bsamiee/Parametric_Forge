@@ -9,7 +9,7 @@
   stdenv,
 }:
 let
-  toolchain = mkBuildToolchain buildPackages { channel = "nightly-2026-12-17"; };
+  toolchain = mkBuildToolchain buildPackages { channel = "nightly"; };
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -24,10 +24,10 @@ in
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "Rasm";
-      rev = "0b5ab670f97eda3df70b35cc96773da124283ce7";
-      hash = "sha256-pO7oSis8mQDd8IsGrBDzEp8uTtIk2qCrjoXffm4cgy8=";
+      rev = "b2fe0fc5c569aa4c6eaa1e6081ec56ddc73ff6d7";
+      hash = "sha256-/xqU4chs4ulEAn4CL/184dNKr3BM9fifLE8dEK+qVdk=";
     };
-    cargoHash = "sha256-oKVHLMlGIZaBsWbgAlohz702N8kCmhEr3gUBONWQHJs=";
+    cargoHash = "sha256-5AGJKLUFAkO5kGEOfYirPmqc8ctV/e7wikPSX0Xqjmo=";
     nativeBuildInputs = lib.optional stdenv.hostPlatform.isDarwin rustPlatform.bindgenHook;
     buildType = "dist_fat_lto";
     cargoBuildFlags = [

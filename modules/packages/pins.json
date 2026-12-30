@@ -33,6 +33,23 @@
         },
         "version": "7.22.0"
     },
+    "arbitre": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-A1CnOrTuMnaGmdzfPQ2JwJgGF2IwTMaT1a5weniildg=",
+                "url": "https://github.com/jdx/arbitre/releases/download/v3.2.0/arbitre_3.2.0_darwin_arm64.tar.gz"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-PiZ0pYi87EcEewpyKxROBxKwT5P2Ka1u5LAjQ1bDeJQ=",
+                "url": "https://github.com/jdx/arbitre/releases/download/v3.2.0/arbitre_3.2.0_linux_arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-Z3P2qobsgNGmE/K14n6TulQQBYHjZJm9/6TfkyXQVfM=",
+                "url": "https://github.com/jdx/arbitre/releases/download/v3.2.0/arbitre_3.2.0_linux_amd64.tar.gz"
+            }
+        },
+        "version": "3.2.0"
+    },
     "awscli2": {
         "assets": {
             "aarch64-darwin": {
@@ -609,6 +626,15 @@
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jspecify/jspecify/1.0.1/jspecify-1.0.1.jar",
         "version": "1.0.1"
     },
+    "llvm-mingw": {
+        "assets": {
+            "x86_64-linux": {
+                "hash": "sha256-f06UxMOiJkTVXRYcFcPAy0quI3OoOvh+Rgu4wK9wWL4=",
+                "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz"
+            }
+        },
+        "version": "20261215"
+    },
     "macmon": {
         "assets": {
             "aarch64-darwin": {
@@ -824,20 +850,8 @@
         "version": "9.4.26361.15291"
     },
     "rhino-sdk-dotnet": {
-        "assets": {
-            "aarch64-darwin": {
-                "hash": "sha256-/nHoO/1UR6gpsLKnEjQ9DCfZXxSks6+qbP/24fcFuZQ=",
-                "url": "https://files.mcneel.com/dujour/exe/20261227/rhino_9.4.26361.15291.exe"
-            },
-            "aarch64-linux": {
-                "hash": "sha256-/nHoO/1UR6gpsLKnEjQ9DCfZXxSks6+qbP/24fcFuZQ=",
-                "url": "https://files.mcneel.com/dujour/exe/20261227/rhino_9.4.26361.15291.exe"
-            },
-            "x86_64-linux": {
-                "hash": "sha256-/nHoO/1UR6gpsLKnEjQ9DCfZXxSks6+qbP/24fcFuZQ=",
-                "url": "https://files.mcneel.com/dujour/exe/20261227/rhino_9.4.26361.15291.exe"
-            }
-        },
+        "hash": "sha256-/nHoO/1UR6gpsLKnEjQ9DCfZXxSks6+qbP/24fcFuZQ=",
+        "url": "https://files.mcneel.com/dujour/exe/20261227/rhino_9.4.26361.15291.exe",
         "version": "9.4.26361.15291"
     },
     "rhino-xcode": {

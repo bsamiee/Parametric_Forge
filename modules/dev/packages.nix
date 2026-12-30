@@ -101,7 +101,7 @@ in
 
           pkgs.ast-grep
           (pkgFor "hk")
-          pkgs.jactionlint
+          (pkgFor "arbitre")
           pkgs.luajitPackages.luacheck
           pkgs.shfmt
           (pkgFor "tombi")

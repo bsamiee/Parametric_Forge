@@ -185,18 +185,20 @@ let
     assetUrl = "https://files.mcneel.com/dujour/dmg/rhino_{ver}.dmg";
   };
 
-  rhinoSdk = path: platforms: {
-    kind = "rhino-sdk";
-    inherit (rhinoDaily)
-      url
-      cadence
-      xpath
-      attribute
-      ;
-    index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/${path}";
-    download = "https://files.mcneel.com/";
-    inherit platforms;
-  };
+  rhinoSdk =
+    path: platforms:
+    {
+      kind = "rhino-sdk";
+      inherit (rhinoDaily)
+        url
+        cadence
+        xpath
+        attribute
+        ;
+      index = "https://s3.amazonaws.com/files.na.mcneel.com/?list-type=2&prefix=dujour/exe/${path}";
+      download = "https://files.mcneel.com/";
+    }
+    // lib.optionalAttrs (platforms != null) { inherit platforms; };
 
   rhinoRepository = {
     kind = "apt";
@@ -260,6 +262,17 @@ let
           tagPrefix = "";
           asset = "asc_{ver}_{plat}";
           platforms.aarch64-darwin = "macOS_arm64";
+        };
+      };
+      arbitre = {
+        completion = "--completion={shell}";
+        man = [ "man/arbitre.1" ];
+        description = "Static checker for GitHub Actions workflow files";
+        homepage = "https://arbitre.jdx.dev";
+        source = {
+          repo = "jdx/arbitre";
+          asset = "arbitre_{ver}_{plat}.tar.gz";
+          platforms = targets.go;
         };
       };
       awscli2 = {
@@ -597,6 +610,17 @@ let
           };
         };
       };
+      llvm-mingw = {
+        mainProgram = null;
+        description = "LLVM-based MinGW-w64 cross-compilation toolchain with UCRT";
+        source = {
+          repo = "mstorsjo/llvm-mingw";
+          tagPrefix = "";
+          tagRegex = "^[0-9]{8}$";
+          asset = "llvm-mingw-{ver}-ucrt-{plat}.tar.xz";
+          platforms.x86_64-linux = "ubuntu-22.04-x86_64";
+        };
+      };
       macmon = {
         description = "Apple Silicon CPU, GPU, ANE, power, disk, network, and battery monitor without sudo";
         source = {
@@ -772,7 +796,7 @@ let
         sourceProvenance = [ "binaryBytecode" ];
         description = "NuGet packages of the RhinoCommon, Grasshopper, and Grasshopper 2 assemblies in the Rhino daily";
         homepage = "https://developer.rhino3d.com/guides/rhinocommon/";
-        source = rhinoSdk "{day}/rhino_{line}." systems;
+        source = rhinoSdk "{day}/rhino_{line}." null;
       };
       rive-cli = {
         mainProgram = "rive";

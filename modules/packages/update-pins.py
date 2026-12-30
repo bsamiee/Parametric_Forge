@@ -270,7 +270,7 @@ class RhinoSdkSource(SourceBase, frozen=True, rename="camel", tag="rhino-sdk", k
     attribute: str
     index: str
     download: str
-    platforms: tuple[str, ...]
+    platforms: tuple[str, ...] | None = None
 
 
 class AptSource(SourceBase, frozen=True, rename="camel", tag="apt", kw_only=True):
@@ -936,7 +936,7 @@ async def rhino_sdk(r: Resolver, source: RhinoSdkSource, old: Pin | None, /) -> 
         case None:
             raise LookupError(f"McNeel lists no Windows build up to {daily}")
         case version, path:
-            return await r.pin(source, version, dict.fromkeys(source.platforms, source.download + path), old)
+            return await r.pin(source, version, dict.fromkeys(source.platforms or ("",), source.download + path), old)
 
 
 async def apt(r: Resolver, source: AptSource, /) -> Pin:
@@ -1150,7 +1150,7 @@ async def update_actions(root: Path, cfg: Config, env: Mapping[str, str], /, *, 
         staged = Path(staging)
         shutil.copytree(github, staged / github.name, ignore=lambda directory, _names: [lock.name] if Path(directory) == lock.parent else [])
         await run("git", "init", "--quiet", cwd=staged, env=env)
-        await run("jactionlint", "update", "--diff" if dry_run else "--apply", cwd=staged, env=env, capture=False)
+        await run("arbitre", "update", "--diff" if dry_run else "--apply", cwd=staged, env=env, capture=False)
         if not dry_run:
             await run("gh-actions-lock", "--no-narrow", cwd=staged, env=env, capture=False)
             shutil.copytree(staged / github.name, github, dirs_exist_ok=True)

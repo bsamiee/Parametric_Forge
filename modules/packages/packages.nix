@@ -163,7 +163,7 @@ in
                     }
                     {
                       file = "managed/Eto.xml";
-                      inherit (rhino-sdk-dotnet.assets.${hostPlatform.system}) url;
+                      inherit (rhino-sdk-dotnet) url;
                       revision = rhino-sdk-dotnet.version;
                       title = "Eto API documentation";
                     }

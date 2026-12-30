@@ -31,7 +31,7 @@ Without further declarations, `default` holds the toolchain of each manifest at 
 |  [04]   | `libraries` | Libraries nix-ld loads into programs built for other Linux distributions           |
 |  [05]   | `variables` | Bash words expanded on entry (`$PRJ_ROOT`, `$XDG_CACHE_HOME`, `$(<command>)`)      |
 |  [06]   | `links`     | Bash words expanded on entry and linked in the checkout by path, none when empty   |
-|  [07]   | `setup`     | `dev-setup` steps, each a command or `{ run, dir, needs }`                         |
+|  [07]   | `setup`     | `dev-setup` steps, each a command or `{ run, dir, needs, editor }` (`editor = true` omits the step from `dev-setup headless`) |
 |  [08]   | `folders`   | Folders that enter this environment in place of `default`                          |
 
 Toolchains and the files deciding them:
@@ -182,7 +182,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 - Checkouts sit at `<devRoot>/.worktrees/<agent host>/<repository>-checkouts/<n>`, one per call running at once
 - Calls take the checkout their own checkout used last, then the one used last of those idle, so a pool fills no more checkouts than run at once
 - Each call that ends keeps at most 2 idle checkouts and removes checkouts idle for 3 hours
-- `dev-setup` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
+- `dev-setup headless` runs in such a checkout when a lock file, `flake.nix` or `.config` changed since its last setup
 - Commands run in the login session of the Mac's user, as its keychain, pasteboard and other per-user services refuse a process SSH started
 - Exit status is the command's own, and `122` where it was 0 and an edit did not apply to the caller's files
 - Status `125` means the machine never ran the command to an end
@@ -251,7 +251,7 @@ Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refr
 - Run `google <account> colab usage --json` for available compute units and assignments
 - Run `google <account> gemini-api` to pay with that account's API key, and keep the same account when resuming a job
 
-`MAHAK_LIBRARY` names the folder of texture scans in the work account's Drive. On the Mac it is the folder Google Drive syncs, on agent hosts the read-only mount of user service `scans`. [Scans](modules/media/scans.nix)
+`SCANS_DIR` names the folder of texture scans in the work account's Drive. On the Mac it is the folder Google Drive syncs, on agent hosts the read-only mount of user service `scans`. [Scans](modules/media/scans.nix)
 
 launchd or systemd holds `127.0.0.1:7493` on the Mac and on each agent host, starts `google serve` when something connects, and the service ends after an hour without use. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. Tool lists are cached for five minutes, after which a new `google <account> login` shows its tools. Developer Knowledge uses the `personal` sign-in. [Service](modules/cli/google/gateway.py)
 
@@ -273,7 +273,7 @@ Run `windows-setup` on the Mac to provision the guest, including the pinned Wind
 
 On the Mac or Ogden, `windows status` prints the guest state. `windows start` boots or resumes it headless, and `windows suspend` suspends it. `windows rhino` starts the guest and opens Rhino. Pass absolute Mac paths in shared folders for a model and any plug-in directories. The directories extend `RHINO_PACKAGE_DIRS` in that instance. `windows run DIRECTORY COMMAND ...` runs in the signed-in session of an already running guest and returns its exit status. [Guest commands](modules/windows/session.sh)
 
-Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. LLVM follows the native channel. Each run finds the Dev Drive before it installs anything and formats the declared disk only while it is uninitialized. It copies the entries of an export's `folders` the guest lacks, points the machine environment variable of each name at its path, and offers those folders to `dotnet tool` as package sources. The native toolchain builds libc++ for the installed LLVM and fetches the complete history up to the vcpkg baseline so port revisions remain available. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
+Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. LLVM follows the native channel. Each run finds the Dev Drive before it installs anything and formats the declared disk only while it is uninitialized. It copies the entries of an export's `folders` and `sources` the guest lacks, points the machine environment variable of each `folders` entry at its path, and offers `sources` entries to `dotnet tool` as package sources. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
 
 ### [02.6]-[SANDBOXES]
 

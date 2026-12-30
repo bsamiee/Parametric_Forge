@@ -56,6 +56,11 @@ let
                   type = types.bool;
                   default = false;
                 };
+                marketplace = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                  description = "Claude Code plugin marketplace name served from this checkout.";
+                };
                 project = mkOption {
                   type = types.bool;
                   default = true;
@@ -99,6 +104,7 @@ in
         };
         cloud = true;
         windowsToolchain = true;
+        marketplace = "rasm";
       };
       zirbana = {
         doppler = {

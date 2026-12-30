@@ -44,6 +44,18 @@ in
         let
           home = config.home.homeDirectory;
           claudeDir = config.programs.claude-code.configDir;
+          marketplaces =
+            config.local.user.repositories
+            |> lib.filterAttrs (_: repo: repo.marketplace != null)
+            |> lib.mapAttrs' (
+              name: repo:
+              lib.nameValuePair repo.marketplace {
+                source = {
+                  source = "directory";
+                  path = "${config.local.host.devRoot}/${name}";
+                };
+              }
+            );
           pgrep =
             if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
         in
@@ -53,10 +65,9 @@ in
             permissions.defaultMode = "bypassPermissions";
             skipDangerousModePermissionPrompt = true;
             env.CLAUDE_CODE_TRANSCRIPT_LOCAL_GC = "1";
-            extraKnownMarketplaces.rasm.source = {
-              source = "directory";
-              path = "${config.local.host.devRoot}/Rasm";
-            };
+          }
+          // lib.optionalAttrs (marketplaces != { }) {
+            extraKnownMarketplaces = marketplaces;
           };
           local.redeploy.cleaners = {
             claude = ''
@@ -69,7 +80,11 @@ in
                 [[ -n $cwd && ! -d $cwd ]] || continue
                 rm -rf -- "$dir"
               done
-              ${pgrep} -x claude >/dev/null 2>&1 || rm -rf -- ${lib.escapeShellArg "${claudeDir}/plugins/cache/rasm"}
+              ${lib.optionalString (marketplaces != { }) ''
+                ${pgrep} -x claude >/dev/null 2>&1 || rm -rf -- ${
+                  lib.escapeShellArgs (map (name: "${claudeDir}/plugins/cache/${name}") (lib.attrNames marketplaces))
+                }
+              ''}
             '';
             codex = ''
               shopt -s nullglob

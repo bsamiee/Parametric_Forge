@@ -16,7 +16,7 @@ in
     darwin =
       { config, ... }:
       {
-        home.sessionVariables.MAHAK_LIBRARY = "${config.home.homeDirectory}/Library/CloudStorage/GoogleDrive-${config.local.user.workEmail}/My Drive/${library}";
+        home.sessionVariables.SCANS_DIR = "${config.home.homeDirectory}/Library/CloudStorage/GoogleDrive-${config.local.user.workEmail}/My Drive/${library}";
       };
 
     # --- [AGENT_HOST]
@@ -28,7 +28,7 @@ in
         folder = "${config.xdg.stateHome}/${name}";
       in
       {
-        home.sessionVariables.MAHAK_LIBRARY = folder;
+        home.sessionVariables.SCANS_DIR = folder;
         home.services.${name} = {
           process.argv = [
             "${config.home.profileDirectory}/bin/rclone"

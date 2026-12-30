@@ -480,7 +480,9 @@ let
               ) sources.assets}
               patch -d "$TMPDIR/host-sources" -p1 -i ${./swift-toolchain-host.patch}
               ${lib.concatMapAttrsStringSep "\n" (module: library: ''
-                "$bundle/usr/bin/swiftc" -sdk ${bp.apple-sdk_27.sdkroot} -target arm64-apple-macos15.0 -swift-version 5 -O \
+                "$bundle/usr/bin/swiftc" -sdk ${
+                  bp."apple-sdk_${newest bp "apple-sdk_([0-9]+)"}".sdkroot
+                } -target arm64-apple-macos15.0 -swift-version 5 -O \
                   -module-cache-path "$TMPDIR/module-cache" -ld-path=${bp.ld64}/bin/ld \
                   -parse-as-library -emit-library -module-name ${module} -I "$host" -L "$host" \
                   ${lib.concatMapStringsSep " " (link: "-l${link}") library.links} \
@@ -636,6 +638,21 @@ let
         final.libglvnd
         final.sqlite
       ];
+    };
+    llvm-mingw = {
+      buildInputs = [
+        final.zlib
+        final.zstd
+      ];
+      dontStrip = true;
+      dontAutoPatchelf = true;
+      postFixup = ''autoPatchelf "$out"/bin "$out"/lib/*.so.*'';
+      install = ''
+        mkdir -p "$TMPDIR/unpacked" "$out"
+        tar -xf "$src" -C "$TMPDIR/unpacked" --strip-components=1
+        cp -a "$TMPDIR/unpacked"/{bin,lib,include,{generic,x86_64,aarch64}-w64-mingw32} "$out/"
+        rm -r "$out"/bin/{i686-*,armv7-*,arm64ec-*,aarch64-*-widl,x86_64-*-widl,lldb*,clangd} "$out"/lib/liblldb*
+      '';
     };
     rhino-linux = {
       nativeBuildInputs = [ bp.dpkg ];

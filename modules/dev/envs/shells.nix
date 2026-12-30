@@ -107,6 +107,7 @@ let
                     options = {
                       dir = option types.str ".";
                       needs = option (types.listOf types.str) [ ];
+                      editor = option types.bool false;
                       run = mkOption { type = types.lines; };
                     };
                   }
@@ -262,12 +263,16 @@ let
                   }
                 ''
                 + file "setup.mk" (
+                  let
+                    headlessSteps = lib.attrNames (lib.filterAttrs (_: row: !(row.editor or false)) steps);
+                  in
                   ''
                     SHELL := ${pkgs.runtimeShell}
                     .SHELLFLAGS := -o pipefail -c
                     .SILENT:
-                    .PHONY: all ${toString (lib.attrNames steps)}
+                    .PHONY: all headless ${toString (lib.attrNames steps)}
                     all: ${toString (lib.attrNames steps)}
+                    headless: ${toString headlessSteps}
                   ''
                   + lib.concatMapAttrsStringSep "\n" (
                     step: row:
@@ -563,8 +568,8 @@ let
                   {
                     name = setup;
                     shell = "default";
-                    steps = removeAttrs target.shells.default.steps (
-                      lib.concatMap (part: lib.attrNames part.steps) locked
+                    steps = lib.filterAttrs (_: step: !(step.editor or false)) (
+                      removeAttrs target.shells.default.steps (lib.concatMap (part: lib.attrNames part.steps) locked)
                     );
                   }
                 ];

@@ -122,7 +122,7 @@ in
                   pkgs.gh
                   pkgs.gh-actions-lock
                   pkgs.git
-                  pkgs.jactionlint
+                  pkgs.local.arbitre
                   pkgs.nix-update
                   pkgs.nurl
                   pkgs.local.pnpm_12
