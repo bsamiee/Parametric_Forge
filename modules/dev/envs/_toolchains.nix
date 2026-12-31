@@ -345,6 +345,7 @@ in
   python =
     let
       inherit (inputs.pyproject-nix.lib) pep440 pep508;
+      nativeCache = "uv-abi";
       step = project: { "." = "uv"; }.${project} or (baseNameOf project);
       interpreterFor =
         project:
@@ -368,6 +369,7 @@ in
         lib.findFirst satisfies (throw "devEnvs: no Python satisfies ${project}") (family pkgs "python3");
     in
     {
+      inherit nativeCache;
       pyproject = documents.python;
       manifests = [ "pyproject.toml" ];
       sandbox =
@@ -378,13 +380,14 @@ in
             let
               workspace = (documents.python spec.project).value.tool.uv.workspace or { };
               path = file: relative "${spec.project}/${file}";
+              manifest = member: path "${member}/pyproject.toml";
             in
             map path [
               "uv.lock"
               "pyproject.toml"
             ]
-            ++ map (member: ":(glob)${path "${member}/pyproject.toml"}") (workspace.members or [ ])
-            ++ map (exclude: ":(exclude)${path exclude}") (workspace.exclude or [ ]);
+            ++ map (member: ":(glob)${manifest member}") (workspace.members or [ ])
+            ++ map (exclude: ":(exclude)${manifest exclude}") (workspace.exclude or [ ]);
           programs = [ "pytest" ];
           setup = [ (step spec.project) ];
           checkers = [ pkgs.local.ty ];
@@ -506,6 +509,7 @@ in
               ) environments
             );
           venv = relative "${spec.project}/.venv";
+          command = lib.getExe' uv "uv";
           siblings = projects "python";
           locked = lib.filter (project: exists "${project}/uv.lock") siblings;
         in
@@ -541,7 +545,9 @@ in
           // lib.optionalAttrs (build && deploymentTarget != null) {
             MACOSX_DEPLOYMENT_TARGET = deploymentTarget;
           }
-          // lib.optionalAttrs build { UV_CACHE_DIR = "$XDG_CACHE_HOME/uv-abi/${abi}"; }
+          // lib.optionalAttrs build {
+            UV_CACHE_DIR = "$XDG_CACHE_HOME/${nativeCache}/${baseNameOf "${python}"}";
+          }
           // lib.optionalAttrs sync {
             VIRTUAL_ENV = "$([[ ! -d $PRJ_ROOT/${venv} ]] || printf %s \"$PRJ_ROOT/${venv}\")";
           }
@@ -551,8 +557,10 @@ in
             ${step spec.project} = {
               dir = spec.project;
               run = ''
-                UV_PROJECT_ENVIRONMENT=.venv ${lib.getExe' uv "uv"} sync --project . --locked --no-active --all-packages --python ${lib.getExe' python "python${interpreter.pythonVersion}"}
-                ln -sfn ${python} .venv/.nix
+                export UV_PROJECT_ENVIRONMENT=.venv UV_PYTHON=${lib.getExe' python "python${interpreter.pythonVersion}"}
+                [[ ! -f .venv/pyvenv.cfg || $(readlink .venv/bin/python) == "$UV_PYTHON" ]] || ${command} venv --project . --clear .venv
+                ${command} sync --project . --locked --no-active --all-packages
+                nix build --out-link .venv/.nix .venv/bin/python
               '';
             };
           };

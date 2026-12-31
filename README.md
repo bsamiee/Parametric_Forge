@@ -61,6 +61,8 @@ Projects pin their compilers, SDKs, libraries and checkers. The host supplies `f
 
 Run `nix develop .#<shell>` to enter a shell or add `--command <command>` for one command. `dev-setup <step>…` runs setup steps in a shell and `nix run .#setup` those of `default` from outside it, `nix run .#<shell>-setup` those of another shell. Without a step, every step runs. Steps run in parallel behind the steps they need, and a failing step sets the exit status.
 
+Python setup recreates a virtual environment when its interpreter path changes, even within one Python release. After the locked sync, `nix build --out-link .venv/.nix .venv/bin/python` registers the installed interpreter as a garbage collector root. Removing the environment releases the root.
+
 ### [01.1]-[FLAKENV]
 
 Prompts under the development folder enter their folder's environment without waiting on Nix. `flakenv` runs the entry of the shell a checkout holds and builds stale or missing shells in the background. Agents, scripts and commands over SSH wait for the shell their files state, as a command in an older one reads other tools and feeds. Their shells enter it again after each `cd`, and a script that moves its own files keeps the shell it started in until its next command. A failed build prints its error once and leaves the held shell in use. [CLI source](packages/flakenv/main.rs)
@@ -366,7 +368,9 @@ The [Mac configuration](modules/hosts/macbook.nix) refreshes the generated direc
 
 Use an explicit upgrade for other Homebrew apps, App Store updates and the Xcode installer. Changed apps that Homebrew stops by signal reopen in the background. On AC power, activation keeps the Mac awake with 30-minute display sleep without changing battery display sleep. Portable hosts set `local.power.batterySleep` (15 idle minutes on `macbook`), applying battery sleep only when a battery profile exists and leaving desktops untouched. A `launchd` daemon sets the kernel parameters and `maxfiles` at activation and boot. The Parallels guest keeps `launchHost = "macbook"` when another Mac joins.
 
-`redeploy clean` prunes pnpm, npm, Nx, Node compile, uv, Roslyn, .NET workloads, Claude, Codex, Pulumi, `run-on`, Xcode/Clang/Metal, and Docker caches, drops uv caches of build ABIs no project environment names, expires `result` links, collects unreferenced store paths, and hard-links identical files. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+`redeploy clean` prunes pnpm, npm, Nx, Node compile, uv, Roslyn, .NET workloads, Claude, Codex, Pulumi, `run-on`, Xcode/Clang/Metal, and Docker caches. It expires `result` links, collects unreferenced store paths and hard-links identical files. NixOS keeps one boot menu entry. Running systems and explicit garbage collector roots keep referenced store paths in use. To restore an earlier configuration, deploy its Git revision. [Deploy command](modules/system/redeploy.nix) · [VPS installer](modules/hosts/install.nix)
+
+Native Python shells share a wheel cache per interpreter store path. The cleaner uses `uv cache prune` for the default cache and installed interpreters. Once Nix has collected an interpreter, the next cleanup uses `uv cache clean` for its cache. Both operations take uv’s cache lock.
 
 ## [05]-[CONTRIBUTING]
 

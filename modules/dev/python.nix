@@ -1,3 +1,4 @@
+{ toolchainsFor, ... }:
 {
   flake.modules.homeManager.dev =
     {
@@ -8,7 +9,7 @@
     }:
     let
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
-      inherit (pkgs.local) flakenv;
+      inherit ((toolchainsFor pkgs).python) nativeCache;
       inherit (config) xdg;
 
       # --- [PATHS] ----------------------------------------------------------------------
@@ -29,25 +30,11 @@
 
       local.redeploy.cleaners.uv = ''
         shopt -s nullglob
-        declare -A live=( [${lib.escapeShellArg uvCache}]=1 )
-        while IFS= read -r token; do
-          live[${lib.escapeShellArg "${xdg.cacheHome}/"}$token]=1
-        done < <(
-          for root in /nix/var/nix/gcroots/auto/*; do
-            [[ -L $root ]] && readlink "$root" || :
-          done |
-            ${lib.getExe pkgs.jq} -Rr 'select(test("/\\.cache/${flakenv.meta.mainProgram}/[^/]+/shell$")) | "\(.)/activate"' |
-            while IFS= read -r activate; do
-              [[ -r $activate ]] || continue
-              ${lib.getExe pkgs.ripgrep} --no-filename --only-matching 'uv-abi/[0-9a-f]+' "$activate" || :
-            done | ${lib.getExe' pkgs.coreutils "sort"} -u
-        )
-        wait "$!" || exit
-        for cache in ${lib.escapeShellArg uvCache} ${lib.escapeShellArg "${xdg.cacheHome}/uv-abi"}/*; do
-          [[ -d $cache ]] || continue
-          [[ -v 'live[$cache]' ]] || { rm -rf -- "$cache"; continue; }
+        for cache in ${lib.escapeShellArg uvCache} ${lib.escapeShellArg "${xdg.cacheHome}/${nativeCache}"}/*; do
+          [[ -d $cache && ! -L $cache ]] || continue
+          [[ $cache == ${lib.escapeShellArg uvCache} || -d ${builtins.storeDir}/''${cache##*/} ]] && action=prune || action=clean
           ${lib.getExe config.programs.uv.package} --directory ${lib.escapeShellArg config.home.homeDirectory} \
-            --cache-dir "$cache" cache prune
+            --cache-dir "$cache" cache "$action"
         done
       '';
 
