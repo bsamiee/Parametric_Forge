@@ -78,6 +78,7 @@ def ensure_engine(engine: dict[str, Any], /) -> Path:
     target = ROOT / f"llama-b{engine['version']}-cuda-{cuda}"
     if target.exists():
         return target
+    emit(progress="Installing llama.cpp on Colab…")
 
     def extract(staged: Path, asset: dict[str, str], /) -> str:
         if not (url := asset["url"]).startswith("https://"):
@@ -107,7 +108,7 @@ def ensure_weights(model: dict[str, Any], /) -> Path:
     """Fetch the selected quant and vision projector into one revision on the Colab disk."""
     directory = WEIGHTS / model["revision"]
     quant = directory / model["quant"]
-    emit(progress=f"Fetching {model['id']} · {model['quant']} on Colab…")
+    emit(progress=f"Preparing {model['id']} · {model['quant']} on Colab…")
     command = [
         sys.executable,
         "-m",
@@ -162,11 +163,9 @@ def alive(proc: subprocess.Popen[bytes] | None = None, /) -> bool:
     """Reap an exited child or look up a server started by a previous connection."""
     if proc is not None:
         return proc.poll() is None
-    try:
-        os.kill(int(PID.read_bytes()), 0)
-    except (OSError, ValueError):
-        return False
-    return True
+    with suppress(OSError, ValueError):
+        return Path(f"/proc/{int(PID.read_bytes())}/exe").readlink().name == "llama-server"
+    return False
 
 
 def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, /) -> subprocess.Popen[bytes]:
@@ -188,6 +187,8 @@ def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, /) -> su
                 str(entry),
                 "--mmproj",
                 str(entry.parent.parent / model["projector"]),
+                "--fit-ctx",
+                str(model["reply"]),
                 "-np",
                 "1",
                 *model["switches"],
@@ -227,7 +228,6 @@ def main() -> None:
         ROOT.mkdir(parents=True, exist_ok=True)
         proc = None
         if not alive():
-            emit(progress="Installing llama.cpp on Colab…")
             bundle = ensure_engine(model["engine"])
             entry = ensure_weights(model)
             proc = launch(bundle, model, entry, port)

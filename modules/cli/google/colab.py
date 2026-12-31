@@ -209,6 +209,7 @@ class Lease:
     idle_seconds: float
     runtime_name: str | None = None
     port: int | None = None
+    context_window: int = 0
     active: int = 0
     busy: bool = False
     events: list[dict[str, Any]] = field(default_factory=list)
@@ -257,7 +258,7 @@ class Lease:
     async def follow(self) -> AsyncGenerator[bytes]:
         """Stream events as JSON lines, with a ping per keepalive window, until the lease is ready or failed."""
         if self.port is not None and not self.closing.is_set():
-            yield json.dumps({"ready": f"/colab/leases/{self.id}/v1"}).encode() + b"\n"
+            yield json.dumps(self.endpoint()).encode() + b"\n"
             return
         seen = 0
         while True:
@@ -268,6 +269,9 @@ class Lease:
             yield b"".join(json.dumps(event).encode() + b"\n" for event in fresh if "ready" not in event or self.port is not None) if fresh else b'{"ping":true}\n'
             if any("error" in event or ("ready" in event and self.port is not None) for event in fresh):
                 return
+
+    def endpoint(self) -> dict[str, str | int]:
+        return {"ready": f"/colab/leases/{self.id}/v1", "contextWindow": self.context_window}
 
 
 class Broker:
@@ -407,7 +411,7 @@ class Broker:
                                 await lease.emit(progress=f"[colab] Reconnecting to {name} on {account.name}…")
                             case (0, True):
                                 await lease.set_port(port)
-                                await lease.emit(ready=f"/colab/leases/{lease.id}/v1")
+                                await lease.emit(**lease.endpoint())
                                 match await race(server.wait(), lease.closing.wait()):
                                     case (0, code):
                                         await lease.set_port(None)
@@ -447,7 +451,8 @@ class Broker:
             match event:
                 case {"progress": str(text)}:
                     await lease.emit(progress=text)
-                case {"ready": True}:
+                case {"ready": True, "n_ctx": int(window)}:
+                    lease.context_window = window
                     return True
                 case _:
                     if text := line.decode(errors="replace").rstrip():

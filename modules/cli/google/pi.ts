@@ -11,7 +11,7 @@ const json = { "content-type": "application/json" };
 
 // --- [LEASE] ---------------------------------------------------------------------------
 
-type LeaseEvent = { progress: string } | { log: string } | { ready: string } | { error: string } | { ping: true };
+type LeaseEvent = { progress: string } | { log: string } | { ready: string; contextWindow: number } | { error: string } | { ping: true };
 
 const progress = (context: ExtensionContext | undefined, message?: string) =>
     context?.mode === "rpc" ? context.ui.setStatus(provider, message) : context?.ui.setWorkingMessage(message);
@@ -28,12 +28,12 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     throw failure(detail && typeof detail === "object" && "error" in detail ? String(detail.error) : response.statusText);
 }
 
-async function ready(path: string, context: ExtensionContext | undefined, signal?: AbortSignal): Promise<string> {
+async function ready(path: string, context: ExtensionContext | undefined, signal?: AbortSignal) {
     const response = await request(path, { signal: signal ?? null });
     if (!response.body) throw failure("The service returned no lease events.");
     for await (const line of createInterface({ input: Readable.fromWeb(response.body) })) {
         const event: LeaseEvent = JSON.parse(line);
-        if ("ready" in event) return `${service}${event.ready}`;
+        if ("ready" in event) return event;
         if ("error" in event) throw failure(event.error);
         if ("progress" in event) progress(context, event.progress);
     }
@@ -120,12 +120,12 @@ export default function colab(pi: ExtensionAPI) {
                     if (background || (context?.mode === "rpc" && forkedRpc)) throw new Error("Colab opens for interactive turns only.");
                     signal?.throwIfAborted();
                     progress(context, "[colab] Looking for a runtime…");
-                    const baseUrl = await ready(await acquire(model.id), context, signal);
+                    const endpoint = await ready(await acquire(model.id), context, signal);
+                    model.contextWindow = endpoint.contextWindow;
                     progress(context, "[colab] Model ready · waiting for first token…");
-                    return transport.streamSimple({ ...model, baseUrl }, transcript, {
+                    return transport.streamSimple({ ...model, baseUrl: `${service}${endpoint.ready}` }, transcript, {
                         ...options,
-                        samplingParams: { ...options?.samplingParams, return_progress: true },
-                        maxTokens: options?.maxTokens ?? (options?.reasoning ? model.maxTokens : reply),
+                        maxTokens: Math.min(model.contextWindow, options?.maxTokens ?? (options?.reasoning ? model.maxTokens : reply)),
                     });
                 },
                 {

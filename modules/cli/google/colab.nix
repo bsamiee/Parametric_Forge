@@ -37,9 +37,10 @@ in
     reply = 131072;
     reasoning = 262144;
     efforts = {
+      off = "off";
       minimal = null;
       medium = null;
-      max = "xhigh";
+      xhigh = "xhigh";
     };
     engine = manifest.pins.llama-cpp;
     repository = manifest.sources.${modelPin}.repo;
@@ -47,19 +48,10 @@ in
     quant = "UD-IQ4_XS";
     projector = manifest.sources.${modelPin}.file;
     switches = [
-      "--moe-cache-fit"
       "--load-mode"
       "mmap"
       "--lazy-mode"
       "on"
-      "--temp"
-      "1.0"
-      "--top-k"
-      "20"
-      "--top-p"
-      "0.95"
-      "--min-p"
-      "0"
     ];
   };
 
@@ -96,13 +88,7 @@ in
         enable = true;
         package = lib.mkDefault null;
         mutableSettings = true;
-        settings = {
-          httpIdleTimeoutMs = 0;
-          compaction.modelOverrides."${provider}/${model.id}" = {
-            reserveTokens = model.reply;
-            keepRecentTokens = model.window / 8;
-          };
-        };
+        settings.httpIdleTimeoutMs = 0;
         models.providers.${provider} = {
           name = "Colab";
           baseUrl = "http://127.0.0.1";
@@ -127,6 +113,18 @@ in
               contextWindow = model.window;
               maxTokens = model.reasoning;
               thinkingLevelMap = model.efforts;
+              samplingParams = {
+                temperature = 1.0;
+                top_k = 20;
+                top_p = 0.95;
+                min_p = 0.0;
+                return_progress = true;
+              };
+              samplingParamsByThinkingLevel.off = {
+                temperature = 0.7;
+                top_p = 0.8;
+                presence_penalty = 1.5;
+              };
             }
           ];
         };
