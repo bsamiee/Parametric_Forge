@@ -264,7 +264,9 @@ Use `/colab` to select the payer for a Pi session or return to automatic selecti
 
 Automatic selection follows Relay when it has an active Colab account. Otherwise the [service](modules/cli/google/colab.py) looks across signed-in accounts for a compatible runtime, then prefers the largest available compute balance. A selected account only uses its own runtimes.
 
-Pi reuses a G4 on the chosen account or requests one from Google. Colab shows this GPU as G4 High-RAM in the browser and lists its only API shape as `SHAPE_STANDARD`. If Google returns `NO_RUNTIMES`, try later or follow the link, connect a blank G4 notebook and retry the message. The idle timer also applies to runtimes connected in the browser.
+Pi reuses a G4 or A100 High-RAM on the chosen account. Otherwise it requests a G4, then tries A100 High-RAM once on the same account if Google reports no capacity. A quota or sign-in error stops allocation. Both GPUs run the same model.
+
+If neither is available, try later or follow the link in Pi and connect a blank notebook. Confirm Colab assigned a G4 or an A100 with 80 GB of GPU RAM before retrying the message. Colab can substitute a 40 GB A100, which Pi skips. The idle timer also applies to runtimes connected in the browser.
 
 On a fresh VM, [server.py](modules/cli/google/server.py) downloads about 296 GiB of weights to Colab. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
 
