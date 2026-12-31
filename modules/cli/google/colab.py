@@ -3,7 +3,7 @@
 import asyncio
 from asyncio import to_thread
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -43,11 +43,7 @@ from typer import Exit
 LOOPBACK = "127.0.0.1"
 PREFIX = "pi-"
 SERVER_PORT = 18080
-SETUP_SECONDS = 47 * 60
 KEEPALIVE_SECONDS = 15
-ALLOC_ROUNDS = 4
-ALLOC_BACKOFF_SECONDS = 5 * 60
-WAITS = 6
 
 log = logging.getLogger(__name__)
 
@@ -78,25 +74,19 @@ def call[T: BaseModel](account: Account, path: str, schema: type[T] | None = Non
     return client._issue_request(urljoin(client.colab_public_api, path), schema=schema, **request)
 
 
-def usage(account: Account, /) -> ConsumptionUserInfo | None:
-    """Read an account's compute balance, or None where Colab reports none."""
+def available(account: Account, specs: list[dict[str, str]], /) -> tuple[Account, ConsumptionUserInfo, Runtime | None] | None:
+    """Find a funded account's preferred assignment, favoring runtimes started by Pi."""
     try:
-        return account.client.get_consumption_user_info()
-    except (ColabRequestError, GoogleAuthError, OSError, RequestException, SystemExit) as error:
-        log.warning("%s did not report a balance: %s", account.name, error)
-        return None
-
-
-def list_matching(account: Account, specs: list[dict[str, str]], /) -> Runtime | None:
-    """Find an account's running runtime matching a preferred spec, one this service requested before any other."""
-    try:
+        info = account.client.get_consumption_user_info()
+        if info.paid_compute_units_balance <= 0:
+            return None
         listed = call(account, "/v1beta/runtimes", ListRuntimesResponse)
-    except (ColabRequestError, GoogleAuthError, OSError, RequestException) as error:
-        log.warning("%s could not list runtimes: %s", account.name, error)
+    except (ColabRequestError, GoogleAuthError, OSError, RequestException, SystemExit) as error:
+        log.warning("%s could not report Colab availability: %s", account.name, error)
         return None
     runtimes = listed.runtimes if listed is not None and listed.runtimes is not None else ()
     matching = [(rt.name.startswith(f"runtimes/{PREFIX}"), -specs.index(dumped), rt) for rt in runtimes if (dumped := rt.runtime_spec.model_dump(mode="json")) in specs]
-    return max(matching, key=lambda item: (item[0], item[1]))[2] if matching else None
+    return account, info, max(matching, key=lambda item: item[:2])[2] if matching else None
 
 
 def adc_email(path: Path, /) -> str | None:
@@ -111,32 +101,25 @@ def adc_email(path: Path, /) -> str | None:
     return None
 
 
-def rank_accounts(accounts: list[Account], specs: list[dict[str, str]], preferred: str | None = None, /) -> list[tuple[Account, ConsumptionUserInfo, Runtime | None]]:
-    """Order funded accounts by a running runtime, then the preferred name, then no assignment, then the larger balance."""
-    funded = [(account, info) for account in accounts if (info := usage(account)) and info.paid_compute_units_balance > 0]
-    discovered = [(account, info, list_matching(account, specs)) for account, info in funded]
-    return sorted(discovered, key=lambda item: (item[2] is not None, item[0].name == preferred, item[1].assignments_count == 0, item[1].paid_compute_units_balance), reverse=True)
-
-
 # --- [RUNTIMES] -------------------------------------------------------------------------
 
 
-def allocate(account: Account, name: str, spec: dict[str, str], report: Callable[[str], None], /) -> tuple[Runtime | None, str]:
-    """Request a runtime and wait for Colab's answer: the runtime, or None beside Colab's reason."""
-    created = call(account, "/v1beta/runtimes", Operation, method="POST", params={"runtimeId": name, "requestId": str(uuid4())}, json={"runtimeSpec": spec})
-    if created is None:
-        return None, "EMPTY_RESPONSE"
-    waits = (call(account, f"/v1/{created.name}:wait", Operation, params={"timeout": "30s"}) for _ in range(WAITS))
-    final = created if created.done is True else next((wait for wait in waits if wait is not None and wait.done is True), created)
-    match final:
+def allocate(account: Account, spec: dict[str, str], /) -> Runtime | str:
+    """Follow a single creation operation until Colab grants or refuses it."""
+    request = {"runtimeId": f"{PREFIX}{uuid4().hex[:12]}", "requestId": str(uuid4())}
+    try:
+        result = call(account, "/v1beta/runtimes", Operation, method="POST", params=request, json={"runtimeSpec": spec})
+    except ColabRequestError as error:
+        return str(error)
+    while result is not None and result.name is not None and result.done is not True:
+        result = call(account, f"/v1/{result.name}:wait", Operation)
+    match result:
         case Operation(done=True, error=None, response=granted) if granted is not None:
-            return Runtime.model_validate(granted), ""
+            return Runtime.model_validate(granted)
         case Operation(done=True, error=Status(details=details, message=message)):
-            reason = next((str(detail["reason"]) for detail in details or () if "reason" in detail), message or "REFUSED")
-            report(f"[colab] {account.name} refused {spec['accelerator']}: {reason}")
-            return None, reason
+            return next((str(detail["reason"]) for detail in details or () if "reason" in detail), message or "REFUSED")
         case _:
-            return None, "TIMEOUT"
+            raise RuntimeError(f"Colab did not confirm the outcome of {request['runtimeId']} on {account.name}")
 
 
 def refresh_runtime(account: Account, name: str, /) -> Runtime | None:
@@ -149,8 +132,7 @@ def refresh_runtime(account: Account, name: str, /) -> Runtime | None:
 
 def release_runtime(account: Account, name: str, /) -> None:
     """Delete a runtime at Colab and its session in the account's records."""
-    with suppress(ColabRequestError, GoogleAuthError, OSError, RequestException):
-        call(account, f"/v1beta/runtimes/{name}", method="DELETE", params={"allowMissing": "true"})
+    account.client.unassign(name)
     account.store.remove(name)
     account.history.log_event(name, "session_terminated", {"reason": "lease"})
 
@@ -233,7 +215,8 @@ class Lease:
     events: list[dict[str, Any]] = field(default_factory=list)
     changed: asyncio.Condition = field(default_factory=asyncio.Condition)
     stirred: asyncio.Event = field(default_factory=asyncio.Event)
-    expired: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[str | None] = field(init=False)
+    release: bool = False
     closing: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def emit(self, **event: Any) -> None:
@@ -249,13 +232,10 @@ class Lease:
             self.changed.notify_all()
 
     async def wait_port(self) -> int | None:
-        """Wait up to a minute for the tunnel's port, or None for a lease that closes first."""
-        if self.port is not None:
-            return self.port
+        """Wait for the tunnel to connect or the lease to end."""
         async with self.changed:
-            with suppress(TimeoutError):
-                await asyncio.wait_for(self.changed.wait_for(lambda: self.port is not None or self.closing.is_set()), timeout=60)
-        return None if self.closing.is_set() else self.port
+            await self.changed.wait_for(lambda: self.port is not None or self.closing.is_set())
+            return None if self.closing.is_set() else self.port
 
     def touch(self, *, active: int = 0, busy: bool | None = None) -> None:
         """Count requests in progress and note a busy client, each of which holds off the idle limit."""
@@ -271,7 +251,8 @@ class Lease:
                 await asyncio.wait_for(self.stirred.wait(), None if self.active or self.busy else self.idle_seconds)
             except TimeoutError:
                 await self.emit(progress="[colab] Idle limit reached")
-                self.expired.set()
+                self.release = True
+                self.closing.set()
                 return
 
     async def follow(self) -> AsyncGenerator[bytes]:
@@ -303,7 +284,6 @@ class Broker:
         self.leases: dict[str, Lease] = {}
         self.endings: dict[str, str] = {}
         self.lock = asyncio.Lock()
-        self.tasks: set[asyncio.Task[None]] = set()
         self.http = httpx2.AsyncClient(timeout=httpx2.Timeout(None, connect=10))
 
     @asynccontextmanager
@@ -311,9 +291,10 @@ class Broker:
         try:
             yield
         finally:
-            for lease in list(self.leases.values()):
+            leases = tuple(self.leases.values())
+            for lease in leases:
                 lease.closing.set()
-            await asyncio.gather(*self.tasks, return_exceptions=True)
+            await asyncio.gather(*(lease.task for lease in leases), return_exceptions=True)
             await self.http.aclose()
 
     def active_account(self) -> str | None:
@@ -344,91 +325,69 @@ class Broker:
     def matching_lease(self, pinned: str | None, /) -> Lease | None:
         return next((lease for lease in self.leases.values() if not lease.closing.is_set() and (pinned is None or lease.pinned == pinned or (lease.account and lease.account.name == pinned))), None)
 
-    async def acquire_runtime(self, lease: Lease, report: Callable[[str], None], /) -> tuple[Account, str, Runtime]:
-        """Take a running runtime of any ranked account, else request each preferred spec across funded accounts over several rounds."""
+    async def acquire_runtime(self, lease: Lease, /) -> tuple[Account, Runtime, bool]:
+        """Prefer an existing assignment, then try each configured GPU once per funded account."""
         specs = self.model["specs"]
         candidates = [Account(directory) for name, directory in self.directories.items() if lease.pinned in {None, name} and (directory / "adc.json").is_file()]
-        ranked = await to_thread(rank_accounts, candidates, specs, self.active_account())
+        preferred = await to_thread(self.active_account)
+        accounts = await asyncio.gather(*(to_thread(available, account, specs) for account in candidates))
+        ranked = sorted(
+            (row for row in accounts if row is not None),
+            key=lambda row: (row[2] is not None, row[0].name == preferred, row[1].assignments_count == 0, row[1].paid_compute_units_balance),
+            reverse=True,
+        )
         if not ranked:
-            raise RuntimeError("No Colab account is free with compute units left.")
+            raise RuntimeError("No signed-in Colab account reported both a positive balance and its assignments.")
+        account, info, existing = ranked[0]
+        if lease.closing.is_set():
+            raise RuntimeError("Colab runtime request cancelled")
+        if existing is not None:
+            await lease.emit(progress=f"[colab] Reusing {existing.runtime_spec.accelerator} on {account.name} ({info.paid_compute_units_balance:.0f} CU)")
+            return account, existing, False
 
-        for account, info, existing in ranked:
-            if existing is not None:
-                name = existing.name.removeprefix("runtimes/")
-                lease.account, lease.runtime_name = account, name
-                report(f"[colab] Reusing warm {existing.runtime_spec.accelerator} on {account.name} ({info.paid_compute_units_balance:.0f} CU)")
-                fresh = await to_thread(refresh_runtime, account, name) or existing
-                return account, name, fresh
+        refusals = []
+        for spec in specs:
+            for account, info, _ in ranked:
+                if lease.closing.is_set():
+                    raise RuntimeError("Colab runtime request cancelled")
+                gpu = spec["accelerator"]
+                await lease.emit(progress=f"[colab] {account.name} ({info.paid_compute_units_balance:.0f} CU) requesting {gpu}…")
+                result = await to_thread(allocate, account, spec)
+                if isinstance(result, Runtime):
+                    return account, result, True
+                refusals.append(f"{account.name} {gpu}: {result}")
+                await lease.emit(progress=f"[colab] {refusals[-1]}")
+        raise RuntimeError("Colab refused the available GPU choices. " + ", ".join(refusals))
 
-        last_reason = "NO_RUNTIMES"
-        for round_index in range(ALLOC_ROUNDS):
-            if lease.closing.is_set():
-                raise RuntimeError("Colab runtime request cancelled")
-            if round_index > 0:
-                for account, info, _ in ranked:
-                    if (existing := await to_thread(list_matching, account, specs)) is not None:
-                        name = existing.name.removeprefix("runtimes/")
-                        lease.account, lease.runtime_name = account, name
-                        report(f"[colab] Reusing warm {existing.runtime_spec.accelerator} on {account.name} ({info.paid_compute_units_balance:.0f} CU)")
-                        return account, name, await to_thread(refresh_runtime, account, name) or existing
-            for spec in specs:
-                for account, info, _ in ranked:
-                    if lease.closing.is_set():
-                        raise RuntimeError("Colab runtime request cancelled")
-                    name = f"{PREFIX}{uuid4().hex[:12]}"
-                    report(f"[colab] {account.name} ({info.paid_compute_units_balance:.0f} CU) requesting {spec['accelerator']}…")
-                    try:
-                        granted, reason = await to_thread(allocate, account, name, spec, report)
-                    except (ColabRequestError, GoogleAuthError, OSError, RequestException) as error:
-                        last_reason = str(error)
-                        report(f"[colab] {account.name} failed: {last_reason}")
-                        continue
-                    if granted is not None:
-                        lease.account, lease.runtime_name = account, name
-                        report(f"[colab] {spec['accelerator']} granted on {account.name}")
-                        return account, name, granted
-                    last_reason = reason or last_reason
-            if round_index + 1 < ALLOC_ROUNDS:
-                report(f"[colab] All accounts returned {last_reason}; retrying in {ALLOC_BACKOFF_SECONDS}s ({round_index + 2}/{ALLOC_ROUNDS})…")
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(lease.closing.wait(), timeout=ALLOC_BACKOFF_SECONDS)
-
-        accelerators = "/".join(dict.fromkeys(spec["accelerator"] for spec in specs))
-        raise RuntimeError(f"Colab had no {accelerators} available across {', '.join(a.name for a, _, _ in ranked)} ({last_reason}).")
-
-    async def hold(self, lease: Lease, /) -> None:
-        """Hold a lease from its runtime to its end, and record why it ended."""
-        loop = asyncio.get_running_loop()
-
-        def report(text: str, /) -> None:
-            asyncio.run_coroutine_threadsafe(lease.emit(progress=text), loop)
-
+    async def hold(self, lease: Lease, /) -> str | None:
+        """Keep a runtime until idle or released and return new assignments that fail setup."""
         reason = "The Colab runtime was released"
-        release_on_exit = False
         try:
-            account, name, runtime = await self.acquire_runtime(lease, report)
-            release_on_exit = await self.serve_tunnel(lease, account, name, runtime)
-            if release_on_exit:
-                await to_thread(release_runtime, account, name)
+            account, runtime, created = await self.acquire_runtime(lease)
+            name = runtime.name.removeprefix("runtimes/")
+            lease.account, lease.runtime_name = account, name
+            try:
+                await lease.emit(progress=f"[colab] {account.name} · {runtime.runtime_spec.accelerator} · connecting to runtime…")
+                await self.serve_tunnel(lease, account, name, runtime)
+            finally:
+                if lease.release or (created and not lease.closing.is_set()):
+                    await to_thread(release_runtime, account, name)
         except (ColabRequestError, GoogleAuthError, OSError, RequestException, RuntimeError, ValidationError) as error:
             reason = str(error) or type(error).__name__
+            return None if lease.release and lease.account is None else reason
         finally:
+            lease.closing.set()
             self.leases.pop(lease.id, None)
             self.endings[lease.id] = reason
             await lease.emit(error=reason)
+        return None
 
-    async def serve_tunnel(self, lease: Lease, account: Account, name: str, runtime: Runtime, /) -> bool:
-        """Keep the tunnel up across lost connections, and return whether the runtime is to be released."""
+    async def serve_tunnel(self, lease: Lease, account: Account, name: str, runtime: Runtime, /) -> None:
+        """Reconnect a lost tunnel to the same runtime and its existing files."""
         idle_task = asyncio.create_task(lease.idled())
-        announced = False
-        failures = 0
+        fresh = runtime
         try:
-            while not lease.closing.is_set() and not lease.expired.is_set():
-                fresh = await to_thread(refresh_runtime, account, name)
-                if fresh is None:
-                    if announced:
-                        raise RuntimeError("Colab runtime disappeared")
-                    fresh = runtime
+            while not lease.closing.is_set():
                 with tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch:
                     sessions_path = Path(scratch, "sessions.json")
                     session = record_session(StateStore(str(sessions_path)), name, fresh)
@@ -445,38 +404,29 @@ class Broker:
                     stdout, stderr = server.stdout, server.stderr
                     if stdout is None or stderr is None:
                         raise RuntimeError("Colab SSH streams unavailable")
+                    start = len(lease.events)
                     tail: deque[str] = deque(maxlen=8)
                     relay = asyncio.create_task(self.relay(lease, stderr, tail))
                     try:
-                        match await race(self.read_ready(lease, stdout), lease.closing.wait(), lease.expired.wait(), asyncio.sleep(SETUP_SECONDS)):
-                            case (3, _):
-                                raise RuntimeError(f"Colab did not finish loading {lease.model} within {SETUP_SECONDS // 60} minutes")
+                        match await race(self.read_ready(lease, stdout), lease.closing.wait()):
                             case (0, False):
                                 code = await server.wait()
-                                with suppress(TimeoutError):
-                                    await asyncio.wait_for(asyncio.shield(relay), timeout=1)
-                                failures += 1
-                                if not announced and failures >= 3:
-                                    detail = f"\n{'\n'.join(tail)}" if tail else ""
-                                    raise RuntimeError(f"Colab SSH ended during setup (exit {code}){detail}")
-                                await lease.emit(progress=f"[colab] SSH disconnected (exit {code}); reconnecting…")
+                                await relay
+                                if code != 255 or not any("progress" in event for event in lease.events[start:]):
+                                    detail = "\n".join(tail)
+                                    raise RuntimeError(f"Colab setup failed (exit {code})\n{detail}")
+                                await lease.emit(progress=f"[colab] Reconnecting to {name} on {account.name}…")
                             case (0, True):
-                                failures = 0
                                 await lease.set_port(port)
-                                announced = True
                                 await lease.emit(ready=f"/colab/leases/{lease.id}/v1")
-                                match await race(server.wait(), lease.closing.wait(), lease.expired.wait()):
+                                match await race(server.wait(), lease.closing.wait()):
                                     case (0, code):
                                         await lease.set_port(None)
                                         await lease.emit(progress=f"[colab] SSH tunnel closed (exit {code}); reconnecting…")
-                                    case (2, _):
-                                        return True
                                     case _:
-                                        return False
-                            case (2, _):
-                                return True
+                                        return
                             case _:
-                                return False
+                                return
                     finally:
                         relay.cancel()
                         with suppress(asyncio.CancelledError):
@@ -485,7 +435,8 @@ class Broker:
                             server.terminate()
                         await server.wait()
                 await asyncio.sleep(2)
-            return lease.expired.is_set()
+                if (fresh := await to_thread(refresh_runtime, account, name)) is None:
+                    raise RuntimeError("Colab runtime disappeared")
         finally:
             await lease.set_port(None)
             idle_task.cancel()
@@ -493,7 +444,13 @@ class Broker:
     @staticmethod
     async def read_ready(lease: Lease, stdout: asyncio.StreamReader, /) -> bool:
         """Relay setup progress until the server reports ready, or False where its output ends first."""
-        async for line in stdout:
+        while True:
+            try:
+                line = await asyncio.wait_for(stdout.readline(), lease.idle_seconds)
+            except TimeoutError as error:
+                raise RuntimeError("Colab setup stopped reporting progress for the full idle window") from error
+            if not line:
+                return False
             try:
                 event = json.loads(line)
             except ValueError:
@@ -506,7 +463,6 @@ class Broker:
                 case _:
                     if text := line.decode(errors="replace").rstrip():
                         await lease.emit(log=text)
-        return False
 
     @staticmethod
     async def relay(lease: Lease, stream: asyncio.StreamReader, tail: deque[str], /) -> None:
@@ -534,9 +490,7 @@ class Broker:
                 return JSONResponse({"id": existing.id}, status_code=200)
             lease = Lease(uuid4().hex[:12], model, pinned, self.idle_seconds)
             self.leases[lease.id] = lease
-            task = asyncio.create_task(self.hold(lease))
-            self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
+            lease.task = asyncio.create_task(self.hold(lease))
             return JSONResponse({"id": lease.id}, status_code=201)
 
     async def lease(self, request: Request) -> Response:
@@ -555,9 +509,10 @@ class Broker:
                         return JSONResponse({"error": "Send busy as true or false"}, status_code=400)
             case _, Lease() as lease:
                 if request.query_params.get("release") == "true":
+                    lease.release = True
                     lease.closing.set()
-                    if lease.account is not None and lease.runtime_name is not None:
-                        await to_thread(release_runtime, lease.account, lease.runtime_name)
+                    if (error := await asyncio.shield(lease.task)) is not None:
+                        return JSONResponse({"error": error}, status_code=502)
                     return Response(status_code=204)
                 lease.touch(busy=False)
                 return Response(status_code=204)

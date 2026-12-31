@@ -30,7 +30,6 @@ WEIGHTS = ROOT / "weights"
 SHARED = Path("/dev/shm/llm")
 LOG = ROOT / "llama.log"
 PID = ROOT / "llama.pid"
-SETUP_SECONDS = 45 * 60
 PROGRESS_SECONDS = 10
 GIB = 1024**3
 DISK_RESERVE = GIB
@@ -187,7 +186,8 @@ def ensure_weights(model: dict[str, Any], /) -> str:
         placement = {WEIGHTS: tuple(name for name, _ in missing if name not in spill), SHARED: tuple(name for name, _ in missing if name in spill)}
         active = {directory: paths for directory, paths in placement.items() if paths}
         detail = f" ({len(placement[WEIGHTS])} disk, {len(placement[SHARED])} /dev/shm)" if placement[SHARED] else ""
-        emit(progress=f"Downloading {model['id']}{detail}…")
+        size_gib = sum(size for _, size in files) / GIB
+        emit(progress=f"Downloading {size_gib:.1f} GiB on Colab{detail}…")
         env = os.environ | {
             "HF_XET_CHUNK_CACHE_SIZE_BYTES": "0",
             "HF_XET_HIGH_PERFORMANCE": "1",
@@ -199,10 +199,13 @@ def ensure_weights(model: dict[str, Any], /) -> str:
 
         def heartbeat() -> None:
             started = time.monotonic()
+            previous = 0
             while not done.wait(PROGRESS_SECONDS):
-                total = (dir_bytes(WEIGHTS) + dir_bytes(SHARED)) / GIB
-                elapsed = int(time.monotonic() - started)
-                emit(progress=f"Downloading {model['id']} · {total:.1f} GiB ({elapsed // 60}m{elapsed % 60:02d}s)")
+                total = dir_bytes(WEIGHTS) + dir_bytes(SHARED)
+                if total != previous:
+                    previous = total
+                    elapsed = int(time.monotonic() - started)
+                    emit(progress=f"Colab download · {total / GIB:.1f} / {size_gib:.1f} GiB ({elapsed // 60}m{elapsed % 60:02d}s)")
 
         reporter = threading.Thread(target=heartbeat, daemon=True)
         reporter.start()
@@ -255,18 +258,18 @@ def healthy(http: urllib.request.OpenerDirector, port: int, model_id: str, /) ->
     return None
 
 
-def alive(pid_file: Path, /) -> bool:
-    """Test whether the process a PID file names still runs."""
-    if not pid_file.is_file():
-        return False
+def alive(proc: subprocess.Popen[bytes] | None = None, /) -> bool:
+    """Reap an exited child or look up a server started by a previous connection."""
+    if proc is not None:
+        return proc.poll() is None
     try:
-        os.kill(int(pid_file.read_bytes()), 0)
+        os.kill(int(PID.read_bytes()), 0)
     except (OSError, ValueError):
         return False
     return True
 
 
-def launch(bundle: Path, model: dict[str, Any], entry: str, port: int, /) -> None:
+def launch(bundle: Path, model: dict[str, Any], entry: str, port: int, /) -> subprocess.Popen[bytes]:
     """Start llama-server detached from this session, so it outlives the SSH connection, and record its PID."""
     (binary,) = bundle.rglob("llama-server")
     libraries = sorted({str(path.parent) for path in bundle.rglob("*.so*")})
@@ -301,18 +304,17 @@ def launch(bundle: Path, model: dict[str, Any], entry: str, port: int, /) -> Non
             start_new_session=True,
         )
     PID.write_text(str(proc.pid))
+    return proc
 
 
-def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, deadline: float, /) -> int:
+def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, proc: subprocess.Popen[bytes] | None, /) -> int:
     """Wait for the server to hold the model and return its context size, failing where the server exits first."""
-    while time.monotonic() < deadline:
-        if (ctx := healthy(http, port, model_id)) is not None:
-            return ctx
-        if not alive(PID):
+    while (ctx := healthy(http, port, model_id)) is None:
+        if not alive(proc):
             tail = LOG.read_bytes()[-2400:].decode(errors="replace") if LOG.is_file() else ""
             raise RuntimeError(f"llama-server exited during startup\n{tail}")
         time.sleep(2)
-    raise TimeoutError("Timed out waiting for llama-server to load")
+    return ctx
 
 
 # --- [MAIN] -----------------------------------------------------------------------------
@@ -323,16 +325,17 @@ def main() -> None:
     model = json.loads(sys.argv[1])
     port = int(sys.argv[2])
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    deadline = time.monotonic() + SETUP_SECONDS
 
     if (ctx := healthy(http, port, model["id"])) is None:
         ROOT.mkdir(parents=True, exist_ok=True)
-        bundle = ensure_engine(model["engine"])
-        entry = ensure_weights(model)
-        if not alive(PID):
-            emit(progress=f"Loading {model['id']}…")
-            launch(bundle, model, entry, port)
-        ctx = wait_ready(http, port, model["id"], deadline)
+        proc = None
+        if not alive():
+            emit(progress="Installing llama.cpp on Colab…")
+            bundle = ensure_engine(model["engine"])
+            entry = ensure_weights(model)
+            proc = launch(bundle, model, entry, port)
+        emit(progress=f"Loading {model['id']} on Colab…")
+        ctx = wait_ready(http, port, model["id"], proc)
 
     emit(progress=f"Ready · {model['id']} · {ctx:,} tokens")
     emit(ready=True, model=model["id"], port=port, n_ctx=ctx)

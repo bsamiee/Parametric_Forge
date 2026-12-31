@@ -78,7 +78,7 @@ in
       socket = lib.head config.local.listeners.google;
       extension = pkgs.replaceVars ./pi.ts {
         inherit provider;
-        model = (pkgs.formats.json { }).generate "colab-model.json" model;
+        reply = toString model.reply;
         service = "http://${socket.address}:${toString socket.port}";
       };
       launcher = pkgs.runCommandLocal "pi-colab" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''

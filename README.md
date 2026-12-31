@@ -257,7 +257,15 @@ Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refr
 
 launchd or systemd holds `127.0.0.1:7493` on the Mac and on each agent host, starts `google serve` when something connects, and the service ends after an hour without use. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. Tool lists are cached for five minutes, after which a new `google <account> login` shows its tools. Developer Knowledge uses the `personal` sign-in. [Service](modules/cli/google/gateway.py)
 
-Select Colab in T3 or run `pi-colab` in a project terminal, or `google <account> pi-colab` to name the payer. The [service](modules/cli/google/colab.py) serves abliterated DeepSeek V4.1 Flash 1214 on Colab (G4, falling back to H100 or A100 High-RAM) through [server.py](modules/cli/google/server.py), reusing any warm matching runtime across sessions and falling back across funded accounts by highest compute-unit balance. Pi runs tools on the project host and sends model requests through the service over SSH, releasing the runtime after its idle window, on `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true`, or on `google <account> colab stop -s <runtime>`.
+Select Colab in T3 or run `pi-colab`. Use `google <account> pi-colab` to choose the payer. Pi runs tools on the project host. [Abliterated DeepSeek V4.1 Flash 1214](modules/cli/google/colab.nix) runs on Colab and receives prompts and tool results over SSH.
+
+The [service](modules/cli/google/colab.py) reuses a matching runtime first. Otherwise it requests G4, H100 and A100 High-RAM in order, once per funded account for each GPU. Within each group it prefers the active Relay account, then accounts without an assignment, then the largest balance. If Google refuses every request, connect a matching runtime in a blank Colab notebook and send the message again.
+
+On a fresh VM, [server.py](modules/cli/google/server.py) downloads about 296 GiB of weights to Colab. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
+
+Use the same T3 host for concurrent threads so they share the SSH connection and loaded model. The Mac and Ogden each have a separate `google serve` process. Boat runs selected build commands through Navgan and stores no model weights.
+
+Compute units accrue from assignment through setup and idle time. The service releases the runtime after an hour of inactivity. To release it sooner, use `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true` on the host holding the lease or `google <account> colab stop -s <runtime>`.
 
 ### [02.5]-[INVENTORY]
 
