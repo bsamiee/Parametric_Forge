@@ -109,16 +109,20 @@ def adc_email(path: Path, /) -> str | None:
 
 def allocate(account: Account, spec: dict[str, str], /) -> Runtime:
     """Follow a single creation operation until Colab grants or refuses it."""
+    gpu = spec["accelerator"]
     request = {"runtimeId": f"{PREFIX}{uuid4().hex[:12]}", "requestId": str(uuid4())}
     result = call(account, "/v1beta/runtimes", Operation, method="POST", params=request, json={"runtimeSpec": spec})
     while result is not None and result.name is not None and result.done is not True:
         result = call(account, f"/v1/{result.name}:wait", Operation)
     match result:
         case Operation(done=True, error=None, response=granted) if granted is not None:
-            return Runtime.model_validate(granted)
+            runtime = Runtime.model_validate(granted)
+            if runtime.runtime_spec.accelerator == gpu:
+                return runtime
+            release_runtime(account, runtime.name.removeprefix("runtimes/"))
+            raise RuntimeError(f"{account.name} · Google assigned {runtime.runtime_spec.accelerator} instead of {gpu}. Released it before model setup.")
         case Operation(done=True, error=Status(details=details, message=message)):
             reason = next((str(detail["reason"]) for detail in details or () if "reason" in detail), message or "REFUSED")
-            gpu = spec["accelerator"]
             detail = f"{account.name} · {gpu} · {reason}"
             if reason == "NO_RUNTIMES":
                 site = colab_url(adc_email(account.adc))
