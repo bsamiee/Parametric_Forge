@@ -29,10 +29,7 @@
 
       # --- [ACTIVATION] -----------------------------------------------------------------
 
-      local.activationStamps.karabiner = {
-        key = builtins.toJSON rules;
-        existPaths = [ karabinerJson ];
-      };
+      local.activationStamps.karabiner.existPaths = [ karabinerJson ];
       home.activation.karabiner = lib.hm.dag.entryAfter [ "linkGeneration" ] (
         lib.hm.generators.mkImpureConfigMerger {
           inherit pkgs;
@@ -56,7 +53,7 @@
             ];
           };
           staticSettings = generate "karabiner-rules.json" rules;
-          jqOperation = "$dynamic | .profiles[].complex_modifications |= (. // {} | .rules = $static + ((.rules // []) | map(select(.description as $d | all($static[]; .description != $d)))))";
+          jqOperation = "$dynamic | .profiles[].complex_modifications |= (. // {} | .rules = $static)";
         }
       );
     };
