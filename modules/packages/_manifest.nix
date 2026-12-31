@@ -1055,10 +1055,10 @@ let
   # --- [MODEL_SOURCES] ------------------------------------------------------------------
 
   modelSources = {
-    deepseek-v4-1-flash-1214 = {
+    qwen4-35b-a3b = {
       kind = "huggingface";
-      repo = "heabsy/DeepSeek-V4.1-Flash-1214-Uncensored-GGUF";
-      file = "mmproj-DeepSeek-V4.1-Flash-1214-BF16.gguf";
+      repo = "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF";
+      file = "mmproj-BF16.gguf";
       followPointer = true;
     };
     whisper-large-v3-turbo = {

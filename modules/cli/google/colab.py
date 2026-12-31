@@ -22,7 +22,7 @@ from uuid import uuid4
 from colab_cli import common
 from colab_cli.auth import AuthProvider
 from colab_cli.cli import app
-from colab_cli.client import Client, ColabRequestError, ListRuntimesResponse, Operation, Prod, PublicShape, Runtime, RuntimeSpecKey, Shape, Status, Variant
+from colab_cli.client import Client, ColabRequestError, ListRuntimesResponse, Operation, Prod, PublicShape, PublicVariant, Runtime, RuntimeSpecKey, Shape, Status, Variant
 from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command
 from colab_cli.consumption import ConsumptionUserInfo
 from colab_cli.state import SessionState, StateStore
@@ -76,7 +76,7 @@ def call[T: BaseModel](account: Account, path: str, schema: type[T] | None = Non
     return client._issue_request(urljoin(client.colab_public_api, path), schema=schema, **request)
 
 
-def available(account: Account, specs: tuple[RuntimeSpecKey, ...], /) -> tuple[Account, ConsumptionUserInfo, Runtime | None] | None:
+def available(account: Account, /) -> tuple[Account, ConsumptionUserInfo, Runtime | None] | None:
     """Read a funded account's balance and any compatible Pi or notebook runtime."""
     try:
         info = account.client.get_consumption_user_info()
@@ -87,7 +87,7 @@ def available(account: Account, specs: tuple[RuntimeSpecKey, ...], /) -> tuple[A
         log.warning("%s could not report Colab availability: %s", account.name, error)
         return None
     runtimes = listed.runtimes if listed is not None and listed.runtimes is not None else ()
-    matching = (rt for rt in runtimes if rt.runtime_spec in specs)
+    matching = (rt for rt in runtimes if rt.runtime_spec.variant == PublicVariant.VARIANT_GPU)
     existing = max(matching, key=lambda rt: rt.name.startswith(f"runtimes/{PREFIX}"), default=None)
     return account, info, existing
 
@@ -333,7 +333,7 @@ class Broker:
             await lease.emit(progress=f"[colab] {account.name} · requesting {gpu}…")
             result = await to_thread(allocate, account, spec)
             if isinstance(result, Runtime):
-                if result.runtime_spec in self.specs:
+                if result.runtime_spec.variant == PublicVariant.VARIANT_GPU:
                     return result
                 await to_thread(release_runtime, account, result.name.removeprefix("runtimes/"))
                 raise RuntimeError(f"{account.name} · Released incompatible {result.runtime_spec.accelerator} ({result.runtime_spec.shape.value}) before model setup.")
@@ -479,7 +479,7 @@ class Broker:
                 existing.touch()
                 return JSONResponse({"id": existing.id}, status_code=200)
             candidates = (Account(directory) for name, directory in self.directories.items() if selected in {None, name} and (directory / "adc.json").is_file())
-            accounts = await asyncio.gather(*(to_thread(available, account, self.specs) for account in candidates))
+            accounts = await asyncio.gather(*(to_thread(available, account) for account in candidates))
             choice = max((row for row in accounts if row is not None), key=lambda row: (row[2] is not None, row[1].assignments_count == 0, row[1].paid_compute_units_balance), default=None)
             if choice is None:
                 return JSONResponse({"error": f"No signed-in Colab account with available compute units for {selected or 'automatic selection'}."}, status_code=400)

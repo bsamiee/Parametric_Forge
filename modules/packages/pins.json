@@ -231,11 +231,6 @@
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/checkerframework/dataflow-nullaway/4.5.0/dataflow-nullaway-4.5.0.jar",
         "version": "4.5.0"
     },
-    "deepseek-v4-1-flash-1214": {
-        "hash": "sha256-C/B6KY/8XCLNWCqL/i5Q86r0tPFld86ZJ+CQT6kuR50=",
-        "url": "https://huggingface.co/heabsy/DeepSeek-V4.1-Flash-1214-Uncensored-GGUF/resolve/17865429d93c45f455aeac8f08ef6f19edc8d833/mmproj-DeepSeek-V4.1-Flash-1214-BF16.gguf",
-        "version": "17865429d93c45f455aeac8f08ef6f19edc8d833"
-    },
     "diffenator3": {
         "assets": {
             "aarch64-darwin": {
@@ -830,6 +825,11 @@
             }
         },
         "version": "3.283.0"
+    },
+    "qwen4-35b-a3b": {
+        "hash": "sha256-2zzO9ydJMnK9M4yoej4YbKr1/kQhGN4cVh9+B6wVpw4=",
+        "url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/resolve/b54d403283ee53ad944207ef271b902c9ee4799e/mmproj-BF16.gguf",
+        "version": "b54d403283ee53ad944207ef271b902c9ee4799e"
     },
     "rclone": {
         "assets": {

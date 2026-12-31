@@ -12,53 +12,52 @@ let
   # --- [MODEL] --------------------------------------------------------------------------
 
   provider = "colab";
-  modelPin = "deepseek-v4-1-flash-1214";
+  modelPin = "qwen4-35b-a3b";
 in
 {
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local.colab.model = mkDerived lib.types.raw {
-    id = "deepseek-v4.1-flash-1214";
-    name = "DeepSeek V4.1 Flash 1214 · Abliterated";
+    id = modelPin;
+    name = "Qwen4 35B A3B · Abliterated";
     runtimeSpecs = [
       {
         variant = "VARIANT_GPU";
-        accelerator = "G4";
+        accelerator = "L4";
         shape = "SHAPE_STANDARD";
       }
       {
         variant = "VARIANT_GPU";
-        accelerator = "A100";
+        accelerator = "T4";
         shape = "SHAPE_HIGHMEM";
       }
     ];
     window = 1048576;
-    reply = 262144;
-    reasoning = 393216;
+    reply = 131072;
+    reasoning = 262144;
     efforts = {
       minimal = null;
       medium = null;
-      max = "max";
+      max = "xhigh";
     };
     engine = manifest.pins.llama-cpp;
     repository = manifest.sources.${modelPin}.repo;
     revision = manifest.pins.${modelPin}.version;
-    quant = "HC-Q3_K_M";
+    quant = "UD-IQ4_XS";
     projector = manifest.sources.${modelPin}.file;
     switches = [
       "--moe-cache-fit"
-      "--no-repack"
-      "--spec-type"
-      "ngram-mod"
-      "--image-max-tokens"
-      "1024"
+      "--load-mode"
+      "mmap"
+      "--lazy-mode"
+      "on"
       "--temp"
       "1.0"
       "--top-k"
-      "0"
+      "20"
       "--top-p"
-      "1.0"
+      "0.95"
       "--min-p"
       "0"
     ];

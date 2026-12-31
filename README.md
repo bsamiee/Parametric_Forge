@@ -258,17 +258,15 @@ Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refr
 
 launchd or systemd holds `127.0.0.1:7493` on the Mac and on each agent host, starts `google serve` when something connects, and the service ends after an hour without use. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. Tool lists are cached for five minutes, after which a new `google <account> login` shows its tools. Developer Knowledge uses the `personal` sign-in. [Service](modules/cli/google/gateway.py)
 
-Select Colab in T3 or run `pi-colab`. Pi runs tools on the project host. [Abliterated DeepSeek V4.1 Flash 1214](modules/cli/google/colab.nix) runs on Colab and receives prompts and tool results over SSH.
+Select Colab in T3 or run `pi-colab`. Pi runs tools on the project host. [Abliterated Qwen4 35B A3B](modules/cli/google/colab.nix) runs on Colab and receives prompts and tool results over SSH.
 
 Use `/colab` to select the payer for a Pi session or return to automatic selection. The command opens a picker without requesting a GPU. From a terminal, `google <account> pi-colab` pins the account for that process.
 
-Automatic selection follows Relay when it has an active Colab account. Otherwise the [service](modules/cli/google/colab.py) looks across signed-in accounts for a compatible runtime, then prefers the largest available compute balance. A selected account only uses its own runtimes.
+Automatic selection follows Relay when it has an active Colab account. Otherwise the [service](modules/cli/google/colab.py) looks across signed-in accounts for a compatible runtime, then prefers an idle account and the largest available compute balance. A selected account only uses its own runtimes.
 
-Pi reuses a G4 or A100 High-RAM on the chosen account. Otherwise it requests a G4, then tries A100 High-RAM once on the same account if Google reports no capacity. A quota or sign-in error stops allocation. Both GPUs run the same model.
+Pi reuses an attached GPU on the selected account. Otherwise it requests an L4, then a T4 High-RAM if Google reports no capacity. A quota or sign-in error stops allocation. If both are unavailable, try later or connect a GPU to a blank Colab notebook on that account and retry in Pi. The idle timer also applies to GPUs connected in the browser.
 
-If neither is available, try later or follow the link in Pi and connect a blank notebook. Confirm Colab assigned a G4 or an A100 with 80 GB of GPU RAM before retrying the message. Colab can substitute a 40 GB A100, which Pi skips. The idle timer also applies to runtimes connected in the browser.
-
-On a fresh VM, [server.py](modules/cli/google/server.py) downloads about 296 GiB of weights to Colab. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
+On a fresh VM, [server.py](modules/cli/google/server.py) downloads 30.7 GiB to Colab for [UD-IQ4_XS and the vision projector](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF). llama.cpp reads the large embedding table from disk on demand and fits the model to GPU memory. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
 
 Use the same T3 host for concurrent threads so they share the SSH connection and loaded model. The Mac and Ogden each have a separate `google serve` process. Boat runs selected build commands through Navgan and stores no model weights.
 

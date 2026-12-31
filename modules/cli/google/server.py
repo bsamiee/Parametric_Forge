@@ -1,22 +1,19 @@
 """Install llama.cpp and a model's weights on a Colab runtime, serve the model on loopback, and report progress as JSON lines."""
 
 import base64
-from contextlib import ExitStack, redirect_stdout, suppress
+from contextlib import redirect_stdout, suppress
 import ctypes
 import hashlib
 from http.client import HTTPException
-import itertools
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
-import threading
 import time
 from typing import Any
 import urllib.parse
@@ -27,13 +24,10 @@ import urllib.request
 LOOPBACK = "127.0.0.1"
 ROOT = Path("/content/llm")
 WEIGHTS = ROOT / "weights"
-SHARED = Path("/dev/shm/llm")
 LOG = ROOT / "llama.log"
 PID = ROOT / "llama.pid"
 PROGRESS_SECONDS = 10
 GIB = 1024**3
-DISK_RESERVE = GIB
-SHM_RESERVE = GIB // 2
 
 # --- [EVENTS] ---------------------------------------------------------------------------
 
@@ -109,132 +103,38 @@ def ensure_engine(engine: dict[str, Any], /) -> Path:
 # --- [WEIGHTS] --------------------------------------------------------------------------
 
 
-def stop(process: subprocess.Popen[bytes], /) -> None:
-    """Terminate a process, and kill it where it outlives 5 seconds."""
-    with suppress(ProcessLookupError):
-        process.terminate()
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
-
-
-def dir_bytes(path: Path, /) -> int:
-    """Sum the sizes of the regular files under a folder, links apart."""
-    return sum(entry.stat(follow_symlinks=False).st_size for entry in path.rglob("*") if entry.is_file() and not entry.is_symlink()) if path.exists() else 0
-
-
-def resolve_files(model: dict[str, Any], /) -> tuple[str, list[tuple[str, int]]]:
-    """List the pinned quant's GGUF shards and projector with their byte sizes from Hugging Face."""
-    url = f"https://huggingface.co/api/models/{model['repository']}/revision/{model['revision']}?blobs=true"
-    with urllib.request.urlopen(url, timeout=30) as response:
-        siblings = json.load(response).get("siblings", ())
-    sizes: dict[str, int] = {
-        rfilename: int((item.get("lfs") or {}).get("size") or item.get("size") or 0) for item in siblings if isinstance(item, dict) and isinstance(rfilename := item.get("rfilename"), str)
-    }
-    prefix = f"{model['quant']}/"
-    shards = sorted(name for name in sizes if name.startswith(prefix) and name.endswith(".gguf"))
-    if not shards:
-        raise RuntimeError(f"No GGUF shards under {prefix} in {model['repository']}@{model['revision']}")
-    projector = str(model["projector"])
-    if projector not in sizes:
-        raise RuntimeError(f"Missing projector {projector} in {model['repository']}@{model['revision']}")
-    return shards[0], [(name, sizes[name]) for name in (*shards, projector)]
-
-
-def best_subset(items: list[tuple[str, int]], lower: int, upper: int, /) -> set[str] | None:
-    """Pick the smallest-total subset of items within [lower, upper] bytes, or None where none fits."""
-    if len(items) <= 16:
-        fits = (
-            (total, {name for name, _ in combo}) for count in range(1, len(items) + 1) for combo in itertools.combinations(items, count) if lower <= (total := sum(size for _, size in combo)) <= upper
-        )
-        return min(fits, key=lambda pair: pair[0], default=(0, None))[1]
-    picked: set[str] = set()
-    total = 0
-    for name, size in sorted(items, key=lambda pair: pair[1], reverse=True):
-        if total + size <= upper:
-            picked.add(name)
-            total += size
-            if total >= lower:
-                return picked
-    return None
-
-
-def spill_to_shm(missing: list[tuple[str, int]], keep_on_disk: set[str], /) -> set[str]:
-    """Select the minimum missing files to store in /dev/shm when root disk free space cannot hold all of them."""
-    disk_free = max(0, shutil.disk_usage(ROOT).free - DISK_RESERVE)
-    needed = sum(size for _, size in missing)
-    if needed <= disk_free:
-        return set()
-    shm_free = max(0, shutil.disk_usage(SHARED.parent).free - SHM_RESERVE)
-    deficit = needed - disk_free
-    preferred = [item for item in missing if item[0] not in keep_on_disk]
-    if (picked := best_subset(preferred, deficit, shm_free) or best_subset(missing, deficit, shm_free)) is not None:
-        return picked
-    raise RuntimeError(f"Not enough space for {needed / GIB:.1f} GiB of weights ({disk_free / GIB:.1f} GiB free on {ROOT}, {shm_free / GIB:.1f} GiB free on {SHARED.parent})")
-
-
-def ensure_weights(model: dict[str, Any], /) -> str:
-    """Download missing model shards across disk and /dev/shm as free space requires, and return the entry shard path."""
-    entry, files = resolve_files(model)
-    on_disk = {name for name, _ in files if (WEIGHTS / name).is_file() and not (WEIGHTS / name).is_symlink()}
-    on_shm = {name for name, _ in files if (SHARED / name).is_file()}
-    missing = [(name, size) for name, size in files if name not in on_disk and name not in on_shm]
-    if missing:
-        spill = spill_to_shm(missing, {entry, model["projector"]})
-        placement = {WEIGHTS: tuple(name for name, _ in missing if name not in spill), SHARED: tuple(name for name, _ in missing if name in spill)}
-        active = {directory: paths for directory, paths in placement.items() if paths}
-        detail = f" ({len(placement[WEIGHTS])} disk, {len(placement[SHARED])} /dev/shm)" if placement[SHARED] else ""
-        size_gib = sum(size for _, size in files) / GIB
-        emit(progress=f"Downloading {size_gib:.1f} GiB on Colab{detail}…")
-        env = os.environ | {
-            "HF_XET_CHUNK_CACHE_SIZE_BYTES": "0",
-            "HF_XET_HIGH_PERFORMANCE": "1",
-            "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
-            "HF_HUB_DISABLE_UPDATE_CHECK": "1",
-            "HF_HUB_DISABLE_PROGRESS_BARS": "1",
-        }
-        done = threading.Event()
-
-        def heartbeat() -> None:
-            started = time.monotonic()
-            previous = 0
-            while not done.wait(PROGRESS_SECONDS):
-                total = dir_bytes(WEIGHTS) + dir_bytes(SHARED)
-                if total != previous:
-                    previous = total
-                    elapsed = int(time.monotonic() - started)
-                    emit(progress=f"Colab download · {total / GIB:.1f} / {size_gib:.1f} GiB ({elapsed // 60}m{elapsed % 60:02d}s)")
-
-        reporter = threading.Thread(target=heartbeat, daemon=True)
-        reporter.start()
-        try:
-            with ExitStack() as stack:
-                procs = [
-                    subprocess.Popen(
-                        [sys.executable, "-m", "huggingface_hub.cli.hf", "download", "--revision", model["revision"], "--local-dir", str(directory), model["repository"], *paths],
-                        env=env,
-                        stdout=subprocess.DEVNULL,
-                    )
-                    for directory, paths in active.items()
-                ]
-                for proc in procs:
-                    stack.callback(stop, proc)
-                for proc in procs:
-                    if code := proc.wait():
-                        raise RuntimeError(f"Hugging Face download exited ({code})")
-        finally:
-            done.set()
-            reporter.join(timeout=2)
-        on_shm |= spill
-    for rel in sorted(on_shm):
-        link = WEIGHTS / rel
-        link.parent.mkdir(parents=True, exist_ok=True)
-        if not (link.is_symlink() and link.resolve() == (SHARED / rel).resolve()):
-            link.unlink(missing_ok=True)
-            link.symlink_to(SHARED / rel)
-    return entry
+def ensure_weights(model: dict[str, Any], /) -> Path:
+    """Fetch the selected quant and vision projector into one revision on the Colab disk."""
+    directory = WEIGHTS / model["revision"]
+    quant = directory / model["quant"]
+    emit(progress=f"Fetching {model['id']} · {model['quant']} on Colab…")
+    command = [
+        sys.executable,
+        "-m",
+        "huggingface_hub.cli.hf",
+        "download",
+        model["repository"],
+        "--revision",
+        model["revision"],
+        "--local-dir",
+        str(directory),
+        "--include",
+        f"{model['quant']}/*.gguf",
+        "--include",
+        model["projector"],
+    ]
+    env = os.environ | {"HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_DISABLE_UPDATE_CHECK": "1"}
+    with subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL) as download:
+        while download.poll() is None:
+            try:
+                download.wait(timeout=PROGRESS_SECONDS)
+            except subprocess.TimeoutExpired:
+                with suppress(FileNotFoundError):
+                    size = sum(path.stat().st_blocks * 512 for path in directory.rglob("*") if path.is_file())
+                    emit(progress=f"Colab download · {size / GIB:.1f} GiB on disk")
+        if download.returncode:
+            raise RuntimeError(f"Hugging Face download exited ({download.returncode})")
+    return min(quant.glob("*.gguf"))
 
 
 # --- [SERVER] ---------------------------------------------------------------------------
@@ -269,12 +169,11 @@ def alive(proc: subprocess.Popen[bytes] | None = None, /) -> bool:
     return True
 
 
-def launch(bundle: Path, model: dict[str, Any], entry: str, port: int, /) -> subprocess.Popen[bytes]:
+def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, /) -> subprocess.Popen[bytes]:
     """Start llama-server detached from this session, so it outlives the SSH connection, and record its PID."""
     (binary,) = bundle.rglob("llama-server")
     libraries = sorted({str(path.parent) for path in bundle.rglob("*.so*")})
     env = os.environ | {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, (*libraries, os.environ.get("LD_LIBRARY_PATH"))))}
-    window = str(model["window"])
     with LOG.open("wb") as output:
         proc = subprocess.Popen(
             [
@@ -286,11 +185,9 @@ def launch(bundle: Path, model: dict[str, Any], entry: str, port: int, /) -> sub
                 "--port",
                 str(port),
                 "-m",
-                str(WEIGHTS / entry),
+                str(entry),
                 "--mmproj",
-                str(WEIGHTS / model["projector"]),
-                "-c",
-                window,
+                str(entry.parent.parent / model["projector"]),
                 "-np",
                 "1",
                 *model["switches"],
