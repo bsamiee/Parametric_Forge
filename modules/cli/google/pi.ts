@@ -50,13 +50,31 @@ export default function colab(pi: ExtensionAPI) {
     let context: ExtensionContext | undefined;
     let inTurn = false;
     let held: string | undefined;
+    const account = () => {
+        const entry = context?.sessionManager.getBranch().findLast((item) => item.type === "custom" && item.customType === provider);
+        return process.env.GOOGLE_ACCOUNT ?? (entry?.type === "custom" && typeof entry.data === "string" ? entry.data : null);
+    };
+
+    pi.registerCommand(provider, {
+        description: "Choose the Colab account for this Pi session",
+        handler: async (_, ctx) => {
+            if (process.env.GOOGLE_ACCOUNT) return ctx.ui.notify(`Colab is pinned to ${process.env.GOOGLE_ACCOUNT} by GOOGLE_ACCOUNT.`, "info");
+            const response = await request("/");
+            const { colab }: { colab: { accounts: string[]; active: string | null } } = JSON.parse(await response.text());
+            const automatic = colab.active ? `Follow Relay (${colab.active})` : "Automatic";
+            const selected = await ctx.ui.select(`Colab account · ${account() ?? automatic}`, [automatic, ...colab.accounts]);
+            if (selected === undefined) return;
+            pi.appendEntry(provider, selected === automatic ? null : selected);
+            ctx.ui.notify(`Colab · ${selected}`, "info");
+        },
+    });
 
     const acquire = async (model: string) => {
         if (held) return held;
         const response = await request("/colab/leases", {
             method: "POST",
             headers: json,
-            body: JSON.stringify({ model, account: process.env.GOOGLE_ACCOUNT ?? null }),
+            body: JSON.stringify({ model, account: account() }),
         });
         const { id }: { id: string } = JSON.parse(await response.text());
         const path = `/colab/leases/${id}`;

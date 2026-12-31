@@ -16,7 +16,7 @@ import socket
 import sys
 import tempfile
 from typing import Any, override
-from urllib.parse import urljoin
+from urllib.parse import urlencode, urljoin
 from uuid import uuid4
 
 from colab_cli import common
@@ -37,6 +37,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from typer import Exit
+
+from accounts import SITES
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -75,7 +77,7 @@ def call[T: BaseModel](account: Account, path: str, schema: type[T] | None = Non
 
 
 def available(account: Account, specs: list[dict[str, str]], /) -> tuple[Account, ConsumptionUserInfo, Runtime | None] | None:
-    """Find a funded account's preferred assignment, favoring runtimes started by Pi."""
+    """Read a funded account's balance and any compatible Pi or notebook runtime."""
     try:
         info = account.client.get_consumption_user_info()
         if info.paid_compute_units_balance <= 0:
@@ -85,8 +87,9 @@ def available(account: Account, specs: list[dict[str, str]], /) -> tuple[Account
         log.warning("%s could not report Colab availability: %s", account.name, error)
         return None
     runtimes = listed.runtimes if listed is not None and listed.runtimes is not None else ()
-    matching = [(rt.name.startswith(f"runtimes/{PREFIX}"), -specs.index(dumped), rt) for rt in runtimes if (dumped := rt.runtime_spec.model_dump(mode="json")) in specs]
-    return account, info, max(matching, key=lambda item: item[:2])[2] if matching else None
+    matching = (rt for rt in runtimes if rt.runtime_spec.model_dump(mode="json") in specs)
+    existing = max(matching, key=lambda rt: rt.name.startswith(f"runtimes/{PREFIX}"), default=None)
+    return account, info, existing
 
 
 def adc_email(path: Path, /) -> str | None:
@@ -104,20 +107,21 @@ def adc_email(path: Path, /) -> str | None:
 # --- [RUNTIMES] -------------------------------------------------------------------------
 
 
-def allocate(account: Account, spec: dict[str, str], /) -> Runtime | str:
+def allocate(account: Account, specs: list[dict[str, str]], /) -> Runtime:
     """Follow a single creation operation until Colab grants or refuses it."""
     request = {"runtimeId": f"{PREFIX}{uuid4().hex[:12]}", "requestId": str(uuid4())}
-    try:
-        result = call(account, "/v1beta/runtimes", Operation, method="POST", params=request, json={"runtimeSpec": spec})
-    except ColabRequestError as error:
-        return str(error)
+    result = call(account, "/v1beta/runtimes", Operation, method="POST", params=request, json={"runtimeSpec": specs[0]})
     while result is not None and result.name is not None and result.done is not True:
         result = call(account, f"/v1/{result.name}:wait", Operation)
     match result:
         case Operation(done=True, error=None, response=granted) if granted is not None:
             return Runtime.model_validate(granted)
         case Operation(done=True, error=Status(details=details, message=message)):
-            return next((str(detail["reason"]) for detail in details or () if "reason" in detail), message or "REFUSED")
+            reason = next((str(detail["reason"]) for detail in details or () if "reason" in detail), message or "REFUSED")
+            email = adc_email(account.adc)
+            site = SITES["colab"] + ("?" + urlencode({"authuser": email}) if email is not None else "")
+            choices = ", ".join(spec["accelerator"] + (" High-RAM" if spec["shape"] == PublicShape.SHAPE_HIGHMEM else "") for spec in specs)
+            raise RuntimeError(f"{account.name} · {specs[0]['accelerator']} · {reason}\nConnect a blank notebook on {account.name} ({choices}), then retry in Pi.\n{site}")
         case _:
             raise RuntimeError(f"Colab did not confirm the outcome of {request['runtimeId']} on {account.name}")
 
@@ -205,9 +209,8 @@ class Lease:
 
     id: str
     model: str
-    pinned: str | None
+    account: Account
     idle_seconds: float
-    account: Account | None = None
     runtime_name: str | None = None
     port: int | None = None
     active: int = 0
@@ -312,7 +315,7 @@ class Broker:
                 {
                     "id": lease.id,
                     "model": lease.model,
-                    "account": lease.account and lease.account.name,
+                    "account": lease.account.name,
                     "runtime": lease.runtime_name,
                     "ready": lease.port is not None,
                     "busy": lease.busy,
@@ -322,59 +325,30 @@ class Broker:
             ],
         }
 
-    def matching_lease(self, pinned: str | None, /) -> Lease | None:
-        return next((lease for lease in self.leases.values() if not lease.closing.is_set() and (pinned is None or lease.pinned == pinned or (lease.account and lease.account.name == pinned))), None)
-
-    async def acquire_runtime(self, lease: Lease, /) -> tuple[Account, Runtime, bool]:
-        """Prefer an existing assignment, then try each configured GPU once per funded account."""
-        specs = self.model["specs"]
-        candidates = [Account(directory) for name, directory in self.directories.items() if lease.pinned in {None, name} and (directory / "adc.json").is_file()]
-        preferred = await to_thread(self.active_account)
-        accounts = await asyncio.gather(*(to_thread(available, account, specs) for account in candidates))
-        ranked = sorted(
-            (row for row in accounts if row is not None),
-            key=lambda row: (row[2] is not None, row[0].name == preferred, row[1].assignments_count == 0, row[1].paid_compute_units_balance),
-            reverse=True,
-        )
-        if not ranked:
-            raise RuntimeError("No signed-in Colab account reported both a positive balance and its assignments.")
-        account, info, existing = ranked[0]
-        if lease.closing.is_set():
-            raise RuntimeError("Colab runtime request cancelled")
-        if existing is not None:
-            await lease.emit(progress=f"[colab] Reusing {existing.runtime_spec.accelerator} on {account.name} ({info.paid_compute_units_balance:.0f} CU)")
-            return account, existing, False
-
-        refusals = []
-        for spec in specs:
-            for account, info, _ in ranked:
-                if lease.closing.is_set():
-                    raise RuntimeError("Colab runtime request cancelled")
-                gpu = spec["accelerator"]
-                await lease.emit(progress=f"[colab] {account.name} ({info.paid_compute_units_balance:.0f} CU) requesting {gpu}…")
-                result = await to_thread(allocate, account, spec)
-                if isinstance(result, Runtime):
-                    return account, result, True
-                refusals.append(f"{account.name} {gpu}: {result}")
-                await lease.emit(progress=f"[colab] {refusals[-1]}")
-        raise RuntimeError("Colab refused the available GPU choices. " + ", ".join(refusals))
-
-    async def hold(self, lease: Lease, /) -> str | None:
-        """Keep a runtime until idle or released and return new assignments that fail setup."""
+    async def hold(self, lease: Lease, existing: Runtime | None, /) -> str | None:
+        """Reuse an assignment or request one GPU on the selected account."""
+        account = lease.account
         reason = "The Colab runtime was released"
         try:
-            account, runtime, created = await self.acquire_runtime(lease)
+            specs = self.model["specs"]
+            if existing is None:
+                gpu = specs[0]["accelerator"]
+                await lease.emit(progress=f"[colab] {account.name} · requesting {gpu}…")
+                runtime = await to_thread(allocate, account, specs)
+            else:
+                runtime = existing
+                await lease.emit(progress=f"[colab] Reusing {runtime.runtime_spec.accelerator} on {account.name}")
             name = runtime.name.removeprefix("runtimes/")
-            lease.account, lease.runtime_name = account, name
+            lease.runtime_name = name
             try:
                 await lease.emit(progress=f"[colab] {account.name} · {runtime.runtime_spec.accelerator} · connecting to runtime…")
                 await self.serve_tunnel(lease, account, name, runtime)
             finally:
-                if lease.release or (created and not lease.closing.is_set()):
+                if lease.release or (existing is None and not lease.closing.is_set()):
                     await to_thread(release_runtime, account, name)
         except (ColabRequestError, GoogleAuthError, OSError, RequestException, RuntimeError, ValidationError) as error:
             reason = str(error) or type(error).__name__
-            return None if lease.release and lease.account is None else reason
+            return None if lease.release and lease.runtime_name is None else reason
         finally:
             lease.closing.set()
             self.leases.pop(lease.id, None)
@@ -484,13 +458,20 @@ class Broker:
         pinned = body.get("account")
         if model != self.model["id"] or pinned not in {None, *self.directories}:
             return JSONResponse({"error": f"Expected model {self.model['id']} and optional account among {', '.join(self.directories)}"}, status_code=400)
+        selected = pinned or await to_thread(self.active_account)
         async with self.lock:
-            if existing := self.matching_lease(pinned):
+            if existing := next((lease for lease in self.leases.values() if not lease.closing.is_set() and selected in {None, lease.account.name}), None):
                 existing.touch()
                 return JSONResponse({"id": existing.id}, status_code=200)
-            lease = Lease(uuid4().hex[:12], model, pinned, self.idle_seconds)
+            candidates = (Account(directory) for name, directory in self.directories.items() if selected in {None, name} and (directory / "adc.json").is_file())
+            accounts = await asyncio.gather(*(to_thread(available, account, self.model["specs"]) for account in candidates))
+            choice = max((row for row in accounts if row is not None), key=lambda row: (row[2] is not None, row[1].assignments_count == 0, row[1].paid_compute_units_balance), default=None)
+            if choice is None:
+                return JSONResponse({"error": f"No signed-in Colab account with available compute units for {selected or 'automatic selection'}."}, status_code=400)
+            account, _, runtime = choice
+            lease = Lease(uuid4().hex[:12], model, account, self.idle_seconds)
             self.leases[lease.id] = lease
-            lease.task = asyncio.create_task(self.hold(lease))
+            lease.task = asyncio.create_task(self.hold(lease, runtime))
             return JSONResponse({"id": lease.id}, status_code=201)
 
     async def lease(self, request: Request) -> Response:

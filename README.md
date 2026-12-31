@@ -257,9 +257,13 @@ Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refr
 
 launchd or systemd holds `127.0.0.1:7493` on the Mac and on each agent host, starts `google serve` when something connects, and the service ends after an hour without use. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>`, leases Colab runtimes to Pi, and reports both at `GET /`. Tool lists are cached for five minutes, after which a new `google <account> login` shows its tools. Developer Knowledge uses the `personal` sign-in. [Service](modules/cli/google/gateway.py)
 
-Select Colab in T3 or run `pi-colab`. Use `google <account> pi-colab` to choose the payer. Pi runs tools on the project host. [Abliterated DeepSeek V4.1 Flash 1214](modules/cli/google/colab.nix) runs on Colab and receives prompts and tool results over SSH.
+Select Colab in T3 or run `pi-colab`. Pi runs tools on the project host. [Abliterated DeepSeek V4.1 Flash 1214](modules/cli/google/colab.nix) runs on Colab and receives prompts and tool results over SSH.
 
-The [service](modules/cli/google/colab.py) reuses a matching runtime first. Otherwise it requests G4, H100 and A100 High-RAM in order, once per funded account for each GPU. Within each group it prefers the active Relay account, then accounts without an assignment, then the largest balance. If Google refuses every request, connect a matching runtime in a blank Colab notebook and send the message again.
+Use `/colab` to select the payer for a Pi session or return to automatic selection. The command opens a picker without requesting a GPU. From a terminal, `google <account> pi-colab` pins the account for that process.
+
+Automatic selection follows Relay when it has an active Colab account. Otherwise the [service](modules/cli/google/colab.py) looks across signed-in accounts for a compatible runtime, then prefers the largest available compute balance. A selected account only uses its own runtimes.
+
+Pi reuses a G4, H100 or A100 High-RAM. When none is connected it requests one G4 on the chosen account. If Google declines, follow the Colab link in the error, connect a blank notebook with one of those GPUs and retry the message. The idle timer also applies to runtimes connected in the browser.
 
 On a fresh VM, [server.py](modules/cli/google/server.py) downloads about 296 GiB of weights to Colab. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
 
