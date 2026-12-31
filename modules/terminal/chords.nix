@@ -445,31 +445,7 @@ let
           }
         )
       ]
-      ++ lib.mapAttrsToList (_: l: l.rule) layers
-      ++ lib.optional isDarwin {
-        description = "Chrome: Cmd+T opens the Raycast Chrome new-tab command";
-        manipulators = [
-          {
-            type = "basic";
-            from = {
-              key_code = "t";
-              modifiers = {
-                mandatory = [ "command" ];
-                optional = [ "caps_lock" ];
-              };
-            };
-            to = [
-              { shell_command = "/usr/bin/open 'raycast://extensions/Codely/google-chrome/new-tab'"; }
-            ];
-            conditions = [
-              {
-                type = "frontmost_application_if";
-                bundle_identifiers = [ "^${lib.escapeRegex applications.chrome.id}$" ];
-              }
-            ];
-          }
-        ];
-      };
+      ++ lib.mapAttrsToList (_: l: l.rule) layers;
       zellij = {
         inherit
           aliases
