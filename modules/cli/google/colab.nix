@@ -21,23 +21,11 @@ in
   options.local.colab.model = mkDerived lib.types.raw {
     id = "deepseek-v4.1-flash-1214";
     name = "DeepSeek V4.1 Flash 1214 · Abliterated";
-    specs = [
-      {
-        variant = "VARIANT_GPU";
-        accelerator = "G4";
-        shape = "SHAPE_STANDARD";
-      }
-      {
-        variant = "VARIANT_GPU";
-        accelerator = "H100";
-        shape = "SHAPE_STANDARD";
-      }
-      {
-        variant = "VARIANT_GPU";
-        accelerator = "A100";
-        shape = "SHAPE_HIGHMEM";
-      }
-    ];
+    runtimeSpec = {
+      variant = "VARIANT_GPU";
+      accelerator = "G4";
+      shape = "SHAPE_STANDARD";
+    };
     window = 1048576;
     reply = 262144;
     reasoning = 393216;

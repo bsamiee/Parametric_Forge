@@ -75,10 +75,16 @@ def login(name: str, services: list[str], adc: Path, client: str, /) -> None:
         Path(directory, "application_default_credentials.json").replace(adc)
 
 
+def colab_url(email: str | None, /) -> str:
+    """Let Google resolve the email to the browser's Colab session."""
+    site = SITES["colab"]
+    return site if email is None else "https://accounts.google.com/AccountChooser?" + urlencode({"Email": email, "continue": site})
+
+
 def browse(name: str, service: str, /) -> None:
     """Open a Google site signed in as the account, or write its address where no browser opens."""
     email, project = identity(name)
-    url = SITES[service] + "?" + urlencode({"authuser": email} | ({"project": project} if service == "cloud" else {}))
+    url = colab_url(email) if service == "colab" else SITES[service] + "?" + urlencode({"authuser": email} | ({"project": project} if service == "cloud" else {}))
     if not webbrowser.open(url):
         sys.stdout.write(f"{url}\n")
 

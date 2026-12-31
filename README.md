@@ -251,6 +251,7 @@ Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refr
 
 - List notebooks with `google <account> notebooklm list`
 - Run `google <account> colab usage --json` for available compute units and assignments
+- Open Colab with `google <account> open colab` or the link in Pi's error message. Both let Google choose the browser session for that account. Passing an email directly in Colab's `authuser` parameter can cause repeated sign-in prompts.
 - Run `google <account> gemini-api` to pay with that account's API key, and keep the same account when resuming a job
 
 `SCANS_DIR` names the folder of texture scans in the work account's Drive. On the Mac it is the folder Google Drive syncs, on agent hosts the read-only mount of user service `scans`. [Scans](modules/media/scans.nix)
@@ -263,7 +264,7 @@ Use `/colab` to select the payer for a Pi session or return to automatic selecti
 
 Automatic selection follows Relay when it has an active Colab account. Otherwise the [service](modules/cli/google/colab.py) looks across signed-in accounts for a compatible runtime, then prefers the largest available compute balance. A selected account only uses its own runtimes.
 
-Pi reuses a G4, H100 or A100 High-RAM. When none is connected it requests one G4 on the chosen account. If Google declines, follow the Colab link in the error, connect a blank notebook with one of those GPUs and retry the message. The idle timer also applies to runtimes connected in the browser.
+Pi reuses a G4 on the chosen account or requests one from Google. Colab shows this GPU as G4 High-RAM in the browser and lists its only API shape as `SHAPE_STANDARD`. If Google returns `NO_RUNTIMES`, try later or follow the link, connect a blank G4 notebook and retry the message. The idle timer also applies to runtimes connected in the browser.
 
 On a fresh VM, [server.py](modules/cli/google/server.py) downloads about 296 GiB of weights to Colab. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
 
