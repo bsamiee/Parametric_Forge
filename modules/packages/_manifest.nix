@@ -1055,6 +1055,12 @@ let
   # --- [MODEL_SOURCES] ------------------------------------------------------------------
 
   modelSources = {
+    deepseek-v4-1-flash-1214 = {
+      kind = "huggingface";
+      repo = "heabsy/DeepSeek-V4.1-Flash-1214-Uncensored-GGUF";
+      file = "mmproj-DeepSeek-V4.1-Flash-1214-BF16.gguf";
+      followPointer = true;
+    };
     whisper-large-v3-turbo = {
       kind = "huggingface";
       repo = "ggerganov/whisper.cpp";
@@ -1128,6 +1134,17 @@ let
         kind = "pypi";
         pkg = "expression";
         wheel = "py3-none-any.whl";
+      };
+      llama-cpp = {
+        repo = "ggml-org/llama.cpp";
+        tagPrefix = "b";
+        tagRegex = "^b[0-9]+$";
+        platforms = {
+          cuda-12-cudart = "^cudart-llama-b[0-9]+-bin-ubuntu-cuda-(12\\.[0-9]+)-x64\\.tar\\.gz$";
+          cuda-12-llama = "^llama-b[0-9]+-bin-ubuntu-cuda-(12\\.[0-9]+)-x64\\.tar\\.gz$";
+          cuda-13-cudart = "^cudart-llama-b[0-9]+-bin-ubuntu-cuda-(13\\.[0-9]+)-x64\\.tar\\.gz$";
+          cuda-13-llama = "^llama-b[0-9]+-bin-ubuntu-cuda-(13\\.[0-9]+)-x64\\.tar\\.gz$";
+        };
       };
       rhino-daily = rhinoDaily;
       rhino-xcode = rhinoProject;

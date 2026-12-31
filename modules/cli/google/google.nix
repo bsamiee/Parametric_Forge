@@ -90,7 +90,8 @@ in
               --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]} \
               --add-flag -E --add-flag -s --add-flag ${source}/accounts.py --add-flag ${settings}
             makeBinaryWrapper ${lib.getExe' pkgs.local.uv-tools.colabEnv "colab"} "$out/bin/colab" \
-              --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]}
+              --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]} \
+              --set-default COLAB_CLI_PUBLIC_API true
           '';
     in
     {

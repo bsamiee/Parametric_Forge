@@ -231,6 +231,11 @@
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/checkerframework/dataflow-nullaway/4.5.0/dataflow-nullaway-4.5.0.jar",
         "version": "4.5.0"
     },
+    "deepseek-v4-1-flash-1214": {
+        "hash": "sha256-C/B6KY/8XCLNWCqL/i5Q86r0tPFld86ZJ+CQT6kuR50=",
+        "url": "https://huggingface.co/heabsy/DeepSeek-V4.1-Flash-1214-Uncensored-GGUF/resolve/17865429d93c45f455aeac8f08ef6f19edc8d833/mmproj-DeepSeek-V4.1-Flash-1214-BF16.gguf",
+        "version": "17865429d93c45f455aeac8f08ef6f19edc8d833"
+    },
     "diffenator3": {
         "assets": {
             "aarch64-darwin": {
@@ -625,6 +630,27 @@
         "hash": "sha256-Bw118mH+TFuCAlCDZnFffy1GYPiMjvfm01deSMloO2Y=",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jspecify/jspecify/1.0.1/jspecify-1.0.1.jar",
         "version": "1.0.1"
+    },
+    "llama-cpp": {
+        "assets": {
+            "cuda-12-cudart": {
+                "hash": "sha256-O/BN/mZ6M9IqxXn7gpLLE/C2yQZANLfJvsV+cghV4jY=",
+                "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13852/cudart-llama-b13852-bin-ubuntu-cuda-12.8-x64.tar.gz"
+            },
+            "cuda-12-llama": {
+                "hash": "sha256-XRMenvRhjw6DNMMF/J6jKUPlttWVlxCoYYayehwUipA=",
+                "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13852/llama-b13852-bin-ubuntu-cuda-12.8-x64.tar.gz"
+            },
+            "cuda-13-cudart": {
+                "hash": "sha256-EUy22y/Tsq7bwhFOCoNVaRXPZuX/EmhNVZl282Sgs6c=",
+                "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13852/cudart-llama-b13852-bin-ubuntu-cuda-13.5-x64.tar.gz"
+            },
+            "cuda-13-llama": {
+                "hash": "sha256-N7w16oilNaosyc+3l+o7vRHVHZWhAsAFyCXWI8vfuYI=",
+                "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13852/llama-b13852-bin-ubuntu-cuda-13.5-x64.tar.gz"
+            }
+        },
+        "version": "13852"
     },
     "llvm-mingw": {
         "assets": {

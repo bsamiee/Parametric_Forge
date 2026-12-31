@@ -1,12 +1,16 @@
 """Install llama.cpp and a model's weights on a Colab runtime, serve the model on loopback, and report progress as JSON lines."""
 
+import base64
 from contextlib import ExitStack, redirect_stdout, suppress
 import ctypes
 import hashlib
 from http.client import HTTPException
+import itertools
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -15,6 +19,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+import urllib.parse
 import urllib.request
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -27,6 +32,9 @@ LOG = ROOT / "llama.log"
 PID = ROOT / "llama.pid"
 SETUP_SECONDS = 45 * 60
 PROGRESS_SECONDS = 10
+GIB = 1024**3
+DISK_RESERVE = GIB
+SHM_RESERVE = GIB // 2
 
 # --- [EVENTS] ---------------------------------------------------------------------------
 
@@ -39,33 +47,52 @@ def emit(**event: Any) -> None:
 # --- [ENGINE] ---------------------------------------------------------------------------
 
 
-def cuda_build(builds: dict[str, list[str]], /) -> str:
-    """Choose the newest CUDA build of llama.cpp the installed NVIDIA driver supports."""
+def driver_cuda_version() -> tuple[int, int]:
+    """Read the highest CUDA (major, minor) version the installed NVIDIA driver supports."""
     version = ctypes.c_int()
     if code := ctypes.CDLL("libcuda.so.1").cuDriverGetVersion(ctypes.byref(version)):
         raise RuntimeError(f"cuDriverGetVersion failed ({code})")
-    installed = divmod(version.value // 10, 100)
-    parsed = {tuple(map(int, key.split("."))): key for key in builds}
-    if (best := max((ver for ver in parsed if ver <= installed), default=None)) is not None:
-        return parsed[best]
-    raise RuntimeError(f"NVIDIA driver supports none of {', '.join(sorted(builds))}")
+    return divmod(version.value // 10, 100)
+
+
+def cuda_assets(assets: dict[str, dict[str, str]], /) -> dict[tuple[int, int], list[dict[str, str]]]:
+    """Group pinned llama.cpp release assets by the CUDA (major, minor) version in each URL."""
+    grouped: dict[tuple[int, int], list[dict[str, str]]] = {}
+    for asset in assets.values():
+        if (hit := re.search(r"-cuda-(\d+)\.(\d+)-", asset["url"])) is None:
+            raise ValueError(f"Unrecognized CUDA asset URL: {asset['url']}")
+        grouped.setdefault((int(hit[1]), int(hit[2])), []).append(asset)
+    return grouped
+
+
+def verify_sri(path: Path, expected: str, /) -> None:
+    """Verify a downloaded file against a Nix SRI digest."""
+    algorithm, _, _ = expected.partition("-")
+    with path.open("rb") as stream:
+        actual = f"{algorithm}-{base64.b64encode(hashlib.file_digest(stream, algorithm).digest()).decode()}"
+    if actual != expected:
+        raise ValueError(f"Engine checksum mismatch for {path.name}")
 
 
 def ensure_engine(engine: dict[str, Any], /) -> Path:
-    """Install the llama.cpp release for the driver's CUDA version where it is missing, and return its folder."""
-    release = engine["release"]
-    cuda = cuda_build(engine["cuda"])
-    target = ROOT / f"llama-{release}-cuda-{cuda}"
+    """Install the pinned llama.cpp release for the driver's CUDA version where it is missing, and return its folder."""
+    grouped = cuda_assets(engine["assets"])
+    installed = driver_cuda_version()
+    if (best := max((ver for ver in grouped if ver <= installed), default=None)) is None:
+        supported = ", ".join(f"{major}.{minor}" for major, minor in sorted(grouped))
+        raise RuntimeError(f"NVIDIA driver supports none of {supported}")
+    cuda = f"{best[0]}.{best[1]}"
+    target = ROOT / f"llama-b{engine['version']}-cuda-{cuda}"
     if target.exists():
         return target
 
-    def extract(staged: Path, prefix: str, digest: str, /) -> str:
-        name = f"{prefix}-{release}-bin-ubuntu-cuda-{cuda}-x64.tar.gz"
+    def extract(staged: Path, asset: dict[str, str], /) -> str:
+        if not (url := asset["url"]).startswith("https://"):
+            raise ValueError(f"Expected https URL for engine asset: {url}")
+        name = Path(urllib.parse.urlsplit(url).path).name
         archive_path = staged / name
-        urllib.request.urlretrieve(f"https://github.com/ggml-org/llama.cpp/releases/download/{release}/{name}", archive_path)
-        with archive_path.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise ValueError(f"Engine checksum mismatch for {name}")
+        urllib.request.urlretrieve(f"https://{url.removeprefix('https://')}", archive_path)
+        verify_sri(archive_path, asset["hash"])
         with tarfile.open(archive_path) as archive:
             archive.extractall(staged, filter="data")
         archive_path.unlink()
@@ -74,7 +101,7 @@ def ensure_engine(engine: dict[str, Any], /) -> Path:
     with tempfile.TemporaryDirectory(dir=ROOT) as scratch:
         staged = Path(scratch) / target.name
         staged.mkdir()
-        names = [extract(staged, prefix, digest) for prefix, digest in zip(("cudart-llama", "llama"), engine["cuda"][cuda], strict=True)]
+        names = [extract(staged, asset) for asset in grouped[best]]
         emit(progress=f"Installed {' '.join(names)}")
         staged.rename(target)
     return target
@@ -99,16 +126,68 @@ def dir_bytes(path: Path, /) -> int:
     return sum(entry.stat(follow_symlinks=False).st_size for entry in path.rglob("*") if entry.is_file() and not entry.is_symlink()) if path.exists() else 0
 
 
-def ensure_weights(model: dict[str, Any], /) -> None:
-    """Download the model's missing files to disk or to the RAM disk, and link RAM files into the weights folder."""
-    in_memory = tuple(model.get("inMemory", ()))
-    disk_files = (*model["files"], model["projector"])
-    missing_disk = tuple(p for p in disk_files if not (WEIGHTS / p).is_file())
-    missing_shm = tuple(p for p in in_memory if not (SHARED / p).is_file())
-    placement = {WEIGHTS: missing_disk, SHARED: missing_shm}
-    active = {directory: paths for directory, paths in placement.items() if paths}
-    if active:
-        emit(progress=f"Downloading {model['id']}…")
+def resolve_files(model: dict[str, Any], /) -> tuple[str, list[tuple[str, int]]]:
+    """List the pinned quant's GGUF shards and projector with their byte sizes from Hugging Face."""
+    url = f"https://huggingface.co/api/models/{model['repository']}/revision/{model['revision']}?blobs=true"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        siblings = json.load(response).get("siblings", ())
+    sizes: dict[str, int] = {
+        rfilename: int((item.get("lfs") or {}).get("size") or item.get("size") or 0) for item in siblings if isinstance(item, dict) and isinstance(rfilename := item.get("rfilename"), str)
+    }
+    prefix = f"{model['quant']}/"
+    shards = sorted(name for name in sizes if name.startswith(prefix) and name.endswith(".gguf"))
+    if not shards:
+        raise RuntimeError(f"No GGUF shards under {prefix} in {model['repository']}@{model['revision']}")
+    projector = str(model["projector"])
+    if projector not in sizes:
+        raise RuntimeError(f"Missing projector {projector} in {model['repository']}@{model['revision']}")
+    return shards[0], [(name, sizes[name]) for name in (*shards, projector)]
+
+
+def best_subset(items: list[tuple[str, int]], lower: int, upper: int, /) -> set[str] | None:
+    """Pick the smallest-total subset of items within [lower, upper] bytes, or None where none fits."""
+    if len(items) <= 16:
+        fits = (
+            (total, {name for name, _ in combo}) for count in range(1, len(items) + 1) for combo in itertools.combinations(items, count) if lower <= (total := sum(size for _, size in combo)) <= upper
+        )
+        return min(fits, key=lambda pair: pair[0], default=(0, None))[1]
+    picked: set[str] = set()
+    total = 0
+    for name, size in sorted(items, key=lambda pair: pair[1], reverse=True):
+        if total + size <= upper:
+            picked.add(name)
+            total += size
+            if total >= lower:
+                return picked
+    return None
+
+
+def spill_to_shm(missing: list[tuple[str, int]], keep_on_disk: set[str], /) -> set[str]:
+    """Select the minimum missing files to store in /dev/shm when root disk free space cannot hold all of them."""
+    disk_free = max(0, shutil.disk_usage(ROOT).free - DISK_RESERVE)
+    needed = sum(size for _, size in missing)
+    if needed <= disk_free:
+        return set()
+    shm_free = max(0, shutil.disk_usage(SHARED.parent).free - SHM_RESERVE)
+    deficit = needed - disk_free
+    preferred = [item for item in missing if item[0] not in keep_on_disk]
+    if (picked := best_subset(preferred, deficit, shm_free) or best_subset(missing, deficit, shm_free)) is not None:
+        return picked
+    raise RuntimeError(f"Not enough space for {needed / GIB:.1f} GiB of weights ({disk_free / GIB:.1f} GiB free on {ROOT}, {shm_free / GIB:.1f} GiB free on {SHARED.parent})")
+
+
+def ensure_weights(model: dict[str, Any], /) -> str:
+    """Download missing model shards across disk and /dev/shm as free space requires, and return the entry shard path."""
+    entry, files = resolve_files(model)
+    on_disk = {name for name, _ in files if (WEIGHTS / name).is_file() and not (WEIGHTS / name).is_symlink()}
+    on_shm = {name for name, _ in files if (SHARED / name).is_file()}
+    missing = [(name, size) for name, size in files if name not in on_disk and name not in on_shm]
+    if missing:
+        spill = spill_to_shm(missing, {entry, model["projector"]})
+        placement = {WEIGHTS: tuple(name for name, _ in missing if name not in spill), SHARED: tuple(name for name, _ in missing if name in spill)}
+        active = {directory: paths for directory, paths in placement.items() if paths}
+        detail = f" ({len(placement[WEIGHTS])} disk, {len(placement[SHARED])} /dev/shm)" if placement[SHARED] else ""
+        emit(progress=f"Downloading {model['id']}{detail}…")
         env = os.environ | {
             "HF_XET_CHUNK_CACHE_SIZE_BYTES": "0",
             "HF_XET_HIGH_PERFORMANCE": "1",
@@ -121,7 +200,7 @@ def ensure_weights(model: dict[str, Any], /) -> None:
         def heartbeat() -> None:
             started = time.monotonic()
             while not done.wait(PROGRESS_SECONDS):
-                total = (dir_bytes(WEIGHTS) + dir_bytes(SHARED)) / 1024**3
+                total = (dir_bytes(WEIGHTS) + dir_bytes(SHARED)) / GIB
                 elapsed = int(time.monotonic() - started)
                 emit(progress=f"Downloading {model['id']} · {total:.1f} GiB ({elapsed // 60}m{elapsed % 60:02d}s)")
 
@@ -134,7 +213,6 @@ def ensure_weights(model: dict[str, Any], /) -> None:
                         [sys.executable, "-m", "huggingface_hub.cli.hf", "download", "--revision", model["revision"], "--local-dir", str(directory), model["repository"], *paths],
                         env=env,
                         stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
                     )
                     for directory, paths in active.items()
                 ]
@@ -146,12 +224,14 @@ def ensure_weights(model: dict[str, Any], /) -> None:
         finally:
             done.set()
             reporter.join(timeout=2)
-    for rel in in_memory:
+        on_shm |= spill
+    for rel in sorted(on_shm):
         link = WEIGHTS / rel
         link.parent.mkdir(parents=True, exist_ok=True)
         if not (link.is_symlink() and link.resolve() == (SHARED / rel).resolve()):
             link.unlink(missing_ok=True)
             link.symlink_to(SHARED / rel)
+    return entry
 
 
 # --- [SERVER] ---------------------------------------------------------------------------
@@ -186,7 +266,7 @@ def alive(pid_file: Path, /) -> bool:
     return True
 
 
-def launch(bundle: Path, model: dict[str, Any], port: int, /) -> None:
+def launch(bundle: Path, model: dict[str, Any], entry: str, port: int, /) -> None:
     """Start llama-server detached from this session, so it outlives the SSH connection, and record its PID."""
     (binary,) = bundle.rglob("llama-server")
     libraries = sorted({str(path.parent) for path in bundle.rglob("*.so*")})
@@ -203,7 +283,7 @@ def launch(bundle: Path, model: dict[str, Any], port: int, /) -> None:
                 "--port",
                 str(port),
                 "-m",
-                str(WEIGHTS / model["files"][0]),
+                str(WEIGHTS / entry),
                 "--mmproj",
                 str(WEIGHTS / model["projector"]),
                 "-c",
@@ -248,10 +328,10 @@ def main() -> None:
     if (ctx := healthy(http, port, model["id"])) is None:
         ROOT.mkdir(parents=True, exist_ok=True)
         bundle = ensure_engine(model["engine"])
-        ensure_weights(model)
+        entry = ensure_weights(model)
         if not alive(PID):
             emit(progress=f"Loading {model['id']}…")
-            launch(bundle, model, port)
+            launch(bundle, model, entry, port)
         ctx = wait_ready(http, port, model["id"], deadline)
 
     emit(progress=f"Ready · {model['id']} · {ctx:,} tokens")

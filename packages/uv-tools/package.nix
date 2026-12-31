@@ -166,7 +166,9 @@ stdenvNoCC.mkDerivation {
           substituteInPlace "$out/${final.python.sitePackages}/colab_cli/client.py" \
             --replace-fail 'def _issue_request(' 'def _issue_request[T: BaseModel = BaseModel](' \
             --replace-fail 'schema: Optional[BaseModel] = None' 'schema: type[T] | None = None' \
-            --replace-fail $'    ):\n        parsed_endpoint =' $'    ) -> T | None:\n        parsed_endpoint ='
+            --replace-fail $'    ):\n        parsed_endpoint =' $'    ) -> T | None:\n        parsed_endpoint =' \
+            --replace-fail $'    def unassign(self, endpoint: str):\n        url = urljoin(self.colab_domain, f"{TUN_ENDPOINT}/unassign/{endpoint}")' \
+              $'    def unassign(self, endpoint: str):\n        if self.use_public_api:\n            return self._issue_request(urljoin(self.colab_public_api, f"/v1beta/runtimes/{endpoint}"), method="DELETE", params={"allowMissing": "true"})\n        url = urljoin(self.colab_domain, f"{TUN_ENDPOINT}/unassign/{endpoint}")'
         '';
       });
     })
