@@ -80,6 +80,7 @@ in
       id = "io.tailscale.ipn.macsys";
       path = "/Applications/Tailscale.app";
       cask = "tailscale-app";
+      appBins.tailscale = "Contents/MacOS/Tailscale";
     };
 
     # --- [COMMUNICATION]

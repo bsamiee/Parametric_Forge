@@ -106,11 +106,14 @@ in
       {
         config,
         lib,
+        osConfig,
         pkgs,
         ...
       }:
       let
         opnix = config.programs.onepassword-secrets;
+        tailscale =
+          if pkgs.stdenv.hostPlatform.isDarwin then config.home.path else osConfig.services.tailscale.package;
         key = secretName "CLIPROXYAPI_MANAGEMENT_KEY";
       in
       {
@@ -195,7 +198,7 @@ in
         # --- [ACTIVATION]
 
         home.activation.cliproxyapiServe = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run --quiet ${lib.getExe' pkgs.tailscale "tailscale"} serve --bg --https=${toString socket.port} ${endpoint config.local.host}
+          run --quiet ${lib.getExe' tailscale "tailscale"} serve --bg --https=${toString socket.port} ${endpoint config.local.host}
         '';
       };
   };
