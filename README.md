@@ -159,7 +159,7 @@ devSandbox = {
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
 |  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                |
 
-[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Agent hosts also get Codex, Claude Code and Antigravity from Nix.
+[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Linux agent hosts also get Codex, Claude Code, Antigravity and Grok Build from Nix. On the Mac, use the [unified Grok Build installer](https://x.ai/cli/unified/install.sh). Run `grok login` on each host, with `--device-auth` over SSH. Run `grok inspect` in a checkout to see its instructions, plugins and MCP servers.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
@@ -213,6 +213,8 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - Linux hosts with `sandboxes` run nothing at creation, as a sandbox prepares itself at the first linked command
 
 Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
+
+In Settings → Providers, select each environment and sign in to Grok Build. T3's `cursor` driver uses its bundled SDK and the account's model catalog. The SDK reads local plugins from `~/.cursor/plugins/local`, which [Home Manager](modules/dev/agents.nix) links to the checkout's `cursorPlugins` directory. The standalone `grok` CLI signs in separately and reads Claude Code's installed plugins and global instructions.
 
 Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. A linked machine has its own checkout.
 

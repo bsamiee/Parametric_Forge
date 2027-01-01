@@ -17,6 +17,7 @@ let
       config.setupMode = "existing";
     };
     claudeAgent.driver = "claudeAgent";
+    cursor.driver = "cursor";
     pi_colab = {
       driver = "pi";
       displayName = "Colab";

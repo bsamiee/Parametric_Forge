@@ -69,6 +69,20 @@ in
           // lib.optionalAttrs (marketplaces != { }) {
             extraKnownMarketplaces = marketplaces;
           };
+
+          # --- [GROK_BUILD]
+
+          home.file = lib.mkMerge (
+            config.local.user.repositories
+            |> lib.filterAttrs (_: repo: repo.cursorPlugins != null)
+            |> lib.mapAttrsToList (name: repo: {
+              ".cursor/plugins/local".source =
+                config.lib.file.mkOutOfStoreSymlink "${config.local.host.devRoot}/${name}/${repo.cursorPlugins}";
+            })
+          );
+
+          # --- [CLEANERS]
+
           local.redeploy.cleaners = {
             claude = ''
               shopt -s nullglob

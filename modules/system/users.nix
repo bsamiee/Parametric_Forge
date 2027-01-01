@@ -61,6 +61,11 @@ let
                   default = null;
                   description = "Claude Code plugin marketplace name served from this checkout.";
                 };
+                cursorPlugins = mkOption {
+                  type = types.nullOr types.str;
+                  default = null;
+                  description = "Directory of local Grok Build plugins relative to this checkout.";
+                };
                 project = mkOption {
                   type = types.bool;
                   default = true;
@@ -105,6 +110,7 @@ in
         cloud = true;
         windowsToolchain = true;
         marketplace = "rasm";
+        cursorPlugins = "plugins/shared";
       };
       zirbana = {
         doppler = {
