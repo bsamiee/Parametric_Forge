@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: owner <owner@localhost>
+Date: Thu, 31 Dec 2026 23:59:00 -0600
+Subject: [PATCH] Accept noescape on parameters
+
+Clang's noescape attribute says that a callee keeps no copy of a pointer, which a P/Invoke declaration has no form for. The generator warned about it and ended with a failure.
+---
+ sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+--- a/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
++++ b/sources/ClangSharp.PInvokeGenerator/PInvokeGenerator.cs
+@@ -2755,6 +2755,7 @@ public sealed partial class PInvokeGenerator : IDisposable
+                     case CX_AttrKind_MSNoVTable:
+                     case CX_AttrKind_MSAllocator:
+                     case CX_AttrKind_MaxFieldAlignment:
++                    case CX_AttrKind_NoEscape:
+                     case CX_AttrKind_NoInline:
+                     case CX_AttrKind_NoThrow:
+                     case CX_AttrKind_SelectAny:

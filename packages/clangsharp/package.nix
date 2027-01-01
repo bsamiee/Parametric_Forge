@@ -54,6 +54,7 @@ let
   patches = [
     ./enum-member-names.patch
     ./flag-enum-attribute.patch
+    ./noescape-parameters.patch
     ./typeof-expressions.patch
   ];
   release = patchedRelease version patches;
