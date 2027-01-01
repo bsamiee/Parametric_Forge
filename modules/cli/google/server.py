@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -237,10 +238,11 @@ def main() -> None:
     emit(progress=f"Ready · {model['id']} · {ctx:,} tokens")
     emit(ready=True, model=model["id"], port=port, n_ctx=ctx)
 
-    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, lambda *_: sys.exit(0))
-    while True:
-        time.sleep(3600)
+    while select.select([sys.stdin], [], [], int(sys.argv[3]))[0]:
+        if not sys.stdin.buffer.read(1):
+            return
+    if (parent := os.getppid()) > 1 and "SSH_CONNECTION" in os.environ:
+        os.kill(parent, signal.SIGTERM)
 
 
 if __name__ == "__main__":

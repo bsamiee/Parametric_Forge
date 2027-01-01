@@ -27,7 +27,7 @@ from colab_cli.commands.ssh import _CMD_SSH_MODE, _proxy_command
 from colab_cli.consumption import ConsumptionUserInfo
 from colab_cli.state import SessionState, StateStore
 from colab_cli.utils import get_status_code
-from google.auth.exceptions import GoogleAuthError
+from google.auth.exceptions import GoogleAuthError, TransportError
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.credentials import Credentials
 import httpx2
@@ -46,6 +46,7 @@ LOOPBACK = "127.0.0.1"
 PREFIX = "pi-"
 SERVER_PORT = 18080
 KEEPALIVE_SECONDS = 15
+KEEPALIVE_MISSES = 4
 
 log = logging.getLogger(__name__)
 
@@ -122,14 +123,6 @@ def allocate(account: Account, spec: RuntimeSpecKey, /) -> Runtime | Status:
             raise RuntimeError(f"Colab did not confirm the outcome of {request['runtimeId']} on {account.name}")
 
 
-def refresh_runtime(account: Account, name: str, /) -> Runtime | None:
-    """Read a runtime's current connection, or None for one Colab no longer lists."""
-    try:
-        return call(account, f"/v1beta/runtimes/{name}", Runtime)
-    except (ColabRequestError, GoogleAuthError, OSError, RequestException):
-        return None
-
-
 def release_runtime(account: Account, name: str, /) -> None:
     """Delete a runtime at Colab and its session in the account's records."""
     account.client.unassign(name)
@@ -157,7 +150,7 @@ def record_session(store: StateStore, name: str, granted: Runtime, /) -> Session
 # --- [TUNNEL] ---------------------------------------------------------------------------
 
 
-def bridge(sessions_path: Path, session: SessionState, identity: Path, port: int, model_json: str, /) -> list[str]:
+def bridge(sessions_path: Path, session: SessionState, identity: Path, port: int, model_json: str, size: int, /) -> list[str]:
     """Build the ssh command that forwards a local port to the runtime's server and runs the server program there."""
     common.state.auth_provider = AuthProvider.ADC
     common.state.config_path = str(sessions_path)
@@ -165,8 +158,8 @@ def bridge(sessions_path: Path, session: SessionState, identity: Path, port: int
         "BatchMode": "yes",
         "IdentitiesOnly": "yes",
         "ExitOnForwardFailure": "yes",
-        "ServerAliveInterval": "15",
-        "ServerAliveCountMax": "4",
+        "ServerAliveInterval": str(KEEPALIVE_SECONDS),
+        "ServerAliveCountMax": str(KEEPALIVE_MISSES),
         "StrictHostKeyChecking": "no",
         "UserKnownHostsFile": os.devnull,
         "LogLevel": "ERROR",
@@ -176,7 +169,7 @@ def bridge(sessions_path: Path, session: SessionState, identity: Path, port: int
         *("ssh", "-F", os.devnull, "-T", "-i", str(identity), "-L", f"{LOOPBACK}:{port}:{LOOPBACK}:{SERVER_PORT}"),
         *(arg for key, value in options.items() for arg in ("-o", f"{key}={value}")),
         f"root@{session.name}",
-        shlex.join(["python3", "-u", "-", model_json, str(SERVER_PORT)]),
+        shlex.join(["exec", "python3", "-u", "-c", f"import sys; exec(sys.stdin.buffer.read({size}))", model_json, str(SERVER_PORT), str(KEEPALIVE_SECONDS * KEEPALIVE_MISSES)]),
     ]
 
 
@@ -237,6 +230,12 @@ class Lease:
             await self.changed.wait_for(lambda: self.port is not None or self.closing.is_set())
             return None if self.closing.is_set() else self.port
 
+    async def keep_alive(self, stdin: asyncio.StreamWriter, /) -> None:
+        while not self.closing.is_set():
+            stdin.write(b"\n")
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.closing.wait(), KEEPALIVE_SECONDS)
+
     def touch(self, *, active: int = 0, busy: bool | None = None) -> None:
         """Count requests in progress and note a busy client, each of which holds off the idle limit."""
         self.active = max(0, self.active + active)
@@ -280,7 +279,7 @@ class Broker:
     def __init__(self, directories: dict[str, Path], active: Path, program: Path, model: dict[str, Any], idle_minutes: int, /) -> None:
         self.directories = directories
         self.active = active
-        self.program = program
+        self.program = program.read_bytes()
         self.model = model
         self.specs = tuple(RuntimeSpecKey.model_validate(spec) for spec in model["runtimeSpecs"])
         self.model_json = json.dumps(model, separators=(",", ":"))
@@ -378,6 +377,8 @@ class Broker:
     async def serve_tunnel(self, lease: Lease, account: Account, name: str, runtime: Runtime, /) -> None:
         """Reconnect a lost tunnel to the same runtime and its existing files."""
         idle_task = asyncio.create_task(lease.idled())
+        clock = asyncio.get_running_loop().time
+        retry_until = 0.0
         fresh = runtime
         try:
             while not lease.closing.is_set():
@@ -390,13 +391,14 @@ class Broker:
                     with socket.create_server((LOOPBACK, 0)) as listener:
                         port = listener.getsockname()[1]
                     env = os.environ | {"GOOGLE_APPLICATION_CREDENTIALS": str(account.adc), "COLAB_CLI_PUBLIC_API": "true"}
-                    with self.program.open("rb") as source:
-                        server = await asyncio.create_subprocess_exec(
-                            *bridge(sessions_path, session, identity, port, self.model_json), stdin=source, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
-                        )
-                    stdout, stderr = server.stdout, server.stderr
-                    if stdout is None or stderr is None:
+                    server = await asyncio.create_subprocess_exec(
+                        *bridge(sessions_path, session, identity, port, self.model_json, len(self.program)),
+                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
+                    )
+                    stdin, stdout, stderr = server.stdin, server.stdout, server.stderr
+                    if stdin is None or stdout is None or stderr is None:
                         raise RuntimeError("Colab SSH streams unavailable")
+                    stdin.write(self.program)
                     start = len(lease.events)
                     tail: deque[str] = deque(maxlen=8)
                     relay = asyncio.create_task(self.relay(lease, stderr, tail))
@@ -405,15 +407,16 @@ class Broker:
                             case (0, False):
                                 code = await server.wait()
                                 await relay
-                                if code != 255 or not any("progress" in event for event in lease.events[start:]):
+                                if code != 255 or (clock() >= retry_until and not any("progress" in event for event in lease.events[start:])):
                                     detail = "\n".join(tail)
                                     raise RuntimeError(f"Colab setup failed (exit {code})\n{detail}")
                                 await lease.emit(progress=f"[colab] Reconnecting to {name} on {account.name}…")
                             case (0, True):
                                 await lease.set_port(port)
                                 await lease.emit(**lease.endpoint())
-                                match await race(server.wait(), lease.closing.wait()):
+                                match await race(server.wait(), lease.keep_alive(stdin)):
                                     case (0, code):
+                                        retry_until = clock() + KEEPALIVE_SECONDS * (KEEPALIVE_MISSES + 1)
                                         await lease.set_port(None)
                                         await lease.emit(progress=f"[colab] SSH tunnel closed (exit {code}); reconnecting…")
                                     case _:
@@ -427,9 +430,20 @@ class Broker:
                         with suppress(ProcessLookupError):
                             server.terminate()
                         await server.wait()
-                await asyncio.sleep(2)
-                if (fresh := await to_thread(refresh_runtime, account, name)) is None:
-                    raise RuntimeError("Colab runtime disappeared")
+                while True:
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(lease.closing.wait(), KEEPALIVE_SECONDS)
+                        return
+                    try:
+                        fresh = await to_thread(call, account, f"/v1beta/runtimes/{name}", Runtime)
+                    except (TransportError, RequestException) as error:
+                        if clock() >= retry_until:
+                            raise
+                        await lease.emit(progress=f"[colab] Waiting for network · {error}")
+                        continue
+                    if fresh is None:
+                        raise RuntimeError(f"Colab returned no connection for {name}")
+                    break
         finally:
             await lease.set_port(None)
             idle_task.cancel()
