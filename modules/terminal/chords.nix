@@ -379,15 +379,6 @@ let
         (row modes.locked [ { SwitchToMode = "Locked"; } ] { sheet.label = "lock"; })
         (row "i" [ { ToggleSessionCard = { }; } ] { sheet.label = "attention inbox"; })
         (row next.key next.actions { sheet.label = "next pane that needs you"; })
-        (row "c" [
-          {
-            Run = {
-              _args = [ "zellij-claude" ];
-              close_on_exit = true;
-            };
-          }
-          normal
-        ] { sheet.label = "claude pane kept by its supervisor"; })
         (row sheetKey [ cheatsheet normal ] { sheet.label = "cheatsheet"; })
       ];
       sheet = lib.mergeAttrsList [

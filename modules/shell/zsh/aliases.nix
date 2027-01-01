@@ -93,9 +93,6 @@
         agy = ''
           command agy "''${@:---remote-control}"
         '';
-        codex = ''
-          command codex --no-daemon "$@"
-        '';
         gwa = ''
           (( $# >= 2 )) && { git forgit worktree_add "$@"; return }
           builtin cd -- "''${$(git forgit worktree_add "$@"):?no worktree created}"
