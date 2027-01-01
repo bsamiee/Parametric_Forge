@@ -1,5 +1,5 @@
 {
-  dotnetCorePackages,
+  dotnet-sdk,
   fetchFromGitHub,
   lib,
   llvm-sysroot,
@@ -15,7 +15,6 @@
 let
   inherit (llvm-sysroot) major;
   llvm = llvm-sysroot.llvmPackages;
-  dotnet-sdk = dotnetCorePackages.sdk_11_0-bin;
   shlib = stdenv.hostPlatform.extensions.sharedLibrary;
 
   # --- [SOURCE] -------------------------------------------------------------------------
@@ -65,12 +64,18 @@ let
       patches
       dotnet-sdk
       ;
+    postPatch = ''
+      rm global.json
+      sed -Ei 's|<(TargetFrameworks?)>[^<]+|<\1>net${lib.versions.majorMinor dotnet-sdk.version}|' sources/*/*.csproj
+    '';
     projectFile = "sources/ClangSharpPInvokeGenerator/ClangSharpPInvokeGenerator.csproj";
     nugetDeps = ./deps.json;
     dotnetFlags = [
       "-mt"
+      "-p:EnableRuntimePackDownload=false"
+      "-p:EnableTrimAnalyzer=false"
+      "-p:IsTrimmable=false"
       "-p:PublishAot=false"
-      "-p:TargetFrameworks=net11.0"
     ];
     meta = {
       description = "ClangSharp P/Invoke binding generator and native libClangSharp against LLVM ${major}";
@@ -91,9 +96,6 @@ let
       useAppHost = false;
       dotnetFlags = generator.dotnetFlags ++ [
         "-p:EnableAppHostPackDownload=false"
-        "-p:EnableRuntimePackDownload=false"
-        "-p:EnableTrimAnalyzer=false"
-        "-p:IsTrimmable=false"
         "-p:UseAppHost=false"
       ];
       env.SKIP_USE_CURRENT_RUNTIME = "1";
@@ -135,7 +137,7 @@ in
   generator
   // {
     pname = "clangsharp";
-    dotnet-runtime = dotnet-sdk.runtime;
+    dotnet-runtime = dotnet-sdk;
     executables = [ "ClangSharpPInvokeGenerator" ];
     runtimeDeps = [
       libClangSharp

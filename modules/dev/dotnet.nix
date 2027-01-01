@@ -68,12 +68,18 @@
           '';
         };
 
-        home.file."${cliHome}/.nuget/NuGet/config/packages-folder.config".source =
-          (pkgs.formats.xml { }).generate "packages-folder.config"
+        home.file."${cliHome}/.nuget/NuGet/config/machine.config".source =
+          (pkgs.formats.xml { }).generate "machine.config"
             {
-              configuration.config.add = {
-                "@key" = "globalPackagesFolder";
-                "@value" = "${nugetCache}/packages";
+              configuration = {
+                packageSources.add = {
+                  "@key" = "dotnet${lib.versions.major dotnetSdk.version}";
+                  "@value" = dotnetSdk.feed;
+                };
+                config.add = {
+                  "@key" = "globalPackagesFolder";
+                  "@value" = "${nugetCache}/packages";
+                };
               };
             };
 

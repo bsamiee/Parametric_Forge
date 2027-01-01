@@ -102,26 +102,23 @@ let
 
   # --- [DOTNET] -------------------------------------------------------------------------
 
-  sdkDir = sdk: "/share/dotnet/sdk/${sdk.version}";
-  featureBand =
-    { version, ... }:
-    "${lib.versions.majorMinor version}.${
-      toString (builtins.div (lib.toInt (lib.versions.patch version)) 100 * 100)
-    }";
-  inherit (final.dotnetCorePackages) sdk_10_0-bin runtime_10_0-bin;
-  dailyPin = manifest.pins.dotnet-sdk;
-  dailyMajor = lib.toInt (lib.versions.major dailyPin.version);
-  dailySdk =
+  inherit (final.dotnetCorePackages) aspnetcore_10_0-bin sdk_10_0-bin;
+  dotnetSdk =
     let
+      pin = manifest.pins.dotnet-sdk;
+      inherit (pin) version;
+      major = lib.versions.major version;
       release =
-        final.dotnetCorePackages."sdk_${toString dailyMajor}_0-bin"
-          or final.dotnetCorePackages."sdk_${newest prev.dotnetCorePackages "sdk_([0-9]+)_0-bin"}_0-bin";
-      pipeRemoval =
+        final.dotnetCorePackages."sdk_${newest prev.dotnetCorePackages "sdk_([0-9]+)_0-bin"}_0-bin";
+      featureBand = "${lib.versions.majorMinor version}.${
+        toString (builtins.div (lib.toInt (lib.versions.patch version)) 100 * 100)
+      }";
+      buildHostPipeRemoval =
         final.runCommandLocal "build-host-pipe-removal.dll" { nativeBuildInputs = [ sdk_10_0-bin ]; }
           ''
             export DOTNET_CLI_HOME="$TMPDIR"
             corelibs=(${sdk_10_0-bin}/share/dotnet/shared/Microsoft.NETCore.App/*/System.Private.CoreLib.dll)
-            dotnet ${sdk_10_0-bin}${sdkDir sdk_10_0-bin}/Roslyn/bincore/csc.dll -nologo -nostdlib -target:library -out:"$out" \
+            dotnet ${sdk_10_0-bin}/share/dotnet/sdk/${sdk_10_0-bin.version}/Roslyn/bincore/csc.dll -nologo -nostdlib -target:library -out:"$out" \
               -r:"''${corelibs[0]}" \
               ${final.writeText "StartupHook.cs" ''
                 internal static class StartupHook
@@ -143,59 +140,44 @@ let
               ''}
           '';
       unwrapped = release.unwrapped.overrideAttrs (prevAttrs: {
-        inherit (dailyPin) version;
-        src = final.fetchurl dailyPin.assets.${system};
+        inherit version;
+        src = final.fetchurl pin.assets.${system};
         nativeBuildInputs = prevAttrs.nativeBuildInputs or [ ] ++ [
           bp.jq
           bp.moreutils
         ];
         postInstall = prevAttrs.postInstall or "" + ''
-          for config in "$out"${sdkDir dailyPin}/DotnetTools/dotnet-format/BuildHost-netcore/*.runtimeconfig.json "$out"${sdkDir dailyPin}/MSBuild.runtimeconfig.json; do
-            jq '.runtimeOptions.configProperties.STARTUP_HOOKS = ([.runtimeOptions.configProperties.STARTUP_HOOKS, "${pipeRemoval}"] | map(select(. != null and . != "")) | join(":"))' "$config" | sponge "$config"
+          for config in "$out"/share/dotnet/sdk/*/{DotnetTools/dotnet-format/BuildHost-netcore/*,MSBuild}.runtimeconfig.json; do
+            jq '.runtimeOptions.configProperties.STARTUP_HOOKS = ([.runtimeOptions.configProperties.STARTUP_HOOKS, "${buildHostPipeRemoval}"] | map(select(. != null and . != "")) | join(":"))' "$config" | sponge "$config"
+          done
+          install -D -m 444 /dev/null "$out/share/dotnet/metadata/workloads/${featureBand}/userlocal"
+        '';
+        preFixup =
+          prevAttrs.preFixup or ""
+          + lib.optionalString isLinux ''
+            addFontconfig() {
+              patchelf --force-rpath --add-rpath ${
+                lib.makeLibraryPath [ final.fontconfig ]
+              } "$out/share/dotnet/dotnet"
+            }
+            postFixupHooks+=(addFontconfig)
+          '';
+        postFixup = prevAttrs.postFixup or "" + ''
+          for framework in ${aspnetcore_10_0-bin}/share/dotnet/shared/*; do
+            ln -s "$framework"/* "$out/share/dotnet/shared/''${framework##*/}/"
           done
         '';
       });
     in
     release.overrideAttrs (prevAttrs: {
-      inherit (dailyPin) version;
+      inherit version;
       src = unwrapped;
       passthru = prevAttrs.passthru // {
-        inherit unwrapped;
-        buildHostPipeRemoval = pipeRemoval;
+        inherit buildHostPipeRemoval unwrapped;
+        feed = "https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${major}/nuget/v3/index.json";
+        hostRuntime = aspnetcore_10_0-bin;
       };
     });
-  combinedSdk = final.dotnetCorePackages.combinePackages (
-    [ dailySdk ]
-    ++ lib.unique [
-      final.dotnetCorePackages."sdk_${toString (dailyMajor - 1)}_0-bin"
-      sdk_10_0-bin
-    ]
-  );
-  dotnetSdk = combinedSdk.override {
-    buildEnv =
-      args:
-      final.buildEnv (
-        args
-        // {
-          passthru = (args.passthru or { }) // {
-            inherit (dailySdk) buildHostPipeRemoval;
-          };
-          pathsToLink = args.pathsToLink ++ map sdkDir args.paths;
-          postBuild =
-            args.postBuild
-            + lib.concatMapStrings (sdk: ''
-              cp --remove-destination ${sdk}${sdkDir sdk}/{dotnet.dll,MSBuild.dll,MSBuild} "$out${sdkDir sdk}/"
-              install -D -m 444 /dev/null "$out/share/dotnet/metadata/workloads/${featureBand sdk}/userlocal"
-            '') args.paths
-            + lib.optionalString isLinux ''
-              chmod u+w "$out/share/dotnet/dotnet"
-              ${lib.getExe bp.patchelf} --force-rpath --add-rpath ${
-                lib.makeLibraryPath [ final.fontconfig ]
-              } "$out/share/dotnet/dotnet"
-            '';
-        }
-      );
-  };
   dotnetModule = final.buildDotnetModule.override { makeWrapper = bp.makeBinaryWrapper; };
   mkDotnetModule =
     args:
@@ -213,7 +195,7 @@ let
       inherit (row) nugetName version;
       nugetHash = row.hash;
       dotnet-sdk = sdk_10_0-bin;
-      dotnet-runtime = runtime_10_0-bin;
+      dotnet-runtime = aspnetcore_10_0-bin;
     }).overrideAttrs
       (old: {
         useDotnetFromEnv = false;
@@ -552,7 +534,7 @@ let
       install = ''
         install -Dm755 yak "$out/libexec/yak"
         makeBinaryWrapper "$out/libexec/yak" "$out/bin/yak" \
-          --set DOTNET_ROOT "${runtime_10_0-bin}/share/dotnet"
+          --set DOTNET_ROOT "${aspnetcore_10_0-bin}/share/dotnet"
       '';
     };
     blender-daily =

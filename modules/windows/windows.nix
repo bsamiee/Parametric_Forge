@@ -194,6 +194,8 @@ in
                 winget = "Microsoft.DotNet.SDK.{major}";
                 prerelease.nightly = "dotnet-sdk";
               };
+              dotnet-aspnetcore.winget = "Microsoft.DotNet.AspNetCore.{major}";
+              dotnet-desktop.winget = "Microsoft.DotNet.DesktopRuntime.{major}";
               clangsharp.dotnet = "ClangSharpPInvokeGenerator";
               svg_to_ico.cargo = "svg_to_ico";
             };

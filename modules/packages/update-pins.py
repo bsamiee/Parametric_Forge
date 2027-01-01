@@ -147,7 +147,7 @@ class Pin(msgspec.Struct, frozen=True, omit_defaults=True, forbid_unknown_fields
 class SourceBase(msgspec.Struct, frozen=True, rename="camel", tag_field="kind", kw_only=True, forbid_unknown_fields=True):
     """Shared release-policy fields across all manifest source kinds."""
 
-    cadence: Cadence = Cadence.STABLE
+    cadence: Cadence | None = None
     paired_with: str | None = None
     follow_pointer: bool = False
     unpack: bool = False
@@ -156,7 +156,7 @@ class SourceBase(msgspec.Struct, frozen=True, rename="camel", tag_field="kind", 
     @property
     def is_nightly(self) -> bool:
         """Report whether this source tracks a volatile pointer or nightly channel."""
-        return self.cadence is Cadence.NIGHTLY or self.follow_pointer
+        return self.cadence is Cadence.NIGHTLY or (self.cadence is None and self.follow_pointer)
 
 
 class GitHubSource(SourceBase, frozen=True, rename="camel", tag="github", kw_only=True):

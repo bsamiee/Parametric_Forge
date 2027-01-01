@@ -1003,6 +1003,7 @@ let
       "sdk"
       "version"
     ];
+    cadence = "stable";
     followPointer = true;
     verifyAssets = true;
     assetUrl = "https://ci.dot.net/public/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz";

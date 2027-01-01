@@ -195,7 +195,7 @@ in
       // lib.optionalAttrs isDarwin { MSBUILDDISABLENODEREUSE = "1"; };
       setup = lib.optionalAttrs (exists "Directory.Packages.props") {
         nuget-config.run = ''
-          config=''${DOTNET_CLI_HOME:-$HOME}/.nuget/NuGet/config/packages-folder.config
+          config=''${DOTNET_CLI_HOME:-$HOME}/.nuget/NuGet/config/machine.config
           [[ -e $config ]] || {
             mkdir -p -- "''${config%/*}"
             printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration><config><add key="globalPackagesFolder" value="%s/nuget/packages"/></config></configuration>\n' "$XDG_CACHE_HOME" >"$config"
