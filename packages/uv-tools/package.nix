@@ -109,6 +109,7 @@ let
   headlessBins = [
     "mcp-proxy-for-aws"
     "mcp-proxy-for-aws-cli"
+    "notebooklm"
   ];
   workstationBins = [
     "aep-compare"
@@ -119,7 +120,6 @@ let
     "ftcli"
     "ifcquery"
     "mcp-for-blender"
-    "notebooklm"
     "otiocat"
     "otioconvert"
     "otiopluginfo"

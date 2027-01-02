@@ -4,7 +4,11 @@
 name = "uv-tools-headless"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["mcp-proxy-for-aws-cli"]
+dependencies = [
+  "mcp-proxy-for-aws-cli",
+  "notebooklm-py[browser,cookies] ; sys_platform == 'darwin'",
+  "notebooklm-py[headless]",
+]
 
 # --- [UV] -------------------------------------------------------------------------------
 

@@ -423,33 +423,27 @@ in
       home.activation.installVSCodeExtensions = lib.hm.dag.entryAfter [ "syncVSCodeMachineSettings" ] ''
         cli=${lib.escapeShellArg code-insiders}
         index=${lib.escapeShellArg extensionsFile}
-        stamp=${lib.escapeShellArg "${config.local.activationStampDir}/installVSCodeExtensions.stamp"}
         seen_file=${lib.escapeShellArg "${config.xdg.stateHome}/vscode/desired-extensions.json"}
         code=(env -u VSCODE_IPC_HOOK_CLI -u VSCODE_PORTABLE "$cli"
           --user-data-dir ${lib.escapeShellArg userDataDir} --extensions-dir ${lib.escapeShellArg extensionsDir})
         [[ ! -v DRY_RUN ]] || exit 0
         [[ -x $cli ]] || exit
-        bootstrap=false
-        seen='[]'
-        if [[ ! -e $stamp ]]; then
-          bootstrap=true
-        elif [[ -r $seen_file ]]; then
-          seen=$(<"$seen_file")
-        fi
+        seen=null
+        [[ ! -r $seen_file ]] || seen=$(<"$seen_file")
         [[ -e $index ]] || index=/dev/null
         mapfile -d "" -t ext_plan < <(
-          ${lib.getExe pkgs.jq} --raw-output0 -s --argjson bootstrap "$bootstrap" \
+          ${lib.getExe pkgs.jq} --raw-output0 -s \
             --argjson seen "$seen" \
             --argjson desired ${lib.escapeShellArg (builtins.toJSON extensionSpec)} \
             --argjson pin ${lib.escapeShellArg (builtins.toJSON pklExtension)} '
               (add // []) | INDEX(.[]; .identifier.id | ascii_downcase) as $installed
-              | ($seen | map(ascii_downcase) | INDEX(.[]; .)) as $seen_idx
-              | (($installed[$pin.id] | .metadata.source == "vsix" and .version != $pin.version) // $bootstrap
+              | ($seen // [] | map(ascii_downcase) | INDEX(.[]; .)) as $seen_idx
+              | (($installed[$pin.id] | .metadata.source == "vsix" and .version != $pin.version) // ($seen == null)
                  | select(.) | $pin.path) // "",
                 ($desired.release, $desired.preRelease
                  | map(
                      ascii_downcase as $id
-                     | select(($bootstrap or ($seen_idx[$id] == null)) and ($installed[$id] == null))
+                     | select($seen_idx[$id] == null and $installed[$id] == null)
                      | "--install-extension", .
                    )
                  | join("\n"))

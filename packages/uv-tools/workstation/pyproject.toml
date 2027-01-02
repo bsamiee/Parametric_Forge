@@ -12,7 +12,6 @@ dependencies = [
   "ifcquery",
   "ifctester",
   "mcp-for-blender",
-  "notebooklm-py[browser,cookies,headless]",
   "opentimelineio",
   "otio-aaf-adapter",
   "otio-fcp-adapter",

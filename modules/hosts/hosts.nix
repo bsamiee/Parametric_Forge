@@ -198,20 +198,20 @@ let
           speedFactor = defaultOption types.ints.positive 1;
         });
         sandboxes = nullable (record {
-          startSeconds = defaultOption types.ints.positive 180;
+          commandSeconds = defaultOption types.ints.positive 180;
           defaults = defaultOption (types.attrsOf (types.either types.str types.ints.unsigned)) { } // {
             apply =
               stated:
               {
                 machine = "large";
-                acquire_wait_seconds = 120;
+                acquire_wait_seconds = 300;
                 spares = 1;
                 min_thread_mib_per_second = 1536;
               }
               // stated;
           };
           timeoutMs = mkDerived types.ints.positive (
-            1000 * (config.sandboxes.defaults.acquire_wait_seconds + config.sandboxes.startSeconds)
+            1000 * (config.sandboxes.defaults.acquire_wait_seconds + config.sandboxes.commandSeconds)
           );
         });
         launchHost =

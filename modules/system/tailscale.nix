@@ -41,6 +41,10 @@ in
       let
         inherit (config.services) tailscale;
         policy = "tailscale/syspolicy.json";
+        retry = {
+          Restart = "on-failure";
+          RestartSec = "10s";
+        };
       in
       {
         services.tailscale = {
@@ -95,11 +99,20 @@ in
           };
           tailscaled-autoconnect = {
             unitConfig.ConditionFileNotEmpty = tailscale.authKeyFile;
-            serviceConfig.ExecStartPost = "${lib.getExe' pkgs.coreutils "rm"} -f ${tailscale.authKeyFile}";
+            serviceConfig = retry // {
+              ExecStartPost = "${lib.getExe' pkgs.coreutils "rm"} -f ${tailscale.authKeyFile}";
+            };
+          };
+          tailscaled-set = {
+            requires = [ "tailscaled-autoconnect.service" ];
+            wantedBy = [
+              "multi-user.target"
+              "tailscaled-autoconnect.service"
+            ];
+            serviceConfig.RemainAfterExit = true;
           };
           tailscale-serve = lib.mkIf tailscale.serve.enable {
-            wants = [ "tailscale-online.target" ];
-            after = [ "tailscale-online.target" ];
+            serviceConfig = retry;
           };
         };
       };

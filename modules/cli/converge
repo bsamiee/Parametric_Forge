@@ -1,80 +1,96 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset BASH_ENV
 
 # --- [PACKAGES] -------------------------------------------------------------------------
 
 cd "$(dirname "$(realpath "$0")")"
-bin=$HOME/.local/bin
+config=${XDG_CONFIG_HOME:-$HOME/.config}
 state=${XDG_STATE_HOME:-$HOME/.local/state}/cli
-export PATH="$bin:$HOME/.local/share/mise/shims:$PATH"
-mkdir -p "$bin" "$state"
+bin=$state/bin
+shims=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims
+export PATH="$bin:$shims:$HOME/.local/bin:$PATH"
+mkdir -p "$bin" "$HOME/.local/bin"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 elevate=()
 (( EUID == 0 )) || elevate=(sudo)
 apt=("${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -qq)
 "${apt[@]}" update
-"${apt[@]}" install -y --no-install-recommends ca-certificates curl git jq python3 python3-tomli-w unzip xz-utils zstd default-jre-headless
-mapfile -t packages < <(jq -r '[.tools[].apt // empty] | unique[]' toolset.json)
-"${apt[@]}" install -y --no-install-recommends "${packages[@]}"
-command -v mise >/dev/null || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$bin/mise" sh
-mapfile -t tools < <(jq -r '[.tools[].mise // empty] | unique[]' toolset.json)
-mise use --yes --global "${tools[@]}"
+"${apt[@]}" install -y --no-install-recommends ca-certificates curl jq
+mapfile -t packages < <(jq -r '[.tools[].apt // empty] - ["jq"] | unique[]' toolset.json)
+"${apt[@]}" install -y --no-install-recommends python3 python3-tomli-w unzip xz-utils zstd default-jre-headless "${packages[@]}"
+command -v mise >/dev/null || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
+jq -r --slurpfile pins ../packages/pins.json '
+    (.tools[].mise // empty),
+    (.tools | to_entries[] | select(.value.pin) | $pins[0][.value.pin] as $release
+    | ($release.assets["x86_64-linux"].url // $release.url) as $url
+    | select($url | endswith(".jar") | not)
+    | (if .value.rename then ",rename_exe=\(.key)" elif $url | endswith(".tar.gz") then "" else ",bin=\(.key)" end) as $options
+    | "http:\(.key)[url=\($url)\($options)]@\($release.version)")
+' toolset.json > "$tmp/tools"
+mapfile -t tools < "$tmp/tools"
+mise use --yes --path "$tmp/cli.toml" "${tools[@]}"
+install -Dm644 "$tmp/cli.toml" "${MISE_CONFIG_DIR:-$config/mise}/conf.d/cli.toml"
 mise reshim
 mapfile -t npm < <(jq -r '.tools[].npm // empty' toolset.json)
-npm install --prefix "$HOME/.local" --global "${npm[@]}"
+npm install --prefix "$state" --global "${npm[@]}"
 
-# --- [RELEASES] -------------------------------------------------------------------------
-
-while IFS=$'\t' read -r name executable url companion; do
-    case $url in
-        *.tar.gz)
-            dir=$tmp/$name
-            mkdir "$dir"
-            curl -fsSL "$url" | tar -xz -C "$dir"
-            install -m755 "$(find "$dir" -type f -name "$executable" -print -quit)" "$bin/$name"
-            [[ -z $companion ]] || install -m755 "$dir/$companion" "$bin/"
-            ;;
-        *.jar)
-            curl -fsSL "$url" -o "$state/$name.jar"
-            printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$state/$name.jar" > "$bin/$name"
-            ;;
-        *) curl -fsSL "$url" -o "$bin/$name" ;;
-    esac
-    chmod +x "$bin/$name"
-done < <(jq -r --slurpfile pins ../packages/pins.json '
-    .tools | to_entries[] | select(.value.pin) | $pins[0][.value.pin] as $release
-    | [.key, .value.binary // .key, $release.assets["x86_64-linux"].url // $release.url, .value.companion] | @tsv
-' toolset.json)
+# --- [MEDIA] ----------------------------------------------------------------------------
 
 while read -r name script; do
     { printf '#!/usr/bin/env python3\n'; sed 's/@ffmpeg@/ffmpeg/g' "../$script"; } > "$bin/$name"
     chmod +x "$bin/$name"
 done < <(jq -r '.tools | to_entries[] | select(.value.script) | [.key,.value.script] | @tsv' toolset.json)
 
+asset() {
+    local url path hash
+    read -r url hash < <(jq -r --arg name "$1" '.[$name] | [.url, (.hash | @uri)] | @tsv' ../packages/pins.json)
+    path="$state/$hash-${url##*/}"
+    [[ -s $path ]] || { curl -fsSL "$url" -o "$tmp/$1" && mv "$tmp/$1" "$path"; } || return
+    printf '%s' "$path"
+}
+mkdir -p "$config/verapdf"
+jar=$(asset "$(jq -r '.tools.verapdf.pin' toolset.json)")
+printf '#!/bin/sh\nexec java "-Dapp.home=%s" -jar "%s" "$@"\n' "$config/verapdf" "$jar" > "$bin/verapdf"
+{
+    whisper=$(mise which whisper-cli --tool "$(jq -r '.tools["whisper-cli"].mise | split("[")[0]' toolset.json)")
+    printf '#!/bin/sh\nexec "%s"' "$whisper"
+    while read -r flag model; do
+        path=$(asset "$model")
+        printf ' %s "%s"' "$flag" "$path"
+    done < <(jq -r '.tools["whisper-cli"].models | to_entries[] | [.key,.value] | @tsv' toolset.json)
+    jq -r '.tools["whisper-cli"].flags | to_entries | map(" " + .key + (if .value == true then "" else " " + .value end)) | join("") + " \"$@\""' toolset.json
+} > "$bin/whisper-cli"
+chmod +x "$bin/verapdf" "$bin/whisper-cli"
+
 # --- [ONEPASSWORD] ----------------------------------------------------------------------
 
 umask 077
 session=$state/session.sh
-[[ -n ${OP_SERVICE_ACCOUNT_TOKEN:-} || ! -r $session ]] || . "$session"
+[[ -n ${OP_SERVICE_ACCOUNT_TOKEN:-} || ! -r $session ]] || {
+    OP_SERVICE_ACCOUNT_TOKEN=$( . "$session"; printf %s "$OP_SERVICE_ACCOUNT_TOKEN" )
+    export OP_SERVICE_ACCOUNT_TOKEN
+}
 jq -r '
-    .vault as $vault | .credentials | to_entries[]
-    | select(.key != "OP_SERVICE_ACCOUNT_TOKEN")
+    .vault as $vault | .credentials | del(.OP_SERVICE_ACCOUNT_TOKEN,.GOOGLE_DRIVE_MCP_CLIENT) | to_entries[]
+    | select((.value.session | type) != "string")
     | "\(.key)=op://\($vault)/\(.value.item // .key)/\(.value.field // "token")"
 ' toolset.json > "$state/references.env"
-op run --env-file "$state/references.env" -- bash -seu -o pipefail -- "$session" <<'AUTH'
+op run --env-file "$state/references.env" -- bash -seu -o pipefail -- "$session" "$HOME/.local/bin" "$shims" "$bin" <<'AUTH'
 umask 077
 session=$1
+shift
 export GAMCFGDIR=${XDG_CONFIG_HOME:-$HOME/.config}/gam
-mkdir -p "$GAMCFGDIR" "$HOME/.codex"
-printf '%s' "$GOOGLE_WORKSPACE_SERVICE_ACCOUNT" > "$GAMCFGDIR/oauth2service.json"
-printf '%s' "$GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS" > "$GAMCFGDIR/client_secrets.json"
+mkdir -p "$HOME/.codex"
 [[ -e $HOME/.codex/AGENTS.md ]] || printf '%s\n' "$AGENT_INSTRUCTIONS" > "$HOME/.codex/AGENTS.md"
 {
-    printf '%s\n' 'case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" ;; esac'
+    for dir; do
+        printf 'case ":$PATH:" in *":%s:"*) ;; *) export PATH=%q:"$PATH" ;; esac\n' "$dir" "$dir"
+    done
     jq -f login.jq toolset.json | jq -r '
         .environment + (env | {OP_SERVICE_ACCOUNT_TOKEN,GAMCFGDIR})
-        | to_entries[] | "export \(.key)=\(.value | @sh)"
+        | to_entries[] | "[ -n \"${\(.key)+x}\" ] || export \(.key)=\(.value | @sh)"
     '
 } > "$session.new"
 mv "$session.new" "$session"
@@ -82,7 +98,7 @@ mv "$session.new" "$session"
 
 # --- [ACCOUNTS] ------------------------------------------------------------------------
 
-jq -f login.jq toolset.json | jq .google | python3 google/signin.py toolset.json
+jq -f login.jq toolset.json | jq .google | python3 google/signin.py
 python3 ../dev/agents.py "$session"
 AUTH
 

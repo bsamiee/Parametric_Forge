@@ -1,9 +1,6 @@
 #Requires -Version 7.5
 #Requires -RunAsAdministrator
 
-[CmdletBinding()]
-param([Parameter(Mandatory)] [int] $Configured)
-
 # --- [CONSTANTS] -------------------------------------------------------------------------
 
 enum WindowMessage : uint { FontChange = 0x001D; SettingChange = 0x001A }
@@ -102,7 +99,7 @@ $login = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'login.json') | 
 $login.environment | ConvertTo-Json -Compress | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString |
     Set-Content -LiteralPath "$env:LOCALAPPDATA\cli.session"
 & (Join-Path $setup.state 'session.ps1')
-$login.google | ConvertTo-Json -Compress -Depth 32 | uv run --no-project --python 3.15 "$PSScriptRoot\signin.py" "$PSScriptRoot\toolset.json"
+$login.google | ConvertTo-Json -Compress -Depth 32 | uv run --no-project --python 3.15 "$PSScriptRoot\signin.py"
 '%USERPROFILE%\.codex\AGENTS.md', '%USERPROFILE%\.claude\CLAUDE.md' |
     ForEach-Object { Resolve-Target $_ } | Where-Object { -not [IO.File]::Exists($_) } |
     ForEach-Object { Set-Content -LiteralPath $_ -Value $login.instructions }
@@ -137,7 +134,7 @@ $null = [WindowsSetup.Native]::SystemParametersInfoW([SystemParameter]::SetCurso
     $null = [WindowsSetup.Native]::SendMessageTimeoutW($broadcast, [WindowMessage]::SettingChange, [IntPtr]::Zero, $_, [MessageTimeout]::AbortIfHung, $settingTimeout.TotalMilliseconds, [ref] [IntPtr]::Zero)
 })
 $explorer = { param($units) $units.Where({ $_.properties['keyPath'] -like '*\Explorer*' }) | ConvertTo-Json -Depth 8 -Compress }
-@($Configured).Where({ $_ -eq 0 -and (& $explorer $document) -ne (& $explorer $applied.resources) }).ForEach({ Stop-Process -Name explorer -Force })
+if ((& $explorer $document) -ne (& $explorer $applied.resources)) { Stop-Process -Name explorer -Force }
 
 Get-ChildItem -LiteralPath $setup.folders.path | Where-Object Name -NotIn $setup.folders.names | Remove-Item -Recurse -Force
 
@@ -160,8 +157,8 @@ $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEac
 $setup.clean.Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
 
 Write-ChangedText $ledger (@{
-    configurationRevision = $Configured -eq 0 ? $setup.configurationRevision : $null
-    resources = $Configured -eq 0 ? $document : $applied.resources
+    configurationRevision = $setup.configurationRevision
+    resources = $document
     files = @($setup.files.Keys)
 } | ConvertTo-Json -Depth 16)
-exit ($Configured -ne [ExitCode]::Success ? $Configured : [int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success))
+exit [int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success)

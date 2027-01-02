@@ -36,13 +36,6 @@ let
       lib.nameValuePair "antigravity_${account}" {
         inherit (row) displayName;
         driver = "antigravity";
-        environment = [
-          {
-            name = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
-            value = "1";
-            sensitive = false;
-          }
-        ];
       }
     ) (lib.filterAttrs (_: row: row ? displayName) toolset.google.accounts);
 
@@ -140,15 +133,7 @@ let
       # --- [PROVIDERS]
 
       autoUpdateProviders = true;
-      providerInstances = lib.mapAttrs (
-        _: instance:
-        instance
-        // {
-          enabled = true;
-          usageAccess = "allowed";
-        }
-      ) (lib.recursiveUpdate (instances host) (cliproxyapi.providers host));
-      secretProviders.onepassword = {
+      "secretProviders.onepassword" = {
         kind = "one_password";
         label = "1Password";
         config.account = secrets.account;
@@ -168,6 +153,16 @@ let
           target = peer.name;
         });
     }
+    // lib.mapAttrs' (
+      name: instance:
+      lib.nameValuePair "providerInstances.${name}" (
+        instance
+        // {
+          enabled = true;
+          usageAccess = "allowed";
+        }
+      )
+    ) (lib.recursiveUpdate (instances host) (cliproxyapi.providers host))
     // lib.optionalAttrs (host.class != "darwin") {
       disabledAgentMcpServers = desktopMcpServers;
     };

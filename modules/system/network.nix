@@ -3,6 +3,7 @@
   lib,
   mkDerived,
   self,
+  toolset,
   webPorts,
   ...
 }:
@@ -67,7 +68,7 @@ in
     github.owner = option types.str "bsamiee";
     chromeWebStore.publisherId = option types.str "ead12e33-919c-497e-b162-59d21db1294a";
     cloudflare = {
-      accountId = option types.str "e04239eae80b99670a656ccd11e546c8";
+      accountId = mkDerived types.str toolset.environment.CLOUDFLARE_ACCOUNT_ID;
       r2Endpoint = mkDerived types.str "https://${network.cloudflare.accountId}.r2.cloudflarestorage.com";
       buckets = option (types.attrsOf types.str) {
         nixCache = "nix-cache";

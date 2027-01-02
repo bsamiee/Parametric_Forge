@@ -41,14 +41,15 @@ let
     # --- [COMMAND]
 
     export NAVGAN=1 FLAKENV_CURRENT=true
-    ready=$(git rev-parse --git-path run-on-setup)
-    inputs=$(git ls-files --stage -- '*.lock' '*-lock.*' .config flake.nix | git hash-object --stdin)
+    ready=$(git rev-parse --path-format=absolute --git-path run-on-setup)
+    inputs=$directory:$(git ls-files --stage -- '*.lock' '*-lock.*' .config flake.nix ':(glob)**/package.json' pnpm-workspace.yaml ':(glob)**/pyproject.toml' ':(glob)**/.python-version' ':(glob)**/rust-toolchain.toml' | git hash-object --stdin)
+    cd "$checkout/$directory"
     [[ $(cat "$ready" 2>/dev/null) == "$inputs" ]] || {
+      rm -f -- "$ready"
       ${setupCheckout null} >&2 {held}>&-
       printf '%s\n' "$inputs" >"$ready"
     }
     git update-ref -d "$ref-base"
-    cd "$checkout/$directory"
     status=0
     caffeinate -i flakenv exec -- "$@" {held}>&- || status=$?
 

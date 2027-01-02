@@ -1,3 +1,7 @@
+{ toolset, ... }:
+let
+  inherit (toolset.tools.whisper-cli) flags models;
+in
 {
 
   # --- [WRAPPERS] -----------------------------------------------------------------------
@@ -10,18 +14,12 @@
       ...
     }:
     let
-      models = lib.mapAttrs (_: name: pkgs.fetchurl { inherit (manifest.pins.${name}) url hash; }) {
-        "-m" = "whisper-large-v3-turbo";
-        "-vm" = "whisper-vad";
-      };
+      assets = lib.mapAttrs (_: name: pkgs.fetchurl { inherit (manifest.pins.${name}) url hash; }) models;
     in
     {
       package = lib.mkDefault pkgs.whisper-cpp;
-      flags = models // {
-        "--language" = "auto";
-        "--vad" = true;
-      };
-      passthru.models = models;
+      flags = assets // flags;
+      passthru.models = assets;
     };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------

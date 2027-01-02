@@ -107,7 +107,7 @@ in
           sessionVars =
             config.home.sessionVariables |> lib.filterAttrs (_: v: v != null) |> lib.mapAttrs (_: renderValue);
           sessionVarNames = builtins.attrNames sessionVars;
-          literalSession = lib.filterAttrs (_: v: v != "" && !lib.hasInfix "$" v) sessionVars;
+          literalSession = lib.filterAttrs (_: v: !lib.hasInfix "$" v) sessionVars;
           inherit (config.local.shell) sessionStamp;
           linuxUserPath = lib.unique (
             [ xdg.binHome ] ++ lib.filter (p: !lib.hasInfix "$" p) config.home.sessionPath

@@ -835,12 +835,11 @@ async def indexed(r: Resolver, source: JsonSource | XmlSource | GitSource, /) ->
 async def huggingface(r: Resolver, source: HuggingFaceSource, old: Pin | None, /) -> Pin:
     """Pin a commit or the highest versioned filename with its LFS digest."""
     model = msgspec.json.decode(await r.content(f"https://huggingface.co/api/models/{source.repo}?blobs=true"), type=HuggingFaceModel)
-    ref = model.sha if source.file is not None else "main"
     files = (
         Candidate(version, {"": url}, {url: digest} if digest is not None else frozendict())
         for item in model.siblings
         if (version := model.sha if item.rfilename == source.file else hit[1] if source.file_regex and (hit := re.fullmatch(source.file_regex, item.rfilename)) else None)
-        for url in (f"https://huggingface.co/{source.repo}/resolve/{ref}/{item.rfilename}",)
+        for url in (f"https://huggingface.co/{source.repo}/resolve/{model.sha}/{item.rfilename}",)
         for digest in (valid_sri(item.lfs.get("sha256")) if item.lfs is not None else None,)
     )
     return await r.select(source, files, old)

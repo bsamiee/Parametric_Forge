@@ -75,6 +75,11 @@ in
           };
         };
 
+        systemd.services."home-manager-${config.local.host.user}" = lib.mkIf config.local.host.homeManager {
+          wants = [ "atuin.service" ];
+          after = [ "atuin.service" ];
+        };
+
         systemd.services.atuin = {
           environment = {
             RUST_LOG = "warn,atuin_server=info";
@@ -96,6 +101,7 @@ in
       {
         config,
         lib,
+        osConfig,
         pkgFor,
         pkgs,
         zshHasEditor,
@@ -214,7 +220,14 @@ in
               retention = "14d";
             };
             theme.name = theme.name;
-            sync_address = config.local.site.network.services.atuin.url;
+            sync_address =
+              let
+                server = osConfig.services.atuin or { };
+              in
+              if server.enable or false then
+                "http://${server.host}:${toString server.port}${server.path}"
+              else
+                config.local.site.network.services.atuin.url;
             security.sensitive_files =
               let
                 inherit (config.home) sessionVariables;

@@ -41,7 +41,7 @@ let
         else
           null;
       docker = config.virtualisation.docker.enable;
-      tailscaleServices = config.services.tailscale.serve.services;
+      tailscaleServices = lib.optionalAttrs config.services.tailscale.serve.enable config.services.tailscale.serve.services;
       userListeners =
         lib.optionalAttrs config.local.host.homeManager
           config.home-manager.users.${config.local.host.user}.local.listeners;
@@ -99,9 +99,9 @@ in
       inherit (network) domain chromeWebStore;
       cloudflare = { inherit (network.cloudflare) accountId buckets; };
       inherit (network.tailnet) serverTags;
-      tailscaleServices = lib.concatMapAttrs (
-        _: machine: lib.mapAttrs (_: service: lib.attrNames service.endpoints) machine.tailscaleServices
-      ) machines;
+      tailscaleServices = lib.zipAttrsWith (
+        _: services: lib.uniqueStrings (lib.concatMap (service: lib.attrNames service.endpoints) services)
+      ) (lib.catAttrs "tailscaleServices" (lib.attrValues machines));
       publicServices =
         network.services
         |> lib.mapAttrs' (

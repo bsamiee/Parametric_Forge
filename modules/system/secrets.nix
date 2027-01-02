@@ -108,18 +108,31 @@ in
 
   config.local.secrets = {
     inherit (toolset) vault;
-    refs = lib.mapAttrs (_: row: { session = true; } // row) toolset.credentials // {
-      NIX_CACHE_R2_ACCESS_KEY = {
-        item = "NIX_CACHE_R2";
-        field = "username";
+    refs =
+      lib.mapAttrs (
+        _: row:
+        row
+        // {
+          session =
+            platform:
+            let
+              scope = row.session or true;
+            in
+            if lib.isBool scope then scope else scope == platform.parsed.kernel.name;
+        }
+      ) toolset.credentials
+      // {
+        NIX_CACHE_R2_ACCESS_KEY = {
+          item = "NIX_CACHE_R2";
+          field = "username";
+        };
+        NIX_CACHE_R2_SECRET_KEY = {
+          item = "NIX_CACHE_R2";
+          field = "password";
+        };
+        NIX_CACHE_SIGNING_KEY = { };
+        NIKS3_TOKEN.field = "password";
       };
-      NIX_CACHE_R2_SECRET_KEY = {
-        item = "NIX_CACHE_R2";
-        field = "password";
-      };
-      NIX_CACHE_SIGNING_KEY = { };
-      NIKS3_TOKEN.field = "password";
-    };
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

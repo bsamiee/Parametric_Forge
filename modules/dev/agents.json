@@ -175,96 +175,86 @@
         "locked": true,
         "value": false
       },
-      "providerInstances": {
+      "providerInstances.antigravity_asghar": {
         "locked": true,
         "value": {
-          "antigravity_asghar": {
-            "displayName": "Asghar",
-            "driver": "antigravity",
-            "enabled": true,
-            "environment": [
-              {
-                "name": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
-                "sensitive": false,
-                "value": "1"
-              }
-            ],
-            "usageAccess": "allowed"
-          },
-          "antigravity_behyadehto": {
-            "displayName": "Behyadehto",
-            "driver": "antigravity",
-            "enabled": true,
-            "environment": [
-              {
-                "name": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
-                "sensitive": false,
-                "value": "1"
-              }
-            ],
-            "usageAccess": "allowed"
-          },
-          "antigravity_personal": {
-            "displayName": "Primary",
-            "driver": "antigravity",
-            "enabled": true,
-            "environment": [
-              {
-                "name": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
-                "sensitive": false,
-                "value": "1"
-              }
-            ],
-            "usageAccess": "allowed"
-          },
-          "claudeAgent": {
-            "driver": "claudeAgent",
-            "enabled": true,
-            "environment": [
-              {
-                "name": "ANTHROPIC_AUTH_TOKEN",
-                "sensitive": false,
-                "value": "cliproxyapi"
-              },
-              {
-                "name": "ANTHROPIC_BASE_URL",
-                "sensitive": false,
-                "value": "https://macbook.tailec0014.ts.net:8317"
-              },
-              {
-                "name": "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK",
-                "sensitive": false,
-                "value": "1"
-              }
-            ],
-            "usageAccess": "allowed"
-          },
-          "codex": {
-            "config": {
-              "launchArgs": "-c model_provider=cliproxyapi -c features.reasoning_effort_override=false",
-              "setupMode": "existing"
-            },
-            "driver": "codex",
-            "enabled": true,
-            "usageAccess": "allowed"
-          },
-          "cursor": {
-            "driver": "cursor",
-            "enabled": true,
-            "usageAccess": "allowed"
-          }
+          "displayName": "Asghar",
+          "driver": "antigravity",
+          "enabled": true,
+          "usageAccess": "allowed"
         }
       },
-      "secretProviders": {
+      "providerInstances.antigravity_behyadehto": {
         "locked": true,
         "value": {
-          "onepassword": {
-            "config": {
-              "account": "my.1password.com"
+          "displayName": "Behyadehto",
+          "driver": "antigravity",
+          "enabled": true,
+          "usageAccess": "allowed"
+        }
+      },
+      "providerInstances.antigravity_personal": {
+        "locked": true,
+        "value": {
+          "displayName": "Primary",
+          "driver": "antigravity",
+          "enabled": true,
+          "usageAccess": "allowed"
+        }
+      },
+      "providerInstances.claudeAgent": {
+        "locked": true,
+        "value": {
+          "driver": "claudeAgent",
+          "enabled": true,
+          "environment": [
+            {
+              "name": "ANTHROPIC_AUTH_TOKEN",
+              "sensitive": false,
+              "value": "cliproxyapi"
             },
-            "kind": "one_password",
-            "label": "1Password"
-          }
+            {
+              "name": "ANTHROPIC_BASE_URL",
+              "sensitive": false,
+              "value": "https://macbook.tailec0014.ts.net:8317"
+            },
+            {
+              "name": "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK",
+              "sensitive": false,
+              "value": "1"
+            }
+          ],
+          "usageAccess": "allowed"
+        }
+      },
+      "providerInstances.codex": {
+        "locked": true,
+        "value": {
+          "config": {
+            "launchArgs": "-c model_provider=cliproxyapi -c features.reasoning_effort_override=false",
+            "setupMode": "existing"
+          },
+          "driver": "codex",
+          "enabled": true,
+          "usageAccess": "allowed"
+        }
+      },
+      "providerInstances.cursor": {
+        "locked": true,
+        "value": {
+          "driver": "cursor",
+          "enabled": true,
+          "usageAccess": "allowed"
+        }
+      },
+      "secretProviders.onepassword": {
+        "locked": true,
+        "value": {
+          "config": {
+            "account": "my.1password.com"
+          },
+          "kind": "one_password",
+          "label": "1Password"
         }
       },
       "sidebarAutoSettleKeepPullRequests": {

@@ -72,8 +72,10 @@ def apply(environment: str, /) -> None:
     for name, target in settings["links"].items():
         link = home / name
         link.parent.mkdir(parents=True, exist_ok=True)
-        link.unlink(missing_ok=True)
-        link.symlink_to(target)
+        if link.is_symlink():
+            link.unlink()
+        if not link.exists():
+            link.symlink_to(target)
 
     service = settings["service"] | {"BASH_ENV": environment} | {name: os.environ[name] for name in settings["tokens"]}
     install(home / ".t3/service.env", "".join(f"{key}={value}\n" for key, value in service.items()))

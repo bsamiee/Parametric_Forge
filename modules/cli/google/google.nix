@@ -38,6 +38,8 @@ in
     }:
     let
       inherit (config.programs.onepassword-secrets) secretPaths;
+      macData = "${config.home.homeDirectory}/Library/Application Support";
+      gogDir = root: "${if pkgs.stdenv.hostPlatform.isDarwin then macData else root}/gogcli";
       socket = lib.head config.local.listeners.google;
       settings = (pkgs.formats.json { }).generate "google.json" {
         inherit (colab) model;
@@ -45,14 +47,7 @@ in
         active = "${config.xdg.stateHome}/colab/adc.json";
         idleMinutes = 60;
         accounts = lib.mapAttrs (name: account: {
-          services = [
-            "drive"
-          ]
-          ++ lib.optionals (account ? geminiKey) [
-            "colab"
-            "notebook"
-          ]
-          ++ lib.optional (name == toolset.environment.GOG_ACCOUNT) "docs";
+          inherit (account) services;
           adc = "${config.xdg.stateHome}/google/${name}/adc.json";
           gemini = lib.mapNullable (key: secretPaths.${secretName key}) (account.geminiKey or null);
         }) accounts;
@@ -132,14 +127,26 @@ in
       # --- [ACTIVATION]
 
       local.activationStamps.googleAccounts = {
+        key = builtins.toJSON {
+          inherit (toolset) google;
+          inherit (toolset.environment) GOG_KEYRING_BACKEND;
+          signin = ./signin.py;
+          login = ../login.jq;
+        };
         paths = map (name: secretPaths.${secretName name}) (
           googleCredentials ++ [ "GOG_KEYRING_PASSWORD" ]
         );
         existPaths =
-          map (name: "${config.xdg.stateHome}/google/${name}/adc.json") (lib.attrNames accounts)
+          lib.concatMap (name: [
+            "${config.xdg.stateHome}/google/${name}/adc.json"
+            "${config.xdg.configHome}/gcloud/configurations/config_${name}"
+          ]) (lib.attrNames accounts)
           ++ [
             "${config.xdg.configHome}/gcloud/active_config"
-            "${config.xdg.configHome}/gogcli/config.json"
+            "${config.xdg.configHome}/gcloud/application_default_credentials.json"
+            "${gogDir config.xdg.configHome}/config.json"
+            "${gogDir config.xdg.dataHome}/credentials.json"
+            "${gogDir config.xdg.dataHome}/keyring"
           ];
       };
       home.activation.googleAccounts = lib.hm.dag.entryAfter [ "retrieveOpnixSecrets" ] ''
@@ -148,7 +155,7 @@ in
         export GOG_KEYRING_PASSWORD="$(<${lib.escapeShellArg secretPaths.gogKeyringPassword})"
         ${lib.getExe pkgs.jq} ${cliLogin secretPaths googleCredentials} |
           ${lib.getExe pkgs.jq} .google |
-          run ${lib.getExe pkgs.local.python} ${./signin.py} ${../toolset.json}
+          run ${lib.getExe pkgs.local.python} ${./signin.py}
       '';
 
       # --- [COMPLETION]

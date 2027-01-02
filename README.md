@@ -161,7 +161,7 @@ devSandbox = {
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
 |  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                |
 
-The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packages, account names and 1Password references. Home Manager installs the Nix packages on all three Unix hosts. App modules own program settings and platform integrations. Windows setup consumes the guest package entries. On Debian x86-64, export `OP_SERVICE_ACCOUNT_TOKEN` from `op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token` for the first run and run [`modules/cli/converge`](modules/cli/converge) as the intended user. The command installs packages through apt, mise, npm and the repository's release pins, renders the reference template, then configures CLI accounts and agent settings. Start a new shell to use them. Rerun the command after changes. Project runtime secrets come from Doppler.
+The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packages, account names and 1Password references. Home Manager installs the Nix packages on all three Unix hosts. App modules own program settings and platform integrations. Windows setup consumes the guest package entries. On Debian 13 x86-64, export `OP_SERVICE_ACCOUNT_TOKEN` from `op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token` for the first run and run [`modules/cli/converge`](modules/cli/converge) as the intended user. The command installs packages through apt, mise, npm and the repository's release pins, renders the reference template, then configures CLI accounts and agent settings. Start a new shell to use them. Rerun the command after changes. Project runtime secrets come from Doppler.
 
 The media plugin uses the Higgsfield CLI from the shared manifest for MCP sign-in.
 
@@ -210,10 +210,10 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - Locked settings override the app and every project override, and T3 names Forge on each locked control
 - `local.t3.settings.<path>.value` sets a setting `t3 policy settings` lists, in a module for every machine or in a host row's `os` for one
 - `locked = false` turns a setting into a default the app can change, and `local.t3.limits` holds limits
-- T3 reads its policy when its server starts, so a change applies after `t3 service restart` or an update, which stops running agent turns
+- T3 reads policy at server startup. Let active work finish before `t3 service restart`. A restart interrupts running providers. [Automatic continuation](https://t3.codes/docs/updating#continue-threads-after-restarts) can start another turn in an eligible thread
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
-- T3 pulls repository projects automatically. Its asynchronous **Setup** enters the project shell on every host. The [shell builder](modules/dev/envs/shells.nix) supplies the same headless setup command to T3 and `run-on`. Local steps run at creation. When `dev-setup` links to Navgan, the first command that needs Boat prepares the worker. A project without setup has nothing to run
+- T3 pulls repository projects automatically. On Nix hosts its asynchronous **Setup** enters the project shell. The [shell builder](modules/dev/envs/shells.nix) supplies the same headless setup command to T3 and `run-on`. Local steps run at creation. When `dev-setup` links to Navgan, the first command that needs Boat prepares the worker. A project without setup has nothing to run
 - On hosts with `sandboxes`, **Release sandbox** runs `navgan release` at settle. Active commands keep their leases
 
 Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
@@ -231,7 +231,7 @@ Keep Xcode and the iOS runtime on the Mac and stay signed in to its desktop. Ope
 
 ### [02.3]-[CLIPROXYAPI]
 
-Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connection. Its T3 server uses loopback. Other servers use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) over HTTPS on port 8317. The server running the thread chooses the route, even when a phone starts the thread. On macOS the app owns the tunnel and the separate CLI lets T3 query it during [login](https://github.com/tailscale/tailscale/issues/21825).
+Keep the [proxy host](modules/dev/cliproxyapi.nix) awake on a residential connection. Its T3 server uses loopback. Other servers use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) over HTTPS on port 8317. The server running the thread chooses the route, even when a phone starts the thread. On macOS the app owns the tunnel and its bundled CLI runs with `TAILSCALE_BE_CLI=1` for headless sessions.
 
 Add accounts at `https://<host>:8317/management.html` with `op://Tokens/CLIPROXYAPI_MANAGEMENT_KEY/token`. For a terminal login on that host, run `cli-proxy-api -config ~/.cli-proxy-api/config.yaml` with `-claude-login` or `-codex-login`. Keep WebSockets and HTTP-to-WebSockets off on every Codex account. Both legs use streaming HTTP.
 
@@ -302,7 +302,7 @@ Set `sandboxes = { };` on a development host to install Navgan and enable linked
 
 - Waiting commands can request a worker when no ready or incoming worker can serve them
 - `spares` controls how many previously used secondary workers stay available to active checkouts
-- Navgan waits up to `acquire_wait_seconds` for a worker. Forge adds `startSeconds` to that wait when setting the agent command timeout
+- Navgan waits up to `acquire_wait_seconds` for a worker. Forge adds `commandSeconds` to that wait so a cold start leaves time for the command
 - Claude Code takes that wait as `BASH_DEFAULT_TIMEOUT_MS` and Codex as `background_terminal_max_timeout`
 - Antigravity has no setting for command time
 

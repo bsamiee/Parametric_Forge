@@ -17,9 +17,14 @@ let
     // {
       approval_policy = "never";
       sandbox_mode = "danger-full-access";
-      projects = lib.genAttrs (trustedDirs host user) (_: {
-        trust_level = "trusted";
-      });
+      projects =
+        lib.genAttrs
+          (map (path: if host.class == "windows" then lib.replaceStrings [ "/" ] [ "\\" ] path else path) (
+            trustedDirs host user
+          ))
+          (_: {
+            trust_level = "trusted";
+          });
       shell_environment_policy.set = environment;
     }
     // lib.optionalAttrs (host.sandboxes != null) {
@@ -140,7 +145,12 @@ in
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.dev =
-    { config, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       inherit (config.local) host user;
       home = config.home.homeDirectory;
@@ -152,10 +162,12 @@ in
     in
     {
       programs.claude-code.settings = settings;
-      home.file = lib.mapAttrs (name: target: {
-        source = config.lib.file.mkOutOfStoreSymlink target;
-        force = lib.hasSuffix ".md" name;
-      }) (links host user);
+      home.activation.agentLinks = lib.hm.dag.entryAfter [ "agentInstructions" "linkGeneration" ] (
+        lib.concatMapAttrsStringSep "\n" (name: target: ''
+          link=${lib.escapeShellArg "${home}/${name}"}
+          [[ -e $link || -L $link ]] || { run mkdir -p "''${link%/*}" && run ln -s ${lib.escapeShellArg target} "$link"; }
+        '') (links host user)
+      );
 
       # --- [CLEANERS]
 

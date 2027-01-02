@@ -24,6 +24,10 @@
             "nix": "boat",
             "pin": "boat"
         },
+        "btm": {
+            "mise": "bottom",
+            "server": "bottom"
+        },
         "cf": {
             "nix": "cf",
             "mise": "npm:cf",
@@ -51,8 +55,7 @@
         },
         "curl_chrome146": {
             "nix": "curl-impersonate",
-            "pin": "curl-impersonate",
-            "companion": "curl-impersonate"
+            "pin": "curl-impersonate"
         },
         "czkawka_cli": {
             "nix": "czkawka",
@@ -74,6 +77,11 @@
             "mise": "doppler",
             "windows": "Doppler.doppler"
         },
+        "dua": {
+            "nix": "dua",
+            "mise": "dua",
+            "server": "dua"
+        },
         "duckdb": {
             "mise": "duckdb",
             "windows": "main/duckdb"
@@ -82,6 +90,10 @@
             "nix": "wrapped.exiftool",
             "apt": "libimage-exiftool-perl",
             "windows": "main/exiftool"
+        },
+        "eza": {
+            "mise": "eza",
+            "server": "eza"
         },
         "fc-match": {
             "nix": "fontconfig",
@@ -163,7 +175,7 @@
         "higgsfield": {
             "nix": "higgsfield",
             "pin": "higgsfield",
-            "binary": "hf"
+            "rename": true
         },
         "hostinger": {
             "nix": "hostinger",
@@ -240,6 +252,9 @@
         },
         "node": {
             "mise": "node"
+        },
+        "notebooklm": {
+            "mise": "pypi:notebooklm-py[extras=headless]"
         },
         "ocrmypdf": {
             "nix": "ocrmypdf",
@@ -364,8 +379,7 @@
             "linux": true
         },
         "ssimulacra2": {
-            "nix": "ssimulacra2",
-            "mise": "github:libjxl/libjxl[asset_pattern=jxl-linux-x86_64-static-*.tar.gz,bin_path=tools]@0.11.1"
+            "nix": "ssimulacra2"
         },
         "starship": {
             "mise": "starship"
@@ -417,7 +431,15 @@
             "windows": "main/libvips"
         },
         "whisper-cli": {
-            "mise": "conda:whisper.cpp"
+            "mise": "github:ggml-org/whisper.cpp[asset_pattern=whisper-bin-ubuntu-x64.tar.gz]",
+            "models": {
+                "-m": "whisper-large-v3-turbo",
+                "-vm": "whisper-vad"
+            },
+            "flags": {
+                "--language": "auto",
+                "--vad": true
+            }
         },
         "wrangler": {
             "nix": "wrangler",
@@ -459,7 +481,6 @@
         "CARGO_REGISTRY_TOKEN": {},
         "CLIMICROSOFT365_ENTRAAPPID": {},
         "CLIMICROSOFT365_TENANT": {},
-        "CLOUDFLARE_ACCOUNT_ID": {},
         "CLOUDFLARE_API_TOKEN": {},
         "CODERABBIT_API_KEY": {},
         "CONTEXT7_API_KEY": {},
@@ -518,10 +539,12 @@
             "item": "TAILSCALE_OAUTH_CLIENT_SECRET"
         },
         "XCODES_PASSWORD": {
-            "item": "APPLE_ID_PASSWORD"
+            "item": "APPLE_ID_PASSWORD",
+            "session": "darwin"
         },
         "XCODES_USERNAME": {
-            "item": "APPLE_ID"
+            "item": "APPLE_ID",
+            "session": "darwin"
         }
     },
     "exports": {
@@ -532,6 +555,9 @@
         "AWS_CLI_SESSION_ID_DISABLED": "true",
         "AWS_PAGER": "",
         "AWS_REGION": "us-east-1",
+        "BOAT_NO_UPDATE": "1",
+        "CF_SEND_TELEMETRY": "false",
+        "CLOUDFLARE_ACCOUNT_ID": "e04239eae80b99670a656ccd11e546c8",
         "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
         "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
         "CODERABBIT_CLI_DISABLE_AUTO_UPDATE": "true",
@@ -552,39 +578,45 @@
         "OFFICECLI_SKIP_UPDATE": "1",
         "OP_FORMAT": "json",
         "OP_ISO_TIMESTAMPS": "true",
-        "TSCLI_OUTPUT": "json",
         "PULUMI_DISABLE_HINTS": "true",
         "PULUMI_HIDE_NOTIFICATIONS": "true",
         "PULUMI_SKIP_UPDATE_CHECK": "true",
-        "CF_SEND_TELEMETRY": "false",
+        "TSCLI_OUTPUT": "json",
         "WRANGLER_SEND_METRICS": "false"
     },
     "google": {
+        "defaultConfiguration": "personal",
         "accounts": {
             "personal": {
                 "email": "b.samiee93@gmail.com",
                 "project": "workspace-mcp-500605",
                 "displayName": "Primary",
-                "geminiKey": "GEMINI_API_KEY"
+                "geminiKey": "GEMINI_API_KEY",
+                "services": ["drive", "colab", "notebook", "docs"]
             },
             "behyadehto": {
                 "email": "behyadehto@gmail.com",
                 "project": "gen-lang-client-0958851691",
                 "displayName": "Behyadehto",
-                "geminiKey": "GEMINI_API_KEY_BEHYADEHTO"
+                "geminiKey": "GEMINI_API_KEY_BEHYADEHTO",
+                "services": ["drive", "colab", "notebook"]
             },
             "asghar": {
                 "email": "asghar.samiee93@gmail.com",
                 "project": "gen-lang-client-0468584865",
                 "displayName": "Asghar",
-                "geminiKey": "GEMINI_API_KEY_ASGHAR"
+                "geminiKey": "GEMINI_API_KEY_ASGHAR",
+                "services": ["drive", "colab", "notebook"]
             },
             "work": {
                 "email": "b.samiee@mzn-group.com",
-                "project": "mzn-workspace-gam"
+                "project": "mzn-workspace-gam",
+                "delegated": true,
+                "services": ["drive"]
             },
             "work-info": {
-                "email": "info@mzn-group.com"
+                "email": "info@mzn-group.com",
+                "delegated": true
             }
         }
     }

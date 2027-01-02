@@ -60,7 +60,6 @@ in
           )
           ++ [
             pkgs._7zz-rar
-            pkgs.dua
             pkgs.xdg-ninja
             pkgs.cfspeedtest
             pkgs.grpcurl

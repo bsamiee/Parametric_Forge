@@ -486,7 +486,6 @@ in
             mkdir -p $out/files $out/fonts $out/Win11Debloat
             cp ${./setup.ps1} $out/setup.ps1
             cp ${../cli/google/signin.py} $out/signin.py
-            cp ${../cli/toolset.json} $out/toolset.json
             cp ${json.generate "setup.json" setup} $out/setup.json
             cp ${json.generate "debloat.json" debloat} $out/debloat.json
             cp ${pkgs.fetchurl { inherit (manifest.pins.scoop-installer) url hash; }} $out/scoop-install.ps1
@@ -514,10 +513,9 @@ in
                 "exit /b 0"
                 ":apply"
                 "for /d %%f in (%here%folders\\*) do call :publish %%~nxf || exit /b 1"
-                "winget configure --file %here%configuration.winget --accept-configuration-agreements --disable-interactivity"
-                "set configured=%errorlevel%"
+                "winget configure --file %here%configuration.winget --accept-configuration-agreements --disable-interactivity || exit /b"
                 "taskkill /f ${lib.concatMapStringsSep " " (exe: "/im ${exe}") powertoys.processes} >nul 2>&1"
-                "pwsh -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1 -Configured %configured%"
+                "pwsh -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1"
               ]
             } $out/setup.cmd
             cp ${fonts}/share/fonts/truetype/* ${fonts}/share/windows/fonts.json $out/fonts/
@@ -539,7 +537,7 @@ in
               | ($managers[$row] // error("${share}: no manager for toolchain row \($row)")) as $choices
               | (.value | arrays[], strings, nulls) as $version
               | (($choices.prerelease | select(. != null and (($version // "") | contains("-")))) // ($choices | del(.prerelease)) | to_entries[0]) as {key: $manager, value: $pattern}
-              | {$manager, id: ($pattern | sub("\\{major\\}"; ($version // "") | split(".")[0])), $version}]
+              | {$row, $manager, id: ($pattern | sub("\\{major\\}"; ($version // "") | split(".")[0])), $version}]
           '';
           shares = pkgs.writeText "shares.jq" ''
             .[0] as $vm
@@ -576,7 +574,8 @@ in
                 properties: {keyPath: ${builtins.toJSON environmentKey}, valueName: .key, valueData: {String: (.value | placed)}}}]
             | .resources += $packages.scoop.units + [$apps | select(length > 0) | $packages.scoop.apps]
             | .resources += [$rows[] | . as $row | $packages.tools[.manager] // empty
-                | (.. | strings) |= (gsub("\\{id\\}"; $row.id) | gsub("\\{version\\}"; $row.version) | gsub("\\{sources\\}"; $sources)) | .dependsOn += [$winget[].id]]
+                | (.. | strings) |= (gsub("\\{id\\}"; $row.id) | gsub("\\{version\\}"; $row.version) | gsub("\\{sources\\}"; $sources))
+                | .dependsOn += [$rows[] | select(.row == $row.manager) | if .manager == "winget" then .id else "\(.manager)/\(.id)" end]]
             | (.resources[] | .. | strings) |= gsub("\\{drive\\}"; $guest.drive)
             | (.resources[] | select(.type == "Microsoft.DSC.Transitional/PowerShellScript") | .dependsOn) += ["${pwsh.name}"]
             | .resources |= unique_by(.name)
@@ -589,7 +588,9 @@ in
             | (.configuration | tojson), (.scoopfile | tojson)
           '';
           atuinOwner = config.local.site.network.github.owner;
-          session = lib.attrNames (lib.filterAttrs (_: spec: spec.session or true) toolset.credentials);
+          session = lib.attrNames (
+            lib.filterAttrs (_: spec: (spec.session or true) == true) toolset.credentials
+          );
           credentials = pkgs.writeText "${share}-credentials.tpl" (
             injectBundle (
               [
@@ -705,10 +706,9 @@ in
               \$ErrorActionPreference = 'Stop'
               \$volume = Get-Volume -FileSystemLabel '${vm.devDrive.label}' -ErrorAction Ignore | Where-Object DriveLetter | Select-Object -First 1
               if (-not \$volume) {
-                \$disk = Get-Disk | Where-Object { -not \$_.IsBoot -and \$_.Size -eq ${toString vm.devDrive.sizeMiB}MB } | Sort-Object { \$_.PartitionStyle -ne 'RAW' } | Select-Object -First 1
-                if (-not \$disk) { throw 'No ${toString vm.devDrive.sizeMiB} MiB disk and no volume labeled ${vm.devDrive.label} for the Dev Drive' }
-                \$null = \$disk | Where-Object PartitionStyle -EQ RAW | Initialize-Disk -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -AssignDriveLetter | Format-Volume -DevDrive -NewFileSystemLabel '${vm.devDrive.label}' -Confirm:\$false
-                \$volume = \$disk | Get-Partition | Where-Object DriveLetter | Get-Volume | Select-Object -First 1
+                \$disk = @(Get-Disk | Where-Object { -not \$_.IsBoot -and \$_.PartitionStyle -eq 'RAW' -and \$_.Size -eq ${toString vm.devDrive.sizeMiB}MB })
+                if (\$disk.Count -ne 1) { throw 'Expected one uninitialized ${toString vm.devDrive.sizeMiB} MiB disk for ${vm.devDrive.label}' }
+                \$volume = \$disk | Initialize-Disk -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -AssignDriveLetter | Format-Volume -DevDrive -NewFileSystemLabel '${vm.devDrive.label}' -Confirm:\$false
               }
               if (-not \$volume) { throw \"Disk \$(\$disk.Number) has no volume with a drive letter for the Dev Drive\" }
               if (\$volume.FileSystem -eq 'ReFS') { \$null = fsutil.exe devdrv trust \"\$(\$volume.DriveLetter):\" }
@@ -765,7 +765,12 @@ in
 
             jq ${
               cliLogin config.programs.onepassword-secrets.secretPaths (
-                googleCredentials ++ [ "AGENT_INSTRUCTIONS" ] ++ session
+                googleCredentials
+                ++ [
+                  "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS"
+                  "AGENT_INSTRUCTIONS"
+                ]
+                ++ session
               )
             } >"$stage/login.json"
 

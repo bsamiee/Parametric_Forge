@@ -262,7 +262,8 @@ in
           locks = [
             "pnpm-lock.yaml"
             "pnpm-workspace.yaml"
-            "package.json"
+            ":(glob)**/package.json"
+            ":(glob)**/*.patch"
           ];
           programs = [
             "npx"
@@ -385,6 +386,8 @@ in
             map path [
               "uv.lock"
               "pyproject.toml"
+              ".python-version"
+              "uv.toml"
             ]
             ++ map (member: ":(glob)${manifest member}") (workspace.members or [ ])
             ++ map (exclude: ":(exclude)${manifest exclude}") (workspace.exclude or [ ]);

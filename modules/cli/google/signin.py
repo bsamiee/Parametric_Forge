@@ -19,10 +19,9 @@ def write(path: Path, value: str, /) -> None:
     Path(output.name).replace(path)
 
 
-def signin(manifest: Path, /) -> None:
-    settings = json.loads(manifest.read_bytes())
+def signin() -> None:
     login = json.load(sys.stdin)
-    grants = login["accounts"]
+    grants = login["grants"]
     home = Path.home()
     state = Path(os.environ.get("XDG_STATE_HOME", home / ".local/state")) / "google"
     cloud = Path(os.environ.get("CLOUDSDK_CONFIG", Path(os.environ.get("APPDATA", home / ".config")) / "gcloud"))
@@ -32,7 +31,15 @@ def signin(manifest: Path, /) -> None:
         subprocess.run(["gog", "auth", *args, "--no-input", "--force"], input=json.dumps(data), text=True, stdout=subprocess.DEVNULL, check=True)
 
     gog("credentials", "set", "-", data={"installed": {key: login[key].strip() for key in ("client_id", "client_secret")}})
-    for name, profile in settings["google"]["accounts"].items():
+    if login["gamClient"]:
+        gam = Path(os.environ.get("GAMCFGDIR", home / ".gam"))
+        write(gam / "client_secrets.json", login["gamClient"])
+        write(gam / "oauth2service.json", json.dumps(login["workspace"]))
+
+    default = login["defaultConfiguration"]
+    application = cloud / "application_default_credentials.json"
+    managed = not application.exists() or any(application.read_bytes() == path.read_bytes() for path in state.glob("*/adc.json"))
+    for name, profile in login["accounts"].items():
         email = profile["email"]
         if "project" in profile:
             adc = state / name / "adc.json"
@@ -44,22 +51,22 @@ def signin(manifest: Path, /) -> None:
             config.read_dict({"core": {"account": email, "project": profile["project"]}, "auth": {"credential_file_override": str(adc)}})
             with path.open("w", encoding="utf-8") as stream:
                 config.write(stream)
-        if name in grants["gog"]:
-            gog("tokens", "import", "-", data=grants["gog"][name])
-        else:
+        if profile.get("delegated"):
             gog("service-account", "set", email, "--key-stdin", "--keyring", data=login["workspace"])
+        else:
+            gog("tokens", "import", "-", data=grants["gog"][name])
         gog("alias", "set", name, email)
 
-    default = settings["environment"]["GOG_ACCOUNT"]
-    active = cloud / "active_config"
-    if not active.exists() or active.read_text(encoding="utf-8").strip() == "default":
-        write(active, default)
-    application = cloud / "application_default_credentials.json"
-    if not application.exists():
+    if managed:
         write(application, json.dumps(grants["adc"][default]))
+    active = cloud / "active_config"
+    initial = RawConfigParser()
+    initial.read(cloud / "configurations/config_default", encoding="utf-8")
+    if not active.exists() or (active.read_text().strip() == "default" and not initial.sections()):
+        write(active, default)
 
 
 if __name__ == "__main__":
-    signin(Path(sys.argv[1]))
+    signin()
 
 __all__ = ()
