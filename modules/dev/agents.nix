@@ -128,7 +128,7 @@ in
           ]
           ''
             source ${lib.escapeShellArg config.local.secrets.sessionFile}
-            run ${lib.getExe python} ${./agents.py} --plugins ${../hosts/site.toml} ${lib.escapeShellArg host.devRoot}
+            run ${lib.getExe python} ${./agents.py} --plugins ${../hosts/site.toml} ${lib.escapeShellArg host.devRoot} ${host.class}
           '';
 
       # --- [CLEANERS]

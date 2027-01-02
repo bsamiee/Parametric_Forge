@@ -49,10 +49,6 @@ let
     host: navgan:
     let
       settings = locked: lib.mapAttrs (_: value: { inherit value locked; });
-      supported = {
-        darwin = host.class == "darwin";
-        workstation = host.class == "darwin";
-      };
     in
     settings true (
       site.t3.locked
@@ -90,7 +86,7 @@ let
         environmentName = host.name;
         disabledAgentMcpServers =
           site.agents.mcp.requires
-          |> lib.filterAttrs (capability: _: !supported.${capability})
+          |> lib.filterAttrs (capability: _: !lib.elem host.class site.capabilities.${capability})
           |> lib.attrValues
           |> lib.concatLists
           |> map (server: "plugin:${server}");

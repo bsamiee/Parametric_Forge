@@ -8,6 +8,11 @@ windows.system = "aarch64-windows"
 windows.guest = { cores = 4, memory = 8192, disk = 131072 }
 windows.dockerHost = "ogden"
 
+[capabilities]
+darwin = ["darwin"]
+services = ["darwin", "nixos", "windows"]
+workstation = ["darwin", "windows"]
+
 [user]
 name = "bardiasamiee"
 fullName = "Bardia Samiee"
@@ -124,6 +129,7 @@ cleanupPeriodDays = 1
 
 [agents.mcp.requires]
 darwin = ["adobe:atelier", "media:voicebox", "tool:parallels", "tool:rasad", "tool:raycast"]
+services = ["search:colab", "search:googleDeveloperDocs", "search:notebook", "terminal:atuin", "tool:aws-mcp", "tool:drive"]
 workstation = ["blender:blender", "blender:mcp-for-blender", "cpp:unreal-mcp", "rhino:rhino-mcp-platform"]
 
 # --- [TRUST] ----------------------------------------------------------------------------

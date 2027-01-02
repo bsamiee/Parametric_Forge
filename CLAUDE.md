@@ -31,6 +31,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 - Derive OS, Home Manager, SSH, and inventory data from the resolved host. [Hosts](modules/hosts/hosts.nix)
 - Declare each socket under `local.listeners` with its address, port, transport and public reachability. [Network](modules/system/network.nix)
 - Derive client endpoints and Traefik routes from the effective service configuration
+- List host classes and Debian hostnames under `capabilities`, and MCP servers under `agents.mcp.requires`. [Site](modules/hosts/site.toml)
 - Keep app identity and installation in the [catalog](modules/macos/catalog.nix). Put app policy in its native module or supported interface
 - Keep personal and account-synced preferences editable. Seed defaults once when required and preserve existing profiles and later edits
 - Name files for their subject. Keep product identifiers in the data rows consumed by reusable code

@@ -19,11 +19,13 @@ elevate=()
 (( EUID == 0 )) || elevate=(sudo)
 apt=("${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -qq)
 "${apt[@]}" update
-"${apt[@]}" install -y --no-install-recommends ca-certificates curl jq
+"${apt[@]}" install -y --no-install-recommends ca-certificates curl jq python3
+mapfile -t services < <(python3 -c 'import json, sys, tomllib; json.dump(tomllib.load(sys.stdin.buffer), sys.stdout)' < ../hosts/site.toml |
+    jq -r --arg host "$(uname -n)" 'select(.capabilities.services | index($host)) | "google serve", "mcp-muxer --listen 127.0.0.1:7492"')
 jq -r '[.tools[].apt // empty] - ["jq"] | unique[]' toolset.json > "$tmp/apt"
 touch "$state/apt"
 mapfile -t packages < <(cat "$tmp/apt"; LC_ALL=C comm -23 "$state/apt" "$tmp/apt" | sed 's/$/-/')
-"${apt[@]}" install -y --no-install-recommends python3 python3-tomli-w unzip xz-utils zstd default-jre-headless dbus-user-session "${packages[@]}"
+"${apt[@]}" install -y --no-install-recommends python3-tomli-w unzip xz-utils zstd default-jre-headless ${services:+dbus-user-session} "${packages[@]}"
 mv "$tmp/apt" "$state/apt"
 
 # --- [MISE] -----------------------------------------------------------------------------
@@ -130,10 +132,9 @@ done
 
 # --- [USER_SERVICES] --------------------------------------------------------------------
 
-units=$config/systemd/user
-mkdir -p "$units"
-for command in 'google serve' 'mcp-muxer --listen 127.0.0.1:7492'; do
-    cat > "$units/${command%% *}.service" <<UNIT
+for command in "${services[@]}"; do
+    unit=${command%% *}.service
+    install -Dm644 /dev/stdin "$config/systemd/user/$unit" <<UNIT
 [Service]
 Environment="BASH_ENV=$session"
 ExecStart=/bin/bash -c 'exec $command'
@@ -143,8 +144,8 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 UNIT
+    "${elevate[@]}" loginctl enable-linger "$(id -un)"
+    "${elevate[@]}" systemctl start "user@$UID.service"
+    XDG_RUNTIME_DIR="/run/user/$UID" systemctl --user enable "$unit"
+    XDG_RUNTIME_DIR="/run/user/$UID" systemctl --user restart "$unit"
 done
-"${elevate[@]}" loginctl enable-linger "$(id -un)"
-export XDG_RUNTIME_DIR="/run/user/$UID"
-systemctl --user enable google.service mcp-muxer.service
-systemctl --user restart google.service mcp-muxer.service

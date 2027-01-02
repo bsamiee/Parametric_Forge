@@ -8,6 +8,7 @@ import json
 from math import ceil
 import os
 from pathlib import Path
+import platform
 import shlex
 import shutil
 from socket import gethostname
@@ -25,7 +26,7 @@ if sys.platform == "win32":
 # --- [T3] -------------------------------------------------------------------------------
 
 
-def policy(site: dict[str, Any], accounts: dict[str, dict[str, str]], root: Path, hostname: str, endpoint: str, /) -> dict[str, Any]:
+def policy(site: dict[str, Any], host: str, accounts: dict[str, dict[str, str]], root: Path, hostname: str, endpoint: str, /) -> dict[str, Any]:
     t3, workspace, proxy = site["t3"], site["workspace"], site["proxy"]
     organization = workspace["flakeRepository"]
     driver, instances = t3["googleDriver"], t3["instances"]
@@ -51,8 +52,8 @@ def policy(site: dict[str, Any], accounts: dict[str, dict[str, str]], root: Path
     )
     defaults = t3["defaults"] | {
         "environmentName": hostname,
-        "deviceHosts": [t3["device"] | dict.fromkeys(("id", "label", "target"), name) for name, host in site["hosts"].items() if host["system"].endswith("-darwin") and name != hostname],
-        "disabledAgentMcpServers": [f"plugin:{key}" for key in disabled_servers(site["agents"], sys.platform)],
+        "deviceHosts": [t3["device"] | dict.fromkeys(("id", "label", "target"), name) for name, row in site["hosts"].items() if row["system"].endswith("-darwin") and name != hostname],
+        "disabledAgentMcpServers": [f"plugin:{key}" for key in disabled_servers(site, host)],
     }
     return {
         "schemaVersion": t3["schemaVersion"],
@@ -92,9 +93,8 @@ def workspace_paths(root: Path, repos: dict[str, Any], /) -> list[str]:
 # --- [MCP] ------------------------------------------------------------------------------
 
 
-def disabled_servers(agents: dict[str, Any], platform: str, /) -> list[str]:
-    supported = {"darwin": platform == "darwin", "workstation": platform in {"darwin", "win32"}}
-    return [key for capability, keys in agents["mcp"]["requires"].items() if not supported[capability] for key in keys]
+def disabled_servers(site: dict[str, Any], host: str, /) -> list[str]:
+    return [key for capability, keys in site["agents"]["mcp"]["requires"].items() if host not in site["capabilities"][capability] for key in keys]
 
 
 def transports(server: dict[str, Any], /) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -158,11 +158,11 @@ def write_marketplace(home: Path, checkout: Path, marketplace: dict[str, Any], m
     write(config, codex | {"marketplaces": markets, "plugins": other(installed) | {key: plugin(key, owner) for key, owner in plugins.items()}})
 
 
-def project(site: dict[str, Any], home: Path, root: Path, /) -> Path:
+def project(site: dict[str, Any], host: str, home: Path, root: Path, /) -> Path:
     agents, repos = site["agents"], site["workspace"]["repositories"]
     checkout, directory = next((root / name, repo["sharedPlugins"]) for name, repo in repos.items() if "sharedPlugins" in repo)
     shared = checkout / directory
-    disabled = disabled_servers(agents, sys.platform)
+    disabled = disabled_servers(site, host)
     managed = {key for keys in agents["mcp"]["requires"].values() for key in keys}
 
     def exclusions(previous: list[str], names: dict[str, str]) -> list[str]:
@@ -199,7 +199,7 @@ def project(site: dict[str, Any], home: Path, root: Path, /) -> Path:
 # --- [USER] -----------------------------------------------------------------------------
 
 
-def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: str, /) -> None:
+def apply_user(site: dict[str, Any], host: str, home: Path, root: Path, instructions_text: str, /) -> None:
     agents, repos = site["agents"], site["workspace"]["repositories"]
     paths = workspace_paths(root, repos)
     for rule in agents["trust"].values():
@@ -209,7 +209,7 @@ def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: 
     instructions = home / agents["instructions"]
     if not instructions.exists():
         install(instructions, instructions_text.rstrip("\r\n") + "\n")
-    shared = project(site, home, root)
+    shared = project(site, host, home, root)
     links = {home / name: (instructions, False) for name in agents["links"]} | {home / agents["cursorPlugins"]: (shared, True)}
     for link, (target, directory) in links.items():
         link.parent.mkdir(parents=True, exist_ok=True)
@@ -235,7 +235,7 @@ def publish(codex: str, claude: str, t3: str, /) -> None:
             subprocess.run([*elevate, "install", "-Dm644", "/dev/stdin", path], input=content, text=True, check=True)
 
 
-def apply(root: Path | None, environment: dict[str, str], shell: dict[str, str], /) -> None:
+def apply(host: str, root: Path | None, environment: dict[str, str], shell: dict[str, str], /) -> None:
     home = Path.home()
     accounts = json.load(sys.stdin)
     site = read(Path(__file__).parents[1] / "hosts/site.toml")
@@ -253,11 +253,11 @@ def apply(root: Path | None, environment: dict[str, str], shell: dict[str, str],
         "env": agents["claude"]["env"] | environment | shell,
         "extraKnownMarketplaces": {repo["marketplace"]: {"source": {"source": "directory", "path": str(root / name)}} for name, repo in repos.items() if "marketplace" in repo},
     }
-    publish(tomli_w.dumps(codex), json.dumps(agents["managed"], indent=2), json.dumps(policy(site, accounts, root, gethostname(), endpoint), indent=2))
+    publish(tomli_w.dumps(codex), json.dumps(agents["managed"], indent=2), json.dumps(policy(site, host, accounts, root, gethostname(), endpoint), indent=2))
 
     settings = home / ".claude/settings.json"
     write(settings, merged(read(settings), claude))
-    apply_user(site, home, root, os.environ["AGENT_INSTRUCTIONS"])
+    apply_user(site, host, home, root, os.environ["AGENT_INSTRUCTIONS"])
 
     if sys.platform != "win32":
         service = t3["service"] | environment | {name: os.environ[name] for name in t3["tokens"]}
@@ -266,12 +266,12 @@ def apply(root: Path | None, environment: dict[str, str], shell: dict[str, str],
 
 if __name__ == "__main__":
     match sys.argv[1:]:
-        case ["--plugins", site_path, dev_root]:
-            project(read(Path(site_path)), Path.home(), Path(dev_root))
+        case ["--plugins", site_path, dev_root, host]:
+            project(read(Path(site_path)), host, Path.home(), Path(dev_root))
         case ["--root", dev_root]:
-            apply(Path(dev_root), {}, {})
+            apply(platform.system().lower(), Path(dev_root), {}, {})
         case [session, shell]:
-            apply(None, {"BASH_ENV": session}, {"CLAUDE_CODE_SHELL": shell})
+            apply(gethostname(), None, {"BASH_ENV": session}, {"CLAUDE_CODE_SHELL": shell})
         case _:
             raise SystemExit(2)
 
