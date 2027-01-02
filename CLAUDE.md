@@ -96,7 +96,7 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Keep toolchain inputs with the tool that reads them
 - Use `redeploy switch` for this host, named hosts for a subset and `--all` for the fleet
 - Use `redeploy boot HOST` to stage NixOS for a later boot
-- Keep upgrades and `redeploy pins` explicit; `nh-clean` and `redeploy-clean` run daily
+- Keep upgrades, `redeploy pins` and maintenance explicit
 - Keep daemon settings and `flake.lib.ciNixConf` in the Nix module. Derive remote builders from declared capabilities. [Nix](modules/system/nix.nix)
 - Inspect the effective daemon and worker configuration when changing build behavior
 - Keep cache and GitHub credentials out of the store, source, and general session environment. [Secrets](modules/system/secrets.nix)
