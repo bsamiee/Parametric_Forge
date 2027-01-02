@@ -403,6 +403,13 @@ let
         dontPatchELF = true;
       };
     sqlean = library;
+    t3code =
+      row:
+      bundle { libs = [ final.vulkan-loader ]; } row
+      // {
+        dontStrip = true;
+        postInstall = lib.optionalString isLinux ''rm -rf "$out"/opt/t3code/node_modules/@koromix/*/musl_*'';
+      };
     swift-toolchain =
       row:
       {

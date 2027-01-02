@@ -156,9 +156,9 @@ $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEac
 
 $setup.clean.Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
 
-Write-ChangedText $ledger (@{
+Write-ChangedText "$ledger.pending" (@{
     configurationRevision = $setup.configurationRevision
     resources = $document
     files = @($setup.files.Keys)
 } | ConvertTo-Json -Depth 16)
-exit [int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success)
+exit ([int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success))

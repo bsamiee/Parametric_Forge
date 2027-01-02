@@ -1015,6 +1015,23 @@
         },
         "version": "6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-11-a"
     },
+    "t3code": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-oTq+mIKkPAjcxxRKyeDsKoRBHJfl8bcw2/vqyDRZfVs=",
+                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270101.7146/t3-0.1.19-nightly.20270101.7146-darwin-arm64.tar.gz"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-gAOOJAw8TzUGnABNfEQBmvQB/iqA8CQ3VuBBuqSORH8=",
+                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270101.7146/t3-0.1.19-nightly.20270101.7146-linux-arm64.tar.gz"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-Ef1TUFMWUQ7qlypG1m6/f8plJbzGyKNkqnbBBNAipLk=",
+                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270101.7146/t3-0.1.19-nightly.20270101.7146-linux-x64.tar.gz"
+            }
+        },
+        "version": "0.1.19-nightly.20270101.7146"
+    },
     "traefik": {
         "assets": {
             "aarch64-linux": {

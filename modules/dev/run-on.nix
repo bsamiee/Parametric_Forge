@@ -46,7 +46,7 @@ let
     cd "$checkout/$directory"
     [[ $(cat "$ready" 2>/dev/null) == "$inputs" ]] || {
       rm -f -- "$ready"
-      ${setupCheckout null} >&2 {held}>&-
+      ${setupCheckout { }} >&2 {held}>&-
       printf '%s\n' "$inputs" >"$ready"
     }
     git update-ref -d "$ref-base"

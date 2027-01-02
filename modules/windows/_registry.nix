@@ -3,6 +3,7 @@
   config,
   environmentKey,
   packageRoot,
+  t3,
   tailnetPolicy,
   vm,
   paths,
@@ -79,6 +80,9 @@
   "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem".LongPathsEnabled = 1;
   "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo".Enabled = 3;
   "HKLM\\SOFTWARE\\OpenSSH".DefaultShell = pwsh.exe;
+  "HKLM\\SOFTWARE\\Policies\\T3Tools\\T3Code".Policy = builtins.toJSON (
+    t3.policy row config.local.user
+  );
   "HKLM\\SOFTWARE\\Policies\\Tailscale" = tailnetPolicy // {
     UnattendedMode = "always";
     OnboardingFlow = "hide";

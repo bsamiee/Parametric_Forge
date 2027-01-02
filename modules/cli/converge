@@ -10,7 +10,7 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/cli
 bin=$state/bin
 shims=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims
 export PATH="$bin:$shims:$HOME/.local/bin:$PATH"
-mkdir -p "$bin" "$HOME/.local/bin"
+mkdir -p "$bin" "$state/lib/node_modules" "$HOME/.local/bin"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 elevate=()
@@ -18,8 +18,14 @@ elevate=()
 apt=("${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -qq)
 "${apt[@]}" update
 "${apt[@]}" install -y --no-install-recommends ca-certificates curl jq
-mapfile -t packages < <(jq -r '[.tools[].apt // empty] - ["jq"] | unique[]' toolset.json)
+jq -r '[.tools[].apt // empty] - ["jq"] | unique[]' toolset.json > "$tmp/apt"
+touch "$state/apt"
+mapfile -t packages < <(cat "$tmp/apt"; LC_ALL=C comm -23 "$state/apt" "$tmp/apt" | sed 's/$/-/')
 "${apt[@]}" install -y --no-install-recommends python3 python3-tomli-w unzip xz-utils zstd default-jre-headless "${packages[@]}"
+mv "$tmp/apt" "$state/apt"
+
+# --- [MISE] -----------------------------------------------------------------------------
+
 command -v mise >/dev/null || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
 jq -r --slurpfile pins ../packages/pins.json '
     (.tools[].mise // empty),
@@ -29,47 +35,69 @@ jq -r --slurpfile pins ../packages/pins.json '
     | (if .value.rename then ",rename_exe=\(.key)" elif $url | endswith(".tar.gz") then "" else ",bin=\(.key)" end) as $options
     | "http:\(.key)[url=\($url)\($options)]@\($release.version)")
 ' toolset.json > "$tmp/tools"
-mapfile -t tools < "$tmp/tools"
-mise use --yes --path "$tmp/cli.toml" "${tools[@]}"
-install -Dm644 "$tmp/cli.toml" "${MISE_CONFIG_DIR:-$config/mise}/conf.d/cli.toml"
+fragment=${MISE_CONFIG_DIR:-$config/mise}/conf.d/cli.toml
+mise ls --global --json | jq -r --arg file "$fragment" 'to_entries[] | select(any(.value[]; .source.path == $file)) | .key' > "$tmp/previous"
+touch "$tmp/cli.toml"
+xargs -r -d '\n' mise use --yes --path "$tmp/cli.toml" < "$tmp/tools"
+install -Dm644 "$tmp/cli.toml" "$fragment"
+xargs -r -d '\n' mise prune --yes --tools < "$tmp/previous"
 mise reshim
-mapfile -t npm < <(jq -r '.tools[].npm // empty' toolset.json)
-npm install --prefix "$state" --global "${npm[@]}"
+
+# --- [NPM] ------------------------------------------------------------------------------
+
+npm ls --prefix "$state" --global --depth=0 --json | jq -r --slurpfile manifest toolset.json '
+    ((.dependencies // {}) | keys) - [$manifest[0].tools[].npm // empty | sub("@[^@/]+$"; "")] | .[]
+' | xargs -r -d '\n' npm uninstall --prefix "$state" --global --
+jq -r '.tools[].npm // empty' toolset.json | xargs -r -d '\n' npm install --prefix "$state" --global --
 
 # --- [MEDIA] ----------------------------------------------------------------------------
 
+touch "$state/media"
+mkdir "$tmp/bin"
 while read -r name script; do
-    { printf '#!/usr/bin/env python3\n'; sed 's/@ffmpeg@/ffmpeg/g' "../$script"; } > "$bin/$name"
-    chmod +x "$bin/$name"
+    { printf '#!/usr/bin/env python3\n'; sed 's/@ffmpeg@/ffmpeg/g' "../$script"; } > "$tmp/bin/$name"
 done < <(jq -r '.tools | to_entries[] | select(.value.script) | [.key,.value.script] | @tsv' toolset.json)
 
 asset() {
     local url path hash
     read -r url hash < <(jq -r --arg name "$1" '.[$name] | [.url, (.hash | @uri)] | @tsv' ../packages/pins.json)
     path="$state/$hash-${url##*/}"
+    printf '%s\n' "$path" >> "$tmp/media"
     [[ -s $path ]] || { curl -fsSL "$url" -o "$tmp/$1" && mv "$tmp/$1" "$path"; } || return
     printf '%s' "$path"
 }
-mkdir -p "$config/verapdf"
-jar=$(asset "$(jq -r '.tools.verapdf.pin' toolset.json)")
-printf '#!/bin/sh\nexec java "-Dapp.home=%s" -jar "%s" "$@"\n' "$config/verapdf" "$jar" > "$bin/verapdf"
-{
-    whisper=$(mise which whisper-cli --tool "$(jq -r '.tools["whisper-cli"].mise | split("[")[0]' toolset.json)")
-    printf '#!/bin/sh\nexec "%s"' "$whisper"
-    while read -r flag model; do
-        path=$(asset "$model")
-        printf ' %s "%s"' "$flag" "$path"
-    done < <(jq -r '.tools["whisper-cli"].models | to_entries[] | [.key,.value] | @tsv' toolset.json)
-    jq -r '.tools["whisper-cli"].flags | to_entries | map(" " + .key + (if .value == true then "" else " " + .value end)) | join("") + " \"$@\""' toolset.json
-} > "$bin/whisper-cli"
-chmod +x "$bin/verapdf" "$bin/whisper-cli"
+while read -r name pin; do
+    mkdir -p "$config/$name"
+    jar=$(asset "$pin")
+    printf '#!/bin/sh\nexec java "-Dapp.home=%s" -jar "%s" "$@"\n' "$config/$name" "$jar" > "$tmp/bin/$name"
+done < <(jq -r --slurpfile pins ../packages/pins.json '
+    .tools | to_entries[] | select(.value.pin) | select($pins[0][.value.pin].url // "" | endswith(".jar")) | [.key,.value.pin] | @tsv
+' toolset.json)
+while read -r name tool; do
+    executable=$(mise which "$name" --tool "$tool")
+    {
+        printf '#!/bin/sh\nexec "%s"' "$executable"
+        while read -r flag model; do
+            path=$(asset "$model")
+            printf ' %s "%s"' "$flag" "$path"
+        done < <(jq -r --arg name "$name" '.tools[$name].models | to_entries[] | [.key,.value] | @tsv' toolset.json)
+        jq -r --arg name "$name" '.tools[$name].flags | to_entries | map(" " + .key + (if .value == true then "" else " " + .value end)) | join("") + " \"$@\""' toolset.json
+    } > "$tmp/bin/$name"
+done < <(jq -r '.tools | to_entries[] | select(.value.models) | [.key, (.value.mise | split("[")[0])] | @tsv' toolset.json)
+find "$tmp/bin" -type f -printf '%f\n' | while read -r name; do
+    install -m755 "$tmp/bin/$name" "$bin/$name"
+    printf '%s\n' "$bin/$name"
+done >> "$tmp/media"
+LC_ALL=C sort -u "$tmp/media" -o "$tmp/media"
+LC_ALL=C comm -23 "$state/media" "$tmp/media" | xargs -r -d '\n' rm -f --
+mv "$tmp/media" "$state/media"
 
 # --- [ONEPASSWORD] ----------------------------------------------------------------------
 
 umask 077
 session=$state/session.sh
 [[ -n ${OP_SERVICE_ACCOUNT_TOKEN:-} || ! -r $session ]] || {
-    OP_SERVICE_ACCOUNT_TOKEN=$( . "$session"; printf %s "$OP_SERVICE_ACCOUNT_TOKEN" )
+    OP_SERVICE_ACCOUNT_TOKEN=$(bash -c '. "$1"; printf %s "$OP_SERVICE_ACCOUNT_TOKEN"' bash "$session")
     export OP_SERVICE_ACCOUNT_TOKEN
 }
 jq -r '

@@ -1,6 +1,8 @@
 {
   "claude": {
     "env": {
+      "BASH_ENV": "@environment@",
+      "CLAUDE_CODE_SHELL": "/bin/bash",
       "CLAUDE_CODE_TRANSCRIPT_LOCAL_GC": "1",
       "MCP_DISCOVERY_CACHE": "1",
       "USE_BUILTIN_RIPGREP": "0"
@@ -85,44 +87,33 @@
         "locked": true,
         "value": "@home@/Developer"
       },
-      "autoResumeLimitedThreads": {
-        "locked": true,
-        "value": true
-      },
       "autoUpdateProviders": {
-        "locked": true,
-        "value": true
-      },
-      "backgroundActivity.baseProfile": {
-        "locked": true,
-        "value": "performance"
-      },
-      "backgroundActivity.overrides.providerHealthRefreshInterval": {
-        "locked": true,
-        "value": 600000
-      },
-      "backgroundActivity.profile": {
-        "locked": true,
-        "value": "custom"
-      },
-      "backgroundCompactionEnabled": {
-        "locked": true,
+        "locked": false,
         "value": true
       },
       "defaultAutoPull": {
         "locked": true,
         "value": true
       },
+      "defaultProjectScripts": {
+        "locked": true,
+        "value": [
+          {
+            "async": true,
+            "command": "sh -c 'entry=$(command -v dev-setup) || exit 0; exec \"$entry\" headless'",
+            "icon": "configure",
+            "id": "setup",
+            "name": "Setup",
+            "runOnWorktreeCreate": true
+          }
+        ]
+      },
       "defaultThreadEnvMode": {
         "locked": true,
         "value": "worktree"
       },
-      "deleteOldToolCalls": {
-        "locked": true,
-        "value": true
-      },
       "deviceHosts": {
-        "locked": true,
+        "locked": false,
         "value": [
           {
             "id": "macbook",
@@ -133,7 +124,7 @@
         ]
       },
       "disabledAgentMcpServers": {
-        "locked": true,
+        "locked": false,
         "value": [
           "plugin:adobe:atelier",
           "plugin:blender:blender",
@@ -148,32 +139,20 @@
         ]
       },
       "enableAgentDeviceAccess": {
-        "locked": true,
+        "locked": false,
         "value": true
       },
       "enableDeviceSupport": {
-        "locked": true,
+        "locked": false,
         "value": true
       },
       "environmentName": {
-        "locked": true,
+        "locked": false,
         "value": "@hostname@"
       },
       "fastWorktreeCheckout": {
-        "locked": true,
+        "locked": false,
         "value": true
-      },
-      "idleCompaction": {
-        "locked": true,
-        "value": "beforeCacheExpires"
-      },
-      "keepAwakeWhileAgentsWork": {
-        "locked": true,
-        "value": false
-      },
-      "promptSuggestionsEnabled": {
-        "locked": true,
-        "value": false
       },
       "providerInstances.antigravity_asghar": {
         "locked": true,
@@ -257,44 +236,6 @@
           "label": "1Password"
         }
       },
-      "sidebarAutoSettleKeepPullRequests": {
-        "locked": true,
-        "value": true
-      },
-      "snoozeLimitedThreads": {
-        "locked": true,
-        "value": true
-      },
-      "storageCleanup.browserArtifactsAfterDays": {
-        "locked": true,
-        "value": 7
-      },
-      "storageCleanup.logsAfterDays": {
-        "locked": true,
-        "value": 1
-      },
-      "threadGroupsEnabled": {
-        "locked": true,
-        "value": true
-      },
-      "workflowsEnabled": {
-        "locked": true,
-        "value": true
-      },
-      "worktreeCleanup": {
-        "locked": true,
-        "value": {
-          "mode": "custom",
-          "rules": {
-            "worktreeAfterDays": null,
-            "worktreeKeepWhen": "uncommitted-changes",
-            "worktreeOnDelete": true,
-            "worktreeOnMerge": true,
-            "worktreeSettledAfterDays": 0,
-            "worktreeUnchanged": true
-          }
-        }
-      },
       "worktreesDirectory": {
         "locked": true,
         "value": "@home@/Developer/.worktrees/t3"
@@ -303,6 +244,7 @@
     "supportUrl": "https://github.com/bsamiee/Parametric_Forge"
   },
   "service": {
+    "BASH_ENV": "@environment@",
     "T3CODE_FEATURE_FLAGS": "secret_providers",
     "T3CODE_LAN": "false",
     "T3CODE_TAILSCALE_SERVE": "true",
@@ -312,5 +254,19 @@
     "OP_SERVICE_ACCOUNT_TOKEN",
     "GH_PROJECTS_TOKEN",
     "RAINDROP_TOKEN"
+  ],
+  "trust": [
+    {
+      "jqOperation": "$dynamic | .trustedWorkspaces = (.trustedWorkspaces + $static.paths | unique)",
+      "path": ".gemini/antigravity-cli/settings.json"
+    },
+    {
+      "jqOperation": "$dynamic * {projects: ($static.paths | map({key: ., value: {hasTrustDialogAccepted: true}}) | from_entries)}",
+      "path": ".claude.json"
+    },
+    {
+      "jqOperation": "(now | floor) as $t\n| $dynamic\n| .folders = (($static.paths | map({key: ., value: {trusted: true, decided_at: $t}}) | from_entries) + (.folders // {}))\n",
+      "path": ".grok/trusted_folders.toml"
+    }
   ]
 }

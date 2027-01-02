@@ -1,4 +1,5 @@
 {
+  agentTrust,
   codexSettings,
   lib,
   trustedDirs,
@@ -59,9 +60,6 @@ in
       sysEnvGuard =
         if isDarwin then "__NIX_DARWIN_SET_ENVIRONMENT_DONE" else "__NIXOS_SET_ENVIRONMENT_DONE";
       sysEnvFile = if isDarwin then "${osConfig.system.build.setEnvironment}" else "/etc/set-environment";
-      claudeState = "${homeDir}/.claude.json";
-      antigravitySettings = "${homeDir}/.gemini/antigravity-cli/settings.json";
-      grokTrust = "${homeDir}/.grok/trusted_folders.toml";
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
 
       # --- [HOOKS]
@@ -129,15 +127,21 @@ in
       '';
 
       trustInto =
-        path: jqOperation:
+        _:
+        { path, jqOperation }:
+        let
+          format = lib.last (lib.splitString "." path);
+        in
         lib.hm.dag.entryAfter [ "linkGeneration" ] ''
           { ${
             lib.hm.generators.mkImpureConfigMerger {
-              inherit pkgs path jqOperation;
-              format = "json";
+              inherit pkgs format jqOperation;
+              path = "${homeDir}/${path}";
               empty = "{}";
               mode = "600";
-              staticSettings = (pkgs.formats.json { }).generate "trusted-dirs.json" trusted;
+              staticSettings = (pkgs.formats.${format} { }).generate "trusted-dirs.${format}" {
+                paths = trusted;
+              };
             }
           }}
         '';
@@ -181,51 +185,22 @@ in
 
       # --- [ACTIVATION]
 
-      config.local.activationStamps = {
-        claudeTrust = {
-          key = builtins.toJSON trusted;
-          existPaths = [ claudeState ];
+      config.local.activationStamps =
+        lib.mapAttrs (_: row: {
+          key = builtins.toJSON {
+            inherit trusted;
+            inherit (row) jqOperation;
+          };
+          existPaths = [ "${homeDir}/${row.path}" ];
+        }) agentTrust
+        // {
+          claudeCodeSettings = {
+            key = builtins.toJSON config.programs.claude-code.settings;
+            existPaths = [ "${config.programs.claude-code.configDir}/settings.json" ];
+          };
         };
-        antigravityTrust = {
-          key = builtins.toJSON trusted;
-          existPaths = [ antigravitySettings ];
-        };
-        grokTrust = {
-          key = builtins.toJSON trusted;
-          existPaths = [ grokTrust ];
-        };
-        claudeCodeSettings = {
-          key = builtins.toJSON config.programs.claude-code.settings;
-          existPaths = [ "${config.programs.claude-code.configDir}/settings.json" ];
-        };
-      };
 
-      config.home.activation = {
-        claudeTrust = trustInto claudeState "$dynamic * {projects: ($static | map({key: ., value: {hasTrustDialogAccepted: true}}) | from_entries)}";
-        antigravityTrust = trustInto antigravitySettings "$dynamic | .trustedWorkspaces = (.trustedWorkspaces + $static | unique)";
-        grokTrust = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
-          { ${
-            lib.hm.generators.mkImpureConfigMerger {
-              inherit pkgs;
-              path = grokTrust;
-              format = "toml";
-              empty = "{}";
-              mode = "600";
-              staticSettings = (pkgs.formats.toml { }).generate "trusted-dirs.toml" {
-                paths = trusted;
-              };
-              jqOperation = ''
-                (now | floor) as $t
-                | $dynamic
-                | .folders = (
-                    ($static.paths | map({key: ., value: {trusted: true, decided_at: $t}}) | from_entries)
-                    + (.folders // {})
-                  )
-              '';
-            }
-          }}
-        '';
-      };
+      config.home.activation = lib.mapAttrs trustInto agentTrust;
 
       # --- [ZSH_INIT]
 

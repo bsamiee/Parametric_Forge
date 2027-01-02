@@ -344,7 +344,7 @@
         },
         "resvg": {
             "nix": "resvg",
-            "apt": "resvg",
+            "mise": "resvg",
             "windows": "main/resvg"
         },
         "rg": {
@@ -390,7 +390,9 @@
             "windows": "npm:svgo"
         },
         "t3": {
-            "npm": "t3@nightly"
+            "nix": "t3code",
+            "npm": "t3@nightly",
+            "windows": "npm:t3@nightly"
         },
         "tesseract": {
             "nix": "tesseract",
@@ -448,7 +450,7 @@
         },
         "xh": {
             "nix": "xh",
-            "apt": "xh",
+            "mise": "xh",
             "windows": "main/xh"
         },
         "yq": {
@@ -470,6 +472,7 @@
             "session": false,
             "field": "notesPlain"
         },
+        "ANTHROPIC_API_KEY": {},
         "ARENA_TOKEN": {},
         "AWS_ACCESS_KEY_ID": {},
         "AWS_SECRET_ACCESS_KEY": {},
@@ -520,6 +523,7 @@
         "HOSTINGER_API_TOKEN": {},
         "MICROSOFT_AGENT_CERTIFICATE": {},
         "NODE_AUTH_TOKEN": {},
+        "OPENAI_API_KEY": {},
         "OPENALEX_API_KEY": {},
         "OPENTOPOGRAPHY_API_KEY": {},
         "OP_SERVICE_ACCOUNT_TOKEN": {

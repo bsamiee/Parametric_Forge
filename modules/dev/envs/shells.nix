@@ -492,6 +492,7 @@ let
               renew = {
                 name = "outputs";
                 key_checkout = true;
+                key_env = [ ];
                 check = each outputs mounted;
                 run = ''
                   set -eu
@@ -776,12 +777,20 @@ in
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
   config._module.args.setupCheckout =
-    skip:
+    {
+      flakenv ? true,
+      windows ? false,
+      navgan ? null,
+    }:
     let
-      local = lib.optionalString (skip != null) ''[ "$entry" -ef ${skip} ] || '';
+      local = lib.optionalString (navgan != null) ''[ "$entry" -ef ${navgan} ] || '';
     in
-    "flakenv exec -- sh -c "
-    + lib.escapeShellArg ''entry=$(command -v ${setup}) || exit 0; ${local}exec "$entry" headless'';
+    if windows then
+      ''pwsh -NoProfile -Command "if (Get-Command ${setup} -ErrorAction Ignore) { ${setup} headless }"''
+    else
+      lib.optionalString flakenv "flakenv exec -- "
+      + "sh -c "
+      + lib.escapeShellArg ''entry=$(command -v ${setup}) || exit 0; ${local}exec "$entry" headless'';
 
   config._module.args.toolchainsFor =
     pkgs:

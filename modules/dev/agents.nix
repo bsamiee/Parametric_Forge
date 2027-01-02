@@ -9,6 +9,25 @@ let
   trustedDirs =
     host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
 
+  agentTrust = {
+    claudeTrust = {
+      path = ".claude.json";
+      jqOperation = "$dynamic * {projects: ($static.paths | map({key: ., value: {hasTrustDialogAccepted: true}}) | from_entries)}";
+    };
+    antigravityTrust = {
+      path = ".gemini/antigravity-cli/settings.json";
+      jqOperation = "$dynamic | .trustedWorkspaces = (.trustedWorkspaces + $static.paths | unique)";
+    };
+    grokTrust = {
+      path = ".grok/trusted_folders.toml";
+      jqOperation = ''
+        (now | floor) as $t
+        | $dynamic
+        | .folders = (($static.paths | map({key: ., value: {trusted: true, decided_at: $t}}) | from_entries) + (.folders // {}))
+      '';
+    };
+  };
+
   # --- [CODEX] --------------------------------------------------------------------------
 
   codexSettings =
@@ -83,6 +102,7 @@ in
 {
   _module.args = {
     inherit
+      agentTrust
       claudeSettings
       codexSettings
       managedSettings
@@ -100,6 +120,7 @@ in
   perSystem =
     { pkgs, ... }:
     let
+      environment.BASH_ENV = "@environment@";
       user = lib.head (lib.attrValues config.local.users);
       host = rec {
         name = "@hostname@";
@@ -113,12 +134,18 @@ in
     in
     {
       local.generatedFiles."modules/dev/agents.json" = (pkgs.formats.json { }).generate "agents.json" {
-        codex = codexSettings host user { BASH_ENV = "@environment@"; };
-        claude = claudeSettings host user;
+        codex = codexSettings host user environment;
+        claude = lib.recursiveUpdate (claudeSettings host user) {
+          env = environment // {
+            CLAUDE_CODE_SHELL = "/bin/bash";
+          };
+        };
+        trust = lib.attrValues agentTrust;
         managed = managedSettings host;
         links = links host user;
         policy = t3.policy host user;
-        inherit (t3) service tokens;
+        service = t3.service // environment;
+        inherit (t3) tokens;
       };
     };
 

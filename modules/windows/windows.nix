@@ -11,6 +11,7 @@
   renderSshdConfig,
   sshKnownHosts,
   sshLoginKeys,
+  t3,
   tailnetPolicy,
   tailscaledEnv,
   toolchainsFor,
@@ -294,12 +295,13 @@ in
               config
               environmentKey
               packageRoot
+              t3
               tailnetPolicy
               vm
               paths
               pwsh
-              row
               ;
+            row = workspace;
             inherit (pkgs.local) sccache;
             toolchains = toolchainsFor pkgs;
           };
@@ -513,7 +515,8 @@ in
                 "exit /b 0"
                 ":apply"
                 "for /d %%f in (%here%folders\\*) do call :publish %%~nxf || exit /b 1"
-                "winget configure --file %here%configuration.winget --accept-configuration-agreements --disable-interactivity || exit /b"
+                "winget configure --file %here%configuration.winget --accept-configuration-agreements --disable-interactivity"
+                "if not \"%errorlevel%\"==\"0\" (echo WinGet exited %errorlevel% & exit /b 1)"
                 "taskkill /f ${lib.concatMapStringsSep " " (exe: "/im ${exe}") powertoys.processes} >nul 2>&1"
                 "pwsh -NoProfile -ExecutionPolicy Bypass -File %here%setup.ps1"
               ]
@@ -849,6 +852,7 @@ in
               timeout ${toString timeouts.tailscale} ${lib.escapeShellArg prlctl} exec "$vm" "$tailscale" up --reset --json |
                 jq --unbuffered -r '.AuthURL // empty' | xargs -r -L 1 open
             }
+            guest cmd /d /c move /y '${state}\applied.json.pending' '${state}\applied.json'
           '';
         };
     in

@@ -887,6 +887,19 @@ let
           };
         };
       };
+      t3code = {
+        mainProgram = "t3";
+        bundle = { };
+        description = "T3 Code Nightly CLI and agent server";
+        homepage = "https://t3.codes";
+        source = {
+          repo = "pingdotgg/t3code";
+          cadence = "nightly";
+          tagRegex = "^v.*-nightly\\.";
+          asset = "t3-{ver}-{plat}.tar.gz";
+          platforms = targets.node;
+        };
+      };
       traefik = {
         description = "Cloud-native edge reverse proxy";
         homepage = "https://traefik.io/";

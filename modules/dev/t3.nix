@@ -83,99 +83,84 @@ let
     // lib.optionalAttrs (limits != { }) { inherit limits; };
 
   settingsFor =
-    host:
-    {
-
-      # --- [IDENTITY]
-
-      environmentName = host.name;
-
-      # --- [WORKTREES]
-
-      addProjectBaseDirectory = host.devRoot;
-      worktreesDirectory = "${host.devRoot}/.worktrees/t3";
-      defaultAutoPull = true;
-      defaultThreadEnvMode = "worktree";
-      fastWorktreeCheckout = true;
-      worktreeCleanup = {
-        mode = "custom";
-        rules = {
-          worktreeKeepWhen = "uncommitted-changes";
-          worktreeAfterDays = null;
-          worktreeSettledAfterDays = 0;
-          worktreeOnMerge = true;
-          worktreeOnDelete = true;
-          worktreeUnchanged = true;
+    host: navgan:
+    let
+      settings = locked: lib.mapAttrs (_: value: { inherit value locked; });
+    in
+    settings true (
+      {
+        addProjectBaseDirectory = host.devRoot;
+        worktreesDirectory = "${host.devRoot}/.worktrees/t3";
+        defaultAutoPull = true;
+        defaultThreadEnvMode = "worktree";
+        defaultProjectScripts = [
+          {
+            id = "setup";
+            name = "Setup";
+            command = setupCheckout {
+              inherit navgan;
+              flakenv = host.homeManager;
+              windows = host.class == "windows";
+            };
+            icon = "configure";
+            runOnWorktreeCreate = true;
+            async = true;
+          }
+        ]
+        ++ lib.optional (host.sandboxes != null) {
+          id = "release";
+          name = "Release sandbox";
+          command = "${navgan} release";
+          icon = "configure";
+          runOnWorktreeCreate = false;
+          runOnSettle = true;
         };
-      };
-      "storageCleanup.browserArtifactsAfterDays" = 7;
-      "storageCleanup.logsAfterDays" = 1;
+        "secretProviders.onepassword" = {
+          kind = "one_password";
+          label = "1Password";
+          config.account = secrets.account;
+        };
+      }
+      // lib.mapAttrs' (
+        name: instance:
+        lib.nameValuePair "providerInstances.${name}" (
+          instance
+          // {
+            enabled = true;
+            usageAccess = "allowed";
+          }
+        )
+      ) (lib.recursiveUpdate (instances host) (cliproxyapi.providers host))
+    )
+    // settings false (
+      {
+        environmentName = host.name;
+        autoUpdateProviders = true;
+        fastWorktreeCheckout = true;
 
-      # --- [POWER]
+        # --- [DEVICES]
 
-      keepAwakeWhileAgentsWork = !lib.elem "server" host.roles;
-      "backgroundActivity.profile" = "custom";
-      "backgroundActivity.baseProfile" = "performance";
-      "backgroundActivity.overrides.providerHealthRefreshInterval" = 10 * 60 * 1000;
-
-      # --- [THREADS]
-
-      idleCompaction = "beforeCacheExpires";
-      backgroundCompactionEnabled = true;
-      deleteOldToolCalls = true;
-      snoozeLimitedThreads = true;
-      autoResumeLimitedThreads = true;
-      promptSuggestionsEnabled = false;
-      threadGroupsEnabled = true;
-      workflowsEnabled = true;
-      sidebarAutoSettleKeepPullRequests = true;
-
-      # --- [PROVIDERS]
-
-      autoUpdateProviders = true;
-      "secretProviders.onepassword" = {
-        kind = "one_password";
-        label = "1Password";
-        config.account = secrets.account;
-      };
-
-      # --- [DEVICES]
-
-      enableDeviceSupport = true;
-      enableAgentDeviceAccess = true;
-      deviceHosts =
-        lib.attrValues hosts
-        |> lib.filter (peer: peer.class == "darwin" && peer.name != host.name)
-        |> map (peer: {
-          kind = "ssh";
-          id = peer.name;
-          label = peer.name;
-          target = peer.name;
-        });
-    }
-    // lib.mapAttrs' (
-      name: instance:
-      lib.nameValuePair "providerInstances.${name}" (
-        instance
-        // {
-          enabled = true;
-          usageAccess = "allowed";
-        }
-      )
-    ) (lib.recursiveUpdate (instances host) (cliproxyapi.providers host))
-    // lib.optionalAttrs (host.class != "darwin") {
-      disabledAgentMcpServers = desktopMcpServers;
-    };
+        enableDeviceSupport = true;
+        enableAgentDeviceAccess = true;
+        deviceHosts =
+          lib.attrValues hosts
+          |> lib.filter (peer: peer.class == "darwin" && peer.name != host.name)
+          |> map (peer: {
+            kind = "ssh";
+            id = peer.name;
+            label = peer.name;
+            target = peer.name;
+          });
+      }
+      // lib.optionalAttrs (host.class != "darwin") {
+        disabledAgentMcpServers = desktopMcpServers;
+      }
+    );
 in
 {
   _module.args.t3 = {
     inherit service tokens;
-    policy =
-      host: user:
-      policyFor user (lib.mapAttrs (_: value: {
-        inherit value;
-        locked = true;
-      }) (settingsFor host)) { };
+    policy = host: user: policyFor user (settingsFor host null) { };
   };
 
   flake.modules = {
@@ -201,7 +186,7 @@ in
                   value = lib.mkOption { type = json.type; };
                   locked = lib.mkOption {
                     type = lib.types.bool;
-                    default = true;
+                    default = false;
                   };
                 };
               }
@@ -221,30 +206,7 @@ in
 
         # --- [DEFINITIONS]
 
-        config.local.t3.settings =
-          lib.mapAttrs (_: value: { inherit value; }) (settingsFor host)
-          // lib.optionalAttrs host.homeManager {
-            defaultProjectScripts.value = lib.mkDefault (
-              [
-                {
-                  id = "setup";
-                  name = "Setup";
-                  command = setupCheckout pkgs.local.navgan.systemExecutable;
-                  icon = "configure";
-                  runOnWorktreeCreate = true;
-                  async = true;
-                }
-              ]
-              ++ lib.optional (host.sandboxes != null) {
-                id = "release";
-                name = "Release sandbox";
-                command = "${pkgs.local.navgan.systemExecutable} release";
-                icon = "configure";
-                runOnWorktreeCreate = false;
-                runOnSettle = true;
-              }
-            );
-          };
+        config.local.t3.settings = settingsFor host pkgs.local.navgan.systemExecutable;
       };
 
     # --- [NIXOS] ------------------------------------------------------------------------
@@ -273,6 +235,7 @@ in
       {
         config,
         lib,
+        pkgFor,
         ...
       }:
       let
@@ -314,8 +277,11 @@ in
           existPaths = roots;
         };
         home.activation.t3Projects = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          t3=${lib.escapeShellArg "${home}/.local/bin/t3"}
-          [[ -x $t3 ]] && "$t3" mcp url >/dev/null 2>&1 || exit 0
+          t3=${lib.getExe (pkgFor toolset.tools.t3.nix)}
+          "$t3" mcp url >/dev/null || {
+            printf 'T3 project registration deferred until the server is running\n' >&2
+            exit 0
+          }
           ${lib.concatMapStringsSep "\n" (
             root:
             "[[ ! -d ${root} ]] || \"$t3\" thread list --project ${root} >/dev/null 2>&1 || run \"$t3\" project add ${root}"
