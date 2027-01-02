@@ -944,6 +944,15 @@ in
             inherit meta;
           });
         callRecipe = self.newScope {
+          chromeHeadlessShell =
+            let
+              platform = {
+                aarch64-darwin = "mac-arm64";
+                aarch64-linux = "linux-arm64";
+                x86_64-linux = "linux64";
+              }.${hostPlatform.system};
+            in
+            "${final.playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-${platform}/chrome-headless-shell";
           inherit
             mkBuildToolchain
             mkCrate

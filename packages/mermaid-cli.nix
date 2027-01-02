@@ -1,16 +1,14 @@
 {
+  chromeHeadlessShell,
   formats,
   lib,
   makeBinaryWrapper,
   pkgs,
-  playwright-driver,
   runCommandLocal,
-  stdenv,
 }:
 let
   mermaidConfig = (formats.json { }).generate "mermaid.json" { htmlLabels = false; };
   inherit (pkgs) mermaid-cli;
-  chrome = "${playwright-driver.components.chromium-headless-shell}/chrome-headless-shell-mac-${stdenv.hostPlatform.node.arch}/chrome-headless-shell";
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -26,7 +24,7 @@ runCommandLocal "mermaid-cli-${mermaid-cli.version}"
   ''
     mkdir -p "$out/bin"
     makeBinaryWrapper ${lib.getExe mermaid-cli} "$out/bin/mmdc" \
-      --set-default PUPPETEER_EXECUTABLE_PATH "${chrome}" \
+      --set-default PUPPETEER_EXECUTABLE_PATH "${chromeHeadlessShell}" \
       --add-flag --configFile \
       --add-flag "${mermaidConfig}"
   ''

@@ -1,4 +1,8 @@
-{ lib, mkPnpmTools }:
+{
+  chromeHeadlessShell,
+  lib,
+  mkPnpmTools,
+}:
 
 # --- [PACKAGE] --------------------------------------------------------------------------
 
@@ -13,6 +17,7 @@ mkPnpmTools {
     bambu-printer-mcp = { };
     hyperframes = {
       env = {
+        HYPERFRAMES_BROWSER_PATH = chromeHeadlessShell;
         HYPERFRAMES_NO_TELEMETRY = "1";
         HYPERFRAMES_NO_UPDATE_CHECK = "1";
       };

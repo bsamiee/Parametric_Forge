@@ -1,4 +1,5 @@
 {
+  chromeHeadlessShell,
   fetchurl,
   lib,
   mkPnpmTools,
@@ -7,6 +8,11 @@
 }:
 let
   inherit (stdenv.hostPlatform) isDarwin node;
+  browsers = playwright-driver.selectBrowsers {
+    withChromium = false;
+    withFirefox = false;
+    withWebkit = false;
+  };
 
   keytarVersion = "7.9.0";
   keytarBinding = fetchurl {
@@ -46,11 +52,12 @@ in
         "awwwards-build-project"
       ];
       env = {
+        AEGON_BROWSER = chromeHeadlessShell;
         AWWWARDS_MCP_ATTACH = "1";
-        PLAYWRIGHT_BROWSERS_PATH = "${playwright-driver.browsers}";
       };
       xdg = ''
         export AWWWARDS_CACHE_DIR="''${AWWWARDS_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/awwwards-mcp}"
+        export PLAYWRIGHT_BROWSERS_PATH="${browsers}"
       '';
     };
     ctx7.env.CTX7_TELEMETRY_DISABLED = "1";
