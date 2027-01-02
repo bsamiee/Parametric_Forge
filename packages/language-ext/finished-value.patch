@@ -1,57 +1,91 @@
 diff --git a/LanguageExt.Core/Effects/IO/DSL/IOBind.cs b/LanguageExt.Core/Effects/IO/DSL/IOBind.cs
-index 0df223f..ab36b98 100644
+index 0df223f..dc50acb 100644
 --- a/LanguageExt.Core/Effects/IO/DSL/IOBind.cs
 +++ b/LanguageExt.Core/Effects/IO/DSL/IOBind.cs
-@@ -4,8 +4,10 @@ using LanguageExt.Traits;
+@@ -4,7 +4,7 @@ using LanguageExt.Traits;
  
  namespace LanguageExt.DSL;
  
 -record IOBind<A, B>(A Value, Func<A, K<IO, B>> F) : InvokeSyncIO<B>
 +record IOBind<A, B>(A Value, Func<A, K<IO, B>> F) : InvokeSyncIO<B>, IOContinuation
  {
-+    bool IOContinuation.Continues => F.Target is IOCatch<B>;
-+
      public override IO<C> Map<C>(Func<B, C> f) =>
          new IOBindMap<A, B, C>(Value, F, f);
- 
 diff --git a/LanguageExt.Core/Effects/IO/DSL/IOBindMap.cs b/LanguageExt.Core/Effects/IO/DSL/IOBindMap.cs
-index c338315..661ad8b 100644
+index c338315..6594658 100644
 --- a/LanguageExt.Core/Effects/IO/DSL/IOBindMap.cs
 +++ b/LanguageExt.Core/Effects/IO/DSL/IOBindMap.cs
-@@ -82,7 +82,7 @@ record IOBindMap<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg, Func<
+@@ -4,7 +4,7 @@ using LanguageExt.Traits;
+ 
+ namespace LanguageExt.DSL;
+ 
+-record IOBindMap<A, B, C>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg) : InvokeSyncIO<C>
++record IOBindMap<A, B, C>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg) : InvokeSyncIO<C>, IOContinuation
+ {
+     public override IO<D> Map<D>(Func<C, D> f) => 
+         new IOBindMap<A, B, C, D>(Value, Ff, Fg, f);
+@@ -22,7 +22,7 @@ record IOBindMap<A, B, C>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg) : Invoke
+         "IO bind map";
+ }
+ 
+-record IOBindBind<A, B, C>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>> Fg) : InvokeSyncIO<C>
++record IOBindBind<A, B, C>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>> Fg) : InvokeSyncIO<C>, IOContinuation
+ {
+     public override IO<D> Map<D>(Func<C, D> f) =>
+         new IOBindBindMap<A, B, C, D>(Value, Ff, Fg, f);
+@@ -40,7 +40,7 @@ record IOBindBind<A, B, C>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>> Fg)
+         "IO bind bind";
+ }
+ 
+-record IOBindBindMap<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>> Fg, Func<C, D> Fh) : InvokeSyncIO<D>
++record IOBindBindMap<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>> Fg, Func<C, D> Fh) : InvokeSyncIO<D>, IOContinuation
+ {
+     public override IO<E> Map<E>(Func<D, E> f) =>
+         new IOBindBindMap<A, B, C, E>(Value, Ff, Fg, x => f(Fh(x)));
+@@ -58,7 +58,7 @@ record IOBindBindMap<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>
+         "IO bind bind map";
+ }
+ 
+-record IOBindBindMapBind<A, B, C, D, E>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>> Fg, Func<C, D> Fh, Func<D, K<IO, E>> Fi) : InvokeSyncIO<E>
++record IOBindBindMapBind<A, B, C, D, E>(A Value, Func<A, K<IO, B>> Ff, Func<B, K<IO, C>> Fg, Func<C, D> Fh, Func<D, K<IO, E>> Fi) : InvokeSyncIO<E>, IOContinuation
+ {
+     public override IO<F> Map<F>(Func<E, F> f) =>
+         new IOBindBindMapBind<A, B, C, D, F>(Value, Ff, Fg, Fh, x => Fi(x).Map(f));
+@@ -76,7 +76,7 @@ record IOBindBindMapBind<A, B, C, D, E>(A Value, Func<A, K<IO, B>> Ff, Func<B, K
+         "IO bind map bind";
+ }
+ 
+-record IOBindMap<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg, Func<C, D> Fh) : InvokeSyncIO<D>
++record IOBindMap<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg, Func<C, D> Fh) : InvokeSyncIO<D>, IOContinuation
+ {
+     public override IO<E> Map<E>(Func<D, E> f) =>
          new IOBindMap<A, B, C, E>(Value, Ff, Fg, x => f(Fh(x)));
+@@ -94,7 +94,7 @@ record IOBindMap<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg, Func<
+         "IO bind map";
+ }
  
-     public override IO<E> Bind<E>(Func<D, K<IO, E>> f) =>
--        new IOBindMap2<A, B, C, E>(Value, Ff, Fg, x => f(Fh(x)));
-+        new IOBindMap2<A, B, D, E>(Value, Ff, x => Fh(Fg(x)), f);
- 
-     public override IO<E> BindAsync<E>(Func<D, ValueTask<K<IO, E>>> f) => 
-         new IOBindMap2<A, B, C, E>(Value, Ff, Fg, x => IO.pureVAsync(f(Fh(x))).Bind(v => v));
+-record IOBindMap2<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg, Func<C, K<IO, D>> Fh) : InvokeSyncIO<D>
++record IOBindMap2<A, B, C, D>(A Value, Func<A, K<IO, B>> Ff, Func<B, C> Fg, Func<C, K<IO, D>> Fh) : InvokeSyncIO<D>, IOContinuation
+ {
+     public override IO<E> Map<E>(Func<D, E> f) =>
+         new IOBindMap2<A, B, C, E>(Value, Ff, Fg, x => Fh(x).Map(f));
 diff --git a/LanguageExt.Core/Effects/IO/DSL/IOCatch.cs b/LanguageExt.Core/Effects/IO/DSL/IOCatch.cs
-index d38f221..6606aa6 100644
+index d38f221..877722c 100644
 --- a/LanguageExt.Core/Effects/IO/DSL/IOCatch.cs
 +++ b/LanguageExt.Core/Effects/IO/DSL/IOCatch.cs
-@@ -50,12 +50,18 @@ record IOCatch<X, A>(
+@@ -49,9 +49,9 @@ record IOCatch<X, A>(
+         e =>
          {
              var err = Error.New(e);
-             return Predicate(err)
+-            return Predicate(err)
 -                       ? Failure(e).Bind(Next).As()
-+                       ? new IOBindBind<K<IO, X>, X, A>(Failure(e), recovery => recovery, Finish)
-                        : IO.fail<A>(err);
+-                       : IO.fail<A>(err);
++            if (!Predicate(err)) return IO.fail<A>(err);
++            var recovery = Failure(e);
++            return new IOLiftSync<K<IO, X>, X>(_ => recovery, io => io).Bind(Next);
          };
  
      public override IO<A> MakeOperation() =>
--        Operation.Bind(x => new IOCatchPop<X>(IO.pure(x))).Bind(Next).As();
-+        Operation.Bind(Pop).As();
-+
-+    K<IO, A> Pop(X value) =>
-+        new IOCatchPop<A>(new IOBind<X, A>(value, Finish));
-+
-+    K<IO, A> Finish(X value) =>
-+        Next(value);
-     
-     public override string ToString() => 
-         "IO catch";
 diff --git a/LanguageExt.Core/Effects/IO/DSL/IOCatchPop.cs b/LanguageExt.Core/Effects/IO/DSL/IOCatchPop.cs
 index 140fe52..0584e78 100644
 --- a/LanguageExt.Core/Effects/IO/DSL/IOCatchPop.cs
@@ -67,16 +101,13 @@ index 140fe52..0584e78 100644
          new IOCatchPop<B>(Next.Map(f));
 diff --git a/LanguageExt.Core/Effects/IO/DSL/IOContinuation.cs b/LanguageExt.Core/Effects/IO/DSL/IOContinuation.cs
 new file mode 100644
-index 0000000..da6b6a6
+index 0000000..90bcab0
 --- /dev/null
 +++ b/LanguageExt.Core/Effects/IO/DSL/IOContinuation.cs
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,3 @@
 +namespace LanguageExt.DSL;
 +
-+interface IOContinuation
-+{
-+    bool Continues => true;
-+}
++interface IOContinuation;
 diff --git a/LanguageExt.Core/Effects/IO/DSL/IOMap.cs b/LanguageExt.Core/Effects/IO/DSL/IOMap.cs
 index 2af2fde..69a680f 100644
 --- a/LanguageExt.Core/Effects/IO/DSL/IOMap.cs
@@ -135,7 +166,7 @@ index 2a6342c..ba5081e 100644
  {
      public override IO<B> Map<B>(Func<A, B> f) => 
 diff --git a/LanguageExt.Core/Effects/IO/IO.cs b/LanguageExt.Core/Effects/IO/IO.cs
-index c1abacf..3bd55db 100644
+index c1abacf..2bf3cd2 100644
 --- a/LanguageExt.Core/Effects/IO/IO.cs
 +++ b/LanguageExt.Core/Effects/IO/IO.cs
 @@ -841,7 +841,7 @@ public abstract record IO<A> :
@@ -143,7 +174,7 @@ index c1abacf..3bd55db 100644
                                                                      // of resources.
                                                                                
 -        while (!envIO.Token.IsCancellationRequested)
-+        while (!envIO.Token.IsCancellationRequested || ma is IOContinuation { Continues: true })
++        while (!envIO.Token.IsCancellationRequested || ma is IOContinuation)
          {
              switch (ma)
              {
@@ -152,7 +183,7 @@ index c1abacf..3bd55db 100644
      {
          var ma = this;
 -        while (!envIO.Token.IsCancellationRequested)
-+        while (!envIO.Token.IsCancellationRequested || ma is IOContinuation { Continues: true })
++        while (!envIO.Token.IsCancellationRequested || ma is IOContinuation)
          {
              switch (ma)
              {
