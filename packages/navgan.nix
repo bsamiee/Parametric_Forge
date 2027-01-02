@@ -20,14 +20,14 @@ in
 }).buildRustPackage
   (finalAttrs: {
     pname = "navgan";
-    version = "0.9.4";
+    version = "0.10.0";
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "Rasm";
-      rev = "b2fe0fc5c569aa4c6eaa1e6081ec56ddc73ff6d7";
-      hash = "sha256-/xqU4chs4ulEAn4CL/184dNKr3BM9fifLE8dEK+qVdk=";
+      rev = "3e877d29180567339e167106035a96204a494bae";
+      hash = "sha256-+BxWhfUQphalj8xGzFrtVpf2T5HRRUWKK+MTUDkCg9M=";
     };
-    cargoHash = "sha256-5AGJKLUFAkO5kGEOfYirPmqc8ctV/e7wikPSX0Xqjmo=";
+    cargoHash = "sha256-EI5t4T5GPUMD/wl/iv4CktxMxaWVG+GIu7KAbqoTuFw=";
     nativeBuildInputs = lib.optional stdenv.hostPlatform.isDarwin rustPlatform.bindgenHook;
     buildType = "dist_fat_lto";
     cargoBuildFlags = [
@@ -35,7 +35,10 @@ in
       finalAttrs.pname
       "--locked"
     ];
-    env.CARGO_TARGET_DIR = "target";
+    env = {
+      CARGO_TARGET_DIR = "target";
+      PACKAGE_REVISION = finalAttrs.src.rev;
+    };
     doCheck = false;
     passthru = {
       systemExecutable = "/run/current-system/sw/bin/${finalAttrs.pname}";

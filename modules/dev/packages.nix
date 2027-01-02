@@ -1,12 +1,23 @@
-{ aspects, inputs, ... }:
+{
+  aspects,
+  inputs,
+  lib,
+  ...
+}:
 let
   cargoHome = "/usr/local/cargo";
 in
 {
   _module.args = { inherit cargoHome; };
 
+  flake.modules.generic.base =
+    { config, pkgs, ... }:
+    {
+      environment.systemPackages = lib.optional (config.local.host.sandboxes != null) pkgs.local.navgan;
+    };
+
   flake.modules.nixos.base =
-    { config, lib, ... }:
+    { config, ... }:
     let
       user = config.local.user.username;
     in
@@ -35,6 +46,7 @@ in
 
         # --- [PATHS]
 
+        inherit (config.local) host;
         sqliteHistory = "${config.xdg.stateHome}/sqlite/history";
       in
       {
@@ -47,6 +59,13 @@ in
 
         home.packages = [ pkgs.local.sqlite-extended ];
 
+        xdg.configFile."${pkgs.local.navgan.pname}/account.toml" = lib.mkIf (host.sandboxes != null) {
+          source = (pkgs.formats.toml { }).generate "account.toml" {
+            account.machine = host.name;
+            inherit (host.sandboxes) defaults;
+          };
+        };
+
         # --- [SQLITE]
 
         home.sessionVariables.SQLITE_HISTORY = sqliteHistory;
@@ -57,7 +76,6 @@ in
     dev =
       {
         config,
-        lib,
         pkgFor,
         pkgs,
         ...
@@ -135,12 +153,6 @@ in
           llmAgents.codex
           llmAgents.grok
         ];
-
-        # --- [NAVGAN]
-
-        xdg.configFile."navgan/account.toml" = lib.mkIf (config.local.host.sandboxes != null) {
-          source = (pkgs.formats.toml { }).generate "account.toml" config.local.host.sandboxes.account;
-        };
 
         # --- [CARGO]
 

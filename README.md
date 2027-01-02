@@ -112,7 +112,7 @@ devSandbox = {
 
 - Shell entry links the immutable profile under `.cache/navgan/profile.toml`. Every shell that writes it reads the manifests used by the local and Linux shells that define it. An optional root `navgan.toml` overrides settings by key
 - Linked names come first on `PATH` and point to `/run/current-system/sw/bin/navgan`
-- Forge builds `navgan` from Rasm's locked Rust workspace with the `dist_fat_lto` profile
+- Forge builds `navgan` from Rasm's locked Rust workspace with the `dist_fat_lto` profile. `navgan --version` reports the packaged revision
 - Engine releases reach every checkout at a host's switch, and a machine without the engine runs the next program of each name
 - Drivers are `cmake`, `dotnet`, `pnpm`, `uv`, `cargo` and on Linux `swift` and `swiftc`, linked in shells holding their toolchain
 - `ty` and `dev-setup` link beside them
@@ -207,10 +207,8 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - T3 reads its policy when its server starts, so a change applies after `t3 service restart` or an update, which stops running agent turns
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
-- [flakenv](modules/dev/envs/flakenv.nix) sets the default list, `dev-setup` where a checkout's shell holds it, and a host row replaces it
-- Setup runs in a separate terminal. Each agent enters its own shell from its working directory. A local Python process sees no packages installed only in a sandbox
-- Hosts with `sandboxes` run `/run/current-system/sw/bin/navgan release` at settle. Macs among them run `dev-setup` in the background
-- Linux hosts with `sandboxes` run nothing at creation, as a sandbox prepares itself at the first linked command
+- T3’s asynchronous **Setup** enters the project shell on every host. The [shell builder](modules/dev/envs/shells.nix) supplies the same headless setup command to T3 and `run-on`. Local steps run at creation. When `dev-setup` links to Navgan, the first command that needs Boat prepares the worker. A project without setup has nothing to run
+- On hosts with `sandboxes`, **Release sandbox** runs `navgan release` at settle. Active commands keep their leases
 
 Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
 
@@ -294,21 +292,8 @@ Windows guests consume the participating repositories’ `windows-toolchain` exp
 
 ### [02.6]-[SANDBOXES]
 
-Host rows with `sandboxes` run linked program names in Boat sandboxes, and rows without it run every program themselves:
+Set `sandboxes = { };` on a development host to install Navgan and enable linked programs. Home Manager writes the host name as `account.machine` in `~/.config/navgan/account.toml`. Override native defaults directly on the host, for example `sandboxes.defaults.spares = 2;`. Navgan keeps its pool state under `~/.local/state/navgan`.
 
-| [INDEX] | [ATTRIBUTE]    | [VALUE]                                                       |
-| :-----: | :------------- | :------------------------------------------------------------ |
-|  [01]   | `account`      | Tables of `account.toml` this host sets beyond Forge's values |
-|  [02]   | `startSeconds` | Extra time for agent commands, `180` seconds by default       |
-
-```nix
-local.hosts.<host>.sandboxes.account.defaults.spares = 2;
-```
-
-- Home Manager links `~/.config/navgan/account.toml`, with the row's name as `[account] machine`
-- `[defaults]` holds one size, wait, spare count and speed floor for every repository, and no table names one
-- `sandboxes = { }` gives a host Forge's values alone
-- Navgan reads that file and keeps leases and helper locks in `~/.local/state/navgan`. Configure the account in the host row
 - Waiting commands can request a worker when no ready or incoming worker can serve them
 - `spares` controls how many previously used secondary workers stay available to active checkouts
 - Navgan waits up to `acquire_wait_seconds` for a worker. Forge adds `startSeconds` to that wait when setting the agent command timeout

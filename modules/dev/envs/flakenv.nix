@@ -23,10 +23,6 @@ in
     in
     lib.mkIf host.homeManager {
 
-      # --- [NAVGAN]
-
-      environment.systemPackages = [ pkgs.local.navgan ];
-
       # --- [CODEX]
 
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" (
@@ -43,27 +39,6 @@ in
         }
         // lib.optionalAttrs (host.sandboxes != null) {
           background_terminal_max_timeout = host.sandboxes.timeoutMs;
-        }
-      );
-
-      # --- [T3]
-
-      local.t3.settings.defaultProjectScripts.value = lib.mkDefault (
-        lib.optional (host.sandboxes == null || pkgs.stdenv.hostPlatform.isDarwin) {
-          id = "setup";
-          name = "Setup";
-          command = "${pkgs.local.flakenv.meta.mainProgram} exec -- sh -c 'command -v dev-setup >/dev/null || exit 0; exec dev-setup'";
-          icon = "configure";
-          runOnWorktreeCreate = true;
-          async = host.sandboxes != null;
-        }
-        ++ lib.optional (host.sandboxes != null) {
-          id = "release";
-          name = "Release";
-          command = "${pkgs.local.navgan.systemExecutable} release";
-          icon = "configure";
-          runOnWorktreeCreate = false;
-          runOnSettle = true;
         }
       );
     };

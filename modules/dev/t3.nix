@@ -4,6 +4,7 @@
   lib,
   mkDerived,
   secretName,
+  setupCheckout,
   ...
 }:
 let
@@ -234,6 +235,28 @@ in
                 label = peer.name;
                 target = peer.name;
               });
+          }
+          // lib.optionalAttrs host.homeManager {
+            defaultProjectScripts = lib.mkDefault (
+              [
+                {
+                  id = "setup";
+                  name = "Setup";
+                  command = setupCheckout pkgs.local.navgan.systemExecutable;
+                  icon = "configure";
+                  runOnWorktreeCreate = true;
+                  async = true;
+                }
+              ]
+              ++ lib.optional (host.sandboxes != null) {
+                id = "release";
+                name = "Release sandbox";
+                command = "${pkgs.local.navgan.systemExecutable} release";
+                icon = "configure";
+                runOnWorktreeCreate = false;
+                runOnSettle = true;
+              }
+            );
           }
           // lib.optionalAttrs (host.class != "darwin") {
             disabledAgentMcpServers = desktopMcpServers;

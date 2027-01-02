@@ -31,6 +31,7 @@ let
 
   # --- [FLAKE_MODULE] -------------------------------------------------------------------
 
+  setup = "dev-setup";
   envs =
     {
       flake-parts-lib,
@@ -68,7 +69,6 @@ let
           sandboxProfilePath = ".cache/${pkgs.local.navgan.pname}/profile.toml";
           concat = field: lib.concatMap (part: part.${field} or [ ]);
           merged = field: parts: lib.mergeAttrsList (map (part: part.${field} or { }) parts);
-          setup = "dev-setup";
           out = placeholder "out";
           without = directory: ''
             PATH=:$PATH:
@@ -588,22 +588,21 @@ let
                   }
                   // lib.optionalAttrs (part ? locks) {
                     key_files = part.locks;
+                    key_env = lib.attrNames (session // (part.variables or { }));
                     timeout_seconds = 3600;
                   }
                   // lib.optionalAttrs (part ? check) { inherit (part) check; }
                 );
+              session = {
+                FLAKENV_CURRENT = "true";
+                PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
+                SHLVL = "2";
+                XDG_CACHE_HOME = "$HOME/.cache";
+              };
               stated = lib.recursiveUpdate {
                 base.max_age_hours = 24;
                 run = {
-                  env =
-                    sandboxVariables target.pkgs
-                    // every "variables"
-                    // {
-                      FLAKENV_CURRENT = "true";
-                      PATH = "$HOME/.nix-profile/bin:$HOME/.local/bin:$PATH";
-                      SHLVL = "2";
-                      XDG_CACHE_HOME = "$HOME/.cache";
-                    };
+                  env = sandboxVariables target.pkgs // every "variables" // session;
                   script = "flakenv exec --";
                   shards = every "shards";
                 };
@@ -775,6 +774,14 @@ in
   };
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
+
+  config._module.args.setupCheckout =
+    skip:
+    let
+      local = lib.optionalString (skip != null) ''[ "$entry" -ef ${skip} ] || '';
+    in
+    "flakenv exec -- sh -c "
+    + lib.escapeShellArg ''entry=$(command -v ${setup}) || exit 0; ${local}exec "$entry" headless'';
 
   config._module.args.toolchainsFor =
     pkgs:

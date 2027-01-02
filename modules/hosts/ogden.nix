@@ -23,7 +23,7 @@
     cores = 8;
     jobs = 4;
     builder.speedFactor = 8;
-    sandboxes.account.defaults.max_sandboxes = 48;
+    sandboxes.defaults.max_sandboxes = 48;
     os = [
       {
         boot.kernelModules = [ "kvm-amd" ];
