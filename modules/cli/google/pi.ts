@@ -49,7 +49,7 @@ export default function colab(pi: ExtensionAPI) {
     });
 
     pi.registerProvider(provider, {
-        api: "openai-completions",
+        api: provider,
         streamSimple: (model, transcript, options) => {
             const signal = options?.signal;
             return lazyStream(

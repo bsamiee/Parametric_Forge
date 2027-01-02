@@ -266,7 +266,7 @@ The Google gateway and gcloud use the same account credentials. For a fresh gran
 
 launchd or systemd holds `127.0.0.1:7493` on the Mac and on each agent host, starts `google serve` when something connects, and the service ends after an hour without use. It serves Google's Colab, Drive, NotebookLM and Developer Knowledge MCP servers for every signed-in account at `/mcp/<server>` and reports them at `GET /`. Tool lists are cached for five minutes, after which a new `google <account> login` shows its tools. Developer Knowledge uses the `personal` sign-in. [Service](modules/cli/google/gateway.py)
 
-Select Colab in T3 or run `pi-colab`. Pi runs tools on the project host. [Abliterated Qwen4 35B A3B](modules/cli/google/colab.nix) runs on Colab and receives prompts and tool results over SSH.
+Select Colab in T3 or run `pi-colab`. Pi runs tools on the project host. [Abliterated Qwen4 35B A3B](modules/cli/google/colab.nix) runs on Colab and receives prompts and tool results over SSH. The provider registers its own Pi API name, so T3 leaves optional tools to Pi's `tool_search`. On the shared `openai-completions` API it declares its whole catalog in every prompt.
 
 Ogden runs the only [Colab broker](modules/cli/google/colab.py), as configured in [site.toml](modules/hosts/site.toml). Pi connects locally on Ogden and through Tailscale Serve on port 7493 everywhere else. Every turn asks Ogden for the current lease, so concurrent sessions and cross-host T3 delegates share one GPU, SSH tunnel and loaded model. `GET /` on Ogden reports the lease and its paying account.
 

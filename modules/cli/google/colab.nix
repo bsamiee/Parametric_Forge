@@ -83,7 +83,7 @@ in
         models.providers.${provider} = {
           name = "Colab";
           baseUrl = service;
-          api = "openai-completions";
+          api = provider;
           apiKey = "local";
           compat = {
             supportsReasoningEffort = false;
