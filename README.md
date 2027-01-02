@@ -23,16 +23,16 @@ Project flakes import the platform's flake module. Run `nix flake lock` after wr
 
 Without further declarations, `default` holds the toolchain of each manifest at the project root. Entries of `perSystem.devEnvs` replace it, each a shell of that name:
 
-| [INDEX] | [ATTRIBUTE] | [VALUE]                                                                            |
-| :-----: | :---------- | :--------------------------------------------------------------------------------- |
-|  [01]   | `<tool>`    | Toolchain from its manifest, options overriding it (`python.nativeLibs`)           |
-|  [02]   | `requires`  | Environments merged into this one, lists joined and switches on when one sets them |
-|  [03]   | `packages`  | Packages on `PATH`                                                                 |
-|  [04]   | `libraries` | Libraries nix-ld loads into programs built for other Linux distributions           |
-|  [05]   | `variables` | Bash words expanded on entry (`$PRJ_ROOT`, `$XDG_CACHE_HOME`, `$(<command>)`)      |
-|  [06]   | `links`     | Bash words expanded on entry and linked in the checkout by path, none when empty   |
+| [INDEX] | [ATTRIBUTE] | [VALUE]                                                                                                                       |
+| :-----: | :---------- | :---------------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `<tool>`    | Toolchain from its manifest, options overriding it (`python.nativeLibs`)                                                      |
+|  [02]   | `requires`  | Environments merged into this one, lists joined and switches on when one sets them                                            |
+|  [03]   | `packages`  | Packages on `PATH`                                                                                                            |
+|  [04]   | `libraries` | Libraries nix-ld loads into programs built for other Linux distributions                                                      |
+|  [05]   | `variables` | Bash words expanded on entry (`$PRJ_ROOT`, `$XDG_CACHE_HOME`, `$(<command>)`)                                                 |
+|  [06]   | `links`     | Bash words expanded on entry and linked in the checkout by path, none when empty                                              |
 |  [07]   | `setup`     | `dev-setup` steps, each a command or `{ run, dir, needs, editor }` (`editor = true` omits the step from `dev-setup headless`) |
-|  [08]   | `folders`   | Folders that enter this environment in place of `default`                          |
+|  [08]   | `folders`   | Folders that enter this environment in place of `default`                                                                     |
 
 Toolchains and the files deciding them:
 
@@ -51,7 +51,9 @@ Toolchains and the files deciding them:
 - Native Python builds keep uv's cache per build ABI, as uv keys wheels by interpreter and platform alone
 - On Linux the host Python supplies the C++ runtime and zlib to binary wheels. For a standalone script outside a checkout, `uv run --no-project --with numpy python script.py` uses that interpreter. Project dependencies belong to the checkout’s own environment
 - Shells with `libraries` set `NIX_LD` to their own loader and name those libraries ahead of a host's in `NIX_LD_LIBRARY_PATH`
-- `playwright-nix-ld` sets nix-ld as loader of each browser Playwright downloads, and a shell names it under `libraries` with its `variables`
+- On macOS, Home Manager sets `PLAYWRIGHT_BROWSERS_PATH` to `$XDG_CACHE_HOME/ms-playwright`
+- Linux shells that use Playwright downloads add `playwright-nix-ld` to `libraries` and use its `variables` to isolate the browsers it patches
+- Awwwards uses the packaged Playwright headless shell. On macOS, Mermaid defaults to the same executable
 - `editorTools` of a shell holds one link per executable for editors outside any shell. Projects link it where their editor settings look
 - `versions` of a shell maps executables to releases for runners outside Nix
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
@@ -94,7 +96,7 @@ Set `perSystem.devSandbox.enable = true` to run the development shell’s toolch
 
 | [INDEX] | [ATTRIBUTE]  | [VALUE]                                                                        |
 | :-----: | :----------- | :----------------------------------------------------------------------------- |
-|  [01]   | `definition` | Project settings. A nonempty definition enables the profile by default          |
+|  [01]   | `definition` | Project settings. A nonempty definition enables the profile by default         |
 |  [02]   | `programs`   | Programs of `node_modules/.bin` and `.venv/bin`, as names or packages          |
 |  [03]   | `drivers`    | Whether build programs and checkers of each toolchain link, Linux alone unset  |
 |  [04]   | `docker`     | Whether a sandbox runs Forge's Docker engine over its stock one, `false` unset |
@@ -159,7 +161,11 @@ devSandbox = {
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
 |  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                |
 
-[Development hosts](modules/dev/packages.nix) get GitHub CLI and Zellij on the Mac and the agent hosts. Linux agent hosts also get Codex, Claude Code, Antigravity and Grok Build from Nix. On the Mac, use the [unified Grok Build installer](https://x.ai/cli/unified/install.sh). Run `grok login` on each host, with `--device-auth` over SSH. Run `grok inspect` in a checkout to see its instructions, plugins and MCP servers.
+The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packages, account names and 1Password references. Home Manager installs the Nix packages on all three Unix hosts. App modules own program settings and platform integrations. Windows setup consumes the guest package entries. On Debian x86-64, export `OP_SERVICE_ACCOUNT_TOKEN` from `op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token` for the first run and run [`modules/cli/converge`](modules/cli/converge) as the intended user. The command installs packages through apt, mise, npm and the repository's release pins, renders the reference template, then configures CLI accounts and agent settings. Start a new shell to use them. Rerun the command after changes. Project runtime secrets come from Doppler.
+
+The media plugin uses the Higgsfield CLI from the shared manifest for MCP sign-in.
+
+On the Mac, use the [unified Grok Build installer](https://x.ai/cli/unified/install.sh). Run `grok login` on each host, with `--device-auth` over SSH. Run `grok inspect` in a checkout to see its instructions, plugins and MCP servers.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
@@ -195,7 +201,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 
 Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan, the Boat CLI and the SDKs read `BOAT_API_KEY`. Private remote access is separate from a model login. Supply `~/.codex/AGENTS.md` privately on each agent host for the Claude and Gemini instruction links.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan, the Boat CLI and the SDKs read `BOAT_API_KEY`. Private remote access is separate from a model login. Setup seeds a missing `~/.codex/AGENTS.md` from `op://Tokens/AGENT_INSTRUCTIONS/notesPlain` and preserves later edits. Claude, Gemini and Grok link to that file on Unix.
 
 ### [02.2]-[T3]
 
@@ -207,7 +213,7 @@ Forge installs T3 Nightly on the Mac and declares T3's configuration on every ma
 - T3 reads its policy when its server starts, so a change applies after `t3 service restart` or an update, which stops running agent turns
 - `defaultProjectScripts` lists the scripts of every project on a machine, so each command must succeed in a checkout that needs none
 - T3 runs the first script marked `runOnWorktreeCreate` for a new worktree and the first marked `runOnSettle` when a worktree's last thread settles
-- T3’s asynchronous **Setup** enters the project shell on every host. The [shell builder](modules/dev/envs/shells.nix) supplies the same headless setup command to T3 and `run-on`. Local steps run at creation. When `dev-setup` links to Navgan, the first command that needs Boat prepares the worker. A project without setup has nothing to run
+- T3 pulls repository projects automatically. Its asynchronous **Setup** enters the project shell on every host. The [shell builder](modules/dev/envs/shells.nix) supplies the same headless setup command to T3 and `run-on`. Local steps run at creation. When `dev-setup` links to Navgan, the first command that needs Boat prepares the worker. A project without setup has nothing to run
 - On hosts with `sandboxes`, **Release sandbox** runs `navgan release` at settle. Active commands keep their leases
 
 Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
@@ -245,13 +251,13 @@ To move the proxy, move the aspect, copy `~/.cli-proxy-api/{claude,codex}-*.json
 
 ### [02.4]-[GOOGLE_AND_COLAB]
 
-Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. Set the email and project in gcloud before running `google <account> login`, which signs in through the desktop OAuth client stored in 1Password. [Account selection](modules/cli/google/accounts.py)
+Run `google` to list accounts and services. Use the same name for the gcloud configuration, gog alias and NotebookLM profile. The manifest sets each gcloud email and project. [Google sign-in](modules/cli/google/signin.py) restores profiles and gog accounts from the OAuth grants in `Tokens/GOOGLE_ACCOUNTS` and the Workspace service account. For a fresh Google grant use `google <account> login` with the desktop OAuth client stored in 1Password. [Account selection](modules/cli/google/accounts.py)
 
-Sign in on the Mac and each agent host: Google, rclone, Antigravity and GAM refresh their own sign-in files, so no host copies another's. For a host without a browser, run `ssh -L 8085:localhost:8085 <host> DISPLAY=:0 BROWSER=echo google <account> login` on the Mac and open the link it prints. [Secrets](modules/system/secrets.nix)
+The Google gateway and gcloud use the same account credentials. For a fresh grant on a host without a browser, run `ssh -L 8085:localhost:8085 <host> DISPLAY=:0 BROWSER=echo google <account> login` on the Mac and open the link it prints. This updates the local account. The next provisioning run that reads the grants uses the copy in 1Password. Antigravity, rclone and GAM manage their own sessions. [Secrets](modules/system/secrets.nix)
 
 - List notebooks with `google <account> notebooklm list`
 - Run `google <account> colab usage --json` for available compute units and assignments
-- Open Colab with `google <account> open colab` or the link in Pi's error message. Both let Google choose the browser session for that account. Passing an email directly in Colab's `authuser` parameter can cause repeated sign-in prompts.
+- Open Colab with `google <account> open colab` or the link in Pi's error message. Both let Google choose the browser session for that account. Passing an email directly in Colab's `authuser` parameter can cause repeated sign-in prompts
 - Run `google <account> gemini-api` to pay with that account's API key, and keep the same account when resuming a job
 
 `SCANS_DIR` names the folder of texture scans in the work account's Drive. On the Mac it is the folder Google Drive syncs, on agent hosts the read-only mount of user service `scans`. [Scans](modules/media/scans.nix)
@@ -354,7 +360,7 @@ Addresses, disks, drivers and microcode belong to the machine's row in `modules/
 
 `install.disk` holds a BIOS boot partition, an EFI system partition at `/boot` and one Btrfs file system, with `/`, `/nix` and `/var/log` as subvolumes compressed with zstd. `install.homeDisk` names a second disk, formatted as XFS for `/home`, and a host without one keeps `/home` as a fourth subvolume. Servers hold `/tmp` in memory and empty it at boot. Agent hosts keep `/tmp` on disk, and with a second disk mount `/tmp` and `/var/tmp` from folders of `/home`, so sessions' checkouts, state and temp files share one XFS file system. They empty `/tmp` at boot and remove each day what stood unchanged for a day in `/tmp` and `/var/tmp`, so scratch a session leaves behind goes without its session. Btrfs stalls every reader of a subvolume while a delete or rename holds its tree's root, and XFS locks per inode and allocation group. Swap is zram of the memory's size, with none on disk. [Disks](modules/system/disk.nix)
 
-Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. The `--force-wipe` option erases every disk of the host's row and all Atuin records. The installer retires the previous tailnet device after installation and before reboot. Its first activation joins the tailnet with a one-time key, and the installer empties that key once the host is online.
+Use `nix run .#install -- HOST` for first enrollment. An existing identity uses pinned SSH and propagates connection failures. The `--force-wipe` option erases every disk of the host's row and all Atuin records. The installer retires the previous tailnet device after installation and before reboot. The installer supplies a one-time key at the path declared by `services.tailscale.authKeyFile`. NixOS runs `tailscaled-autoconnect` only with a populated key and removes it after Tailscale reports Running. Later starts use the node identity in Tailscale’s state. NixOS applies routing and relay preferences with `tailscale set` and manages service advertisements with Tailscale Serve.
 
 Pushes build missing public Linux outputs. Use `nix run .#ci-plan -- --include-recovery` to include the installer closures in the local plan. A dispatched workflow reuses a live archive only when the store path matches exactly.
 
