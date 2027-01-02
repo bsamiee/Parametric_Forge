@@ -25,7 +25,6 @@
       nh = lib.getExe osConfig.programs.nh.package;
       nhVariables = lib.filterAttrs (name: _: lib.hasPrefix "NH_" name) osConfig.environment.variables;
       cleanProfiles = "clean all --keep 0";
-      retire = "${cleanProfiles} --no-gc --no-gcroots";
       os =
         peer:
         {
@@ -75,7 +74,7 @@
               "run_child ssh -n ${
                 lib.escapeShellArgs [
                   "${if peer.homeManager then peer.user else deployUser peer}@${peer.fqdn}"
-                  "readlink /run/current-system && ${peerNh} ${retire}"
+                  "readlink /run/current-system && ${peerNh} ${cleanProfiles}"
                 ]
               }"
             else
@@ -264,7 +263,7 @@
 
           retire_local() {
             readlink /run/current-system || return
-            run_child ${nh} ${retire} || return
+            run_child ${nh} ${cleanProfiles} || return
             ${lib.optionalString isDarwin "(( ! upgrade )) || Jobs.run brew mas xcode"}
           }
           Cmd.pins() {

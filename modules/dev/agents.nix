@@ -115,6 +115,9 @@ in
       marketplaces = settings.extraKnownMarketplaces;
       pgrep =
         if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
+      find = lib.getExe' pkgs.findutils "find";
+      lsof = lib.getExe pkgs.lsof;
+      sqlite = lib.getExe pkgs.sqlite;
     in
     {
       programs.claude-code.settings = settings;
@@ -146,13 +149,45 @@ in
         '';
         codex = ''
           shopt -s nullglob
-          ${pgrep} -x codex >/dev/null 2>&1 || {
-            rm -rf -- ${lib.escapeShellArg "${home}/.codex/.tmp"}/*
-            for db in ${lib.escapeShellArg "${home}/.codex"}/{.codex-global-state,logs_2,queue_1}.sqlite; do
-              [[ -f $db ]] || continue
-              ${lib.getExe pkgs.sqlite} "$db" 'VACUUM;' 2>/dev/null || :
-            done
+          GLOBSORT=-mtime
+          codex_dir=${lib.escapeShellArg "${home}/.codex"}
+          for dir in "$codex_dir"/archived_sessions "$codex_dir"/sessions "$codex_dir"/.tmp; do
+            [[ -d $dir ]] || continue
+            ${find} "$dir" -type f -mtime +1 -delete 2>/dev/null || :
+            ${find} "$dir" -mindepth 1 -type d -empty -delete 2>/dev/null || :
+          done
+          catalog_files=("$codex_dir"/cache/remote_plugin_catalog/*)
+          (( ''${#catalog_files[@]} > 1 )) && ${find} "''${catalog_files[@]:1}" -maxdepth 0 -type f -mtime +1 -delete 2>/dev/null || :
+          history_db="$codex_dir/thread_history_1.sqlite"
+          [[ ! -f $history_db ]] || {
+            ${sqlite} "$history_db" \
+              "PRAGMA busy_timeout = 10000; DELETE FROM thread_items WHERE created_at_ms < (strftime('%s','now') - 86400) * 1000; DELETE FROM thread_turns WHERE completed_at < (strftime('%s','now') - 86400) AND thread_id NOT IN (SELECT DISTINCT thread_id FROM thread_items); PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);" \
+              2>/dev/null || :
+            ${lsof} -- "$history_db" >/dev/null 2>&1 || ${sqlite} "$history_db" 'VACUUM;' 2>/dev/null || :
           }
+          for db in "$codex_dir"/{.codex-global-state,logs_2,queue_1,turn_metadata_1}.sqlite; do
+            [[ -f $db ]] || continue
+            ${sqlite} "$db" 'PRAGMA busy_timeout = 5000; PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);' 2>/dev/null || :
+            ${lsof} -- "$db" >/dev/null 2>&1 || ${sqlite} "$db" 'VACUUM;' 2>/dev/null || :
+          done
+        '';
+        antigravity = ''
+          shopt -s nullglob
+          for base in ${lib.escapeShellArg "${home}/.t3/userdata/providers/antigravity"}/*/antigravity-acp ${lib.escapeShellArg "${home}/.gemini/antigravity-cli"}; do
+            [[ -d $base ]] || continue
+            for dir in "$base"/brain/*/ "$base"/conversations/*/ "$base"/mcp/*_[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/; do
+              dir=''${dir%/}
+              [[ ! -L $dir && -z $(${find} "$dir" -type f -mtime -1 -print -quit 2>/dev/null) ]] && rm -rf -- "$dir" || :
+            done
+            [[ ! -d $base/conversations ]] || ${find} "$base/conversations" -maxdepth 1 -type f -mtime +1 -delete 2>/dev/null || :
+          done
+          speech=${lib.escapeShellArg "${home}/.t3/userdata/speech"}
+          [[ ! -d $speech ]] || {
+            ${find} "$speech" -type f -mtime +1 -delete 2>/dev/null || :
+            ${find} "$speech" -mindepth 1 -type d -empty -delete 2>/dev/null || :
+          }
+          npm_cache=${lib.escapeShellArg "${home}/.t3/caches/npm"}
+          [[ ! -d $npm_cache ]] || ${pgrep} -x npm >/dev/null 2>&1 || rm -rf -- "''${npm_cache:?}"/*
         '';
       };
     };

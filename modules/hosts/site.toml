@@ -159,7 +159,15 @@ T3CODE_TELEMETRY_ENABLED = "false"
 [t3.locked]
 defaultAutoPull = true
 defaultThreadEnvMode = "worktree"
+deleteOldToolCalls = true
 "secretProviders.onepassword" = { kind = "one_password", label = "1Password", config = { account = "my.1password.com" } }
+"storageCleanup.browserArtifactsAfterDays" = 1
+"storageCleanup.logsAfterDays" = 1
+"storageCleanup.worktreeKeepWhen" = "uncommitted-changes"
+"storageCleanup.worktreeOnDelete" = true
+"storageCleanup.worktreeOnMerge" = true
+"storageCleanup.worktreeSettledAfterDays" = 0
+"storageCleanup.worktreeUnchanged" = true
 
 [t3.defaults]
 autoUpdateProviders = true
