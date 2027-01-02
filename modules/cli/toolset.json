@@ -45,7 +45,8 @@
         },
         "cmake": {
             "nix": "cmake",
-            "apt": "cmake"
+            "apt": "cmake",
+            "windows": "main/cmake"
         },
         "codex": {
             "nix": "agents.codex",
@@ -66,7 +67,8 @@
             "windows": "npm:defuddle"
         },
         "docker": {
-            "mise": "docker-cli"
+            "mise": "docker-cli",
+            "windows": ["Docker.DockerCLI", "Docker.Buildx", "Docker.DockerCompose"]
         },
         "doctl": {
             "nix": "doctl",
@@ -169,8 +171,7 @@
         },
         "grok": {
             "nix": "agents.grok",
-            "mise": "grok",
-            "linux": true
+            "mise": "grok"
         },
         "higgsfield": {
             "nix": "higgsfield",
@@ -251,7 +252,8 @@
             "apt": "nmap"
         },
         "node": {
-            "mise": "node"
+            "mise": "node",
+            "windows": "main/nodejs"
         },
         "notebooklm": {
             "mise": "pypi:notebooklm-py[extras=headless]"
@@ -305,7 +307,8 @@
             "mise": "pi"
         },
         "pnpm": {
-            "mise": "pnpm"
+            "mise": "pnpm",
+            "windows": "pnpm.pnpm"
         },
         "potrace": {
             "nix": "potrace",
@@ -382,7 +385,8 @@
             "nix": "ssimulacra2"
         },
         "starship": {
-            "mise": "starship"
+            "mise": "starship",
+            "windows": "Starship.Starship"
         },
         "svgo": {
             "nix": "wrapped.svgo",
@@ -418,7 +422,8 @@
             "windows": "main/typst"
         },
         "uv": {
-            "mise": "uv"
+            "mise": "uv",
+            "windows": "astral-sh.uv"
         },
         "verapdf": {
             "nix": "verapdf",

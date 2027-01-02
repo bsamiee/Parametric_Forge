@@ -2,14 +2,17 @@
   lib,
   pkgs,
   codexSettings,
-  config,
+  hmConfig,
   managedSettings,
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
+  site,
   sshKnownHosts,
   sshLoginKeys,
   tailscaledEnv,
+  theme,
+  user,
   session,
   row,
   share,
@@ -17,7 +20,6 @@
   pins,
 }:
 let
-  inherit (config.local) theme;
   toml = pkgs.formats.toml { };
   json = pkgs.formats.json { };
   openssh = "C:/Program Files/OpenSSH";
@@ -28,10 +30,10 @@ let
         builtins.isString value
         && (
           value == "osxkeychain"
+          || lib.hasInfix "${builtins.storeDir}/" value
           || lib.any (prefix: lib.hasPrefix prefix value) [
-            "${builtins.storeDir}/"
             "/Applications/"
-            config.home.homeDirectory
+            hmConfig.home.homeDirectory
           ]
         );
       clean =
@@ -97,7 +99,7 @@ in
   };
   files = {
     "%ProgramData%\\ssh\\sshd_config" = pkgs.writeText "sshd_config" (
-      renderSshdConfig config.local.site
+      renderSshdConfig site
       + ''
         HostKey __PROGRAMDATA__/ssh/ssh_host_ed25519_key
         PasswordAuthentication no
@@ -105,19 +107,19 @@ in
       ''
     );
     "%ProgramData%\\ssh\\administrators_authorized_keys" = pkgs.writeText "authorized_keys" (
-      lib.concatLines (sshLoginKeys config.local)
+      lib.concatLines (sshLoginKeys { inherit site user; })
     );
     "%ProgramData%\\ssh\\ssh_known_hosts" = pkgs.writeText "ssh_known_hosts" (
-      renderKnownHosts (sshKnownHosts config.local.site)
+      renderKnownHosts (sshKnownHosts site)
     );
-    "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (
-      renderSshConfig config.local.site row
-    );
+    "%ProgramData%\\ssh\\ssh_config" = pkgs.writeText "ssh_config" (renderSshConfig site row);
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" = pkgs.writeText "tailscaled-env.txt" (
       crlf "${tailscaledEnv}\n"
     );
     "%ProgramData%\\OpenAI\\Codex\\config.toml" = toml.generate "codex-config.toml" (
-      codexSettings row config.local.user { }
+      codexSettings (
+        row // { devRoot = lib.replaceStrings [ "{homePosix}" ] [ "{home}" ] row.devRoot; }
+      ) user { }
     );
     "%ProgramFiles%\\ClaudeCode\\managed-settings.json" = json.generate "managed-settings.json" (
       managedSettings row
@@ -154,22 +156,23 @@ in
       )) pins;
     };
     "%USERPROFILE%\\.config\\starship.toml" =
-      toml.generate "starship.toml" config.programs.starship.settings;
+      toml.generate "starship.toml" hmConfig.programs.starship.settings;
     "%USERPROFILE%\\.config\\atuin\\config.toml" = toml.generate "atuin.toml" (
-      (removeAttrs (portable config.programs.atuin.settings) [
+      (removeAttrs (portable hmConfig.programs.atuin.settings) [
         "daemon"
         "output"
       ])
       // {
         search_mode = "fuzzy";
+        sync_address = site.network.services.atuin.url;
       }
     );
     "%USERPROFILE%\\.config\\atuin\\themes\\${theme.name}.toml" =
-      config.xdg.configFile."atuin/themes/${theme.name}.toml".source;
+      toml.generate "atuin-theme.toml" hmConfig.programs.atuin.themes.${theme.name};
     "%USERPROFILE%\\.gitconfig" = pkgs.writeText "gitconfig" (
       lib.generators.toGitINI (
-        lib.recursiveUpdate (portable (removeAttrs config.programs.git.iniContent [ "alias" ])) {
-          user.signingKey = row.keys.identityFile;
+        lib.recursiveUpdate (portable (removeAttrs hmConfig.programs.git.iniContent [ "alias" ])) {
+          user.signingKey = "~/.ssh/${baseNameOf row.keys.identityFile}";
           core = {
             autocrlf = false;
             longpaths = true;
@@ -183,8 +186,12 @@ in
         }
       )
     );
-    "%USERPROFILE%\\.config\\git\\ignore" = config.xdg.configFile."git/ignore".source;
-    "%USERPROFILE%\\.config\\git\\allowed_signers" = config.xdg.configFile."git/allowed_signers".source;
+    "%USERPROFILE%\\.config\\git\\ignore" = pkgs.writeText "git-ignore" (
+      lib.concatLines hmConfig.programs.git.ignores
+    );
+    "%USERPROFILE%\\.config\\git\\allowed_signers" = pkgs.writeText "allowed-signers" (
+      hmConfig.programs.git.signing.allowedSigners
+    );
     "%DOCUMENTS%\\PowerShell\\profile.ps1" = pkgs.writeText "profile.ps1" ''
       & '${session}'
       ${builtins.readFile ../shell/powershell/profile.ps1}

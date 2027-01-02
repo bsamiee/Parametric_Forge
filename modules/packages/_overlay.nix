@@ -102,7 +102,34 @@ let
 
   # --- [DOTNET] -------------------------------------------------------------------------
 
-  inherit (final.dotnetCorePackages) aspnetcore_10_0-bin sdk_10_0-bin;
+  inherit (final.dotnetCorePackages) sdk_10_0-bin;
+  aspnetcore_10_0-bin =
+    let
+      base = final.dotnetCorePackages.aspnetcore_10_0-bin;
+      version = "10.0.16";
+      rid = final.dotnetCorePackages.systemToDotnetRid system;
+      hashes = {
+        linux-arm64 = "sha512-j3ttM1Dpxzh/pV3I3rGcinl0YnFNODQ/AW72w4jMeMOLyfxd+l4xfyCY3NlopD3ReS39zfJdKb0Vh+ax+9PQ9g==";
+        linux-x64 = "sha512-g7P7XHMNEY49/COz7DvFKzNAv3k6c+0WweTRX8i6+F6+S01S9cotxULdpnpVwGC8iREgS6LzIX1LZEuWbPGqcg==";
+        osx-arm64 = "sha512-TkGHeocVjLKGfeQ4InRxoa/Nyz5+wELYnUWLXgs1GR9pQ0a+f/hdysMcvQ3GRnq6I4HBi4b5uH6ZyVbbQO+E6g==";
+      };
+      unwrapped = base.unwrapped.overrideAttrs {
+        inherit version;
+        src = final.fetchurl {
+          url = "https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/${version}/aspnetcore-runtime-${version}-${rid}.tar.gz";
+          hash = hashes.${rid};
+        };
+      };
+    in
+    lib.findFirst (pkg: lib.versionAtLeast pkg.version version) (
+      base.overrideAttrs (prevAttrs: {
+        inherit version;
+        src = unwrapped;
+        passthru = prevAttrs.passthru // {
+          inherit unwrapped;
+        };
+      })
+    ) [ base ];
   dotnetSdk =
     let
       pin = manifest.pins.dotnet-sdk;

@@ -1,16 +1,16 @@
 {
   lib,
-  config,
   environmentKey,
+  hmConfig,
   packageRoot,
-  t3,
-  tailnetPolicy,
-  vm,
   paths,
   pwsh,
   row,
   sccache,
+  t3,
+  tailnetPolicy,
   toolchains,
+  user,
 }:
 {
   "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" = {
@@ -41,14 +41,14 @@
     ExecutionPolicy = "Bypass";
   };
   ${environmentKey} =
-    lib.filterAttrs (name: _: lib.hasInfix "TELEMETRY" name) config.home.sessionVariables
+    lib.filterAttrs (name: _: lib.hasInfix "TELEMETRY" name) hmConfig.home.sessionVariables
     // lib.getAttrs [
       "DOTNET_CLI_USE_MSBUILD_SERVER"
       "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE"
       "DOTNET_NOLOGO"
       "DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK"
       "POWERSHELL_UPDATECHECK"
-    ] config.home.sessionVariables
+    ] hmConfig.home.sessionVariables
     |> lib.mapAttrs (_: toString)
     |> lib.mergeAttrs (
       {
@@ -80,18 +80,18 @@
   "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem".LongPathsEnabled = 1;
   "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo".Enabled = 3;
   "HKLM\\SOFTWARE\\OpenSSH".DefaultShell = pwsh.exe;
-  "HKLM\\SOFTWARE\\Policies\\T3Tools\\T3Code".Policy = builtins.toJSON (
-    t3.policy row config.local.user
-  );
+  "HKLM\\SOFTWARE\\Policies\\T3Tools\\T3Code".Policy = builtins.toJSON (t3.policy row user);
   "HKLM\\SOFTWARE\\Policies\\Tailscale" = tailnetPolicy // {
     UnattendedMode = "always";
     OnboardingFlow = "hide";
     InstallUpdates = "always";
-    Hostname = vm.hostname;
+    Hostname = row.name;
   };
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState".FullPath = 1;
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel" = {
     "{645FF040-5081-101B-9F08-00AA002F954E}" = 1;
+  }
+  // lib.optionalAttrs (row.modality == "vm-parallels") {
     "{dede6ed1-7013-4991-b269-775ec466900f}" = 1;
   };
   "HKLM\\SOFTWARE\\Policies\\Google\\Chrome" = {
@@ -114,18 +114,12 @@
   };
   "HKCU\\Control Panel\\Desktop".FontSmoothingType = 1;
   "HKCU\\Software\\Microsoft\\Avalon.Graphics\\DISPLAY1".ClearTypeLevel = 0;
-  "HKCU\\Control Panel\\Desktop\\PerMonitorSettings\\PRL50005001_06_07DD_49^4C08F40EDCE20CB330769518BE462964".DpiValue =
-    4294967291;
   "HKCU\\Software\\Sysinternals\\ZoomIt".EulaAccepted = 1;
   "HKCU\\Control Panel\\Cursors".CursorBaseSize = 32;
   "HKCU\\Software\\Microsoft\\Accessibility".CursorSize = 1;
+  "HKCU\\Control Panel\\International" = {
+    sShortTime = "HH:mm";
+    sTimeFormat = "HH:mm:ss";
+    iTime = "1";
+  };
 }
-//
-  lib.optionalAttrs (config.targets.darwin.defaults.NSGlobalDomain.AppleICUForce24HourTime or false)
-    {
-      "HKCU\\Control Panel\\International" = {
-        sShortTime = "HH:mm";
-        sTimeFormat = "HH:mm:ss";
-        iTime = "1";
-      };
-    }
