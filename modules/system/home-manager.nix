@@ -195,11 +195,13 @@ in
       }) initialFiles;
 
       config.home.activation = {
-        initStampHelpers = lib.hm.dag.entryBefore [ "checkFilesChanged" ] ''
-          unset _force_activation
-          ! ${config.local.activationForced} || _force_activation=1
-          _stamp() { REPLY=''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf "$1\n" -- "''${@:2}" 2>/dev/null; } || (( $? == 1 )); }
-        '';
+        initStampHelpers =
+          lib.hm.dag.entryBefore ([ "checkFilesChanged" ] ++ lib.attrNames activationStamps)
+            ''
+              unset _force_activation
+              ! ${config.local.activationForced} || _force_activation=1
+              _stamp() { REPLY=''${ ${lib.getExe' pkgs.coreutils "stat"} -L --printf "$1\n" -- "''${@:2}" 2>/dev/null; } || (( $? == 1 )); }
+            '';
         pruneActivationStamps = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           [[ -v DRY_RUN || ! -d ${lib.escapeShellArg activationStampDir} ]] ||
             find ${lib.escapeShellArg activationStampDir} -mindepth 1 -maxdepth 1 \( -type d -empty -o -type f ${
