@@ -24,8 +24,8 @@ in
     src = fetchFromGitHub {
       owner = "bsamiee";
       repo = "Rasm";
-      rev = "2febc1b007aa5b8355cae6f32199294408ab3a37";
-      hash = "sha256-5TEQ4BYpZYY/bfeNbEihDSC58Fqf6N6ltCO56IGaqTc=";
+      rev = "a3a52cc919ebd39a55065d4753b469de5d9195ce";
+      hash = "sha256-vjn7l7r6zT2VY+kOEfA0ZMk2php5dyNJKZYz8R9iLws=";
     };
     cargoHash = "sha256-9Zx0FtEuyxYdUOe+t6d+g0+8/GsfFmv/NEkeGygKSd4=";
     nativeBuildInputs = lib.optional stdenv.hostPlatform.isDarwin rustPlatform.bindgenHook;
