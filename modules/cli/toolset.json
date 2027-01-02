@@ -570,6 +570,7 @@
         "TSCLI_OAUTH_CLIENT_SECRET": {
             "item": "TAILSCALE_OAUTH_CLIENT_SECRET"
         },
+        "VENICE_API_KEY": {},
         "XCODES_PASSWORD": {
             "item": "APPLE_ID_PASSWORD",
             "session": "darwin"

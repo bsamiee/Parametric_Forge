@@ -21,6 +21,7 @@ let
     site.t3.instances
     // lib.optionalAttrs host.homeManager {
       ${config.local.colab.instance.id} = removeAttrs config.local.colab.instance [ "id" ];
+      ${config.local.venice.instance.id} = removeAttrs config.local.venice.instance [ "id" ];
     }
     // lib.mapAttrs' (
       account: row:

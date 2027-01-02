@@ -218,6 +218,8 @@ Forge installs the T3 Nightly CLI on each agent host and the desktop app on the 
 
 Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
 
+The Venice instance runs Pi on [Venice's API](modules/dev/venice.ts) with the key at `op://Tokens/VENICE_API_KEY/token`. Its picker holds the strongest unrestricted release of each model family, read from Venice's catalog every six hours.
+
 In Settings → Providers, select each environment and sign in to Grok Build. T3's `cursor` driver uses its bundled SDK and the account's model catalog. The SDK reads local plugins from `~/.cursor/plugins/local`, which [Home Manager](modules/dev/agents.nix) links to the checkout's `sharedPlugins` directory. The standalone `grok` CLI signs in separately and reads Claude Code's installed plugins and global instructions.
 
 Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. A linked machine has its own checkout.

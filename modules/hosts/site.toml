@@ -143,7 +143,7 @@ schemaVersion = 1
 googleDriver = "antigravity"
 device.kind = "ssh"
 worktrees = ".worktrees/t3"
-tokens = ["OP_SERVICE_ACCOUNT_TOKEN", "GH_PROJECTS_TOKEN", "RAINDROP_TOKEN"]
+tokens = ["OP_SERVICE_ACCOUNT_TOKEN", "GH_PROJECTS_TOKEN", "RAINDROP_TOKEN", "VENICE_API_KEY"]
 
 [t3.service]
 T3CODE_FEATURE_FLAGS = "secret_providers"
