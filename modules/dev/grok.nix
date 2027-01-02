@@ -1,7 +1,6 @@
 {
   inputs,
   projectRoots,
-  site,
   ...
 }:
 {
@@ -19,31 +18,12 @@
       inherit (config.local) host user;
       inherit (pkgs.stdenv.hostPlatform) isLinux system;
       grok = inputs.llm-agents.packages.${system}.grok;
-      grokConfig = "${config.home.homeDirectory}/${site.agents.grokConfig}";
     in
     {
 
       # --- [PACKAGES]
 
       home.packages = [ grok ];
-
-      # --- [CONFIG_FILES]
-
-      local.activationStamps.grokConfig = {
-        key = builtins.toJSON site.agents.grok;
-        existPaths = [ grokConfig ];
-      };
-      home.activation.grokConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] (
-        lib.hm.generators.mkImpureConfigMerger {
-          inherit pkgs;
-          format = "toml";
-          path = grokConfig;
-          empty = "{}";
-          mode = "600";
-          staticSettings = (pkgs.formats.toml { }).generate "grok-config.toml" site.agents.grok;
-          jqOperation = "$dynamic * $static";
-        }
-      );
 
       # --- [WORKER]
 

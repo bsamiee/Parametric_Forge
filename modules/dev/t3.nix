@@ -12,7 +12,7 @@
 }:
 let
   inherit (config.local) cliproxyapi hosts secrets;
-  inherit (site.t3) service tokens;
+  inherit (site.t3) service;
 
   # --- [PROVIDERS] ----------------------------------------------------------------------
 
@@ -48,6 +48,13 @@ let
     host: navgan:
     let
       settings = locked: lib.mapAttrs (_: value: { inherit value locked; });
+      supported = {
+        darwin = host.class == "darwin";
+        workstation = lib.elem host.class [
+          "darwin"
+          "windows"
+        ];
+      };
     in
     settings true (
       site.t3.locked
@@ -83,6 +90,12 @@ let
       site.t3.defaults
       // {
         environmentName = host.name;
+        disabledAgentMcpServers =
+          site.agents.mcp.requires
+          |> lib.filterAttrs (capability: _: !supported.${capability})
+          |> lib.attrValues
+          |> lib.concatLists
+          |> map (server: "plugin:${server}");
         deviceHosts =
           lib.attrValues hosts
           |> lib.filter (peer: peer.class == "darwin" && peer.name != host.name)
@@ -95,9 +108,6 @@ let
               target = peer.name;
             }
           );
-      }
-      // lib.optionalAttrs (host.class != "darwin") {
-        disabledAgentMcpServers = site.t3.desktopMcpServers;
       }
     );
 in
@@ -182,6 +192,9 @@ in
       let
         inherit (config.local) host user;
         opnix = config.programs.onepassword-secrets;
+        tokens = lib.intersectLists (lib.attrNames secrets.refs) (
+          site.t3.tokens ++ lib.optional (host.class == "darwin") "RAYCAST_MCP_TOKEN"
+        );
         home = config.home.homeDirectory;
         roots = projectRoots host user;
       in

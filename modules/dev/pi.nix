@@ -15,19 +15,8 @@
       ...
     }:
     let
-      inherit (config.local) host user;
       inherit (pkgs.stdenv.hostPlatform) isDarwin;
       piDir = "${config.home.homeDirectory}/${site.agents.piDir}";
-      sharedPluginsDir =
-        user.repositories
-        |> lib.filterAttrs (_: repo: repo.sharedPlugins != null)
-        |> lib.mapAttrsToList (name: repo: "${host.devRoot}/${name}/${repo.sharedPlugins}")
-        |> lib.findFirst (_: true) null;
-      deniedMcp =
-        lib.optionals (!isDarwin) site.t3.desktopMcpServers
-        ++ lib.optionals (lib.elem "server" host.roles) (
-          map (row: row.serverName) site.agents.server.deniedMcpServers
-        );
       shellCommandPrefix =
         "export "
         + lib.concatMapAttrsStringSep " " (
@@ -44,18 +33,7 @@
         package = lib.mkDefault null;
         mutableSettings = true;
         configDir = piDir;
-        settings =
-          site.agents.pi
-          // {
-            inherit shellCommandPrefix;
-          }
-          // lib.optionalAttrs (sharedPluginsDir != null) {
-            sharedPlugins = {
-              root = sharedPluginsDir;
-              localMcp = true;
-              inherit deniedMcp;
-            };
-          };
+        settings = { inherit shellCommandPrefix; };
       };
 
       # --- [CONFIG_FILES]

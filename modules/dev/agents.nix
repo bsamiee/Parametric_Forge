@@ -2,6 +2,7 @@
   config,
   lib,
   site,
+  t3,
   ...
 }:
 let
@@ -28,8 +29,6 @@ let
 
   # --- [CLAUDE_CODE] --------------------------------------------------------------------
 
-  managedSettings =
-    host: agents.managed // lib.optionalAttrs (lib.elem "server" host.roles) agents.server;
   claudeSettings =
     host: user:
     agents.claude
@@ -47,8 +46,7 @@ let
           }
         );
     };
-  managedFile =
-    pkgs: host: (pkgs.formats.json { }).generate "claude-managed-settings.json" (managedSettings host);
+  managedFile = pkgs: (pkgs.formats.json { }).generate "claude-managed-settings.json" agents.managed;
 
   # --- [LINKS] --------------------------------------------------------------------------
 
@@ -65,12 +63,11 @@ in
 {
   _module.args = {
     agentTrust = agents.trust;
-    inherit
-      claudeSettings
-      codexSettings
-      managedSettings
-      trustedDirs
-      ;
+    inherit claudeSettings codexSettings trustedDirs;
+    managedSettings = {
+      claude = agents.managed;
+      t3 = t3.policy;
+    };
     projectRoots =
       host: user:
       map (name: "${host.devRoot}/${name}") (
@@ -84,17 +81,17 @@ in
     { config, pkgs, ... }:
     {
       environment.etc."claude-code/managed-settings.json" = lib.mkIf config.local.host.homeManager {
-        source = managedFile pkgs config.local.host;
+        source = managedFile pkgs;
       };
     };
 
   # --- [DARWIN] -------------------------------------------------------------------------
 
   flake.modules.darwin.base =
-    { config, pkgs, ... }:
+    { pkgs, ... }:
     {
       system.activationScripts.postActivation.text = ''
-        ${lib.getExe' pkgs.coreutils "install"} -D -m 0644 ${managedFile pkgs config.local.host} ${lib.escapeShellArg "/Library/Application Support/ClaudeCode/managed-settings.json"}
+        ${lib.getExe' pkgs.coreutils "install"} -D -m 0644 ${managedFile pkgs} ${lib.escapeShellArg "/Library/Application Support/ClaudeCode/managed-settings.json"}
       '';
     };
 
@@ -113,6 +110,7 @@ in
       claudeDir = config.programs.claude-code.configDir;
       settings = claudeSettings host user;
       marketplaces = settings.extraKnownMarketplaces;
+      python = pkgs.local.python.withPackages (p: [ p.tomli-w ]);
       pgrep =
         if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
       find = lib.getExe' pkgs.findutils "find";
@@ -127,6 +125,18 @@ in
           [[ -e $link || -L $link ]] || { run mkdir -p "''${link%/*}" && run ln -s ${lib.escapeShellArg target} "$link"; }
         '') (links host user)
       );
+      home.activation.agentPlugins =
+        lib.hm.dag.entryAfter
+          [
+            "agentLinks"
+            "claudeCodeSettings"
+            "claudeTrust"
+            "piCodingAgentMutableSettings"
+          ]
+          ''
+            source ${lib.escapeShellArg config.local.secrets.sessionFile}
+            run ${lib.getExe python} ${./agents.py} --plugins ${../hosts/site.toml} ${lib.escapeShellArg host.devRoot}
+          '';
 
       # --- [CLEANERS]
 

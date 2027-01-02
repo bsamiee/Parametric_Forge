@@ -109,8 +109,9 @@ env.USE_BUILTIN_RIPGREP = "0"
 [agents.managed]
 cleanupPeriodDays = 1
 
-[agents.server]
-deniedMcpServers = [{ serverName = "plugin:tool:derang" }]
+[agents.mcp.requires]
+darwin = ["adobe:atelier", "media:voicebox", "tool:parallels", "tool:rasad", "tool:raycast"]
+workstation = ["blender:blender", "blender:mcp-for-blender", "cpp:unreal-mcp", "rhino:rhino-mcp-platform"]
 
 # --- [TRUST] ----------------------------------------------------------------------------
 
@@ -138,17 +139,6 @@ googleDriver = "antigravity"
 device.kind = "ssh"
 worktrees = ".worktrees/t3"
 tokens = ["OP_SERVICE_ACCOUNT_TOKEN", "GH_PROJECTS_TOKEN", "RAINDROP_TOKEN"]
-desktopMcpServers = [
-  "plugin:adobe:atelier",
-  "plugin:blender:blender",
-  "plugin:blender:mcp-for-blender",
-  "plugin:cpp:unreal-mcp",
-  "plugin:media:voicebox",
-  "plugin:rhino:rhino-mcp-platform",
-  "plugin:tool:parallels",
-  "plugin:tool:rasad",
-  "plugin:tool:raycast",
-]
 
 [t3.service]
 T3CODE_FEATURE_FLAGS = "secret_providers"

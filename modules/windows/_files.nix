@@ -22,6 +22,9 @@
 let
   toml = pkgs.formats.toml { };
   json = pkgs.formats.json { };
+  host = row // {
+    devRoot = lib.replaceStrings [ "{homePosix}" ] [ "{home}" ] row.devRoot;
+  };
   openssh = "C:/Program Files/OpenSSH";
   portable =
     let
@@ -117,13 +120,11 @@ in
       crlf "${tailscaledEnv}\n"
     );
     "%ProgramData%\\OpenAI\\Codex\\config.toml" = toml.generate "codex-config.toml" (
-      codexSettings (
-        row // { devRoot = lib.replaceStrings [ "{homePosix}" ] [ "{home}" ] row.devRoot; }
-      ) user { }
+      codexSettings host user { }
     );
-    "%ProgramFiles%\\ClaudeCode\\managed-settings.json" = json.generate "managed-settings.json" (
-      managedSettings row
-    );
+    "%ProgramFiles%\\ClaudeCode\\managed-settings.json" =
+      json.generate "managed-settings.json" managedSettings.claude;
+    "%ProgramData%\\T3Code\\policy.json" = json.generate "policy.json" (managedSettings.t3 host user);
     ${paths.taskbar} = pkgs.writeText "taskbar-layout.xml" ''
       <?xml version="1.0" encoding="utf-8"?>
       <LayoutModificationTemplate xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification" xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" Version="1">
