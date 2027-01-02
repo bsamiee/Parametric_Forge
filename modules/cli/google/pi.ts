@@ -49,7 +49,7 @@ export default function colab(pi: ExtensionAPI) {
     const forkedRpc = args.includes("--no-session") || args.some((arg) => arg === "--fork" || arg.startsWith("--fork="));
     let context: ExtensionContext | undefined;
     let inTurn = false;
-    let held: string | undefined;
+    let held: { path: string; model: string; account: string | null } | undefined;
     const account = () => {
         const entry = context?.sessionManager.getBranch().findLast((item) => item.type === "custom" && item.customType === provider);
         return process.env.GOOGLE_ACCOUNT ?? (entry?.type === "custom" && typeof entry.data === "string" ? entry.data : null);
@@ -69,27 +69,29 @@ export default function colab(pi: ExtensionAPI) {
         },
     });
 
+    const detach = async (preserveTurn = false) => {
+        const current = held;
+        held = undefined;
+        if (!preserveTurn) inTurn = false;
+        progress(context);
+        if (current) await request(current.path, { method: "DELETE" }).catch(() => undefined);
+    };
     const acquire = async (model: string) => {
-        if (held) return held;
+        const selectedAccount = account();
+        if (held && held.model === model && held.account === selectedAccount) return held.path;
+        if (held) await detach(true);
         const response = await request("/colab/leases", {
             method: "POST",
             headers: json,
-            body: JSON.stringify({ model, account: account() }),
+            body: JSON.stringify({ model, account: selectedAccount }),
         });
         const { id }: { id: string } = JSON.parse(await response.text());
         const path = `/colab/leases/${id}`;
         if (inTurn) {
-            held = path;
+            held = { path, model, account: selectedAccount };
             await request(path, { method: "PATCH", headers: json, body: JSON.stringify({ busy: true }) });
         }
         return path;
-    };
-    const detach = async () => {
-        const path = held;
-        held = undefined;
-        inTurn = false;
-        progress(context);
-        if (path) await request(path, { method: "DELETE" }).catch(() => undefined);
     };
 
     pi.on("session_start", (_, ctx) => {
@@ -106,8 +108,8 @@ export default function colab(pi: ExtensionAPI) {
             progress(context, `[colab] Processing prompt · ${prompt.processed} / ${prompt.total} tokens`);
         }
     });
-    pi.on("agent_settled", detach);
-    pi.on("session_shutdown", detach);
+    pi.on("agent_settled", () => detach());
+    pi.on("session_shutdown", () => detach());
 
     pi.registerProvider(provider, {
         api: "openai-completions",

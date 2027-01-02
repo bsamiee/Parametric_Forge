@@ -304,7 +304,8 @@
         },
         "pi": {
             "nix": "agents.pi",
-            "mise": "pi"
+            "mise": "pi",
+            "windows": "npm:@earendil-works/pi-coding-agent"
         },
         "pnpm": {
             "mise": "pnpm",

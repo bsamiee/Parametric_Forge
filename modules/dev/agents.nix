@@ -57,8 +57,8 @@ let
     lib.genAttrs agents.links (_: "${host.homeDir}/${agents.instructions}")
     // lib.concatMapAttrs (
       name: repo:
-      lib.optionalAttrs (repo.cursorPlugins != null) {
-        ${agents.cursorPlugins} = "${host.devRoot}/${name}/${repo.cursorPlugins}";
+      lib.optionalAttrs (repo.sharedPlugins != null) {
+        ${agents.cursorPlugins} = "${host.devRoot}/${name}/${repo.sharedPlugins}";
       }
     ) user.repositories;
 in

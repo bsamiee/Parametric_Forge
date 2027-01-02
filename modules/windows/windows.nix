@@ -60,13 +60,12 @@ let
       false.winget = id;
     }
     .${lib.boolToString (lib.hasInfix "/" id)};
-  hmHost = lib.findFirst (
-    peer: peer.homeManager && lib.elem "dev" peer.aspects && peer.class == "nixos"
-  ) (
-    lib.findFirst (peer: peer.homeManager && lib.elem "dev" peer.aspects) (
-      throw "No dev Home Manager host"
-    ) (lib.attrValues config.local.hosts)
-  ) (lib.attrValues config.local.hosts);
+  hmHost =
+    lib.findFirst (peer: peer.homeManager && lib.elem "dev" peer.aspects && peer.class == "nixos")
+      (lib.findFirst (
+        peer: peer.homeManager && lib.elem "dev" peer.aspects
+      ) (throw "No dev Home Manager host") (lib.attrValues config.local.hosts))
+      (lib.attrValues config.local.hosts);
   sharedHmConfig =
     self."${hmHost.class}Configurations".${hmHost.name}.config.home-manager.users.${hmHost.user};
   baseRow = lib.findFirst (row: row.class == "windows") (throw "No Windows host declared") (
@@ -601,7 +600,9 @@ let
             $null = $LASTEXITCODE -eq 0 -or $(throw "op run exited $LASTEXITCODE")
             [IO.File]::WriteAllText($loginPath, ($renderedLogin -join "`n"))
           })
-          @(${lib.concatMapStringsSep ", " (exe: "'${exe}'") powertoys.processes}) | ForEach-Object { & taskkill.exe /f /im $_ 2>$null | Out-Null }
+          @(${
+            lib.concatMapStringsSep ", " (exe: "'${exe}'") powertoys.processes
+          }) | ForEach-Object { & taskkill.exe /f /im $_ 2>$null | Out-Null }
           & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $work 'setup.ps1')
           $code = $LASTEXITCODE
           $null = $code -in 0, 3010 -or $(exit $code)
@@ -628,6 +629,7 @@ let
             cp ${./setup.ps1} $out/setup.ps1
             cp ${../cli/google/signin.py} $out/signin.py
             cp ${../dev/agents.py} $out/agents.py
+            cp ${../dev/pi.ts} $out/pi.ts
             cp ${../hosts/site.toml} $out/site.toml
             cp ${../cli/toolset.json} $out/toolset.json
             cp ${referencesJq} $out/references.jq
@@ -974,7 +976,9 @@ in
               }\")
               ConvertTo-Json -Compress @{ drive = [string] \$volume.DriveLetter; folders = @(\$folders.GetDirectories() | ForEach-Object Name) }
             "; }"; }
-            guest_ctx=$(jq -c --arg root "\\\\Mac\\$share" --arg hostname "$vm" --arg home ${lib.escapeShellArg (lib.replaceStrings [ "/" ] [ "\\" ] row.homeDir)} '. + {$root, $hostname, $home}' <<<"$held")
+            guest_ctx=$(jq -c --arg root "\\\\Mac\\$share" --arg hostname "$vm" --arg home ${
+              lib.escapeShellArg (lib.replaceStrings [ "/" ] [ "\\" ] row.homeDir)
+            } '. + {$root, $hostname, $home}' <<<"$held")
             pins=()
             for dir in "''${folders[@]}"; do pins+=("\\\\Mac\\''${dir##*/}"); done
             stage_payload ${guest.payload} ${guest.rows} ${guest.document} "$stage" "$guest_ctx" "$work/applied.json" "$work" ${lib.escapeShellArgs toolchains} -- "''${pins[@]}"

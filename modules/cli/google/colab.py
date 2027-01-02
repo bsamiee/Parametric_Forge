@@ -204,7 +204,7 @@ class Lease:
     port: int | None = None
     context_window: int = 0
     active: int = 0
-    busy: bool = False
+    busy: int = 0
     events: list[dict[str, Any]] = field(default_factory=list)
     changed: asyncio.Condition = field(default_factory=asyncio.Condition)
     stirred: asyncio.Event = field(default_factory=asyncio.Event)
@@ -237,9 +237,10 @@ class Lease:
                 await asyncio.wait_for(self.closing.wait(), KEEPALIVE_SECONDS)
 
     def touch(self, *, active: int = 0, busy: bool | None = None) -> None:
-        """Count requests in progress and note a busy client, each of which holds off the idle limit."""
+        """Count requests in progress and busy clients, each of which holds off the idle limit."""
         self.active = max(0, self.active + active)
-        self.busy = self.busy if busy is None else busy
+        if busy is not None:
+            self.busy = max(0, self.busy + (1 if busy else -1))
         self.stirred.set()
 
     async def idled(self) -> None:
@@ -312,15 +313,7 @@ class Broker:
             "active": await to_thread(self.active_account),
             "model": self.model["id"],
             "leases": [
-                {
-                    "id": lease.id,
-                    "model": lease.model,
-                    "account": lease.account.name,
-                    "runtime": lease.runtime_name,
-                    "ready": lease.port is not None,
-                    "busy": lease.busy,
-                    "active": lease.active,
-                }
+                {"id": lease.id, "model": lease.model, "account": lease.account.name, "runtime": lease.runtime_name, "ready": lease.port is not None, "busy": lease.busy > 0, "active": lease.active}
                 for lease in self.leases.values()
             ],
         }
@@ -393,7 +386,10 @@ class Broker:
                     env = os.environ | {"GOOGLE_APPLICATION_CREDENTIALS": str(account.adc), "COLAB_CLI_PUBLIC_API": "true"}
                     server = await asyncio.create_subprocess_exec(
                         *bridge(sessions_path, session, identity, port, self.model_json, len(self.program)),
-                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=env,
                     )
                     stdin, stdout, stderr = server.stdin, server.stdout, server.stderr
                     if stdin is None or stdout is None or stderr is None:
@@ -494,7 +490,7 @@ class Broker:
             return JSONResponse({"error": f"Expected model {self.model['id']} and optional account among {', '.join(self.directories)}"}, status_code=400)
         selected = pinned or await to_thread(self.active_account)
         async with self.lock:
-            if existing := next((lease for lease in self.leases.values() if not lease.closing.is_set() and selected in {None, lease.account.name}), None):
+            if existing := next((lease for lease in self.leases.values() if not lease.closing.is_set() and lease.model == model and selected in {None, lease.account.name}), None):
                 existing.touch()
                 return JSONResponse({"id": existing.id}, status_code=200)
             candidates = (Account(directory) for name, directory in self.directories.items() if selected in {None, name} and (directory / "adc.json").is_file())

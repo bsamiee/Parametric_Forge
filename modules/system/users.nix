@@ -63,10 +63,10 @@ let
                   default = null;
                   description = "Claude Code plugin marketplace name served from this checkout.";
                 };
-                cursorPlugins = mkOption {
+                sharedPlugins = mkOption {
                   type = types.nullOr types.str;
                   default = null;
-                  description = "Directory of local Grok Build plugins relative to this checkout.";
+                  description = "Directory of shared agent plugins relative to this checkout.";
                 };
                 project = mkOption {
                   type = types.bool;

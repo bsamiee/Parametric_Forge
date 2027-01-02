@@ -27,6 +27,8 @@ ROOT = Path("/content/llm")
 WEIGHTS = ROOT / "weights"
 LOG = ROOT / "llama.log"
 PID = ROOT / "llama.pid"
+MODEL = ROOT / "llama.model"
+STOP_SECONDS = 10
 PROGRESS_SECONDS = 10
 GIB = 1024**3
 
@@ -122,8 +124,7 @@ def ensure_weights(model: dict[str, Any], /) -> Path:
         str(directory),
         "--include",
         f"{model['quant']}/*.gguf",
-        "--include",
-        model["projector"],
+        *(("--include", projector) if (projector := model.get("projector")) else ()),
     ]
     env = os.environ | {"HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_DISABLE_UPDATE_CHECK": "1"}
     with subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL) as download:
@@ -169,11 +170,29 @@ def alive(proc: subprocess.Popen[bytes] | None = None, /) -> bool:
     return False
 
 
-def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, /) -> subprocess.Popen[bytes]:
-    """Start llama-server detached from this session, so it outlives the SSH connection, and record its PID."""
+def stop_existing() -> None:
+    """Stop a previously launched llama-server and clear its state files."""
+    with suppress(OSError, ValueError):
+        pid = int(PID.read_bytes())
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + STOP_SECONDS
+        while time.monotonic() < deadline and alive():
+            time.sleep(0.2)
+        if alive():
+            os.kill(pid, signal.SIGKILL)
+            kill_deadline = time.monotonic() + 2
+            while time.monotonic() < kill_deadline and alive():
+                time.sleep(0.1)
+    PID.unlink(missing_ok=True)
+    MODEL.unlink(missing_ok=True)
+
+
+def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, raw_spec: str, /) -> subprocess.Popen[bytes]:
+    """Start llama-server detached from this session, so it outlives the SSH connection, and record its PID and spec."""
     (binary,) = bundle.rglob("llama-server")
     libraries = sorted({str(path.parent) for path in bundle.rglob("*.so*")})
     env = os.environ | {"LD_LIBRARY_PATH": os.pathsep.join(filter(None, (*libraries, os.environ.get("LD_LIBRARY_PATH"))))}
+    projector = model.get("projector")
     with LOG.open("wb") as output:
         proc = subprocess.Popen(
             [
@@ -186,8 +205,7 @@ def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, /) -> su
                 str(port),
                 "-m",
                 str(entry),
-                "--mmproj",
-                str(entry.parent.parent / model["projector"]),
+                *(("--mmproj", str(entry.parent.parent / projector)) if projector else ()),
                 "--fit-ctx",
                 str(model["reply"]),
                 "-np",
@@ -203,6 +221,7 @@ def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, /) -> su
             start_new_session=True,
         )
     PID.write_text(str(proc.pid))
+    MODEL.write_text(raw_spec, encoding="utf-8")
     return proc
 
 
@@ -221,17 +240,21 @@ def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, pr
 
 def main() -> None:
     """Bring the model's server up where none serves it, report ready, then hold the connection open."""
-    model = json.loads(sys.argv[1])
+    raw_spec = sys.argv[1]
+    model = json.loads(raw_spec)
     port = int(sys.argv[2])
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    same_spec = MODEL.is_file() and MODEL.read_text(encoding="utf-8") == raw_spec
 
-    if (ctx := healthy(http, port, model["id"])) is None:
+    if not same_spec or (ctx := healthy(http, port, model["id"])) is None:
         ROOT.mkdir(parents=True, exist_ok=True)
         proc = None
-        if not alive():
+        if not alive() or not same_spec:
+            if alive():
+                stop_existing()
             bundle = ensure_engine(model["engine"])
             entry = ensure_weights(model)
-            proc = launch(bundle, model, entry, port)
+            proc = launch(bundle, model, entry, port, raw_spec)
         emit(progress=f"Loading {model['id']} on Colab…")
         ctx = wait_ready(http, port, model["id"], proc)
 

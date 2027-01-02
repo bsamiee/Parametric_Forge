@@ -201,7 +201,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 
 Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan, the Boat CLI and the SDKs read `BOAT_API_KEY`. Private remote access is separate from a model login. Setup seeds a missing `~/.codex/AGENTS.md` from `op://Tokens/AGENT_INSTRUCTIONS/notesPlain` and preserves later edits. Claude, Gemini and Grok link to that file.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan, the Boat CLI and the SDKs read `BOAT_API_KEY`. Private remote access is separate from a model login. Setup seeds a missing `~/.codex/AGENTS.md` from `op://Tokens/AGENT_INSTRUCTIONS/notesPlain` and preserves later edits. Claude, Gemini, Grok and Pi link to that file.
 
 ### [02.2]-[T3]
 
@@ -218,7 +218,7 @@ Forge installs the T3 Nightly CLI on each agent host and the desktop app on the 
 
 Only T3's default Claude and Codex instances use CLIProxyAPI. Relay selects the account for terminal Claude. Switching it leaves T3 sessions on their own accounts. When both use the same subscription, both spend its quota. Antigravity uses one native instance per Google account. Model visibility and order, device preferences and keybindings stay in the app.
 
-In Settings → Providers, select each environment and sign in to Grok Build. T3's `cursor` driver uses its bundled SDK and the account's model catalog. The SDK reads local plugins from `~/.cursor/plugins/local`, which [Home Manager](modules/dev/agents.nix) links to the checkout's `cursorPlugins` directory. The standalone `grok` CLI signs in separately and reads Claude Code's installed plugins and global instructions.
+In Settings → Providers, select each environment and sign in to Grok Build. T3's `cursor` driver uses its bundled SDK and the account's model catalog. The SDK reads local plugins from `~/.cursor/plugins/local`, which [Home Manager](modules/dev/agents.nix) links to the checkout's `sharedPlugins` directory. The standalone `grok` CLI signs in separately and reads Claude Code's installed plugins and global instructions.
 
 Join each agent machine to T3 Connect and [link the environments](https://t3.codes/docs/remote-access#link-another-environment) in both directions. A linked machine has its own checkout.
 

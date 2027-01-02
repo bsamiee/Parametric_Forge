@@ -2,6 +2,8 @@
 # requires-python = ">=3.13"
 # dependencies = ["tomli-w"]
 # ///
+"""Apply shared agent settings, trust rules, instructions, and links from site.toml."""
+
 import json
 import os
 from pathlib import Path
@@ -70,7 +72,7 @@ def merge(path: Path, settings: dict[str, Any], operation: str, /) -> None:
 
 
 def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: str, /) -> None:
-    agents, repos = site["agents"], site["workspace"]["repositories"]
+    agents, repos, t3 = site["agents"], site["workspace"]["repositories"], site["t3"]
     paths = [str(root), *(str(root / name) for name in repos)]
     if os.name == "nt" and shutil.which("grok") is None and not (home / ".grok/bin/grok.exe").exists():
         with TemporaryDirectory() as staging:
@@ -78,15 +80,19 @@ def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: 
             subprocess.run(["curl.exe", "-fsSL", "-o", str(installer), agents["grokInstaller"]], check=True)
             subprocess.run(["pwsh", "-NoProfile", "-File", str(installer)], check=True)
     merge(home / agents["grokConfig"], agents["grok"], "$dynamic * $static")
+    shared_root = next((root / name / repo["sharedPlugins"] for name, repo in repos.items() if "sharedPlugins" in repo), None)
+    denied_mcp = [*t3["desktopMcpServers"], *([] if os.name == "nt" else [row["serverName"] for row in agents["server"]["deniedMcpServers"]])]
+    pi_settings = agents["pi"] | ({"sharedPlugins": {"root": str(shared_root), "localMcp": False, "deniedMcp": denied_mcp}} if shared_root is not None else {})
+    pi_dir = home / agents["piDir"]
+    merge(pi_dir / "settings.json", pi_settings, "$dynamic * $static")
+    install(pi_dir / "extensions/plugins.ts", Path(__file__).with_name("pi.ts").read_text(encoding="utf-8"))
     for rule in agents["trust"].values():
         merge(home / rule["path"], {"paths": paths}, rule["jqOperation"])
 
     instructions = home / agents["instructions"]
     if not instructions.exists():
         install(instructions, instructions_text.rstrip("\r\n") + "\n")
-    links = {home / name: (instructions, False) for name in agents["links"]} | {
-        home / agents["cursorPlugins"]: (root / name / repo["cursorPlugins"], True) for name, repo in repos.items() if "cursorPlugins" in repo
-    }
+    links = {home / name: (instructions, False) for name in agents["links"]} | ({home / agents["cursorPlugins"]: (shared_root, True)} if shared_root is not None else {})
     for link, (target, directory) in links.items():
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.is_symlink() and not link.exists():
@@ -131,7 +137,7 @@ def apply(session: str, shell: str, /) -> None:
 def converge_user(site_path: Path, dev_root: str | None, /) -> None:
     home = Path.home()
     site = tomllib.loads(site_path.read_text(encoding="utf-8"))
-    apply_user(site, home, Path(dev_root) if dev_root else home / site["workspace"]["directory"], sys.stdin.buffer.read().decode("utf-8"))
+    apply_user(site, home, Path(dev_root) if dev_root is not None else home / site["workspace"]["directory"], sys.stdin.buffer.read().decode("utf-8"))
 
 
 if __name__ == "__main__":

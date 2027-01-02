@@ -47,7 +47,7 @@ headless = 'entry=$(command -v {setup}) || exit 0; {guard}exec "$entry" headless
 
 [workspace.repositories]
 Parametric_Forge = { owner = "bsamiee", cloud = true, doppler = { project = "parametric-forge", config = "dev_machine" } }
-Rasm = { cloud = true, doppler = { project = "rasm", config = "dev" }, windowsToolchain = true, marketplace = "rasm", cursorPlugins = "plugins/shared" }
+Rasm = { cloud = true, doppler = { project = "rasm", config = "dev" }, windowsToolchain = true, marketplace = "rasm", sharedPlugins = "plugins/shared" }
 Rasm-Assets = { project = false }
 mazan-group = {}
 seventhcross = {}
@@ -76,11 +76,15 @@ CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1"
 
 [agents]
 instructions = ".codex/AGENTS.md"
-links = [".claude/CLAUDE.md", ".gemini/AGENTS.md", ".grok/AGENTS.md"]
+links = [".claude/CLAUDE.md", ".gemini/AGENTS.md", ".grok/AGENTS.md", ".pi/agent/AGENTS.md"]
 cursorPlugins = ".cursor/plugins/local"
+piDir = ".pi/agent"
 grokConfig = ".grok/config.toml"
 grokInstaller = "https://x.ai/cli/unified/install.ps1"
 project.trust_level = "trusted"
+
+[agents.pi]
+defaultProjectTrust = "always"
 
 [agents.grok]
 compat.claude.agents = false
@@ -136,7 +140,6 @@ desktopMcpServers = [
   "plugin:cpp:unreal-mcp",
   "plugin:media:voicebox",
   "plugin:rhino:rhino-mcp-platform",
-  "plugin:tool:airtable",
   "plugin:tool:parallels",
   "plugin:tool:rasad",
   "plugin:tool:raycast",

@@ -7,7 +7,7 @@
 }:
 let
   inherit (config.local) manifest;
-  inherit (config.local.colab) model;
+  inherit (config.local.colab) instance model;
 
   # --- [MODEL] --------------------------------------------------------------------------
 
@@ -18,46 +18,54 @@ in
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local.colab.model = mkDerived lib.types.raw {
-    id = modelPin;
-    name = "Qwen4 35B A3B · Abliterated";
-    runtimeSpecs = [
-      {
-        variant = "VARIANT_GPU";
-        accelerator = "L4";
-        shape = "SHAPE_STANDARD";
-      }
-      {
-        variant = "VARIANT_GPU";
-        accelerator = "T4";
-        shape = "SHAPE_HIGHMEM";
-      }
-    ];
-    window = 1048576;
-    reply = 131072;
-    reasoning = 262144;
-    efforts = {
-      off = "off";
-      minimal = null;
-      medium = null;
-      xhigh = "xhigh";
+  options.local.colab = {
+    instance = mkDerived lib.types.raw {
+      id = "pi_colab";
+      driver = "pi";
+      displayName = "Colab";
+      config.binaryPath = "pi-colab";
     };
-    engine = manifest.pins.llama-cpp;
-    repository = manifest.sources.${modelPin}.repo;
-    revision = manifest.pins.${modelPin}.version;
-    quant = "UD-IQ4_XS";
-    projector = manifest.sources.${modelPin}.file;
-    switches = [
-      "--load-mode"
-      "mmap"
-      "--lazy-mode"
-      "on"
-    ];
+    model = mkDerived lib.types.raw {
+      id = modelPin;
+      name = "Qwen4 35B A3B · Abliterated";
+      runtimeSpecs = [
+        {
+          variant = "VARIANT_GPU";
+          accelerator = "L4";
+          shape = "SHAPE_STANDARD";
+        }
+        {
+          variant = "VARIANT_GPU";
+          accelerator = "T4";
+          shape = "SHAPE_HIGHMEM";
+        }
+      ];
+      window = 1048576;
+      reply = 131072;
+      reasoning = 262144;
+      efforts = {
+        off = "off";
+        minimal = null;
+        medium = null;
+        xhigh = "xhigh";
+      };
+      engine = manifest.pins.llama-cpp;
+      repository = manifest.sources.${modelPin}.repo;
+      revision = manifest.pins.${modelPin}.version;
+      quant = "UD-IQ4_XS";
+      projector = manifest.sources.${modelPin}.file;
+      switches = [
+        "--load-mode"
+        "mmap"
+        "--lazy-mode"
+        "on"
+      ];
+    };
   };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-  config.flake.modules.homeManager.base =
+  config.flake.modules.homeManager.dev =
     { config, pkgs, ... }:
     let
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
@@ -67,14 +75,17 @@ in
         reply = toString model.reply;
         service = "http://${socket.address}:${toString socket.port}";
       };
-      launcher = pkgs.runCommandLocal "pi-colab" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-        makeBinaryWrapper ${lib.getExe pi} "$out/bin/pi-colab" \
-          --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
-          --unset AWS_BEARER_TOKEN_BEDROCK \
-          --unset GEMINI_API_KEY --unset GOOGLE_API_KEY \
-          --add-flag --model --add-flag ${lib.escapeShellArg "${provider}/${model.id}"} \
-          --add-flag --models --add-flag ${lib.escapeShellArg "${provider}/*"}
-      '';
+      launcher =
+        pkgs.runCommandLocal instance.config.binaryPath { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
+          ''
+            makeBinaryWrapper ${lib.getExe pi} "$out/bin/${instance.config.binaryPath}" \
+              --unset AWS_ACCESS_KEY_ID --unset AWS_SECRET_ACCESS_KEY --unset AWS_PROFILE \
+              --unset AWS_BEARER_TOKEN_BEDROCK \
+              --unset OPENAI_API_KEY --unset ANTHROPIC_API_KEY \
+              --unset GEMINI_API_KEY --unset GOOGLE_API_KEY \
+              --add-flag --model --add-flag ${lib.escapeShellArg "${provider}/${model.id}"} \
+              --add-flag --models --add-flag ${lib.escapeShellArg "${provider}/*"}
+          '';
     in
     {
 
@@ -85,9 +96,6 @@ in
       # --- [PI]
 
       programs.pi-coding-agent = {
-        enable = true;
-        package = lib.mkDefault null;
-        mutableSettings = true;
         settings.httpIdleTimeoutMs = 0;
         models.providers.${provider} = {
           name = "Colab";
@@ -106,10 +114,7 @@ in
             {
               inherit (model) id name;
               reasoning = true;
-              input = [
-                "text"
-                "image"
-              ];
+              input = [ "text" ] ++ lib.optional (model.projector != null) "image";
               contextWindow = model.window;
               maxTokens = model.reasoning;
               thinkingLevelMap = model.efforts;

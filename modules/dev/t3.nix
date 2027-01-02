@@ -20,11 +20,7 @@ let
     host:
     site.t3.instances
     // lib.optionalAttrs host.homeManager {
-      pi_colab = {
-        driver = "pi";
-        displayName = "Colab";
-        config.binaryPath = "pi-colab";
-      };
+      ${config.local.colab.instance.id} = removeAttrs config.local.colab.instance [ "id" ];
     }
     // lib.mapAttrs' (
       account: row:
