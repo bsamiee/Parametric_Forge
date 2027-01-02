@@ -1,6 +1,11 @@
 {
+  claudeSettings,
+  cliLogin,
+  codexSettings,
   config,
+  googleCredentials,
   injectBundle,
+  managedSettings,
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
@@ -9,10 +14,11 @@
   tailnetPolicy,
   tailscaledEnv,
   toolchainsFor,
+  toolset,
   ...
 }:
 let
-  inherit (config.local) manifest cliproxyapi;
+  inherit (config.local) manifest;
   rhino = manifest.pins.rhino-sdk-dotnet;
   launcher = row: "C:\\ProgramData\\${row.name}-setup\\session.ps1";
 in
@@ -58,6 +64,7 @@ in
     {
       config,
       lib,
+      osConfig,
       pkgs,
       ...
     }:
@@ -73,8 +80,10 @@ in
       mkSetup =
         row:
         let
+          npm = lib.partition (lib.hasPrefix "npm:") (lib.catAttrs "windows" (lib.attrValues toolset.tools));
+          native = lib.partition (lib.hasInfix "/") npm.wrong;
           pwsh = rec {
-            app = "main/pwsh";
+            app = toolset.tools.pwsh.windows;
             name = baseNameOf app;
             dir = "${lib.replaceStrings [ "/" ] [ "\\" ] row.homeDir}\\scoop\\apps\\${name}\\current";
             exe = "${dir}\\pwsh.exe";
@@ -86,6 +95,9 @@ in
             }
             .${(lib.systems.elaborate row.system).parsed.cpu.name};
           share = "${row.name}-setup";
+          workspace = row // {
+            devRoot = "//Mac/${baseNameOf config.local.host.devRoot}";
+          };
           state = "C:\\ProgramData\\${share}";
           paths = lib.mapAttrs (_: file: "${state}\\${file}") {
             taskbar = "taskbar-layout.xml";
@@ -159,23 +171,19 @@ in
           # --- [PACKAGES]
 
           packages = {
-            present = [
+            present = native.wrong ++ [
               "Microsoft.PowerToys"
               "Microsoft.OpenSSH.Preview"
               "Tailscale.Tailscale"
               "Docker.DockerCLI"
               "Docker.Buildx"
               "Docker.DockerCompose"
-              "OpenAI.Codex"
-              "Git.Git"
               "Starship.Starship"
               "Rustlang.Rustup"
-              "Ninja-build.Ninja"
               "voidtools.Everything"
               "Google.Chrome.EXE"
               "Atuinsh.Atuin"
               "AgileBits.1Password"
-              "AgileBits.1Password.CLI"
             ];
             absent = {
               "Microsoft.OneDrive" = [ ];
@@ -186,7 +194,7 @@ in
             toolchain = {
               node.scoop = "versions/nodejs{major}";
               cmake.scoop = "main/cmake";
-              resvg.scoop = "main/resvg";
+              resvg.scoop = toolset.tools.resvg.windows;
               pnpm.winget = "pnpm.pnpm";
               uv.winget = "astral-sh.uv";
               llvm.scoop = "main/llvm${lib.optionalString (architecture == "arm64") "-arm64"}";
@@ -225,13 +233,9 @@ in
                 inbox = "powershell -NoProfile -ExecutionPolicy Bypass -File (Get-Command scoop.ps1).Source";
               in
               {
-                config.scoop_branch = "develop";
-                present = [
-                  "main/sccache"
-                  "main/jq"
-                ];
+                present = [ "main/sccache" ] ++ lib.remove pwsh.app native.right;
                 units = [
-                  (unit "WindowsPowerShellScript" "scoop" [ "Git.Git" ]
+                  (unit "WindowsPowerShellScript" "scoop" [ toolset.tools.git.windows ]
                     "[bool](Get-Command scoop.cmd -ErrorAction Ignore)"
                     "powershell -NoProfile -ExecutionPolicy Bypass -File \\\\Mac\\${share}\\scoop-install.ps1 -RunAsAdmin; $null = $LASTEXITCODE -eq 0 -or $(throw \"Scoop installer exited $LASTEXITCODE\")"
                   )
@@ -303,19 +307,21 @@ in
             inherit
               lib
               pkgs
+              codexSettings
               config
+              managedSettings
               renderKnownHosts
               renderSshConfig
               renderSshdConfig
               sshKnownHosts
               sshLoginKeys
               tailscaledEnv
-              cliproxyapi
-              row
               share
               paths
               pins
               ;
+            row = workspace;
+            session = launcher row;
           };
           machinePath = "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')";
           unit = host: name: dependsOn: test: set: {
@@ -428,7 +434,9 @@ in
           };
           setup = {
             inherit (vm) hostname;
+            inherit (osConfig.system) configurationRevision;
             inherit state;
+            npm = map (lib.removePrefix "npm:") npm.right;
             folders.path = folders;
             files = lib.mapAttrs (target: _: builtins.hashString "sha256" target) files;
             theme = guest.theme.target;
@@ -438,6 +446,7 @@ in
               "%ProgramData%\\Tailscale\\tailscaled-env.txt" = "Tailscale";
             };
             merge = powertoys.merge // {
+              "%USERPROFILE%\\.claude\\settings.json" = claudeSettings workspace user;
               "%LOCALAPPDATA%\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json" =
                 guest.terminal;
             };
@@ -476,6 +485,8 @@ in
           payload = pkgs.runCommandLocal "${share}-payload" { nativeBuildInputs = [ pkgs.libarchive ]; } ''
             mkdir -p $out/files $out/fonts $out/Win11Debloat
             cp ${./setup.ps1} $out/setup.ps1
+            cp ${../cli/google/signin.py} $out/signin.py
+            cp ${../cli/toolset.json} $out/toolset.json
             cp ${json.generate "setup.json" setup} $out/setup.json
             cp ${json.generate "debloat.json" debloat} $out/debloat.json
             cp ${pkgs.fetchurl { inherit (manifest.pins.scoop-installer) url hash; }} $out/scoop-install.ps1
@@ -574,10 +585,11 @@ in
                 | {type, name: "absent: \(.name)", properties: ({_exist: false} + (.properties | with_entries(select(.key | IN("keyPath", "valueName", "id", "source")))))}] as $prune
             | (.resources[] | select(.name == "win11debloat") | .dependsOn) += [$prune[].name]
             | .resources = $prune + .resources
-            | {configuration: ., scoopfile: {config: $packages.scoop.config, buckets: ($apps | map(.Bucket) | unique | map({Name: ., Source: "https://github.com/ScoopInstaller/\(.[:1] | ascii_upcase)\(.[1:])"})), apps: $apps}}
+            | {configuration: ., scoopfile: {buckets: ($apps | map(.Bucket) | unique | map({Name: ., Source: "https://github.com/ScoopInstaller/\(.[:1] | ascii_upcase)\(.[1:])"})), apps: $apps}}
             | (.configuration | tojson), (.scoopfile | tojson)
           '';
           atuinOwner = config.local.site.network.github.owner;
+          session = lib.attrNames (lib.filterAttrs (_: spec: spec.session or true) toolset.credentials);
           credentials = pkgs.writeText "${share}-credentials.tpl" (
             injectBundle (
               [
@@ -750,6 +762,12 @@ in
                 "; }"
               ''
             ) (lib.attrNames sshKeys)}
+
+            jq ${
+              cliLogin config.programs.onepassword-secrets.secretPaths (
+                googleCredentials ++ [ "AGENT_INSTRUCTIONS" ] ++ session
+              )
+            } >"$stage/login.json"
 
             defer "guest powershell -NoProfile -EncodedCommand ''${ encode "
               \$ErrorActionPreference = 'Stop'

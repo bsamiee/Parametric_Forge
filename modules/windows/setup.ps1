@@ -95,6 +95,20 @@ $setup.acl.GetEnumerator().ForEach({ $null = icacls.exe ([Environment]::ExpandEn
 $watched.Where({ (Get-FileHash -LiteralPath $_.Path).Hash -ne $_.Hash }).ForEach({ $_.Service }) |
     Sort-Object -Unique | ForEach-Object { Restart-Service -Name $_ }
 
+# --- [ACCOUNTS] -------------------------------------------------------------------------
+
+if ($setup.npm.Count) { npm.cmd install --global --allow-scripts=workerd --no-audit --no-fund $setup.npm }
+$login = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'login.json') | ConvertFrom-Json -AsHashtable -DateKind String
+$login.environment | ConvertTo-Json -Compress | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString |
+    Set-Content -LiteralPath "$env:LOCALAPPDATA\cli.session"
+& (Join-Path $setup.state 'session.ps1')
+$login.google | ConvertTo-Json -Compress -Depth 32 | uv run --no-project --python 3.15 "$PSScriptRoot\signin.py" "$PSScriptRoot\toolset.json"
+'%USERPROFILE%\.codex\AGENTS.md', '%USERPROFILE%\.claude\CLAUDE.md' |
+    ForEach-Object { Resolve-Target $_ } | Where-Object { -not [IO.File]::Exists($_) } |
+    ForEach-Object { Set-Content -LiteralPath $_ -Value $login.instructions }
+
+# --- [DESKTOP] --------------------------------------------------------------------------
+
 $fonts = Join-Path $PSScriptRoot 'fonts'
 (Get-Content -Raw -LiteralPath (Join-Path $fonts 'fonts.json') | ConvertFrom-Json -AsHashtable).GetEnumerator() | ForEach-Object {
     Set-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' -Name $_.Value -Value $_.Key
@@ -145,5 +159,9 @@ $setup.pins.Where({ $_ -notin $pinned -and (Test-Path -LiteralPath $_) }).ForEac
 
 $setup.clean.Where({ Get-Command $_.program -ErrorAction Ignore }).ForEach({ $null = & $_.program $_.args })
 
-Write-ChangedText $ledger (@{ resources = $Configured -eq 0 ? $document : $applied.resources; files = @($setup.files.Keys) } | ConvertTo-Json -Depth 16)
+Write-ChangedText $ledger (@{
+    configurationRevision = $Configured -eq 0 ? $setup.configurationRevision : $null
+    resources = $Configured -eq 0 ? $document : $applied.resources
+    files = @($setup.files.Keys)
+} | ConvertTo-Json -Depth 16)
 exit ($Configured -ne [ExitCode]::Success ? $Configured : [int] ((Get-ItemProperty $names).ComputerName -ne $env:COMPUTERNAME ? [ExitCode]::RebootRequired : [ExitCode]::Success))

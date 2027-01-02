@@ -1,14 +1,16 @@
 {
   lib,
   pkgs,
+  codexSettings,
   config,
+  managedSettings,
   renderKnownHosts,
   renderSshConfig,
   renderSshdConfig,
   sshKnownHosts,
   sshLoginKeys,
   tailscaledEnv,
-  cliproxyapi,
+  session,
   row,
   share,
   paths,
@@ -114,7 +116,12 @@ in
     "%ProgramData%\\Tailscale\\tailscaled-env.txt" = pkgs.writeText "tailscaled-env.txt" (
       crlf "${tailscaledEnv}\n"
     );
-    "%ProgramData%\\OpenAI\\Codex\\config.toml" = toml.generate "codex-config.toml" (cliproxyapi.codex row);
+    "%ProgramData%\\OpenAI\\Codex\\config.toml" = toml.generate "codex-config.toml" (
+      codexSettings row config.local.user { }
+    );
+    "%ProgramFiles%\\ClaudeCode\\managed-settings.json" = json.generate "managed-settings.json" (
+      managedSettings row
+    );
     ${paths.taskbar} = pkgs.writeText "taskbar-layout.xml" ''
       <?xml version="1.0" encoding="utf-8"?>
       <LayoutModificationTemplate xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification" xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout" xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout" Version="1">
@@ -178,7 +185,10 @@ in
     );
     "%USERPROFILE%\\.config\\git\\ignore" = config.xdg.configFile."git/ignore".source;
     "%USERPROFILE%\\.config\\git\\allowed_signers" = config.xdg.configFile."git/allowed_signers".source;
-    "%DOCUMENTS%\\PowerShell\\profile.ps1" = config.xdg.configFile."powershell/profile.ps1".source;
+    "%DOCUMENTS%\\PowerShell\\profile.ps1" = pkgs.writeText "profile.ps1" ''
+      & '${session}'
+      ${builtins.readFile ../shell/powershell/profile.ps1}
+    '';
     "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\${share}\\theme.json" =
       json.generate "terminal-theme.json"
         {

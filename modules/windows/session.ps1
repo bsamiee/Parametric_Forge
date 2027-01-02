@@ -1,6 +1,13 @@
 param([string] $Action, [string] $Target)
 
 $ErrorActionPreference = 'Stop'
+Get-Content -LiteralPath "$env:LOCALAPPDATA\cli.session" -ErrorAction Ignore | ForEach-Object {
+    $values = [Net.NetworkCredential]::new('', (ConvertTo-SecureString $_)).Password | ConvertFrom-Json
+    $values.PSObject.Properties.Where({ -not [Environment]::GetEnvironmentVariable($_.Name) }).ForEach({
+        [Environment]::SetEnvironmentVariable($_.Name, $_.Value)
+    })
+}
+
 switch ($Action) {
     'run' {
         Set-Location -LiteralPath $Target
