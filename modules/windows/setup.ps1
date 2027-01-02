@@ -102,6 +102,7 @@ $services = @{
     'mcp-muxer' = 'mcp-muxer.exe --listen 127.0.0.1:7492'
 }
 Get-ScheduledTask -TaskName $services.Keys -ErrorAction Ignore | Stop-ScheduledTask
+Get-Process -Name mcp-muxer -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | ForEach-Object { $_.WaitForExit() }
 npm.cmd install --global '--allow-scripts=workerd,@higgsfield/cli' --no-audit --no-fund $setup.npm
 $setup.pypi.ForEach({ uv tool install --python $runtime --upgrade $_ })
 uv tool update-shell

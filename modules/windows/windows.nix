@@ -606,7 +606,7 @@ let
           })
           @(${
             lib.concatMapStringsSep ", " (exe: "'${exe}'") powertoys.processes
-          }) | ForEach-Object { & taskkill.exe /f /im $_ 2>$null | Out-Null }
+          }) | ForEach-Object { Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($_)) -ErrorAction SilentlyContinue | Stop-Process -Force }
           & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $work 'setup.ps1')
           $code = $LASTEXITCODE
           $null = $code -in 0, 3010 -or $(exit $code)
