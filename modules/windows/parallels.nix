@@ -106,7 +106,7 @@ in
           (select(any($ARGS.positional[]; $hosted[name] == null)) | row(false; ["--shf-host", "on"])),
           ($ARGS.positional[] | . as $path | name as $name | $hosted[$name]
             | select(. != {enabled: true, path: $path, mode: "rw"})
-            | row(false; ["--shf-host-\({"null": "add"}[tostring] // "set")", $name, "--path", $path, "--mode", "rw"]))
+            | row(false; ["--shf-host-\({"null": "add"}[tostring] // "set")", $name, "--path", $path, "--mode", "rw", "--enable"]))
         '';
       in
       {
@@ -124,6 +124,7 @@ in
               disk = row.guest.disk;
               script = "${scripts}\\converge.ps1";
               settings = settings row;
+              tokenFile = config.programs.onepassword-secrets.tokenFile;
             };
             text = ''
               shopt -s nullglob
@@ -141,8 +142,11 @@ in
               # --- [MACHINE]
 
               prl list >/dev/null 2>&1 || open -g "$app"
-              until prl list >/dev/null 2>&1; do sleep 1; done
-              folders=("$HOME/${site.workspace.directory}" "$HOME/Documents" "$HOME/MEGA" "$HOME"/Library/CloudStorage/*)
+              until prl list >/dev/null 2>&1; do ((SECONDS < 120)) || exit 69; sleep 1; done
+              folders=()
+              for folder in "$HOME/${site.workspace.directory}" "$HOME/Documents" "$HOME/MEGA" "$HOME"/Library/CloudStorage/*; do
+                [[ ! -d $folder ]] || folders+=("$folder")
+              done
               mapfile -t plan < <(info | jq -r --arg settings "$settings" --arg disk "$disk" -f ${plan} --args "''${folders[@]}")
               wait "$!"
               [[ "''${plan[*]}" != *true$'\t'* ]] || state stopped
@@ -153,11 +157,17 @@ in
 
               route=()
               converge exit </dev/null || {
-                until address=''${ info | jq -er 'first(.[0].Network.ipAddresses[]? | select(.type == "ipv4").ip)'; }; do sleep 2; done
+                deadline=$((SECONDS + 300))
+                until address=''${ info | jq -er 'first(.[0].Network.ipAddresses[]? | select(.type == "ipv4").ip)'; }; do
+                  ((SECONDS < deadline)) || exit 69
+                  sleep 2
+                done
                 prl exec "$vm" powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script" </dev/null
                 route=(-o HostName="$address" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o LogLevel=ERROR)
               }
-              converge powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script" -Hostname "$vm" <<<"''${OP_SERVICE_ACCOUNT_TOKEN-}"
+              token=''${OP_SERVICE_ACCOUNT_TOKEN-}
+              [[ -n $token || ! -r $tokenFile ]] || token=$(<"$tokenFile")
+              converge powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$script" -Hostname "$vm" <<<"$token"
             '';
           }
         ) (guests lib config (launcher: launcher == config.local.host.name));

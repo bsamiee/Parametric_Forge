@@ -226,7 +226,6 @@ def publish(codex: str, claude: str, t3: str, /) -> None:
         data, programs = Path(os.environ["PROGRAMDATA"]), Path(os.environ["PROGRAMFILES"])
         install(data / "OpenAI/Codex/config.toml", codex)
         install(programs / "ClaudeCode/managed-settings.json", claude)
-        install(data / "T3Code/policy.json", t3)
         with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\T3Tools\T3Code") as key:
             winreg.SetValueEx(key, "Policy", 0, winreg.REG_SZ, t3)
     else:

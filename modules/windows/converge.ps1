@@ -18,6 +18,7 @@ function Expand-Release {
     $path = Join-Path $Root $release.version
     @($path).Where({ -not (Test-Path -LiteralPath $_) }).ForEach({
         $archive = Join-Path $env:TEMP ([IO.Path]::GetFileName($url))
+        Get-Item -LiteralPath "$path.pending" -ErrorAction Ignore | Remove-Item -Recurse -Force
         $null = [IO.Directory]::CreateDirectory("$path.pending")
         Invoke-Native curl.exe -fsSL --retry 3 -o $archive $url
         Invoke-Native "$env:SystemRoot\System32\tar.exe" -xf $archive -C "$path.pending"
@@ -27,7 +28,7 @@ function Expand-Release {
     Get-ChildItem -LiteralPath $Root -Attributes 'Directory+!ReparsePoint' |
         Where-Object FullName -NE $path |
         Move-Item -Destination { "$($_.FullName).stale" } -PassThru -ErrorAction Ignore |
-        Remove-Item -Recurse -Force
+        Remove-Item -Recurse -Force -ErrorAction Ignore
     $path
 }
 
@@ -115,30 +116,19 @@ function Set-RegistryRow {
 }
 
 function Start-Session {
-    param([string] $Name, [string] $Command, [hashtable] $Schedule = @{})
+    param([string] $Name, [string] $Command, [hashtable] $Schedule = @{}, [switch] $Once)
 
     $action = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless $Command"
     $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+    $restart = @(@{ RestartCount = 999; RestartInterval = New-TimeSpan -Minutes 1 }, @{})[[int] $Once.IsPresent]
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries @restart
     Register-ScheduledTask -TaskName $Name -Force -Action $action -Principal $principal -Settings $settings @Schedule | Start-ScheduledTask
 }
 
-# --- [BOOTSTRAP] ------------------------------------------------------------------------
+function Sync-Release {
+    param([hashtable] $Links)
 
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-$PSNativeCommandUseErrorActionPreference = $true
-@($input).Where({ $_ }).ForEach({ $env:OP_SERVICE_ACCOUNT_TOKEN = $_ })
-$modules = Split-Path $PSScriptRoot
-$arch = [string] [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-$cpu = @{ Arm64 = 'aarch64'; X64 = 'x86_64' }[$arch]
-$target = "$cpu-windows"
-$administrators = 'Administrators:F', 'SYSTEM:F'
-$accept = '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'
-$pins, $identities = 'packages\pins.json', 'system\identities.json' | ForEach-Object { Get-Content -Raw -LiteralPath (Join-Path $modules $_) | ConvertFrom-Json }
-
-if ($PSVersionTable.PSEdition -eq 'Desktop') {
-    @{ PowerShell = '7'; mise = 'current' }.GetEnumerator() | ForEach-Object {
+    $Links.GetEnumerator() | ForEach-Object {
         $root = Join-Path $env:ProgramFiles $_.Key
         $release = Expand-Release $_.Key $root
         $link = Join-Path $root $_.Value
@@ -148,18 +138,51 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
             $null = New-Item -ItemType Junction -Path $link -Target $_
         })
     }
-    $packages = 'Microsoft.DesktopAppInstaller', 'Microsoft.VCLibs.140.00.UWPDesktop' | ForEach-Object { Get-AppxPackage -AllUsers $_ } | Where-Object Architecture -EQ $arch
-    $env:Path = (@($packages.InstallLocation) + $env:Path) -join ';'
-    @('Microsoft.OpenSSH.Preview').Where({ -not (Get-Service sshd -ErrorAction Ignore) }).ForEach({ Invoke-Native winget.exe install --id $_ --scope machine @accept })
+}
+
+function Initialize-Ssh {
+    @('Microsoft.OpenSSH.Preview').Where({ -not (Get-Service sshd -ErrorAction Ignore) }).ForEach({
+        @('winget.exe').Where({ -not (Get-Command $_ -ErrorAction Ignore) }).ForEach({
+            $packages = 'Microsoft.DesktopAppInstaller', 'Microsoft.VCLibs.140.00.UWPDesktop' | ForEach-Object { Get-AppxPackage -AllUsers $_ } | Where-Object Architecture -EQ $arch
+            $env:Path = (@($packages.InstallLocation) + $env:Path) -join ';'
+        })
+        Invoke-Native winget.exe install --id $_ --scope machine @accept
+    })
     Write-Protected "$env:ProgramData\ssh\administrators_authorized_keys" (($identities.PSObject.Properties.Value.user -join "`n") + "`n") $administrators
     Set-Service -Name sshd -StartupType Automatic -Status Running
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    @($identity).Where({ $_.IsSystem }).ForEach({ Get-NetFirewallRule -DisplayName '*OpenSSH*' | Set-NetFirewallRule -Profile Any })
-    @($identity).Where({ -not $_.IsSystem }).ForEach({
-        & "$env:ProgramFiles\PowerShell\7\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Hostname $Hostname
-    })
-    exit $LASTEXITCODE
 }
+
+# --- [BOOTSTRAP] ------------------------------------------------------------------------
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$PSNativeCommandUseErrorActionPreference = $true
+@($input).Where({ $_ }).ForEach({ $env:OP_SERVICE_ACCOUNT_TOKEN = ([string] $_).Trim() })
+$modules = Split-Path $PSScriptRoot
+$arch = [string] [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+$cpu = @{ Arm64 = 'aarch64'; X64 = 'x86_64' }[$arch]
+$target = "$cpu-windows"
+$administrators = 'Administrators:F', 'SYSTEM:F'
+$accept = '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'
+$pins, $identities = 'packages\pins.json', 'system\identities.json' | ForEach-Object { Get-Content -Raw -LiteralPath (Join-Path $modules $_) | ConvertFrom-Json }
+$pwsh = "$env:ProgramFiles\PowerShell\7\pwsh.exe"
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    @($pwsh).Where({ $identity.IsSystem -or -not (Test-Path -LiteralPath $_) }).ForEach({ Sync-Release @{ PowerShell = '7' } })
+    @($identity).Where({ $_.IsSystem }).ForEach({
+        Sync-Release @{ mise = 'current' }
+        Initialize-Ssh
+        Get-NetFirewallRule -DisplayName '*OpenSSH*' | Set-NetFirewallRule -Profile Any
+    })
+    @($identity).Where({ -not $_.IsSystem }).ForEach({
+        & $pwsh -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Hostname $Hostname
+    })
+    exit @($LASTEXITCODE, 0)[[int] $identity.IsSystem]
+}
+
+Sync-Release @{ PowerShell = '7'; mise = 'current' }
+Initialize-Ssh
 
 # --- [DATA] -----------------------------------------------------------------------------
 
@@ -167,11 +190,10 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
 Set-Location -LiteralPath $HOME
 $state = Join-Path $env:ProgramData 'cli'
 $google = Join-Path $state 'google'
-$sessionFile = Join-Path $env:LOCALAPPDATA 'cli.session'
 $bin = "$env:LOCALAPPDATA\mise\shims", "$env:ProgramFiles\mise\current\mise\bin", "$env:ProgramFiles\PowerShell\7"
 $env:Path = (@($bin) + [Environment]::GetEnvironmentVariable('Path', 'Machine') + [Environment]::GetEnvironmentVariable('Path', 'User') + $env:Path) -join ';'
 $env:MISE_YES = '1'
-$env:UV_PYTHON = "cpython-3.15-windows-$cpu-none"
+$env:UV_PYTHON = 'cpython-3.15-windows-x86_64-none'
 $env:LC_ALL = 'en-US'
 $shell = New-Object -ComObject Shell.Application
 $manufacturer = (Get-CimInstance Win32_ComputerSystem).Manufacturer
@@ -211,6 +233,7 @@ $tokens = @{
     'docker.login' = "$($site.user.name)@$docker.$($site.network.magicDnsSuffix)"
     'docker.port' = $site.network.dockerPort
     'docker.id' = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($docker)))
+    'dotnet.root' = @{ Arm64 = 'DOTNET_ROOT_ARM64'; X64 = 'DOTNET_ROOT' }[$arch]
     'font.face' = $theme.fonts.chain.Values.name -join ', '
     'font.size' = $theme.fonts.terminal.size
     'font.cellHeight' = [string] ($theme.fonts.terminal.leading * $theme.fonts.chain.mono.natural)
@@ -227,47 +250,45 @@ $tokens = @{
 
 $volume = { Get-Volume -FileSystemLabel Dev -ErrorAction Ignore | Where-Object DriveLetter | Select-Object -First 1 }
 $size = $site.hosts[$Hostname].guest.disk * 1MB
-$disks = @(Get-Disk | Where-Object { $_.PartitionStyle -eq 'RAW' -and $_.Size -eq $size })
+$disks = @(Get-Disk | Where-Object { $size -gt 0 -and -not $_.IsBoot -and $_.PartitionStyle -eq 'RAW' -and $_.Size -eq $size })
 @($disks).Where({ $disks.Count -eq 1 -and -not (& $volume) }) |
     Initialize-Disk -PartitionStyle GPT -PassThru |
     New-Partition -UseMaximumSize -AssignDriveLetter |
     Format-Volume -DevDrive -NewFileSystemLabel Dev -Confirm:$false |
     Out-Null
 $dev = & $volume
-@($dev).Where({ $_.FileSystem -eq 'ReFS' }).ForEach({ $null = fsutil.exe devdrv trust "$($_.DriveLetter):" })
-Set-MpPreference -PerformanceModeStatus Enabled
+@($dev).Where({ $_.FileSystem -eq 'ReFS' }).ForEach({
+    $null = fsutil.exe devdrv trust "$($_.DriveLetter):"
+    Set-MpPreference -PerformanceModeStatus Enabled
+})
 $tokens.drive = [string] @($dev.DriveLetter, $env:SystemDrive[0]).Where({ $_ })[0]
 
 # --- [PACKAGES] -------------------------------------------------------------------------
 
-Get-ScheduledTask -TaskName (@('google') + $muxer) -ErrorAction Ignore | Stop-ScheduledTask
-Get-CimInstance Win32_Process |
-    Where-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) -in @('PowerToys', 'Microsoft.CmdPal.UI') + $muxer -or $_.CommandLine -like '*\google\accounts.py*' } |
-    ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction Ignore } |
-    Stop-Process -Force -PassThru |
-    Wait-Process
-
 $winget = Expand-Token $system.winget
 $null = Merge-Json "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\settings.json" $winget.settings
-$import, $export = 'import', 'export' | ForEach-Object { Join-Path $env:TEMP "winget-$_.json" }
+$import = Join-Path $env:TEMP 'winget-import.json'
 $null = Write-Text $import ($winget.import | ConvertTo-Json -Depth 8)
 winget.exe import --import-file $import --accept-package-agreements --accept-source-agreements --disable-interactivity
 & {
     $PSNativeCommandUseErrorActionPreference = $false
     $winget.x64.ForEach({
         winget.exe install --id $_ --architecture x64 @accept
-        @($LASTEXITCODE).Where({ $_ -notin 0, -1978335189 }).ForEach({ throw "WinGet exited $_" })
+        @($LASTEXITCODE).Where({ $_ -notin 0, 3010, -1978335189, -1978335135, -1978334967, -1978334963 }).ForEach({ throw "WinGet exited $_" })
+    })
+    $winget.absent.ForEach({
+        winget.exe uninstall --id $_ --all-versions --exact --silent --accept-source-agreements --disable-interactivity
+        @($LASTEXITCODE).Where({ $_ -notin 0, 3010, -1978335212 }).ForEach({ throw "WinGet exited $_" })
     })
 }
-$null = winget.exe export --output $export --source winget --accept-source-agreements --disable-interactivity
-$present = (Get-Content -Raw -LiteralPath $export | ConvertFrom-Json).Sources.Packages.PackageIdentifier
-$winget.absent.Where({ $_ -in $present }).ForEach({ winget.exe uninstall --id $_ --all-versions --exact --silent --accept-source-agreements --disable-interactivity })
 
-& {
-    $PSNativeCommandUseErrorActionPreference = $false
-    $client = '/CapabilityName:OpenSSH.Client~~~~0.0.1.0'
-    @(Dism.exe /Online /English /Get-CapabilityInfo $client).Where({ $_ -match '^State : Installed' }).ForEach({ Dism.exe /Online /English /Quiet /NoRestart /Remove-Capability $client })
-}
+@("$env:SystemRoot\System32\OpenSSH\ssh.exe").Where({ Test-Path -LiteralPath $_ }).ForEach({
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        $client = '/CapabilityName:OpenSSH.Client~~~~0.0.1.0'
+        @(Dism.exe /Online /English /Get-CapabilityInfo $client).Where({ $_ -match '^State : Installed' }).ForEach({ Dism.exe /Online /English /Quiet /NoRestart /Remove-Capability $client })
+    }
+})
 
 $rhino = $pins.'rhino-sdk-dotnet'
 $held = (Get-ItemProperty "HKLM:\SOFTWARE\McNeel\Rhinoceros\$(([version] $rhino.version).Major).0\Install" -ErrorAction Ignore).Version
@@ -291,9 +312,7 @@ $tweaks = $system.debloat | ConvertTo-Json -Depth 8
 
 # --- [SECRETS] --------------------------------------------------------------------------
 
-@($sessionFile).Where({ -not $env:OP_SERVICE_ACCOUNT_TOKEN }).ForEach({
-    $env:OP_SERVICE_ACCOUNT_TOKEN = (Get-Content -LiteralPath $_ | ConvertTo-SecureString | ConvertFrom-SecureString -AsPlainText | ConvertFrom-Json).OP_SERVICE_ACCOUNT_TOKEN
-})
+$env:OP_SERVICE_ACCOUNT_TOKEN = @($env:OP_SERVICE_ACCOUNT_TOKEN, [Environment]::GetEnvironmentVariable('OP_SERVICE_ACCOUNT_TOKEN', 'User')).Where({ $_ })[0]
 $keys = @($identities.$Hostname).Where({ $_ }).ForEach({
     @{ Name = "$($Hostname.ToUpper())_SSH_HOST_KEY"; Path = "$env:ProgramData\ssh\ssh_host_ed25519_key"; Public = $_.host; Grant = $administrators }
     @{ Name = "$($Hostname.ToUpper())_SSH_USER_KEY"; Path = "$HOME\.ssh\id_ed25519"; Public = $_.user; Grant = "${env:USERNAME}:F" }
@@ -306,42 +325,87 @@ $secrets = mise exec $op jq -- op run --no-masking --env-file "$state\references
 $references.ForEach({ $_.Split('=')[0] }).ForEach({ [Environment]::SetEnvironmentVariable($_, $secrets[$_]) })
 $login = mise exec jq -- jq -f (Join-Path $modules 'cli\login.jq') $manifest | ConvertFrom-Json -AsHashtable -DateKind String
 $environment = $login.environment + @{ OP_SERVICE_ACCOUNT_TOKEN = $env:OP_SERVICE_ACCOUNT_TOKEN }
-$environment | ConvertTo-Json -Compress | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $sessionFile
-$environment.GetEnumerator().ForEach({
-    [Environment]::SetEnvironmentVariable($_.Key, $_.Value)
-    [pscustomobject]@{ Path = 'HKEY_CURRENT_USER\Environment'; Name = $_.Key; Data = $_.Value }
-}) | Set-RegistryRow | Out-Null
+$editedEnv = @(
+    $environment.GetEnumerator().ForEach({
+        [Environment]::SetEnvironmentVariable($_.Key, $_.Value)
+        [pscustomobject]@{ Path = 'HKEY_CURRENT_USER\Environment'; Name = $_.Key; Data = $_.Value }
+    }) | Set-RegistryRow
+)
 
 # --- [MISE] -----------------------------------------------------------------------------
 
+$fragment = [IO.Path]::GetFullPath("$HOME\.config\mise\conf.d\cli.toml")
+$previous = @((mise ls --global --json | ConvertFrom-Json).PSObject.Properties.Where({
+    $_.Value.Where({ $_.source.path -and [IO.Path]::GetFullPath($_.source.path) -eq $fragment })
+}).Name)
 $pending = Join-Path $env:TEMP 'cli.toml'
 [IO.File]::WriteAllText($pending, '')
 mise use --yes --path $pending @tools
-$null = Write-Text "$HOME\.config\mise\conf.d\cli.toml" ([IO.File]::ReadAllText($pending))
-mise prune --yes --tools
+$null = Write-Text $fragment ([IO.File]::ReadAllText($pending))
+$muxer.ForEach({
+    Get-ScheduledTask -TaskName $_ -ErrorAction Ignore | Stop-ScheduledTask
+    Get-Process -Name $_ -ErrorAction Ignore | Stop-Process -Force -PassThru | Wait-Process
+})
+@($previous.Count).Where({ $_ -gt 0 }).ForEach({ mise prune --yes --tools @previous })
 mise reshim
 $null = cua-driver autostart enable
 $tokens.dotnet = mise where http:dotnet
 
 # --- [REGISTRY] -------------------------------------------------------------------------
 
-$fonts = $families | ForEach-Object {
-    $pattern, $version = $_.pattern, $pins.($_.release).version
-    Get-ChildItem -LiteralPath (Expand-Release $_.release "$state\fonts\$($_.release)") -Recurse -Filter *.ttf | Where-Object BaseName -Match "^(?:$pattern)$" | ForEach-Object {
-        $name = "$($_.BaseName)-$version.ttf"
-        $font = Join-Path $env:SystemRoot "Fonts\$name"
-        @($_.FullName).Where({ -not (Test-Path -LiteralPath $font) }).ForEach({ [IO.File]::Copy($_, $font) })
-        [pscustomobject]@{ Path = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'; Name = "$($_.BaseName) (TrueType)"; Data = $name }
+$fontKey = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+$fontRows = @(
+    $families | ForEach-Object {
+        $pattern, $version = $_.pattern, $pins.($_.release).version
+        Get-ChildItem -LiteralPath (Expand-Release $_.release "$state\fonts\$($_.release)") -Recurse -Filter *.ttf | Where-Object BaseName -Match "^(?:$pattern)$" | ForEach-Object {
+            $name = "$($_.BaseName)-$version.ttf"
+            $font = Join-Path $env:SystemRoot "Fonts\$name"
+            $added = @($_.FullName).Where({ -not (Test-Path -LiteralPath $font) }).ForEach({ [IO.File]::Copy($_, $font); $font })[0]
+            $valueName = "$($_.BaseName) (TrueType)"
+            $stale = @([Microsoft.Win32.Registry]::GetValue($fontKey, $valueName, $null)).Where({ $_ -and $_ -cne $name }).ForEach({ Join-Path $env:SystemRoot "Fonts\$_" })[0]
+            [pscustomobject]@{ Path = $fontKey; Name = $valueName; Data = $name; Added = $added; Stale = $stale }
+        }
     }
-}
+)
 $values = @($system.registry) + @($system.parallels).Where({ $manufacturer -like 'Parallels*' }) | ForEach-Object { (Expand-Token $_).GetEnumerator() } | ForEach-Object {
     $path = $_.Key
     $_.Value.GetEnumerator() | ForEach-Object { [pscustomobject]@{ Path = $path; Name = $_.Key; Data = $_.Value } }
 }
-$edited = @($fonts) + $values | Set-RegistryRow
+$edited = @($fontRows + $values | Set-RegistryRow)
+@($fontRows.Stale).Where({ $_ }).ForEach({ Remove-Item -LiteralPath $_ -Force -ErrorAction Ignore })
 $machine = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
-$folders = @($bin) + $machine.GetValue('Path', '', 'DoNotExpandEnvironmentNames').Split(';') + (Resolve-Path $system.path.ForEach({ [Environment]::ExpandEnvironmentVariables($_) }) -ErrorAction Ignore).Path
-$machine.SetValue('Path', (($folders | Where-Object { $_ } | Select-Object -Unique) -join ';'), 'ExpandString')
+try {
+    $currentPath = $machine.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    $folders = @($bin) + $currentPath.Split(';') + (Resolve-Path $system.path.ForEach({ [Environment]::ExpandEnvironmentVariables($_) }) -ErrorAction Ignore).Path
+    $desiredPath = ($folders | Where-Object { $_ } | Select-Object -Unique) -join ';'
+    $pathChanged = $desiredPath -cne $currentPath
+    @($pathChanged).Where({ $_ }).ForEach({ $machine.SetValue('Path', $desiredPath, 'ExpandString') })
+} finally {
+    $machine.Dispose()
+}
+$addedFonts = @($fontRows.Added).Where({ $_ })
+$broadcastAreas = @(
+    @('Environment').Where({ $editedEnv.Count -gt 0 -or $pathChanged -or @($edited).Where({ $_ -like '*\Environment' }) })
+    @('intl').Where({ @($edited).Where({ $_ -like '*\International' }) })
+    @('Policy').Where({ @($edited).Where({ $_ -like '*\Policies\*' }) })
+)
+$needCursors = [bool] @($edited).Where({ $_ -like '*\Cursors*' -or $_ -like '*\Accessibility*' })
+@($true).Where({ $addedFonts.Count -gt 0 -or $needCursors -or $broadcastAreas.Count -gt 0 }).ForEach({
+    Add-Type -Namespace Converge -Name Native -MemberDefinition @'
+[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResourceW(string path);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+[DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint action, uint param, IntPtr value, uint flags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
+'@
+    $broadcast = [IntPtr] 0xFFFF
+    @($addedFonts.Count).Where({ $_ -gt 0 }).ForEach({
+        $addedFonts.ForEach({ $null = [Converge.Native]::AddFontResourceW($_) })
+        $null = [Converge.Native]::PostMessageW($broadcast, 0x001D, [IntPtr]::Zero, [IntPtr]::Zero)
+    })
+    @($needCursors).Where({ $_ }).ForEach({ $null = [Converge.Native]::SystemParametersInfoW(0x0057, 0, [IntPtr]::Zero, 3) })
+    $broadcastAreas.ForEach({ $null = [Converge.Native]::SendMessageTimeoutW($broadcast, 0x001A, [IntPtr]::Zero, $_, 2, 1000, [ref] [IntPtr]::Zero) })
+})
 
 # --- [CONFIG_FILES] ---------------------------------------------------------------------
 
@@ -358,8 +422,8 @@ $changed = @(
     (Expand-Token $system.copies).GetEnumerator().ForEach({ Write-Text (& $expand $_.Key) (Expand-Token (Get-Content -Raw -LiteralPath (Join-Path $modules $_.Value))) })
     (Expand-Token $system.merge).GetEnumerator().ForEach({ Merge-Json (& $expand $_.Key) $_.Value })
 )
-$system.restart.GetEnumerator().Where({ (& $expand $_.Key) -in $changed }).Value | Select-Object -Unique | ForEach-Object { Restart-Service -Name $_ }
-Get-ExperimentalFeature | Where-Object Enabled -EQ $false | Enable-ExperimentalFeature -Scope CurrentUser -WarningAction Ignore
+$restarts = @($system.restart.GetEnumerator().Where({ (& $expand $_.Key) -in $changed }).Value | Select-Object -Unique)
+@($restarts).Where({ $_ -ne 'sshd' }).ForEach({ Restart-Service -Name $_ })
 $null = Write-Text "$($tokens.documents)\PowerShell\init.ps1" ($inits.ForEach({ ((& $_.program $_.args) -join "`n") -replace ($_.omit -join '|') }) -join "`n")
 
 # --- [ACCOUNTS] -------------------------------------------------------------------------
@@ -380,23 +444,40 @@ $powertoys = "$env:ProgramFiles\PowerToys\PowerToys.DSC.exe"
 $system.powertoys.GetEnumerator().ForEach({ $null = & $powertoys set --resource settings --module $_.Key --input (@{ settings = $_.Value } | ConvertTo-Json -Depth 16 -Compress) })
 $shortcuts = @($system.shortcuts.GetEnumerator() | ForEach-Object { @{ from = $_.Key; to = $_.Value } })
 $null = & $powertoys set --resource profile --module KeyboardManager --input (@{ profile = @{ shortcuts = $shortcuts } } | ConvertTo-Json -Depth 8 -Compress)
-Get-ScheduledTask -TaskPath '\PowerToys\' -ErrorAction Ignore | Start-ScheduledTask
+@($changed.Where({ $_ -like '*\PowerToys\*' -or $_ -like '*Microsoft.CommandPalette*' }) | Select-Object -First 1).ForEach({
+    Get-Process PowerToys, Microsoft.CmdPal.UI -ErrorAction Ignore | Stop-Process -Force -PassThru | Wait-Process
+})
+@(Get-ScheduledTask -TaskPath '\PowerToys\' -ErrorAction Ignore).Where({ -not (Get-Process PowerToys -ErrorAction Ignore) }) | Start-ScheduledTask
 
 $pinned = @($shell.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}').Items() | ForEach-Object Path)
 @($shell.Namespace('\\Mac')).Where({ $_ }).ForEach({ $_.Items() }).Where({ $_.Path -notin @($pinned) + '\\Mac\Home' }).ForEach({ $_.InvokeVerb('pintohome') })
-@($tokens.themeFile).Where({ $_ -in $changed -or (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes').CurrentTheme -ne $_ }).ForEach({
-    Start-Session theme "powershell.exe -NoProfile -Command `"Start-Process '$_'; Start-Sleep 5; Stop-Process -Name SystemSettings`""
+$themesKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes'
+@($tokens.themeFile).Where({ $_ -in $changed -or (Get-ItemProperty $themesKey -ErrorAction Ignore).CurrentTheme -ne $_ }).ForEach({
+    $themeScript = "Get-Process SystemSettings -ErrorAction Ignore | Stop-Process -Force; Start-Process rundll32.exe '$env:SystemRoot\System32\themecpl.dll,OpenThemeAction $($_.Replace("'", "''"))' -Wait; `$d=[DateTime]::UtcNow.AddSeconds(15); while ((Get-ItemProperty '$themesKey' -ErrorAction Ignore).CurrentTheme -ne '$($_.Replace("'", "''"))' -and [DateTime]::UtcNow -lt `$d) { Start-Sleep -Milliseconds 100 }; Get-Process SystemSettings -ErrorAction Ignore | Stop-Process -Force"
+    Start-Session theme "powershell.exe -NoProfile -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($themeScript)))" -Once
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while ((Get-ScheduledTask -TaskName theme -ErrorAction Ignore).State -eq 'Running' -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+    }
+    Unregister-ScheduledTask -TaskName theme -Confirm:$false -ErrorAction Ignore
 })
 @($edited).Where({ $_ -like '*\Explorer*' }) | Select-Object -First 1 | ForEach-Object { Stop-Process -Name explorer -Force }
 @($Hostname).Where({ $_ -ne $env:COMPUTERNAME }).ForEach({ Rename-Computer -NewName $_ -Force })
 
 # --- [USER_SERVICES] --------------------------------------------------------------------
 
+Get-ScheduledTask -TaskName google -ErrorAction Ignore | Stop-ScheduledTask
+Get-CimInstance Win32_Process |
+    Where-Object CommandLine -Like '*\google\accounts.py*' |
+    ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction Ignore } |
+    Stop-Process -Force -PassThru |
+    Wait-Process
 $python = Join-Path $google 'Scripts\python.exe'
 uv venv --quiet --allow-existing $google
 uv pip install --quiet --upgrade --python $python $toolset.tools.google.requirements
 'accounts.py', 'gateway.py' | ForEach-Object { Copy-Item -LiteralPath (Join-Path $modules "cli\google\$_") -Destination $google }
-jq --arg state "$HOME\.local\state" -f (Join-Path $modules 'cli\google\settings.jq') $manifest | Set-Content -LiteralPath "$google\settings.json"
+$null = Write-Text "$google\settings.json" ((jq --arg state "$HOME\.local\state" -f (Join-Path $modules 'cli\google\settings.jq') $manifest) -join "`n")
 $logon = @{ Trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME" }
 Start-Session google "`"$python`" `"$google\accounts.py`" `"$google\settings.json`" serve" $logon
 $muxer.ForEach({ Start-Session $_ "`"$(mise which $_)`" --listen 127.0.0.1:7492" $logon })
+@($restarts).Where({ $_ -eq 'sshd' }).ForEach({ Restart-Service -Name $_ })
