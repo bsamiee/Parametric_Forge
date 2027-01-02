@@ -23,6 +23,16 @@
     hm = [
       { home.sessionVariables.BAMBU_MODEL = "h2c"; }
       (
+        { lib, pkgs, ... }:
+        {
+          local.activationStamps.retireNpmRea = { };
+          home.activation.retireNpmRea = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            run rm -rf -- ~/.local/bin/rea{,-agents} ~/.local/lib/node_modules/rea-agents
+            run ${lib.getExe pkgs.yq-go} -i 'del(.mcpServers.rea)' ~/.t3/userdata/settings.json
+          '';
+        }
+      )
+      (
         { config, lib, ... }:
         let
           inherit (config.local) host;
