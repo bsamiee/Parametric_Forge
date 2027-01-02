@@ -130,7 +130,7 @@ $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 $services.GetEnumerator() | ForEach-Object {
     $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}\session.ps1" run "{1}" {2}' -f $setup.state, $HOME, $_.Value
-    $action = New-ScheduledTaskAction -Execute "$PSHOME\pwsh.exe" -Argument $arguments
+    $action = New-ScheduledTaskAction -Execute powershell.exe -Argument $arguments
     Register-ScheduledTask -TaskName $_.Key -Force -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Start-ScheduledTask
 }
 
