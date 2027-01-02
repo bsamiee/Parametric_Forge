@@ -48,7 +48,6 @@ in
       settings = (pkgs.formats.json { }).generate "google.json" {
         inherit (colab) model;
         client = secretPaths.${secretName oauthClient};
-        active = "${config.xdg.stateHome}/colab/adc.json";
         idleMinutes = 60;
         accounts = lib.mapAttrs (name: account: {
           inherit (account) services;
@@ -86,10 +85,7 @@ in
       # --- [DEFINITIONS]
 
       local.listeners.google = [ { port = 7493; } ];
-      local.directories."700" = [
-        "${config.xdg.stateHome}/google"
-        "${config.xdg.stateHome}/colab"
-      ];
+      local.directories."700" = [ "${config.xdg.stateHome}/google" ];
 
       # --- [SECRETS]
 

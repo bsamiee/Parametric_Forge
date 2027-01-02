@@ -633,7 +633,6 @@ let
             cp ${./setup.ps1} $out/setup.ps1
             cp ${../cli/google/signin.py} $out/signin.py
             cp ${../dev/agents.py} $out/agents.py
-            cp ${../dev/pi.ts} $out/pi.ts
             cp ${../hosts/site.toml} $out/site.toml
             cp ${../cli/toolset.json} $out/toolset.json
             cp ${referencesJq} $out/references.jq

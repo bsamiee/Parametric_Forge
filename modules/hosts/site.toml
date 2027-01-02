@@ -77,6 +77,10 @@ CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1"
 [colab]
 host = "ogden"
 
+[colab.runtime]
+accelerator = "L4"
+shape = "SHAPE_STANDARD"
+
 # --- [AGENTS] ---------------------------------------------------------------------------
 
 [agents]

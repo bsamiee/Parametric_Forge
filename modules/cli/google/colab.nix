@@ -4,6 +4,7 @@
   lib,
   mkDerived,
   site,
+  toolset,
   ...
 }:
 let
@@ -30,36 +31,15 @@ in
     model = mkDerived lib.types.raw {
       id = modelPin;
       name = "Qwen4 35B A3B · Abliterated";
-      runtimeSpecs = [
-        {
-          variant = "VARIANT_GPU";
-          accelerator = "L4";
-          shape = "SHAPE_STANDARD";
-        }
-        {
-          variant = "VARIANT_GPU";
-          accelerator = "T4";
-          shape = "SHAPE_HIGHMEM";
-        }
-      ];
-      efforts = {
-        off = "off";
-        minimal = null;
-        medium = null;
-        xhigh = "xhigh";
-      };
+      runtime = site.colab.runtime // { variant = "VARIANT_GPU"; };
       engine = manifest.pins.llama-cpp;
       repository = manifest.sources.${modelPin}.repo;
       revision = manifest.pins.${modelPin}.version;
       quant = "UD-IQ4_XS";
       projector = manifest.sources.${modelPin}.file;
       switches = [
-        "--load-mode"
-        "mmap"
         "--lazy-mode"
         "on"
-        "--kv-offload-dir"
-        "/tmp"
         "-ctk"
         "q8_0"
         "-ctv"
@@ -80,8 +60,17 @@ in
           "http://${socket.address}:${toString socket.port}"
         else
           "https://${owner.fqdn}:${toString socket.port}";
+      jsonString = value: lib.removeSuffix "\"" (lib.removePrefix "\"" (builtins.toJSON value));
       extension = pkgs.replaceVars ./pi.ts {
         inherit provider service;
+        relay = jsonString "${config.xdg.stateHome}/colab/adc.json";
+        accounts = jsonString (
+          builtins.toJSON (
+            toolset.google.accounts
+            |> lib.filterAttrs (_: account: lib.elem "colab" (account.services or [ ]))
+            |> lib.mapAttrs' (name: account: lib.nameValuePair (lib.toLower account.email) name)
+          )
+        );
       };
       launcher =
         pkgs.runCommandLocal instance.config.binaryPath { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
@@ -104,10 +93,9 @@ in
       # --- [PI]
 
       programs.pi-coding-agent = {
-        settings.httpIdleTimeoutMs = 0;
         models.providers.${provider} = {
           name = "Colab";
-          baseUrl = "http://127.0.0.1";
+          baseUrl = service;
           api = "openai-completions";
           apiKey = "local";
           compat = {
@@ -123,7 +111,6 @@ in
               inherit (model) id name;
               reasoning = true;
               input = [ "text" ] ++ lib.optional (model.projector != null) "image";
-              thinkingLevelMap = model.efforts;
               samplingParams = {
                 temperature = 1.0;
                 top_k = 20;

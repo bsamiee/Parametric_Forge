@@ -1,5 +1,6 @@
 """Act as one Google account, or serve every account's Google tools and Colab models from one process."""
 
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,9 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 import webbrowser
+
+from google.auth import load_credentials_from_dict
+from google.auth.credentials import Credentials
 
 # --- [ACCOUNTS] -------------------------------------------------------------------------
 
@@ -23,6 +27,12 @@ SITES = {
     "studio": "https://aistudio.google.com/prompts/new_chat",
 }
 SCOPES = {"colab": "colaboratory", "docs": "cloud-platform", "drive": "drive", "notebook": "notebook"}
+
+
+@cache
+def credentials(sign_in: bytes, /) -> Credentials:
+    return load_credentials_from_dict(json.loads(sign_in))[0]
+
 
 
 def identity(name: str, /) -> tuple[str, str]:

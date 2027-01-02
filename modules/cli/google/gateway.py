@@ -7,8 +7,7 @@ from asyncio import to_thread
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 import ctypes
-from functools import cache, partial
-import json
+from functools import partial
 import logging
 import os
 from pathlib import Path
@@ -23,7 +22,6 @@ from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
 from fastmcp.utilities.lifespan import combine_lifespans
 from google.auth.exceptions import GoogleAuthError
 import google.auth.transport.requests
-from google.oauth2.credentials import Credentials
 import httpx2
 from mcp.shared.exceptions import MCPError
 from mcp_types import METHOD_NOT_FOUND, Prompt
@@ -33,6 +31,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
+
+from accounts import credentials
 
 if TYPE_CHECKING:
     import colab
@@ -48,16 +48,6 @@ SERVERS = {
 TLS = httpx2.create_ssl_context()
 
 # --- [AUTHORIZATION] --------------------------------------------------------------------
-
-
-@cache
-def credentials(sign_in: bytes, /) -> Credentials:
-    """Build an account's credentials once per sign-in, so a fresh login replaces the cached ones."""
-    match Credentials.from_authorized_user_info(json.loads(sign_in)):
-        case Credentials() as held:
-            return held
-        case refused:
-            raise TypeError(refused)
 
 
 def authorization(adc: Path, url: str, /) -> dict[str, str]:
@@ -151,13 +141,13 @@ def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict
         import colab
 
         colab.log.setLevel(logging.INFO)
-        broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["active"]), Path(config["program"]), config["model"], config["idleMinutes"])
+        broker = colab.Broker({name: colab.Account(adc) for name, adc in grants["colab"].items()}, Path(config["identity"]), Path(config["program"]), config["model"], config["idleMinutes"])
 
     def signed_in() -> dict[str, list[str]]:
         return {service: [name for name, adc in names.items() if adc.is_file()] for service, names in grants.items()}
 
     async def status(_: Request) -> JSONResponse:
-        return JSONResponse({"mcp": await to_thread(signed_in)} | ({"colab": await broker.status()} if broker else {}))
+        return JSONResponse({"mcp": await to_thread(signed_in)} | ({"colab": broker.status()} if broker else {}))
 
     routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items()), *(broker.routes() if broker else ())]
     lifespan = combine_lifespans(*(app.lifespan for app in servers.values()), *((broker.lifespan,) if broker else ()))

@@ -36,10 +36,6 @@
         settings = { inherit shellCommandPrefix; };
       };
 
-      # --- [CONFIG_FILES]
-
-      home.file."${piDir}/extensions/plugins.ts".source = ./pi.ts;
-
       # --- [ACTIVATION]
 
       local.activationStamps.piCodingAgentMutableSettings = {
