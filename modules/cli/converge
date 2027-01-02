@@ -2,39 +2,106 @@
 set -euo pipefail
 unset BASH_ENV
 
-# --- [PACKAGES] -------------------------------------------------------------------------
+# --- [PROFILE] --------------------------------------------------------------------------
 
+repositories=$(realpath "${3:-$(dirname "$(realpath "$0")")/../../..}")
 cd "$(dirname "$(realpath "$0")")"
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 state=${XDG_STATE_HOME:-$HOME/.local/state}/cli
+session=$state/session.sh
 bin=$state/bin
 shims=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims
+target=$(uname -m | sed s/arm64/aarch64/)-$(uname -s | tr '[:upper:]' '[:lower:]')
 export PATH="$bin:$shims:$HOME/.local/bin:$PATH"
+case "${*:1:2}" in
+    "") profile= ;;
+    "--cloud base") profile=cloud ;;
+    "--cloud install") exec uv run --no-project ../dev/agents.py --cloud "$repositories" ;;
+    *) exit 2 ;;
+esac
+
+# --- [PACKAGES] -------------------------------------------------------------------------
+
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$state" "$tmp/bin" "$HOME/.local/bin"
 elevate=()
 (( EUID == 0 )) || elevate=(sudo)
-apt=("${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -qq)
-"${apt[@]}" update
-"${apt[@]}" install -y --no-install-recommends ca-certificates curl jq
-jq -r '[.tools[].apt // empty] - ["jq"] | unique[]' toolset.json > "$tmp/apt"
-touch "$state/apt"
-mapfile -t packages < <(cat "$tmp/apt"; LC_ALL=C comm -23 "$state/apt" "$tmp/apt" | sed 's/$/-/')
-"${apt[@]}" install -y --no-install-recommends python3 python3-tomli-w unzip xz-utils zstd default-jre-headless dbus-user-session "${packages[@]}"
-mv "$tmp/apt" "$state/apt"
+case $profile-$target in
+    cloud-*-darwin)
+        jq -r '.tools | to_entries[] | select(.value | .cloud and .brew) | "\(.key) \(.value.brew)"' toolset.json |
+            while read -r name package; do command -v "$name" >/dev/null || echo "$package"; done | xargs brew install
+        ;;
+    *)
+        apt=("${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -qq)
+        "${apt[@]}" update
+        "${apt[@]}" install -y --no-install-recommends jq
+        jq -r --arg profile "$profile" '[.tools[] | select($profile == "" or .[$profile]).apt // empty] - ["jq"] | unique[]' toolset.json > "$tmp/apt"
+        touch "$state/apt"
+        mapfile -t packages < <(cat "$tmp/apt"; LC_ALL=C comm -23 "$state/apt" "$tmp/apt" | sed 's/$/-/')
+        "${apt[@]}" install -y --no-install-recommends "${packages[@]}"
+        mv "$tmp/apt" "$state/apt"
 
-# --- [MISE] -----------------------------------------------------------------------------
+        # --- [MISE]
 
-command -v mise >/dev/null || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
-jq -r --arg target x86_64-linux --slurpfile pins ../packages/pins.json -f tools.jq toolset.json > "$tmp/tools"
-fragment=${MISE_CONFIG_DIR:-$config/mise}/conf.d/cli.toml
-mise ls --global --json | jq -r --arg file "$fragment" 'to_entries[] | select(any(.value[]; .source.path == $file)) | .key' > "$tmp/previous"
-touch "$tmp/cli.toml"
-xargs -r -d '\n' mise use --yes --path "$tmp/cli.toml" < "$tmp/tools"
-install -Dm644 "$tmp/cli.toml" "$fragment"
-xargs -r -d '\n' mise prune --yes --tools < "$tmp/previous"
-mise reshim
+        command -v mise >/dev/null || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
+        jq -r --arg target "$target" --arg profile "$profile" --slurpfile pins ../packages/pins.json -f tools.jq toolset.json > "$tmp/tools"
+        fragment=${MISE_CONFIG_DIR:-$config/mise}/conf.d/cli.toml
+        mise ls --global --json | jq -r --arg file "$fragment" 'to_entries[] | select(any(.value[]; .source.path == $file)) | .key' > "$tmp/previous"
+        touch "$tmp/cli.toml"
+        xargs -r -d '\n' mise use --yes --path "$tmp/cli.toml" < "$tmp/tools"
+        install -Dm644 "$tmp/cli.toml" "$fragment"
+        xargs -r -d '\n' mise prune --yes --tools < "$tmp/previous"
+        mise reshim
+        ;;
+esac
+
+# --- [SESSION] --------------------------------------------------------------------------
+
+touch "$session"
+for file in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshenv"; do
+    line=". \"$session\""
+    grep -Fqx -- "$line" "$file" 2>/dev/null || printf '\n%s\n' "$line" >> "$file"
+done
+
+# --- [CLOUD] ----------------------------------------------------------------------------
+
+[[ -z $profile ]] || {
+    yq -p toml -o json ../hosts/site.toml > "$tmp/site"
+    path=$shims:$HOME/.local/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin
+    {
+        printf 'case ":$PATH:" in *":%s:"*) ;; *) export PATH=%q:"$PATH" ;; esac\n' "$path" "$path"
+        jq -r '.network.domain as $domain | .cloud.environment | to_entries[]
+            | "[ -n \"${\(.key)+x}\" ] || export \(.key)=\(.value | split("{domain}") | join($domain) | @sh)"' "$tmp/site"
+    } > "$session"
+    . "$session"
+
+    # --- [NIX]
+
+    "${elevate[@]}" mkdir -p /etc/nix
+    jq -r --arg os "${target#*-}" '
+        .network as $net
+        | [$net.caches[] | (select(.bucket) | "\($net.buckets[.bucket]).\($net.domain)" as $host
+            | {store: "https://\($host)", publicKey: "\($host)-1:\(.key)", priority}) // .] as $caches
+        | .nix | .settings + .ci + ({darwin: .macOS}[$os] // {}) + {
+            "extra-substituters": [$caches[] | "\(.store)?priority=\(.priority)"],
+            "extra-trusted-public-keys": [$caches[].publicKey]
+        } | to_entries[] | "\(.key) = \([.value] | flatten | join(" "))"
+    ' "$tmp/site" | "${elevate[@]}" tee /etc/nix/nix.conf >/dev/null
+    case $target in
+        *-darwin) installer=(nix-installer install macos --no-confirm --skip-nix-conf --no-modify-profile --no-time-machine-exclusions) ;;
+        *) installer=(install --no-daemon --no-channel-add --no-modify-profile) ;;
+    esac
+    command -v nix >/dev/null || curl -fsSL "https://channels.nixos.org/nix-latest/${installer[0]}" | sh -s -- "${installer[@]:1}"
+
+    # --- [SYSCTL]
+
+    [[ $target == *-darwin ]] || {
+        jq -r '.cloud.sysctl | to_entries[] | "\(.key)=\(.value)"' "$tmp/site" | "${elevate[@]}" install -Dm644 /dev/stdin /etc/sysctl.d/90-cloud.conf
+        "${elevate[@]}" sysctl -qp /etc/sysctl.d/90-cloud.conf || :
+    }
+    exit
+}
 
 # --- [MCP] ------------------------------------------------------------------------------
 
@@ -88,7 +155,6 @@ mv "$tmp/bin" "$bin"
 # --- [ONEPASSWORD] ----------------------------------------------------------------------
 
 umask 077
-session=$state/session.sh
 [[ -n ${OP_SERVICE_ACCOUNT_TOKEN:-} || ! -r $session ]] || {
     OP_SERVICE_ACCOUNT_TOKEN=$(bash -c '. "$1"; printf %s "$OP_SERVICE_ACCOUNT_TOKEN"' bash "$session")
     export OP_SERVICE_ACCOUNT_TOKEN
@@ -116,11 +182,6 @@ mv "$session.new" "$session"
 jq -f login.jq toolset.json | jq .google | python3 google/signin.py
 jq .google.accounts toolset.json | python3 ../dev/agents.py "$session" "$BASH"
 AUTH
-
-for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshenv"; do
-    line=". \"$session\""
-    grep -Fqx -- "$line" "$profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$profile"
-done
 
 # --- [USER_SERVICES] --------------------------------------------------------------------
 

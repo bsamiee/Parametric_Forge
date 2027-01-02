@@ -11,7 +11,8 @@
         },
         "ast-grep": {
             "nix": "ast-grep",
-            "mise": "ast-grep"
+            "mise": "ast-grep",
+            "cloud": true
         },
         "atuin": {
             "mise": "atuin"
@@ -21,7 +22,8 @@
         },
         "bat": {
             "mise": "bat",
-            "server": "bat"
+            "server": "bat",
+            "cloud": true
         },
         "boat": {
             "nix": "boat",
@@ -30,6 +32,10 @@
         "btm": {
             "mise": "bottom",
             "server": "bottom"
+        },
+        "ca-certificates": {
+            "apt": "ca-certificates",
+            "cloud": true
         },
         "cf": {
             "nix": "cf",
@@ -43,22 +49,29 @@
         "claude": {
             "nix": "agents.claude-code",
             "mise": "claude",
-            "linux": true
+            "linux": true,
+            "cloud": true
         },
         "cmake": {
             "nix": "cmake",
             "apt": "cmake",
             "mise": "cmake",
-            "os": "windows"
+            "os": "windows",
+            "cloud": true
         },
         "codex": {
             "nix": "agents.codex",
             "mise": "codex",
-            "linux": true
+            "linux": true,
+            "cloud": true
         },
         "cua-driver": {
             "pin": "cua-driver",
             "os": "windows"
+        },
+        "curl": {
+            "apt": "curl",
+            "cloud": true
         },
         "curl_chrome146": {
             "nix": "curl-impersonate",
@@ -66,14 +79,18 @@
         },
         "czkawka_cli": {
             "nix": "czkawka",
-            "mise": "github:qarmin/czkawka[asset_pattern=linux_czkawka_cli_x86_64,bin=czkawka_cli]",
+            "mise": { "linux": "github:qarmin/czkawka[asset_pattern=linux_czkawka_cli_x86_64,bin=czkawka_cli]" },
             "pin": "czkawka"
+        },
+        "dbus-user-session": {
+            "apt": "dbus-user-session"
         },
         "defuddle": {
             "mise": "npm:defuddle"
         },
         "docker": {
-            "mise": "docker-cli"
+            "mise": "docker-cli",
+            "cloud": true
         },
         "docker-buildx": {
             "mise": "github:docker/buildx[rename_exe=docker-buildx]",
@@ -89,11 +106,13 @@
         },
         "doppler": {
             "nix": "doppler",
-            "mise": "doppler"
+            "mise": "doppler",
+            "cloud": true
         },
         "dotnet": {
             "pin": "dotnet-sdk",
-            "os": "windows"
+            "os": "windows",
+            "cloud": true
         },
         "dua": {
             "nix": "dua",
@@ -101,7 +120,8 @@
             "server": "dua"
         },
         "duckdb": {
-            "mise": "duckdb"
+            "mise": "duckdb",
+            "cloud": true
         },
         "exiftool": {
             "nix": "wrapped.exiftool",
@@ -110,7 +130,8 @@
         "eza": {
             "mise": "eza",
             "server": "eza",
-            "os": "linux"
+            "os": "linux",
+            "cloud": true
         },
         "fc-match": {
             "nix": "fontconfig",
@@ -118,7 +139,8 @@
         },
         "fd": {
             "mise": "fd",
-            "server": "fd"
+            "server": "fd",
+            "cloud": true
         },
         "ffmpeg": {
             "nix": "ffmpeg-full",
@@ -129,32 +151,33 @@
         },
         "file": {
             "nix": "file",
-            "apt": "file"
+            "apt": "file",
+            "cloud": true
         },
         "fping": {
             "nix": "fping",
             "apt": "fping"
         },
         "fzf": {
-            "mise": "fzf"
+            "mise": "fzf",
+            "cloud": true
         },
         "gallery-dl": {
             "mise": "pypi:gallery-dl"
         },
         "gam": {
             "nix": "gam",
-            "mise": "github:GAM-team/GAM[asset_pattern=*-linux-x86_64-glibc2.35.tar.xz]",
-            "pin": "gam",
-            "os": "windows"
+            "mise": { "linux": "github:GAM-team/GAM[asset_pattern=*-linux-x86_64-glibc2.35.tar.xz]" },
+            "pin": "gam"
         },
         "gawk": {
             "nix": "gawk",
-            "apt": "gawk"
+            "apt": "gawk",
+            "cloud": true
         },
         "gcloud": {
             "mise": "gcloud",
             "pin": "google-cloud-cli",
-            "os": "windows",
             "binPath": "bin"
         },
         "gdalinfo": {
@@ -166,7 +189,8 @@
             "pin": "gemini-api"
         },
         "gh": {
-            "mise": "gh"
+            "mise": "gh",
+            "cloud": true
         },
         "gifski": {
             "nix": "gifski",
@@ -175,10 +199,12 @@
         },
         "git": {
             "apt": "git",
-            "server": "gitMinimal"
+            "server": "gitMinimal",
+            "cloud": true
         },
         "git-lfs": {
-            "apt": "git-lfs"
+            "apt": "git-lfs",
+            "cloud": true
         },
         "gog": {
             "nix": "gogcli",
@@ -189,7 +215,8 @@
         },
         "grok": {
             "nix": "agents.grok",
-            "mise": "grok"
+            "mise": "grok",
+            "cloud": true
         },
         "higgsfield": {
             "nix": "higgsfield",
@@ -202,7 +229,8 @@
         },
         "hyperfine": {
             "nix": "hyperfine",
-            "apt": "hyperfine"
+            "apt": "hyperfine",
+            "cloud": true
         },
         "inkscape": {
             "nix": "inkscape",
@@ -225,17 +253,20 @@
             "apt": "jq",
             "server": "jq",
             "mise": "jq",
-            "os": "windows"
+            "os": "windows",
+            "cloud": true
         },
         "llvm-mingw": {
             "pin": "llvm-mingw",
             "os": "windows",
-            "binPath": "bin"
+            "binPath": "bin",
+            "cloud": true
         },
         "lsof": {
             "nix": "lsof",
             "apt": "lsof",
-            "server": "lsof"
+            "server": "lsof",
+            "cloud": true
         },
         "m365": {
             "mise": "npm:@pnp/cli-microsoft365[trust_policy_excludes=fast-xml-parser@4.5.7]"
@@ -243,12 +274,12 @@
         "magick": {
             "nix": "imagemagickBig",
             "mise": "imagemagick",
-            "pin": "imagemagick",
-            "os": "windows"
+            "pin": "imagemagick"
         },
         "make": {
             "nix": "gnumake",
-            "apt": "make"
+            "apt": "make",
+            "cloud": true
         },
         "mcp-muxer": {
             "pin": "mcp-muxer"
@@ -274,14 +305,16 @@
             "nix": "ninja",
             "apt": "ninja-build",
             "mise": "ninja",
-            "os": "windows"
+            "os": "windows",
+            "cloud": true
         },
         "nmap": {
             "nix": "nmap",
             "apt": "nmap"
         },
         "node": {
-            "mise": "node"
+            "mise": "node",
+            "cloud": true
         },
         "notebooklm": {
             "mise": "pypi:notebooklm-py[extras=headless]"
@@ -292,22 +325,25 @@
         },
         "officecli": {
             "nix": "agents.officecli",
-            "mise": "github:iOfficeAI/OfficeCLI[asset_pattern=officecli-linux-x64,bin=officecli]",
+            "mise": { "linux": "github:iOfficeAI/OfficeCLI[asset_pattern=officecli-linux-x64,bin=officecli]" },
             "pin": "officecli"
         },
         "op": {
             "nix": "_1password-cli",
             "mise": "op",
+            "brew": "1password-cli",
             "pin": "onepassword-cli",
-            "os": "windows"
+            "cloud": true
         },
         "openssl": {
             "nix": "openssl_4_1",
-            "apt": "openssl"
+            "apt": "openssl",
+            "cloud": true
         },
         "ouch": {
             "nix": "ouch",
-            "mise": "github:ouch-org/ouch"
+            "mise": "github:ouch-org/ouch",
+            "cloud": true
         },
         "oxipng": {
             "nix": "oxipng",
@@ -315,12 +351,12 @@
         },
         "pandoc": {
             "nix": "wrapped.pandoc",
-            "mise": "pandoc",
-            "pin": "pandoc",
-            "os": "windows"
+            "mise": { "linux": "pandoc" },
+            "pin": "pandoc"
         },
         "parallel": {
-            "apt": "parallel"
+            "apt": "parallel",
+            "cloud": true
         },
         "pdal": {
             "nix": "pdal",
@@ -329,15 +365,17 @@
         },
         "pdfcpu": {
             "nix": "pdfcpu",
-            "mise": "github:pdfcpu/pdfcpu[asset_pattern=*_Linux_x86_64.tar.xz]",
+            "mise": { "linux": "github:pdfcpu/pdfcpu[asset_pattern=*_Linux_x86_64.tar.xz]" },
             "pin": "pdfcpu"
         },
         "pi": {
             "nix": "agents.pi",
-            "mise": "pi"
+            "mise": "pi",
+            "cloud": true
         },
         "pnpm": {
-            "mise": "pnpm"
+            "mise": "pnpm",
+            "cloud": true
         },
         "potrace": {
             "nix": "potrace",
@@ -361,6 +399,13 @@
             "nix": "fonttools",
             "apt": "fonttools"
         },
+        "python3": {
+            "apt": "python3",
+            "cloud": true
+        },
+        "python3-tomli-w": {
+            "apt": "python3-tomli-w"
+        },
         "qpdf": {
             "nix": "qpdf",
             "apt": "qpdf",
@@ -377,46 +422,53 @@
         "regctl": {
             "nix": "regclient.regctl",
             "mise": "regctl",
-            "os": "linux"
+            "os": "linux",
+            "cloud": true
         },
         "resvg": {
             "nix": "resvg",
             "mise": "resvg",
-            "pin": "resvg",
-            "os": "windows"
+            "pin": "resvg"
         },
         "rg": {
             "apt": "ripgrep",
             "server": "ripgrep",
             "mise": "ripgrep",
-            "os": "windows"
+            "os": "windows",
+            "cloud": true
         },
         "rsync": {
             "nix": "rsync",
             "apt": "rsync",
-            "server": "rsync"
+            "server": "rsync",
+            "cloud": true
         },
         "ruff": {
-            "mise": "ruff"
+            "mise": "ruff",
+            "cloud": true
         },
         "rust": {
             "apt": "build-essential",
             "mise": "rust@nightly",
-            "os": "linux"
+            "os": "linux",
+            "cloud": true
         },
         "sccache": {
             "mise": "sccache",
-            "os": "windows"
+            "os": "windows",
+            "cloud": true
         },
         "sd": {
             "nix": "sd",
             "apt": "sd",
             "mise": "sd",
-            "os": "windows"
+            "os": "windows",
+            "cloud": true
         },
         "shfmt": {
             "nix": "shfmt",
-            "apt": "shfmt"
+            "apt": "shfmt",
+            "cloud": true
         },
         "single-file": {
             "nix": "single-file-cli",
@@ -431,7 +483,8 @@
             "nix": "ssimulacra2"
         },
         "starship": {
-            "mise": "starship"
+            "mise": "starship",
+            "cloud": true
         },
         "svgo": {
             "nix": "wrapped.svgo",
@@ -446,7 +499,8 @@
             "apt": "tesseract-ocr"
         },
         "tmux": {
-            "apt": "tmux"
+            "apt": "tmux",
+            "cloud": true
         },
         "trafilatura": {
             "mise": "pypi:trafilatura"
@@ -463,11 +517,18 @@
             "nix": "typst",
             "mise": "typst"
         },
+        "unzip": {
+            "apt": "unzip",
+            "cloud": true
+        },
         "uv": {
-            "mise": "uv"
+            "mise": "uv",
+            "brew": "uv",
+            "cloud": true
         },
         "verapdf": {
             "nix": "verapdf",
+            "apt": "default-jre-headless",
             "pin": "verapdf"
         },
         "video-sheets": {
@@ -497,11 +558,18 @@
         },
         "xh": {
             "nix": "xh",
-            "mise": "xh"
+            "mise": "xh",
+            "cloud": true
+        },
+        "xz": {
+            "apt": "xz-utils",
+            "cloud": true
         },
         "yq": {
             "nix": "yq-go",
-            "mise": "yq"
+            "mise": "yq",
+            "brew": "yq",
+            "cloud": true
         },
         "yt-dlp": {
             "mise": "yt-dlp"
@@ -511,6 +579,10 @@
         },
         "zirbana": {
             "nix": "zirbana"
+        },
+        "zstd": {
+            "apt": "zstd",
+            "cloud": true
         }
     },
     "vault": "Tokens",

@@ -158,10 +158,9 @@ def write_marketplace(home: Path, checkout: Path, marketplace: dict[str, Any], m
     write(config, codex | {"marketplaces": markets, "plugins": other(installed) | {key: plugin(key, owner) for key, owner in plugins.items()}})
 
 
-def project(site: dict[str, Any], host: str, home: Path, root: Path, /) -> Path:
+def project(site: dict[str, Any], host: str, home: Path, root: Path, /) -> list[Path]:
     agents, repos = site["agents"], site["workspace"]["repositories"]
-    checkout, directory = next((root / name, repo["sharedPlugins"]) for name, repo in repos.items() if "sharedPlugins" in repo)
-    shared = checkout / directory
+    plugins = [(root / name, root / name / repo["sharedPlugins"]) for name, repo in repos.items() if "sharedPlugins" in repo]
     disabled = disabled_servers(site, host)
     managed = {key for keys in agents["mcp"]["requires"].values() for key in keys}
 
@@ -185,21 +184,31 @@ def project(site: dict[str, Any], host: str, home: Path, root: Path, /) -> Path:
         (pi / "extensions/plugins.ts").unlink(missing_ok=True)
         shutil.rmtree(pi / "cache/shared-skills", ignore_errors=True)
     packages = settings.get("packages", [])
-    source = str(shared)
-    write(
-        pi / "settings.json",
-        settings | agents["pi"] | {"packages": packages if any(package == source or (isinstance(package, dict) and package["source"] == source) for package in packages) else [*packages, source]},
-    )
-    for manifest in checkout.glob(".claude-plugin/marketplace.json"):
-        write_marketplace(home, checkout, read(manifest), managed, disabled)
-        write_servers(home, pi, shared, disabled)
-    return shared
+    sources = [package["source"] if isinstance(package, dict) else package for package in packages]
+    write(pi / "settings.json", settings | agents["pi"] | {"packages": packages + [str(shared) for _, shared in plugins if str(shared) not in sources]})
+    for checkout, shared in plugins:
+        for manifest in checkout.glob(".claude-plugin/marketplace.json"):
+            write_marketplace(home, checkout, read(manifest), managed, disabled)
+            write_servers(home, pi, shared, disabled)
+    return [shared for _, shared in plugins]
 
 
 # --- [USER] -----------------------------------------------------------------------------
 
 
-def apply_user(site: dict[str, Any], host: str, home: Path, root: Path, instructions_text: str, /) -> None:
+def agent_instructions() -> str:
+    match os.environ:
+        case {"AGENT_INSTRUCTIONS": str(text)}:
+            return text
+        case {"OP_SERVICE_ACCOUNT_TOKEN": _}:
+            toolset = read(Path(__file__).parents[1] / "cli/toolset.json")
+            reference = f"op://{toolset['vault']}/AGENT_INSTRUCTIONS/{toolset['credentials']['AGENT_INSTRUCTIONS']['field']}"
+            return subprocess.check_output(["op", "read", reference], text=True, encoding="utf-8")
+        case _:
+            return ""
+
+
+def apply_user(site: dict[str, Any], host: str, home: Path, root: Path, /) -> None:
     agents, repos = site["agents"], site["workspace"]["repositories"]
     paths = workspace_paths(root, repos)
     for rule in agents["trust"].values():
@@ -207,11 +216,10 @@ def apply_user(site: dict[str, Any], host: str, home: Path, root: Path, instruct
         write(path, merged(read(path), {"paths": paths}, rule["jqOperation"]))
 
     instructions = home / agents["instructions"]
-    if not instructions.exists():
-        install(instructions, instructions_text.rstrip("\r\n") + "\n")
-    shared = project(site, host, home, root)
-    links = {home / name: (instructions, False) for name in agents["links"]} | {home / agents["cursorPlugins"]: (shared, True)}
-    for link, (target, directory) in links.items():
+    if not instructions.exists() and (text := agent_instructions()):
+        install(instructions, text.rstrip("\r\n") + "\n")
+    links = [(home / name, instructions, False) for name in agents["links"]] + [(home / agents["cursorPlugins"], shared, True) for shared in project(site, host, home, root)]
+    for link, target, directory in links:
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.is_symlink() and not link.exists():
             link.symlink_to(target, target_is_directory=directory)
@@ -256,15 +264,24 @@ def apply(host: str, root: Path | None, environment: dict[str, str], shell: dict
 
     settings = home / ".claude/settings.json"
     write(settings, merged(read(settings), claude))
-    apply_user(site, host, home, root, os.environ["AGENT_INSTRUCTIONS"])
+    apply_user(site, host, home, root)
 
     if sys.platform != "win32":
         service = t3["service"] | environment | {name: os.environ[name] for name in t3["tokens"]}
         install(home / ".t3/service.env", "".join(f"{key}={value}\n" for key, value in service.items()))
 
 
+def apply_cloud(root: Path, /) -> None:
+    site = read(Path(__file__).parents[1] / "hosts/site.toml")
+    workspace = site["workspace"]
+    cloned = {path.parent.name: workspace["repositories"].get(path.parent.name, {}) for path in sorted(root.glob("*/.git"))}
+    apply_user(site | {"workspace": workspace | {"repositories": cloned}}, "cloud", Path.home(), root)
+
+
 if __name__ == "__main__":
     match sys.argv[1:]:
+        case ["--cloud", repos_root]:
+            apply_cloud(Path(repos_root).resolve())
         case ["--plugins", site_path, dev_root, host]:
             project(read(Path(site_path)), host, Path.home(), Path(dev_root))
         case ["--root", dev_root]:

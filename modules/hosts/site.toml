@@ -96,6 +96,17 @@ host = "ogden"
 accelerator = "L4"
 shape = "SHAPE_STANDARD"
 
+# --- [CLOUD] ----------------------------------------------------------------------------
+
+[cloud.environment]
+NAVGAN = "1"
+NX_SELF_HOSTED_REMOTE_CACHE_SERVER = "https://nx-cache.{domain}"
+SCCACHE_WEBDAV_ENDPOINT = "https://compiler-cache.{domain}/sccache"
+
+[cloud.sysctl]
+"fs.inotify.max_user_instances" = 524288
+"fs.inotify.max_user_watches" = 524288
+
 # --- [AGENTS] ---------------------------------------------------------------------------
 
 [agents]
