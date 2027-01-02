@@ -1,18 +1,11 @@
 {
-  chromeHeadlessShell,
   fetchurl,
   lib,
   mkPnpmTools,
-  playwright-driver,
   stdenv,
 }:
 let
   inherit (stdenv.hostPlatform) isDarwin node;
-  browsers = playwright-driver.selectBrowsers {
-    withChromium = false;
-    withFirefox = false;
-    withWebkit = false;
-  };
 
   keytarVersion = "7.9.0";
   keytarBinding = fetchurl {
@@ -29,7 +22,7 @@ in
 
 (mkPnpmTools {
   root = ./.;
-  hash = "sha256-9pWEKF7u17E4q4KMXZRhiGjD+bsGUyZiZZL7YP+83tw=";
+  hash = "sha256-wNWK3SZuaK77stz3OGpiZBC6dgD+o3uz6Ug/EPtqTCM=";
   tools = {
     mcp-inspector = {
       commands = [
@@ -44,22 +37,6 @@ in
     n8n-cli = { };
     m365.env.CLIMICROSOFT365_NOUPDATE = "1";
     tvly = { };
-    awwwards-mcp = {
-      commands = [
-        "awwwards-mcp"
-        "awwwards-index"
-        "awwwards-verify"
-        "awwwards-build-project"
-      ];
-      env = {
-        AEGON_BROWSER = chromeHeadlessShell;
-        AWWWARDS_MCP_ATTACH = "1";
-      };
-      xdg = ''
-        export AWWWARDS_CACHE_DIR="''${AWWWARDS_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/awwwards-mcp}"
-        export PLAYWRIGHT_BROWSERS_PATH="${browsers}"
-      '';
-    };
     ctx7.env.CTX7_TELEMETRY_DISABLED = "1";
     defuddle = { };
   };
@@ -71,8 +48,6 @@ in
       + ''
         substituteInPlace "$out/lib/${old.pname}/node_modules/@pnp/cli-microsoft365/dist/auth/"{FileTokenStorage,msalCachePlugin}.js \
           --replace-fail "os.homedir(), '.cli-m365-" "process.env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'cli-m365-"
-        # awwwards-mcp imports playwright without declaring it, and resolves it from the hoisted folder beside its browsers' driver
-        ln -s ${playwright-driver} "$out/lib/${old.pname}/node_modules/.pnpm/node_modules/playwright"
       ''
       + lib.optionalString isDarwin ''
         tar -xzf "${keytarBinding}" \

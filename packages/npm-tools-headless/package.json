@@ -7,7 +7,6 @@
         "@n8n/cli": "^1.7.1",
         "@pnp/cli-microsoft365": "^12.2.0-beta.27b1dab",
         "@tavily/cli": "^1.0.2",
-        "awwwards-mcp": "^1.24.0",
         "ctx7": "^0.13.6",
         "defuddle": "^0.19.13"
     }

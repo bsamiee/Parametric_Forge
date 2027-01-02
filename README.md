@@ -53,7 +53,7 @@ Toolchains and the files deciding them:
 - Shells with `libraries` set `NIX_LD` to their own loader and name those libraries ahead of a host's in `NIX_LD_LIBRARY_PATH`
 - On macOS, Home Manager sets `PLAYWRIGHT_BROWSERS_PATH` to `$XDG_CACHE_HOME/ms-playwright`
 - Linux shells that use Playwright downloads add `playwright-nix-ld` to `libraries` and use its `variables` to isolate the browsers it patches
-- Awwwards uses the packaged Playwright headless shell. On macOS, Mermaid defaults to the same executable
+- On macOS, Mermaid defaults to the packaged Playwright headless shell
 - `editorTools` of a shell holds one link per executable for editors outside any shell. Projects link it where their editor settings look
 - `versions` of a shell maps executables to releases for runners outside Nix
 - `flakeModules.envs` supplies environments alone, `flakeModules.default` also systems, package set and formatter
