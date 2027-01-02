@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { lazyStream } from "@earendil-works/pi-ai";
@@ -7,40 +6,20 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 const provider = "@provider@";
 const service = "@service@";
-const relay = "@relay@";
-const accounts: Record<string, string> = JSON.parse("@accounts@");
 const effortLevels = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 type Lease = { ready: string; contextWindow: number; input: string[]; reasoningEfforts: string[] };
 type LeaseEvent = { progress: string } | Lease | { error: string };
 
-async function relayAccount(): Promise<string | undefined> {
-    try {
-        const { account }: { account?: string } = JSON.parse(await readFile(relay, "utf8"));
-        return account ? accounts[account.toLowerCase()] : undefined;
-    } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
-        throw error;
-    }
-}
-
-async function request(path: string, init?: RequestInit): Promise<Response> {
-    const response = await fetch(`${service}${path}`, init).catch((error: unknown) => {
-        init?.signal?.throwIfAborted();
+async function lease(progress: (text: string) => void, signal?: AbortSignal): Promise<Lease> {
+    const response = await fetch(`${service}/colab/leases`, { method: "POST", signal: signal ?? null }).catch((error: unknown) => {
+        signal?.throwIfAborted();
         throw new Error("Colab service temporarily unavailable", { cause: error });
     });
-    if (response.ok) return response;
-    const { error } = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(`Colab HTTP ${response.status}: ${error}`);
-}
-
-async function lease(account: string | undefined, progress: (text: string) => void, signal?: AbortSignal): Promise<Lease> {
-    const response = await request("/colab/leases", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ account }),
-        signal: signal ?? null,
-    });
+    if (!response.ok) {
+        const { error } = await response.json().catch(() => ({ error: response.statusText }));
+        throw new Error(`Colab HTTP ${response.status}: ${error}`);
+    }
     if (!response.body) throw new Error("Colab service temporarily unavailable: missing lease response");
     for await (const line of createInterface({ input: Readable.fromWeb(response.body) })) {
         const event: LeaseEvent = JSON.parse(line);
@@ -59,10 +38,6 @@ export default function colab(pi: ExtensionAPI) {
     let context: ExtensionContext | undefined;
     const progress = (text?: string) =>
         context?.mode === "rpc" ? context.ui.setStatus(provider, text) : context?.ui.setWorkingMessage(text);
-    const account = async () => {
-        const entry = context?.sessionManager.getBranch().findLast((item) => item.type === "custom" && item.customType === provider);
-        return process.env.GOOGLE_ACCOUNT ?? (entry?.type === "custom" && typeof entry.data === "string" ? entry.data : await relayAccount());
-    };
 
     pi.on("session_start", (_, ctx) => { context = ctx; });
     pi.on("provider_stream_event", ({ provider: active, data }) => {
@@ -71,21 +46,6 @@ export default function colab(pi: ExtensionAPI) {
         if (prompt && typeof prompt === "object" && "processed" in prompt && "total" in prompt) {
             progress(`[colab] Processing prompt · ${prompt.processed} / ${prompt.total} tokens`);
         }
-    });
-
-    pi.registerCommand(provider, {
-        description: "Choose the Colab account for this Pi session",
-        handler: async (_, ctx) => {
-            if (process.env.GOOGLE_ACCOUNT) return ctx.ui.notify(`Colab is pinned to ${process.env.GOOGLE_ACCOUNT} by GOOGLE_ACCOUNT.`, "info");
-            const { colab }: { colab: { accounts: string[] } } = await (await request("/")).json();
-            const selected = await account();
-            const relaySelected = await relayAccount();
-            const automatic = relaySelected ? `Follow Relay (${relaySelected})` : "Automatic";
-            const choice = await ctx.ui.select(`Colab account · ${selected ?? automatic}`, [automatic, ...colab.accounts]);
-            if (choice === undefined) return;
-            pi.appendEntry(provider, choice === automatic ? null : choice);
-            ctx.ui.notify(`Colab · ${choice}`, "info");
-        },
     });
 
     pi.registerProvider(provider, {
@@ -97,7 +57,7 @@ export default function colab(pi: ExtensionAPI) {
                 async () => {
                     if (background || (context?.mode === "rpc" && forkedRpc)) throw new Error("Colab opens for interactive turns only.");
                     progress("[colab] Looking for a runtime…");
-                    const { ready, contextWindow, input, reasoningEfforts } = await lease(await account(), progress, signal);
+                    const { ready, contextWindow, input, reasoningEfforts } = await lease(progress, signal);
                     const thinkingLevelMap = {
                         ...(reasoningEfforts.includes("none") ? { off: "none" } : {}),
                         ...Object.fromEntries(effortLevels.map((level) => [level, reasoningEfforts.includes(level) ? level : null])),

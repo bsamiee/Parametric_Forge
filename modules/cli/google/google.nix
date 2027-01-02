@@ -45,18 +45,23 @@ in
       tailscale =
         if pkgs.stdenv.hostPlatform.isDarwin then config.home.path else osConfig.services.tailscale.package;
       socket = lib.head config.local.listeners.google;
-      settings = (pkgs.formats.json { }).generate "google.json" {
-        inherit (colab) model;
-        client = secretPaths.${secretName oauthClient};
-        idleMinutes = 60;
-        accounts = lib.mapAttrs (name: account: {
-          inherit (account) services;
-          adc = "${config.xdg.stateHome}/google/${name}/adc.json";
-          gemini = lib.mapNullable (key: secretPaths.${secretName key}) (account.geminiKey or null);
-        }) accounts;
-        identity = config.local.host.keys.identityFile;
-        program = ./server.py;
-      };
+      leaseHost = config.local.host.name == site.colab.host;
+      settings = (pkgs.formats.json { }).generate "google.json" (
+        {
+          client = secretPaths.${secretName oauthClient};
+          idleSeconds = 60 * 60;
+          accounts = lib.mapAttrs (name: account: {
+            inherit (account) services;
+            adc = "${config.xdg.stateHome}/google/${name}/adc.json";
+            gemini = lib.mapNullable (key: secretPaths.${secretName key}) (account.geminiKey or null);
+          }) accounts;
+          identity = config.local.host.keys.identityFile;
+        }
+        // lib.optionalAttrs leaseHost {
+          inherit (colab) model;
+          program = ./server.py;
+        }
+      );
       source = lib.fileset.toSource {
         root = ./.;
         fileset = lib.fileset.unions [
@@ -160,7 +165,7 @@ in
           ${lib.getExe pkgs.jq} .google |
           run ${lib.getExe pkgs.local.python} ${./signin.py}
       '';
-      home.activation.googleServe = lib.mkIf (config.local.host.name == site.colab.host) (
+      home.activation.googleServe = lib.mkIf leaseHost (
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           run --quiet ${lib.getExe' tailscale "tailscale"} serve --bg --https=${toString socket.port} http://${socket.address}:${toString socket.port}
         ''

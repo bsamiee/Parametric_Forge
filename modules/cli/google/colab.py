@@ -158,15 +158,15 @@ class Lease:
 
 
 class Broker:
-    def __init__(self, accounts: dict[str, Account], identity: Path, program: Path, model: dict[str, Any], idle_minutes: int, /) -> None:
+    def __init__(self, accounts: dict[str, Account], identity: Path, program: Path, model: dict[str, Any], idle_seconds: int, /) -> None:
         self.accounts = accounts
         self.identity = identity
         self.program = program.read_bytes()
         self.model = model["id"]
         self.spec = RuntimeSpecKey.model_validate(model["runtime"])
         self.model_json = json.dumps(model, separators=(",", ":"))
-        self.idle_seconds = float(idle_minutes * 60)
-        self.leases: dict[str, Lease] = {}
+        self.idle_seconds = idle_seconds
+        self.lease: Lease | None = None
         self.lock = asyncio.Lock()
 
     @asynccontextmanager
@@ -174,20 +174,19 @@ class Broker:
         try:
             yield
         finally:
-            leases = tuple(self.leases.values())
-            for lease in leases:
+            if lease := self.lease:
                 lease.closing.set()
-            await asyncio.gather(*(lease.task for lease in leases), return_exceptions=True)
+                await lease.task
 
     def status(self) -> dict[str, Any]:
+        lease = self.lease
         return {
             "accounts": list(self.accounts),
             "model": self.model,
             "leases": [
                 {"id": lease.id, "model": self.model, "account": lease.account.name, "runtime": lease.name,
                  "ready": lease.client is not None and not lease.closing.is_set(), "active": lease.active}
-                for lease in self.leases.values()
-            ],
+            ] if lease else [],
         }
 
     async def hold(self, lease: Lease, /) -> None:
@@ -208,14 +207,14 @@ class Broker:
         finally:
             expiry.cancel()
             lease.closing.set()
-            await lease.emit(error=lease.error or "The Colab lease closed.")
+            await lease.emit(error=lease.error or "Colab service temporarily unavailable: lease closed")
             if (owned or lease.release) and lease.name:
                 try:
                     await to_thread(lease.account.release, lease.name)
                 except (ColabRequestError, GoogleAuthError, OSError, RequestException) as error:
                     lease.error = str(error)
                     log.warning("Could not release %s on %s: %s", lease.name, lease.account.name, error)
-            self.leases.pop(lease.id, None)
+            self.lease = None
 
     async def tunnel(self, lease: Lease, name: str, /) -> None:
         with tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch:
@@ -279,33 +278,27 @@ class Broker:
             Route("/colab/leases/{lease}/v1/{path:path}", self.forward, methods=["GET", "POST"]),
         ]
 
-    async def open(self, request: Request) -> Response:
-        body = await request.json()
-        selected = body.get("account")
-        if selected is not None and selected not in self.accounts:
-            return JSONResponse({"error": f"Unknown Colab account: {selected}"}, status_code=400)
+    async def open(self, _request: Request) -> Response:
         async with self.lock:
-            live = (lease for lease in self.leases.values() if not lease.closing.is_set() and selected in {None, lease.account.name})
-            lease = next(live, None)
-            if lease is None:
-                await asyncio.gather(*(lease.task for lease in self.leases.values() if lease.closing.is_set() and selected in {None, lease.account.name}))
-                candidates = (account for name, account in self.accounts.items() if selected in {None, name} and account.adc.is_file())
+            if self.lease and self.lease.closing.is_set():
+                await asyncio.shield(self.lease.task)
+            if self.lease is None:
+                candidates = (account for account in self.accounts.values() if account.adc.is_file())
                 try:
                     accounts = await asyncio.gather(*(to_thread(available, account) for account in candidates))
                 except (ColabRequestError, GoogleAuthError, OSError, RequestException) as error:
                     return JSONResponse({"error": str(error)}, status_code=400)
                 choice = max((row for row in accounts if row is not None), key=lambda row: (row[2] is not None, row[1].assignments_count == 0, row[1].paid_compute_units_balance), default=None)
                 if choice is None:
-                    return JSONResponse({"error": f"No signed-in Colab account with available compute units for {selected or 'automatic selection'}."}, status_code=400)
+                    return JSONResponse({"error": "No signed-in Colab account with available compute units."}, status_code=400)
                 account, _, runtime = choice
-                lease = Lease(uuid4().hex, account, runtime)
-                self.leases[lease.id] = lease
-                lease.task = asyncio.create_task(self.hold(lease))
-            lease.touch()
-        return StreamingResponse(lease.follow(), media_type="application/x-ndjson")
+                self.lease = Lease(uuid4().hex, account, runtime)
+                self.lease.task = asyncio.create_task(self.hold(self.lease))
+            self.lease.touch()
+            return StreamingResponse(self.lease.follow(), media_type="application/x-ndjson")
 
     async def release(self, request: Request) -> Response:
-        if (lease := self.leases.get(request.path_params["lease"])) is None:
+        if (lease := self.lease) is None or lease.id != request.path_params["lease"]:
             return Response(status_code=404)
         lease.release = True
         lease.closing.set()
@@ -314,8 +307,8 @@ class Broker:
 
     async def forward(self, request: Request) -> Response:
         payload = await request.body()
-        lease = self.leases.get(request.path_params["lease"])
-        if lease is None or lease.closing.is_set() or (client := lease.client) is None:
+        lease = self.lease
+        if lease is None or lease.id != request.path_params["lease"] or lease.closing.is_set() or (client := lease.client) is None:
             return JSONResponse({"error": {"message": "Colab service temporarily unavailable: lease closed"}}, status_code=503)
         outbound = client.build_request(
             request.method, f"http://localhost/v1/{request.path_params['path']}",

@@ -4,7 +4,6 @@
   lib,
   mkDerived,
   site,
-  toolset,
   ...
 }:
 let
@@ -60,18 +59,6 @@ in
           "http://${socket.address}:${toString socket.port}"
         else
           "https://${owner.fqdn}:${toString socket.port}";
-      jsonString = value: lib.removeSuffix "\"" (lib.removePrefix "\"" (builtins.toJSON value));
-      extension = pkgs.replaceVars ./pi.ts {
-        inherit provider service;
-        relay = jsonString "${config.xdg.stateHome}/colab/adc.json";
-        accounts = jsonString (
-          builtins.toJSON (
-            toolset.google.accounts
-            |> lib.filterAttrs (_: account: lib.elem "colab" (account.services or [ ]))
-            |> lib.mapAttrs' (name: account: lib.nameValuePair (lib.toLower account.email) name)
-          )
-        );
-      };
       launcher =
         pkgs.runCommandLocal instance.config.binaryPath { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
           ''
@@ -131,6 +118,7 @@ in
 
       # --- [CONFIG_FILES]
 
-      home.file."${config.programs.pi-coding-agent.configDir}/extensions/colab.ts".source = extension;
+      home.file."${config.programs.pi-coding-agent.configDir}/extensions/colab.ts".source =
+        pkgs.replaceVars ./pi.ts { inherit provider service; };
     };
 }

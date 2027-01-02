@@ -116,19 +116,20 @@ def listener() -> socket.socket | None:
 class Service(uvicorn.Server):
     """End after an idle window without a request, connection or lease, as the next connection starts the service again."""
 
-    def __init__(self, config: uvicorn.Config, broker: colab.Broker, /) -> None:
+    def __init__(self, config: uvicorn.Config, broker: colab.Broker | None, idle_seconds: int, /) -> None:
         super().__init__(config)
         self.broker = broker
+        self.idle_seconds = idle_seconds
 
     @override
     async def main_loop(self) -> None:
         stopped, served = asyncio.Event(), -1
         for number in HANDLED_SIGNALS:
             asyncio.get_running_loop().add_signal_handler(number, stopped.set)
-        while not stopped.is_set() and (served != self.server_state.total_requests or self.server_state.connections or self.broker.leases):
+        while not stopped.is_set() and (served != self.server_state.total_requests or self.server_state.connections or (self.broker and self.broker.lease)):
             served = self.server_state.total_requests
             with suppress(TimeoutError):
-                await asyncio.wait_for(stopped.wait(), self.broker.idle_seconds)
+                await asyncio.wait_for(stopped.wait(), self.idle_seconds)
 
 
 def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict[str, Path], /) -> None:
@@ -141,7 +142,7 @@ def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict
         import colab
 
         colab.log.setLevel(logging.INFO)
-        broker = colab.Broker({name: colab.Account(adc) for name, adc in grants["colab"].items()}, Path(config["identity"]), Path(config["program"]), config["model"], config["idleMinutes"])
+        broker = colab.Broker({name: colab.Account(adc) for name, adc in grants["colab"].items()}, Path(config["identity"]), Path(config["program"]), config["model"], config["idleSeconds"])
 
     def signed_in() -> dict[str, list[str]]:
         return {service: [name for name, adc in names.items() if adc.is_file()] for service, names in grants.items()}
@@ -153,7 +154,7 @@ def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict
     lifespan = combine_lifespans(*(app.lifespan for app in servers.values()), *((broker.lifespan,) if broker else ()))
     server = uvicorn.Config(Starlette(routes=routes, lifespan=lifespan), host="127.0.0.1", port=7493, log_level="warning", timeout_graceful_shutdown=15)
     sock = listener()
-    process = Service(server, broker) if sock and broker else uvicorn.Server(server)
+    process = Service(server, broker, config["idleSeconds"]) if sock else uvicorn.Server(server)
     process.run([sock] if sock else None)
 
 
