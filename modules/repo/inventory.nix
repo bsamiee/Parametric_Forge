@@ -75,6 +75,7 @@ in
           addresses
           stateVersion
           builder
+          sandboxes
           launchHost
           dockerHost
           ;

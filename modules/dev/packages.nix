@@ -45,10 +45,6 @@ in
       let
         inherit (config.local) host;
         sqliteHistory = "${config.xdg.stateHome}/sqlite/history";
-        navganAccount = lib.mapNullable (sandboxes: {
-          account.machine = host.name;
-          inherit (sandboxes) defaults;
-        }) host.sandboxes;
       in
       {
 
@@ -60,23 +56,13 @@ in
 
         home.packages = [ pkgs.local.sqlite-extended ];
 
-        xdg.configFile."${pkgs.local.navgan.pname}/account.toml" = lib.mkIf (navganAccount != null) {
-          source = (pkgs.formats.toml { }).generate "account.toml" navganAccount;
+        xdg.configFile."${pkgs.local.navgan.pname}/account.toml" = lib.mkIf (host.sandboxes != null) {
+          source = (pkgs.formats.toml { }).generate "account.toml" host.sandboxes.account;
         };
 
-        # --- [SESSION_VARIABLES]
+        # --- [SQLITE]
 
-        home.sessionVariables = {
-          SQLITE_HISTORY = sqliteHistory;
-        }
-        // lib.optionalAttrs (navganAccount != null) (
-          {
-            NAVGAN_MACHINE = navganAccount.account.machine;
-          }
-          // lib.optionalAttrs (navganAccount.defaults ? max_sandboxes) {
-            NAVGAN_MAX_SANDBOXES = toString navganAccount.defaults.max_sandboxes;
-          }
-        );
+        home.sessionVariables.SQLITE_HISTORY = sqliteHistory;
       };
 
     # --- [DEV] --------------------------------------------------------------------------

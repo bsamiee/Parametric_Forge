@@ -211,6 +211,10 @@ let
               }
               // stated;
           };
+          account = mkDerived (types.attrsOf types.raw) {
+            account.machine = name;
+            inherit (config.sandboxes) defaults;
+          };
           timeoutMs = mkDerived types.ints.positive (
             1000 * (config.sandboxes.defaults.acquire_wait_seconds + config.sandboxes.commandSeconds)
           );
