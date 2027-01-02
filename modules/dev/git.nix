@@ -52,14 +52,7 @@
         {
           enable = true;
           lfs.enable = true;
-          ignores = [
-            "*.swo"
-            "*.swp"
-            ".DS_Store"
-            ".claude/agent-memory-local/"
-            ".claude/settings.local.json"
-            ".claude/worktrees/"
-          ];
+          ignores = lib.splitString "\n" (lib.trim (lib.readFile ./gitignore));
 
           attributes = lib.mkAfter (
             lib.mapAttrsToList (driver: row: "${row.glob} diff=${driver}") textconv
@@ -79,80 +72,19 @@
             ) (sshAuthorizedKeys config.local);
           };
 
+          includes = [ { path = ./gitconfig; } ];
           settings = {
             user = {
               name = user.fullName;
               email = user.personalEmail;
             };
 
-            init = {
-              defaultBranch = "main";
-              defaultRefFormat = "files";
-            };
-
-            feature = {
-              experimental = true;
-              manyFiles = true;
-            };
-
-            commitGraph.changedPaths = true;
-            transfer.bundleURI = true;
-
-            maintenance.strategy = "geometric";
-
-            lfs = {
-              ssh.automultiplex = false;
-              setlockablereadonly = false;
-            };
-            pull.ff = true;
-
-            push = {
-              default = "current";
-              autoSetupRemote = true;
-              followTags = true;
-            };
-
-            diff = {
-              algorithm = "histogram";
-              colorMoved = "default";
-              mnemonicPrefix = true;
-              submodule = "log";
-            }
-            // lib.mapAttrs (_: row: {
+            diff = lib.mapAttrs (_: row: {
               textconv = row.command;
               cachetextconv = true;
             }) textconv;
 
             alias.dft = "-c pager.diff=true -c diff.external=${lib.getExe config.programs.difftastic.package} diff";
-
-            merge.ff = false;
-
-            fetch = {
-              prune = true;
-              parallel = 0;
-              followRemoteHEAD = "always";
-            };
-
-            submodule.fetchJobs = 0;
-            branch.sort = "-committerdate";
-
-            rebase = {
-              autoSquash = true;
-              autoStash = true;
-              updateRefs = true;
-              missingCommitsCheck = "warn";
-            };
-
-            status.branch = true;
-            log.date = "iso";
-            column.ui = "auto";
-            tag.sort = "version:refname";
-            commit.verbose = true;
-
-            rerere = {
-              enabled = true;
-              autoUpdate = true;
-            };
           }
           // lib.optionalAttrs isDarwin {
             credential.helper = "osxkeychain";

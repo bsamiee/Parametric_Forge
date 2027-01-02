@@ -11,7 +11,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config.local.network.github) owner;
-  identities = lib.importJSON ../hosts/identities.json;
+  identities = lib.importJSON ./identities.json;
 
   # --- [USER_SCHEMA] --------------------------------------------------------------------
 
@@ -54,10 +54,6 @@ let
                   type = types.str;
                   default = owner;
                 };
-                windowsToolchain = mkOption {
-                  type = types.bool;
-                  default = false;
-                };
                 marketplace = mkOption {
                   type = types.nullOr types.str;
                   default = null;
@@ -91,8 +87,8 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  config.local.users.bardiasamiee = {
-    fullName = "Bardia Samiee";
+  config.local.users.${site.user.name} = {
+    inherit (site.user) fullName;
     personalEmail = toolset.google.accounts.personal.email;
     workEmail = toolset.google.accounts.work.email;
     sshClients = [ "iphone" ];

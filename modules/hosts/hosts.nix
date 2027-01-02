@@ -10,7 +10,7 @@ let
   inherit (lib) mkOption types;
   inherit (config) systems;
   site = lib.importTOML ./site.toml;
-  identities = lib.importJSON ./identities.json;
+  identities = lib.importJSON ../system/identities.json;
   sshKey = types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}";
   inherit (config.local)
     hosts

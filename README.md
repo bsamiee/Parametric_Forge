@@ -161,7 +161,7 @@ devSandbox = {
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
 |  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                |
 
-The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packages, account names and 1Password references. Home Manager installs the Nix packages on all three Unix hosts. App modules own program settings and platform integrations. Windows setup consumes the guest package entries. On Debian 13 x86-64, export `OP_SERVICE_ACCOUNT_TOKEN` from `op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token` for the first run and run [`modules/cli/converge`](modules/cli/converge) as the intended user. The command installs packages through apt, mise, npm and the repository's release pins, renders the reference template, then configures CLI accounts and agent settings. Start a new shell to use them. Rerun it to remove retired apt packages, unused mise tools and releases, npm packages and media files from the managed set. Nix and [Debian](modules/dev/agents.py) read [site.toml](modules/hosts/site.toml) directly for the host platforms, repositories, proxy, agent settings, trust rules and T3 policy. Each host resolves its own paths and commands. Project runtime secrets come from Doppler.
+The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packages, account names and 1Password references. Home Manager installs the Nix packages on all three Unix hosts. App modules own program settings and platform integrations. Windows and Debian project the same entries onto mise through [tools.jq](modules/cli/tools.jq). `os` limits a row's mise backend to one of them. On Debian 13 x86-64, export `OP_SERVICE_ACCOUNT_TOKEN` from `op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token` for the first run and run [`modules/cli/converge`](modules/cli/converge) as the intended user. The command installs packages through apt, mise and the repository's release pins, renders the reference template, then configures CLI accounts and agent settings. Start a new shell to use them. Rerun it to remove retired apt packages, unused mise tools and releases, and media files from the managed set. Nix and [Debian](modules/dev/agents.py) read [site.toml](modules/hosts/site.toml) directly for the host platforms, repositories, proxy, agent settings, trust rules and T3 policy. Each host resolves its own paths and commands. Project runtime secrets come from Doppler.
 
 The media plugin uses the Higgsfield CLI from the shared manifest for MCP sign-in.
 
@@ -178,7 +178,7 @@ Declare the `server` and `agent-host` roles and enroll the machine under its For
 
 Reopen the same Zellij session after an SSH disconnect to resume remote shells and running commands. After a reboot or crash, [Zellij attach](https://zellij.dev/documentation/commands.html#attach-session-name) restores tabs and panes from the layout saved every minute. Saved commands wait for Enter. Use each agent's own resume command to reopen a conversation.
 
-Docker on each agent host listens on its local socket and on `network.tailnet.dockerPort`, which the firewall opens to the tailnet alone. `DOCKER_HOST` in a Windows guest names the engine of `dockerHost`, by default the agent host with the highest builder `speedFactor`, and Testcontainers reads the host of published ports from it. [Containers](modules/dev/containers.nix)
+Docker on each agent host listens on its local socket and on `network.tailnet.dockerPort`, which the firewall opens to the tailnet alone. `DOCKER_HOST` in a Windows guest names the engine of `dockerHost` in [site.toml](modules/hosts/site.toml), and Testcontainers reads the host of published ports from it. [Containers](modules/dev/containers.nix)
 
 Administer that engine from the Mac or the guest with `docker --context <host>`, which connects over SSH. Each new network takes a `/24` of `172.16.0.0/12`. Existing networks keep their subnets, and `docker0` keeps its own until the next boot.
 
@@ -290,11 +290,17 @@ Grafana and the telemetry stores use tailnet Services. Grafana's Compute, Build,
 
 Derby signs cache uploads and stores them in R2. Its PostgreSQL database tracks the paths that niks3 garbage collection can retire. CI pushes to niks3 with GitHub OIDC tokens bound to the owner and `main`. Hosts push with the niks3 API token through the upstream automatic uploader. Each host queues fetched sources and the outputs of derivations that neither refuse substitution nor prefer a local build, which leaves out its system, units and Home Manager files. For a build another host sent, the builder queues outputs of 64 MiB or more and the sender queues the rest.
 
-Run `windows-setup` on the Mac to provision the guest, including the pinned Windows Rhino. Open `windows rhino` once and sign in to the Rhino Account that holds the license before using Rhino in batch mode.
+Run `windows-setup` on the Mac to converge the VM and its guest, including the pinned Windows Rhino. It compares the VM with its declared settings and stops it only when hardware or optimization settings differ. It then runs [`converge.ps1`](modules/windows/converge.ps1) from the shared checkout over `ssh windows`. A guest without SSH first installs PowerShell, mise and the SSH server through Parallels Tools. [VM settings](modules/windows/parallels.nix) Open `windows rhino` once and sign in to the Rhino Account that holds the license before using Rhino in batch mode.
 
 On the Mac or Ogden, `windows status` prints the guest state. `windows start` boots or resumes it headless, and `windows suspend` suspends it. `windows rhino` starts the guest and opens Rhino. Pass absolute Mac paths in shared folders for a model and any plug-in directories. The directories extend `RHINO_PACKAGE_DIRS` in that instance. `windows run DIRECTORY COMMAND ...` runs in the signed-in session of an already running guest and returns its exit status. [Guest commands](modules/windows/session.sh)
 
-Windows guests consume the participating repositories’ `windows-toolchain` exports. WinGet, Scoop, .NET and Cargo use the requested exact versions. Scoop selects the guest architecture and holds the pinned packages. Each run finds the Dev Drive before it installs anything and formats the declared disk only while it is uninitialized. It copies the entries of an export's `folders` and `sources` the guest lacks, points the machine environment variable of each `folders` entry at its path, and offers `sources` entries to `dotnet tool` as package sources. Repositories sharing a guest must agree on each tool's version or channel. [Windows provisioning](modules/windows/windows.nix)
+On any other Windows 11 machine, clone this repository to `Developer\Parametric_Forge` in the user's home, set `OP_SERVICE_ACCOUNT_TOKEN` for the first run and run this from an elevated prompt:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File modules\windows\converge.ps1
+```
+
+WinGet installs the operating system and desktop apps, and mise installs every command-line tool from the CLI manifest and the release pins, `llvm-mingw` and the nightly .NET SDK included. [system.json](modules/windows/system.json) holds the packages, registry values, files, PowerToys settings and debloat choices. `@name@` in it and in the shared Starship, Atuin and Git settings stands for a value of the site, the [theme](modules/theme/theme.json) or the machine. Each run finds the Dev Drive by its label and formats the one raw disk of the declared size only while that label is absent. The `mcp-muxer` task starts once `pins.json` holds its release.
 
 ### [02.6]-[SANDBOXES]
 
@@ -316,7 +322,7 @@ Set `sandboxes = { };` on a development host to install Navgan and enable linked
 6. Set the Mac's Local Hostname to match its [host record](modules/hosts/macbook.nix) and enable Remote Login
 7. Read the store UUID with `diskutil info -plist /nix | plutil -extract VolumeUUID raw -`
 8. Set `<name>.system = "aarch64-darwin"` under `[hosts]` in [site.toml](modules/hosts/site.toml) and add `modules/hosts/<name>.nix` with state versions, cores, jobs and `local.nix.storeUuid`
-9. Stage both files, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and stage [identities.json](modules/hosts/identities.json)
+9. Stage both files, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and stage [identities.json](modules/system/identities.json)
 10. Set the [opnix](https://github.com/brizzbuzz/opnix) token with `sudo nix run --inputs-from . opnix -- token set` and open a new shell
 
 FileVault is optional (`darwin-store` mounts both unlocked and FileVault-encrypted APFS store volumes). Give a personal Mac `workstation` alone and a dedicated Apple build host `agent-host` too. Leave `builder` and `activate` unset, keep media and the proxy on their owners, and keep the [Windows guest](modules/hosts/windows.nix) bound to its existing Mac. [Identity provisioning](modules/hosts/install.nix) uses 1Password and GitHub CLI.

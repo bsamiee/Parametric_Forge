@@ -1,6 +1,7 @@
 {
   lib,
   self,
+  site,
   ...
 }:
 let
@@ -20,8 +21,7 @@ let
   sshKnownHosts =
     { hosts, ... }:
     {
-      "github.com".publicKey =
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+      "github.com".publicKey = site.network.githubKey;
     }
     // (
       lib.filterAttrs (_: peer: peer.keys.host != null) hosts
@@ -36,9 +36,6 @@ let
         }
       )
     );
-  renderKnownHosts = lib.concatMapAttrsStringSep "" (
-    name: entry: "${lib.concatStringsSep "," (entry.hostNames or [ name ])} ${entry.publicKey}\n"
-  );
   sshAuthorizedKeys =
     { site, ... }:
     lib.mapAttrsToList (_: peer: peer.keys.user) site.hosts |> lib.remove null |> lib.uniqueStrings;
@@ -78,14 +75,10 @@ let
         ServerAliveInterval 15
         ExitOnForwardFailure yes
         IdentityAgent none
-    ''
-    + lib.optionalString (source.class != "windows") ''
       Match localuser ${source.user} sessiontype shell
         ControlMaster auto
         ControlPath /tmp/ssh-%i-%C
         ControlPersist 10m
-    ''
-    + ''
       Match originalhost github.com
         User git
     '';
@@ -97,11 +90,7 @@ in
   _module.args = {
     inherit
       deployUser
-      renderKnownHosts
-      renderSshConfig
-      renderSshdConfig
       sshAuthorizedKeys
-      sshKnownHosts
       sshLoginKeys
       ;
   };

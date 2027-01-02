@@ -2,7 +2,6 @@
   config,
   lib,
   site,
-  t3,
   ...
 }:
 let
@@ -18,9 +17,7 @@ let
     cliproxyapi.codex host
     // agents.codex
     // {
-      projects = lib.genAttrs (map (
-        path: if host.class == "windows" then lib.replaceStrings [ "/" ] [ "\\" ] path else path
-      ) (trustedDirs host user)) (_: agents.project);
+      projects = lib.genAttrs (trustedDirs host user) (_: agents.project);
       shell_environment_policy.set = environment;
     }
     // lib.optionalAttrs (host.sandboxes != null) {
@@ -63,11 +60,7 @@ in
 {
   _module.args = {
     agentTrust = agents.trust;
-    inherit claudeSettings codexSettings trustedDirs;
-    managedSettings = {
-      claude = agents.managed;
-      t3 = t3.policy;
-    };
+    inherit codexSettings trustedDirs;
     projectRoots =
       host: user:
       map (name: "${host.devRoot}/${name}") (

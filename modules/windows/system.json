@@ -1,0 +1,556 @@
+{
+    "winget": {
+        "settings": {
+            "experimentalFeatures": { "directMSI": true, "resume": true },
+            "installBehavior": { "preferences": { "scope": "machine" } },
+            "network": { "downloader": "wininet" },
+            "telemetry": { "disable": true }
+        },
+        "import": {
+            "$schema": "https://aka.ms/winget-packages.schema.2.0.json",
+            "Sources": [
+                {
+                    "SourceDetails": {
+                        "Name": "winget",
+                        "Identifier": "Microsoft.Winget.Source_8wekyb3d8bbwe",
+                        "Argument": "https://cdn.winget.microsoft.com/cache",
+                        "Type": "Microsoft.PreIndexed.Package"
+                    },
+                    "Packages": [
+                        { "PackageIdentifier": "Microsoft.VCRedist.2015+.@arch@" },
+                        { "PackageIdentifier": "Git.Git" },
+                        { "PackageIdentifier": "Google.Chrome.EXE" },
+                        { "PackageIdentifier": "AgileBits.1Password" },
+                        { "PackageIdentifier": "Microsoft.PowerToys" },
+                        { "PackageIdentifier": "Tailscale.Tailscale" },
+                        { "PackageIdentifier": "voidtools.Everything" },
+                        { "PackageIdentifier": "OliverBetz.ExifTool" },
+                        { "PackageIdentifier": "libjpeg-turbo.libjpeg-turbo.VC" },
+                        { "PackageIdentifier": "Microsoft.OpenSSH.Preview" }
+                    ]
+                }
+            ]
+        },
+        "x64": ["Microsoft.DotNet.AspNetCore.10", "Microsoft.DotNet.DesktopRuntime.10"],
+        "absent": ["Microsoft.OneDrive", "Microsoft.Outlook", "Microsoft.Teams", "Microsoft.PowerShell"]
+    },
+    "path": ["%ProgramFiles%\\Git\\usr\\bin", "C:\\libjpeg-turbo*\\bin"],
+    "registry": {
+        "HKEY_CURRENT_USER\\Control Panel\\Cursors": { "CursorBaseSize": 32 },
+        "HKEY_CURRENT_USER\\Control Panel\\Desktop": { "FontSmoothingType": 1 },
+        "HKEY_CURRENT_USER\\Control Panel\\International": {
+            "iTime": "1",
+            "sShortTime": "HH:mm",
+            "sTimeFormat": "HH:mm:ss"
+        },
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Accessibility": { "CursorSize": 1 },
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Avalon.Graphics\\DISPLAY1": { "ClearTypeLevel": 0 },
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState": { "FullPath": 1 },
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel": {
+            "{645FF040-5081-101B-9F08-00AA002F954E}": 1
+        },
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders": {
+            "{B7BEDE81-DF94-4682-A7D8-57A52620B86F}": "@downloads@"
+        },
+        "HKEY_CURRENT_USER\\Software\\Sysinternals\\ZoomIt": { "EulaAccepted": 1 },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings": {
+            "IsContinuousInnovationOptedIn": 1
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock": {
+            "AllowDevelopmentWithoutDevLicense": 1
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System": {
+            "ConsentPromptBehaviorAdmin": 0,
+            "EnableLUA": 1,
+            "PromptOnSecureDesktop": 0,
+            "TypeOfAdminApprovalMode": 1
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo": { "Enabled": 3 },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\OpenSSH": { "DefaultShell": "C:\\Program Files\\PowerShell\\7\\pwsh.exe" },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome": {
+            "BrowserSignin": 2,
+            "ExtensionSettings": {
+                "gejiddohjgogedgjnonbofjigllpkmbf": {
+                    "installation_mode": "force_installed",
+                    "toolbar_pin": "force_pinned",
+                    "update_url": "https://clients2.google.com/service/update2/crx"
+                }
+            },
+            "PrivacySandboxPromptEnabled": 0,
+            "PromotionsEnabled": 0
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge": {
+            "BackgroundModeEnabled": 0,
+            "StartupBoostEnabled": 0
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\EdgeUpdate": { "CreateDesktopShortcutDefault": 0 },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\PowerShellCore": {
+            "EnableScripts": 1,
+            "ExecutionPolicy": "Bypass"
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\29F6C1DB-86DA-48C5-9FDB-F2B67B1F44DA": {
+            "ACSettingIndex": 0
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection": {
+            "LimitDiagnosticLogCollection": 1,
+            "LimitDumpCollection": 1
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer": {
+            "ConfigureStartPins": 1,
+            "ConfigureStartPinsJSON": "@state@\\start.json",
+            "LockedStartLayout": 1,
+            "StartLayoutFile": "@state@\\taskbar.xml"
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive": { "DisableFileSyncNGSC": 1 },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell": {
+            "EnableScripts": 1,
+            "ExecutionPolicy": "Bypass"
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\StorageSense": {
+            "AllowStorageSenseGlobal": 1,
+            "ConfigStorageSenseGlobalCadence": 7
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search": {
+            "EnableDynamicContentInWSB": 0
+        },
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Tailscale": {
+            "AllowIncomingConnections": "always",
+            "Hostname": "@hostname@",
+            "InstallUpdates": "always",
+            "OnboardingFlow": "hide",
+            "PostureChecking": "never",
+            "UnattendedMode": "always",
+            "UseTailscaleDNSSettings": "always"
+        },
+        "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\FileSystem": { "LongPathsEnabled": 1 },
+        "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Power": { "HibernateEnabled": 0 },
+        "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment": {
+            "CF_SEND_TELEMETRY": "false",
+            "CMAKE_CXX_COMPILER_LAUNCHER": "sccache",
+            "CMAKE_C_COMPILER_LAUNCHER": "sccache",
+            "DOCKER_HOST": "tcp://@docker.host@:@docker.port@",
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "true",
+            "DOTNET_NOLOGO": "1",
+            "DOTNET_ROOT_ARM64": "@dotnet@",
+            "DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK": "1",
+            "HIGGSFIELD_DISABLE_TELEMETRY": "1",
+            "NUGET_PACKAGES": "@drive@:\\packages\\nuget",
+            "PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS": "false",
+            "PNPM_CONFIG_STORE_DIR": "@drive@:\\packages\\pnpm-store",
+            "POWERSHELL_TELEMETRY_OPTOUT": "1",
+            "POWERSHELL_UPDATECHECK": "Off",
+            "SCCACHE_BASEDIRS_GIT_ROOT": "1",
+            "SCCACHE_DIR": "@drive@:\\packages\\sccache",
+            "SCCACHE_MAX_FRAME_LENGTH": "4294967295",
+            "UV_CACHE_DIR": "@drive@:\\packages\\uv",
+            "npm_config_cache": "@drive@:\\packages\\npm"
+        }
+    },
+    "parallels": {
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel": {
+            "{dede6ed1-7013-4991-b269-775ec466900f}": 1
+        }
+    },
+    "files": {
+        "%ProgramData%\\ssh\\sshd_config": [
+            "ClientAliveInterval 60",
+            "MaxSessions 64",
+            "PerSourcePenaltyExemptList @cidrs@",
+            "HostKey __PROGRAMDATA__/ssh/ssh_host_ed25519_key",
+            "PasswordAuthentication no",
+            "Include \"C:/Program Files/OpenSSH/sshd_config_default\""
+        ],
+        "%ProgramData%\\ssh\\ssh_config": [
+            "Host @peers@",
+            "  User @user@",
+            "  CanonicalizeHostname yes",
+            "  CanonicalDomains @tailnet@",
+            "Host *",
+            "  BatchMode yes",
+            "  ConnectTimeout 10",
+            "  ServerAliveInterval 15",
+            "  ExitOnForwardFailure yes",
+            "  IdentityAgent none",
+            "Match originalhost github.com",
+            "  User git"
+        ],
+        "%ProgramData%\\ssh\\ssh_known_hosts": ["github.com @github@", "@knownHosts@"],
+        "%ProgramData%\\Tailscale\\tailscaled-env.txt": ["TS_NO_LOGS_NO_SUPPORT=true"],
+        "%USERPROFILE%\\.config\\git\\allowed_signers": ["@signers@"],
+        "%USERPROFILE%\\.gitconfig": [
+            "[include]",
+            "  path = ~/.config/git/shared",
+            "[user]",
+            "  name = @fullName@",
+            "  email = @email@",
+            "  signingKey = ~/.ssh/id_ed25519",
+            "[commit]",
+            "  gpgSign = true",
+            "[tag]",
+            "  gpgSign = true",
+            "[gpg]",
+            "  format = ssh",
+            "[gpg \"ssh\"]",
+            "  program = C:/Program Files/OpenSSH/ssh-keygen.exe",
+            "  allowedSignersFile = ~/.config/git/allowed_signers",
+            "[core]",
+            "  autocrlf = false",
+            "  longpaths = true",
+            "  symlinks = true",
+            "  sshCommand = \"'C:/Program Files/OpenSSH/ssh.exe'\""
+        ],
+        "%USERPROFILE%\\.docker\\contexts\\meta\\@docker.id@\\meta.json": {
+            "Name": "@docker.name@",
+            "Endpoints": { "docker": { "Host": "ssh://@docker.login@" } }
+        },
+        "%LOCALAPPDATA%\\Microsoft\\PowerToys\\FancyZones\\default-layouts.json": {
+            "default-layouts": [
+                {
+                    "monitor-configuration": "horizontal",
+                    "layout": { "type": "columns", "zone-count": 2, "show-spacing": false }
+                }
+            ]
+        },
+        "%LOCALAPPDATA%\\Microsoft\\Windows Terminal\\Fragments\\cli\\theme.json": {
+            "schemes": [
+                {
+                    "name": "@theme@",
+                    "background": "@surface.base@",
+                    "foreground": "@text.primary@",
+                    "cursorColor": "@focus.active@",
+                    "selectionBackground": "@surface.selected@",
+                    "black": "@normal.black@",
+                    "red": "@normal.red@",
+                    "green": "@normal.green@",
+                    "yellow": "@normal.yellow@",
+                    "blue": "@normal.blue@",
+                    "purple": "@normal.magenta@",
+                    "cyan": "@normal.cyan@",
+                    "white": "@normal.white@",
+                    "brightBlack": "@bright.black@",
+                    "brightRed": "@bright.red@",
+                    "brightGreen": "@bright.green@",
+                    "brightYellow": "@bright.yellow@",
+                    "brightBlue": "@bright.blue@",
+                    "brightPurple": "@bright.magenta@",
+                    "brightCyan": "@bright.cyan@",
+                    "brightWhite": "@bright.white@"
+                }
+            ]
+        },
+        "@themeFile@": [
+            "[Control Panel\\Desktop]",
+            "TileWallpaper=0",
+            "WallpaperStyle=10",
+            "WindowsSpotlight=1",
+            "",
+            "[MasterThemeSelector]",
+            "MTSM=RJSPBS",
+            "",
+            "[Theme]",
+            "DisplayName=@theme@",
+            "",
+            "[VisualStyles]",
+            "AppMode=Dark",
+            "AutoColorization=0",
+            "ColorStyle=NormalColor",
+            "ColorizationColor=0XC4@accent@",
+            "Path=%ResourceDir%\\Themes\\Aero\\Aero.msstyles",
+            "Size=NormalSize",
+            "SystemMode=Dark"
+        ],
+        "@state@\\start.json": {
+            "pinnedList": [
+                { "desktopAppLink": "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\File Explorer.lnk" },
+                { "packagedAppId": "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App" },
+                {
+                    "desktopAppLink": "%ALLUSERSPROFILE%\\Microsoft\\Windows\\Start Menu\\Programs\\Google Chrome.lnk"
+                },
+                { "packagedAppId": "Agilebits.1Password_amwd9z03whsfe!Agilebits.OnePassword" }
+            ]
+        },
+        "@state@\\taskbar.xml": [
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
+            "<LayoutModificationTemplate xmlns=\"http://schemas.microsoft.com/Start/2014/LayoutModification\" xmlns:defaultlayout=\"http://schemas.microsoft.com/Start/2014/FullDefaultLayout\" xmlns:taskbar=\"http://schemas.microsoft.com/Start/2014/TaskbarLayout\" Version=\"1\">",
+            "  <CustomTaskbarLayoutCollection PinListPlacement=\"Replace\">",
+            "    <defaultlayout:TaskbarLayout>",
+            "      <taskbar:TaskbarPinList>",
+            "        <taskbar:DesktopApp DesktopApplicationLinkPath=\"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\File Explorer.lnk\" />",
+            "        <taskbar:UWA AppUserModelID=\"Microsoft.WindowsTerminal_8wekyb3d8bbwe!App\" />",
+            "        <taskbar:DesktopApp DesktopApplicationLinkPath=\"%ALLUSERSPROFILE%\\Microsoft\\Windows\\Start Menu\\Programs\\Google Chrome.lnk\" />",
+            "        <taskbar:UWA AppUserModelID=\"Agilebits.1Password_amwd9z03whsfe!Agilebits.OnePassword\" />",
+            "      </taskbar:TaskbarPinList>",
+            "    </defaultlayout:TaskbarLayout>",
+            "  </CustomTaskbarLayoutCollection>",
+            "</LayoutModificationTemplate>"
+        ]
+    },
+    "copies": {
+        "%USERPROFILE%\\.config\\starship.toml": "shell\\starship.toml",
+        "%USERPROFILE%\\.config\\atuin\\config.toml": "services\\atuin.toml",
+        "%USERPROFILE%\\.config\\atuin\\themes\\@theme@.toml": "services\\atuin-theme.toml",
+        "%USERPROFILE%\\.config\\git\\shared": "dev\\gitconfig",
+        "%USERPROFILE%\\.config\\git\\ignore": "dev\\gitignore",
+        "@documents@\\PowerShell\\profile.ps1": "shell\\powershell\\profile.ps1"
+    },
+    "merge": {
+        "%LOCALAPPDATA%\\Packages\\Microsoft.CommandPalette_8wekyb3d8bbwe\\LocalState\\bookmarks.json": {
+            "Data": [
+                {
+                    "Bookmark": "%USERPROFILE%\\Downloads",
+                    "Id": "d5fdc1af-021e-2d36-0ff8-0496c4c5d698",
+                    "Name": "Downloads"
+                },
+                {
+                    "Bookmark": "https://www.figma.com/files/team/1712728509195918670/folder/709025859",
+                    "Id": "2eb9572e-180a-65ea-591e-fadf7a048b23",
+                    "Name": "Figma Apple Tech Kits"
+                },
+                {
+                    "Bookmark": "https://www.figma.com/files/team/1712728509195918670/folder/709025317",
+                    "Id": "a8a78551-aff6-92f8-5b88-63a929a5d6a4",
+                    "Name": "Figma Design Systems"
+                },
+                {
+                    "Bookmark": "https://www.figma.com/files/team/1712728509195918670/recents-and-sharing",
+                    "Id": "bddd7019-8f3c-54aa-d74d-495eb0d2b02d",
+                    "Name": "Figma Team Recents"
+                }
+            ]
+        },
+        "%LOCALAPPDATA%\\Packages\\Microsoft.CommandPalette_8wekyb3d8bbwe\\LocalState\\settings.json": {
+            "AutoGoHomeInterval": "00:00:00",
+            "CommandHotkeys": [
+                {
+                    "CommandId": "com.microsoft.cmdpal.clipboardHistory",
+                    "Hotkey": { "alt": true, "code": 86, "ctrl": true, "shift": true, "win": false }
+                }
+            ],
+            "EscapeKeyBehaviorSetting": "AlwaysGoBack",
+            "Hotkey": { "alt": true, "code": 32, "ctrl": false, "shift": false, "win": false },
+            "ProviderSettings": {
+                "com.microsoft.cmdpal.builtin.calculator": {
+                    "FallbackCommands": {
+                        "com.microsoft.cmdpal.builtin.calculator.fallback": { "IncludeInGlobalResults": true }
+                    }
+                }
+            },
+            "ShowSystemTrayIcon": false,
+            "SummonOn": "ToFocusedWindow"
+        },
+        "%LOCALAPPDATA%\\Packages\\Microsoft.CommandPalette_8wekyb3d8bbwe\\LocalState\\websearch.settings.json": {
+            "websearch.CustomSearchUri": "https://www.google.com/search",
+            "websearch.GlobalIfURI": true
+        },
+        "%LOCALAPPDATA%\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json": {
+            "defaultProfile": "{574e775e-4f2a-5b96-ac1e-a2962a402336}",
+            "profiles": {
+                "defaults": {
+                    "colorScheme": "@theme@",
+                    "elevate": false,
+                    "font": { "face": "@font.face@", "size": "@font.size@", "cellHeight": "@font.cellHeight@" }
+                }
+            }
+        }
+    },
+    "restart": {
+        "%ProgramData%\\ssh\\sshd_config": "sshd",
+        "%ProgramData%\\ssh\\ssh_host_ed25519_key.pub": "sshd",
+        "%ProgramData%\\Tailscale\\tailscaled-env.txt": "Tailscale"
+    },
+    "powertoys": {
+        "AdvancedPaste": {
+            "properties": {
+                "ShowAIPaste": { "value": false },
+                "paste-as-plain-hotkey": { "alt": true, "code": 86, "ctrl": false, "shift": true, "win": true }
+            }
+        },
+        "AlwaysOnTop": { "properties": { "sound-enabled": { "value": false } } },
+        "App": {
+            "enable_experimentation": false,
+            "enabled": {
+                "AdvancedPaste": true,
+                "AltWindowCycle": true,
+                "AutoHideCursor": true,
+                "Awake": false,
+                "CmdNotFound": false,
+                "EnvironmentVariables": true,
+                "FindMyMouse": false,
+                "Hosts": true,
+                "Keyboard Manager": true,
+                "MouseHighlighter": false,
+                "NewPlus": true,
+                "RegistryPreview": true,
+                "TextExtractor": true,
+                "Workspaces": true,
+                "ZoomIt": true
+            },
+            "include_prerelease_updates": true,
+            "run_elevated": true,
+            "show_new_updates_toast_notification": false,
+            "show_whats_new_after_updates": false,
+            "startup": true
+        },
+        "ColorPicker": {
+            "properties": {
+                "visiblecolorformats": {
+                    "HEX": { "Key": true, "Value": "%Rex%Grx%Blx" },
+                    "HSL": { "Key": true, "Value": "hsl(%Hu, %Sl%, %Ll%)" },
+                    "Oklch": { "Key": true, "Value": "oklch(%Lo, %Oc, %Oh)" },
+                    "RGB": { "Key": true, "Value": "rgb(%Re, %Gr, %Bl)" }
+                }
+            }
+        },
+        "Hosts": { "properties": { "ShowStartupWarning": { "value": false } } },
+        "PowerOCR": {
+            "properties": {
+                "ActivationShortcut": { "alt": false, "code": 79, "ctrl": false, "shift": true, "win": true }
+            }
+        },
+        "RegistryPreview": { "properties": { "default_reg_app": true } },
+        "ZoomIt": {
+            "properties": {
+                "BreakTimerKey": {
+                    "value": { "alt": true, "code": 51, "ctrl": true, "shift": true, "win": false }
+                },
+                "DemoTypeToggleKey": {
+                    "value": { "alt": true, "code": 55, "ctrl": true, "shift": true, "win": false }
+                },
+                "DrawToggleKey": {
+                    "value": { "alt": true, "code": 50, "ctrl": true, "shift": true, "win": false }
+                },
+                "LiveZoomToggleKey": {
+                    "value": { "alt": true, "code": 52, "ctrl": true, "shift": true, "win": false }
+                },
+                "MirrorToggleKey": {
+                    "value": { "alt": true, "code": 57, "ctrl": true, "shift": true, "win": false }
+                },
+                "RecordToggleKey": {
+                    "value": { "alt": true, "code": 53, "ctrl": true, "shift": true, "win": false }
+                },
+                "SnipPanoramaToggleKey": {
+                    "value": { "alt": true, "code": 56, "ctrl": true, "shift": true, "win": false }
+                },
+                "SnipToggleKey": {
+                    "value": { "alt": true, "code": 54, "ctrl": true, "shift": true, "win": false }
+                },
+                "ToggleKey": { "value": { "alt": true, "code": 49, "ctrl": true, "shift": true, "win": false } }
+            }
+        }
+    },
+    "shortcuts": {
+        "Alt+Backspace": "Ctrl+Backspace",
+        "Alt+Delete": "Ctrl+Delete",
+        "Alt+Left": "Ctrl+Left",
+        "Alt+Right": "Ctrl+Right",
+        "Alt+Shift+Left": "Ctrl+Shift+Left",
+        "Alt+Shift+Right": "Ctrl+Shift+Right",
+        "Win+0": "Ctrl+0",
+        "Win+1": "Ctrl+1",
+        "Win+2": "Ctrl+2",
+        "Win+3": "Ctrl+3",
+        "Win+4": "Ctrl+4",
+        "Win+5": "Ctrl+5",
+        "Win+6": "Ctrl+6",
+        "Win+7": "Ctrl+7",
+        "Win+8": "Ctrl+8",
+        "Win+9": "Ctrl+9",
+        "Win+B": "Ctrl+B",
+        "Win+Comma": "Ctrl+Comma",
+        "Win+Down": "Ctrl+End",
+        "Win+Equals": "Ctrl+Equals",
+        "Win+G": "F3",
+        "Win+I": "Ctrl+I",
+        "Win+K": "Ctrl+K",
+        "Win+LBracket": "Alt+Left",
+        "Win+Left": "Home",
+        "Win+Minus": "Ctrl+Minus",
+        "Win+N": "Ctrl+N",
+        "Win+O": "Ctrl+O",
+        "Win+Q": "Alt+F4",
+        "Win+R": "Ctrl+R",
+        "Win+RBracket": "Alt+Right",
+        "Win+Right": "End",
+        "Win+Shift+Down": "Ctrl+Shift+End",
+        "Win+Shift+G": "Shift+F3",
+        "Win+Shift+LBracket": "Ctrl+Shift+Tab",
+        "Win+Shift+Left": "Shift+Home",
+        "Win+Shift+N": "Ctrl+Shift+N",
+        "Win+Shift+RBracket": "Ctrl+Tab",
+        "Win+Shift+Right": "Shift+End",
+        "Win+Shift+T": "Ctrl+Shift+T",
+        "Win+Shift+Up": "Ctrl+Shift+Home",
+        "Win+Shift+Z": "Ctrl+Y",
+        "Win+Slash": "Ctrl+Slash",
+        "Win+T": "Ctrl+T",
+        "Win+U": "Ctrl+U",
+        "Win+Up": "Ctrl+Home",
+        "Win+W": "Ctrl+W"
+    },
+    "debloat": {
+        "Apps": [
+            "Clipchamp.Clipchamp",
+            "Microsoft.BingNews",
+            "Microsoft.BingSearch",
+            "Microsoft.BingWeather",
+            "Microsoft.MicrosoftOfficeHub",
+            "Microsoft.MicrosoftSolitaireCollection",
+            "Microsoft.MicrosoftStickyNotes",
+            "Microsoft.OutlookForWindows",
+            "Microsoft.StartExperiencesApp",
+            "Microsoft.Todos",
+            "Microsoft.Windows.DevHome",
+            "Microsoft.WindowsAlarms",
+            "Microsoft.WindowsCamera",
+            "Microsoft.WindowsFeedbackHub",
+            "Microsoft.WindowsSoundRecorder",
+            "Microsoft.XboxGamingOverlay",
+            "Microsoft.YourPhone",
+            "MicrosoftCorporationII.QuickAssist",
+            "MicrosoftWindows.Client.WebExperience",
+            "MicrosoftWindows.CrossDevice",
+            "MSTeams",
+            "XP9CXNGPPJ97XX"
+        ],
+        "Deployment": [
+            { "Name": "AppRemovalScopeIndex", "Value": 0 },
+            { "Name": "SkipRegistryBackup", "Value": true }
+        ],
+        "Tweaks": [
+            { "Name": "DisableAISvcAutoStart", "Value": true },
+            { "Name": "DisableBing", "Value": true },
+            { "Name": "DisableCopilot", "Value": true },
+            { "Name": "DisableDVR", "Value": true },
+            { "Name": "DisableEdgeAI", "Value": true },
+            { "Name": "DisableEdgeAds", "Value": true },
+            { "Name": "DisableFastStartup", "Value": true },
+            { "Name": "DisableGameBarIntegration", "Value": true },
+            { "Name": "DisableLockscreenTips", "Value": true },
+            { "Name": "DisableNotepadAI", "Value": true },
+            { "Name": "DisablePaintAI", "Value": true },
+            { "Name": "DisableRecall", "Value": true },
+            { "Name": "DisableSettings365Ads", "Value": true },
+            { "Name": "DisableSettingsHome", "Value": true },
+            { "Name": "DisableStartPhoneLink", "Value": true },
+            { "Name": "DisableStartRecommended", "Value": true },
+            { "Name": "DisableStartupDelay", "Value": true },
+            { "Name": "DisableStoreSearchSuggestions", "Value": true },
+            { "Name": "DisableSuggestions", "Value": true },
+            { "Name": "DisableTelemetry", "Value": true },
+            { "Name": "DisableWidgets", "Value": true },
+            { "Name": "EnableEndTask", "Value": true },
+            { "Name": "EnableLastActiveClick", "Value": true },
+            { "Name": "ExplorerToThisPC", "Value": true },
+            { "Name": "HideDesktopSpotlightIcon", "Value": true },
+            { "Name": "HideGallery", "Value": true },
+            { "Name": "HideOnedrive", "Value": true },
+            { "Name": "HideTaskview", "Value": true },
+            { "Name": "ShowHiddenFolders", "Value": true },
+            { "Name": "ShowKnownFileExt", "Value": true },
+            { "Name": "ShowSearchIconTb", "Value": true }
+        ],
+        "Version": "1.0"
+    }
+}

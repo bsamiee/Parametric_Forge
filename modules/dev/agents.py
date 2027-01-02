@@ -13,11 +13,14 @@ import shutil
 from socket import gethostname
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 import tomllib
 from typing import Any
 
 import tomli_w
+
+if sys.platform == "win32":
+    import winreg
 
 # --- [T3] -------------------------------------------------------------------------------
 
@@ -36,10 +39,14 @@ def policy(site: dict[str, Any], accounts: dict[str, dict[str, str]], root: Path
         }
         | {f"{driver}_{name}": {"driver": driver, "displayName": row["displayName"]} for name, row in accounts.items() if "displayName" in row}
     )
-    setup = workspace["headless"].format(setup=workspace["setup"], guard="")
+    setup = (
+        f'pwsh -NoProfile -Command "if (Get-Command {workspace["setup"]} -ErrorAction Ignore) {{ {workspace["setup"]} headless }}"'
+        if sys.platform == "win32"
+        else shlex.join(["sh", "-c", workspace["headless"].format(setup=workspace["setup"], guard="")])
+    )
     locked = (
         t3["locked"]
-        | {"addProjectBaseDirectory": str(root), "worktreesDirectory": str(root / t3["worktrees"]), "worktreeCleanup": None, "defaultProjectScripts": [t3["setup"] | {"command": shlex.join(["sh", "-c", setup])}]}
+        | {"addProjectBaseDirectory": str(root), "worktreesDirectory": str(root / t3["worktrees"]), "worktreeCleanup": None, "defaultProjectScripts": [t3["setup"] | {"command": setup}]}
         | {f"providerInstances.{name}": instance | t3["provider"] for name, instance in providers.items()}
     )
     defaults = t3["defaults"] | {
@@ -179,7 +186,10 @@ def project(site: dict[str, Any], home: Path, root: Path, /) -> Path:
         shutil.rmtree(pi / "cache/shared-skills", ignore_errors=True)
     packages = settings.get("packages", [])
     source = str(shared)
-    write(pi / "settings.json", settings | agents["pi"] | {"packages": packages if any(package == source or (isinstance(package, dict) and package["source"] == source) for package in packages) else [*packages, source]})
+    write(
+        pi / "settings.json",
+        settings | agents["pi"] | {"packages": packages if any(package == source or (isinstance(package, dict) and package["source"] == source) for package in packages) else [*packages, source]},
+    )
     for manifest in checkout.glob(".claude-plugin/marketplace.json"):
         write_marketplace(home, checkout, read(manifest), managed, disabled)
         write_servers(home, pi, shared, disabled)
@@ -192,11 +202,6 @@ def project(site: dict[str, Any], home: Path, root: Path, /) -> Path:
 def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: str, /) -> None:
     agents, repos = site["agents"], site["workspace"]["repositories"]
     paths = workspace_paths(root, repos)
-    if os.name == "nt" and shutil.which("grok") is None and not (home / ".grok/bin/grok.exe").exists():
-        with TemporaryDirectory() as staging:
-            installer = Path(staging) / "install.ps1"
-            subprocess.run(["curl.exe", "-fsSL", "-o", str(installer), agents["grokInstaller"]], check=True)
-            subprocess.run(["pwsh", "-NoProfile", "-File", str(installer)], check=True)
     for rule in agents["trust"].values():
         path = home / rule["path"]
         write(path, merged(read(path), {"paths": paths}, rule["jqOperation"]))
@@ -215,53 +220,58 @@ def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: 
 # --- [ACTIVATION] -----------------------------------------------------------------------
 
 
-def apply(session: str, shell: str, /) -> None:
+def publish(codex: str, claude: str, t3: str, /) -> None:
+    """Install the machine-wide Codex, Claude Code, and T3 policies where each platform reads them."""
+    if sys.platform == "win32":
+        data, programs = Path(os.environ["PROGRAMDATA"]), Path(os.environ["PROGRAMFILES"])
+        install(data / "OpenAI/Codex/config.toml", codex)
+        install(programs / "ClaudeCode/managed-settings.json", claude)
+        install(data / "T3Code/policy.json", t3)
+        with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\T3Tools\T3Code") as key:
+            winreg.SetValueEx(key, "Policy", 0, winreg.REG_SZ, t3)
+    else:
+        elevate = ["sudo"] if os.geteuid() else []
+        for path, content in {"/etc/codex/config.toml": codex, "/etc/claude-code/managed-settings.json": claude, "/etc/t3code/policy.json": t3}.items():
+            subprocess.run([*elevate, "install", "-Dm644", "/dev/stdin", path], input=content, text=True, check=True)
+
+
+def apply(root: Path | None, environment: dict[str, str], shell: dict[str, str], /) -> None:
     home = Path.home()
     accounts = json.load(sys.stdin)
     site = read(Path(__file__).parents[1] / "hosts/site.toml")
     agents, workspace, proxy, t3 = site["agents"], site["workspace"], site["proxy"], site["t3"]
-    root, repos = home / workspace["directory"], workspace["repositories"]
-    paths = workspace_paths(root, repos)
-    environment = {"BASH_ENV": session}
+    root, repos = root or home / workspace["directory"], workspace["repositories"]
     endpoint = f"https://{proxy['host']}.{site['network']['magicDnsSuffix']}:{proxy['port']}"
     base = endpoint + proxy["apiPath"]
     model = proxy["model"] | {"base_url": base, "model_catalog_url": f"{base}/models", "experimental_bearer_token": proxy["provider"]}
-    codex = agents["codex"] | {"model_providers": {proxy["provider"]: model}, "projects": dict.fromkeys(paths, agents["project"]), "shell_environment_policy": {"set": environment}}
+    codex = agents["codex"] | {
+        "model_providers": {proxy["provider"]: model},
+        "projects": dict.fromkeys(workspace_paths(root, repos), agents["project"]),
+        "shell_environment_policy": {"set": environment},
+    }
     claude = agents["claude"] | {
-        "env": agents["claude"]["env"] | environment | {"CLAUDE_CODE_SHELL": shell},
+        "env": agents["claude"]["env"] | environment | shell,
         "extraKnownMarketplaces": {repo["marketplace"]: {"source": {"source": "directory", "path": str(root / name)}} for name, repo in repos.items() if "marketplace" in repo},
     }
-    files = {
-        "/etc/codex/config.toml": tomli_w.dumps(codex),
-        "/etc/claude-code/managed-settings.json": json.dumps(agents["managed"], indent=2),
-        "/etc/t3code/policy.json": json.dumps(policy(site, accounts, root, gethostname(), endpoint), indent=2),
-    }
-    elevate = ["sudo"] if os.geteuid() else []
-    for path, content in files.items():
-        subprocess.run([*elevate, "install", "-Dm644", "/dev/stdin", path], input=content, text=True, check=True)
+    publish(tomli_w.dumps(codex), json.dumps(agents["managed"], indent=2), json.dumps(policy(site, accounts, root, gethostname(), endpoint), indent=2))
 
     settings = home / ".claude/settings.json"
     write(settings, merged(read(settings), claude))
     apply_user(site, home, root, os.environ["AGENT_INSTRUCTIONS"])
 
-    service = t3["service"] | environment | {name: os.environ[name] for name in t3["tokens"]}
-    install(home / ".t3/service.env", "".join(f"{key}={value}\n" for key, value in service.items()))
-
-
-def converge_user(site_path: Path, dev_root: str | None, /) -> None:
-    home = Path.home()
-    site = read(site_path)
-    apply_user(site, home, Path(dev_root) if dev_root is not None else home / site["workspace"]["directory"], sys.stdin.buffer.read().decode("utf-8"))
+    if sys.platform != "win32":
+        service = t3["service"] | environment | {name: os.environ[name] for name in t3["tokens"]}
+        install(home / ".t3/service.env", "".join(f"{key}={value}\n" for key, value in service.items()))
 
 
 if __name__ == "__main__":
     match sys.argv[1:]:
         case ["--plugins", site_path, dev_root]:
             project(read(Path(site_path)), Path.home(), Path(dev_root))
-        case ["--user", site_path, *rest]:
-            converge_user(Path(site_path), rest[0] if rest and rest[0] else None)
+        case ["--root", dev_root]:
+            apply(Path(dev_root), {}, {})
         case [session, shell]:
-            apply(session, shell)
+            apply(None, {"BASH_ENV": session}, {"CLAUDE_CODE_SHELL": shell})
         case _:
             raise SystemExit(2)
 

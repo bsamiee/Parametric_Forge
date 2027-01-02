@@ -51,10 +51,7 @@ let
       settings = locked: lib.mapAttrs (_: value: { inherit value locked; });
       supported = {
         darwin = host.class == "darwin";
-        workstation = lib.elem host.class [
-          "darwin"
-          "windows"
-        ];
+        workstation = host.class == "darwin";
       };
     in
     settings true (
@@ -70,7 +67,6 @@ let
               command = setupCheckout {
                 inherit navgan;
                 flakenv = host.homeManager;
-                windows = host.class == "windows";
               };
             }
           )
@@ -114,8 +110,6 @@ let
     );
 in
 {
-  _module.args.t3.policy = host: user: policyFor user (settingsFor host null) { };
-
   flake.modules = {
 
     # --- [GENERIC] ----------------------------------------------------------------------

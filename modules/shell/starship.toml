@@ -1,0 +1,139 @@
+continuation_prompt = "[❯](muted) "
+format = "$hostname$container$directory$vcs$fill($jobs$cmd_duration$status )($nix_shell${env_var.VIRTUAL_ENV} )$rust$dotnet$cpp$python$nodejs$line_break$character"
+palette = "@theme@"
+
+[character]
+error_symbol = "[❯](bold danger)"
+success_symbol = "[❯](bold success)"
+
+[cmd_duration]
+format = "[󱎫 $duration]($style) "
+style = "warning"
+
+[container]
+format = "[$symbol$name]($style) "
+style = "bold structural"
+symbol = " "
+
+[cpp]
+detect_extensions = []
+detect_files = ["CMakeLists.txt", "CMakePresets.json", "compile_commands.json"]
+disabled = false
+format = "[$symbol]($style) "
+style = "toolchain"
+symbol = "C++"
+
+[directory]
+before_repo_root_style = "muted"
+read_only = " 󰌾"
+read_only_style = "danger"
+repo_root_style = "bold accent"
+style = "accent"
+truncation_symbol = "/"
+
+[[directory.substitutions]]
+from = "^~/@workspace@(/|$)"
+regex = true
+to = " $1"
+
+[dotnet]
+detect_extensions = []
+detect_files = ["global.json", "project.json", "Directory.Build.props", "Directory.Build.targets", "Packages.props", "Directory.Packages.props"]
+format = "[$symbol]($style)( [$tfm](muted)) "
+style = "toolchain"
+symbol = ""
+
+[env_var.VIRTUAL_ENV]
+format = "[venv](muted) "
+
+[fill]
+symbol = " "
+
+[git_branch]
+format = "[$branch]($style) "
+only_attached = true
+style = "structural"
+truncation_length = 24
+truncation_symbol = ".."
+
+[git_commit]
+format = "[@$hash$tag]($style) "
+style = "bold attention"
+tag_disabled = false
+tag_symbol = " #"
+
+[git_state]
+style = "attention"
+
+[git_status]
+ahead = "[^$count ](@git.ahead@)"
+behind = "[v$count ](@git.behind@)"
+conflicted = "[!$count ](bold @git.conflict@)"
+deleted = "[-$count ](@git.deleted@)"
+diverged = "[^$ahead_count v$behind_count ](@git.diverged@)"
+format = '([\[ ](muted)$all_status$ahead_behind[\]](muted) )'
+ignore_submodules = true
+modified = "[~$count ](@git.modified@)"
+renamed = "[>$count ](@git.renamed@)"
+staged = "[*$count ](@git.staged@)"
+stashed = '[\$$count ](@git.stashed@)'
+typechanged = "[~$count ](@git.typechange@)"
+untracked = "[?$count ](@git.untracked@)"
+use_git_executable = true
+
+[hostname]
+format = "[$ssh_symbol$hostname]($style) "
+ssh_symbol = "󰣀 "
+style = "bold warning"
+
+[jobs]
+number_threshold = 1
+style = "info"
+symbol = " "
+
+[nix_shell]
+format = "[$symbol$state( $name)]($style) "
+style = "muted"
+symbol = "󱄅 "
+
+[nodejs]
+detect_extensions = []
+format = "[$symbol](toolchain) "
+symbol = "󰎙"
+
+[palettes."@theme@"]
+accent = "@accent.primary@"
+attention = "@state.attention@"
+danger = "@state.danger@"
+info = "@state.info@"
+muted = "@text.muted@"
+structural = "@accent.structural@"
+success = "@state.success@"
+toolchain = "@text.subtle@"
+warning = "@state.warning@"
+
+[python]
+detect_extensions = []
+detect_folders = ["__pycache__", ".venv", "venv"]
+format = "[$symbol]($style) "
+style = "toolchain"
+symbol = "󰌠"
+
+[rust]
+detect_extensions = []
+detect_files = ["Cargo.toml", "rust-toolchain", "rust-toolchain.toml"]
+format = "[$symbol]($style) "
+style = "toolchain"
+symbol = ""
+
+[status]
+disabled = false
+format = '[\[$symbol$status( $common_meaning)( $signal_name)\]]($style) '
+pipestatus = true
+pipestatus_format = '[\[$symbol$pipestatus\]]($style) '
+pipestatus_segment_format = "[$status]($style)"
+style = "bold danger"
+symbol = " "
+
+[vcs]
+order = ["git"]

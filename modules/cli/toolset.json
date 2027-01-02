@@ -14,8 +14,7 @@
             "mise": "ast-grep"
         },
         "atuin": {
-            "mise": "atuin",
-            "windows": "Atuinsh.Atuin"
+            "mise": "atuin"
         },
         "aws": {
             "mise": "aws"
@@ -34,29 +33,32 @@
         },
         "cf": {
             "nix": "cf",
-            "mise": "npm:cf",
-            "windows": "npm:cf"
+            "mise": "npm:cf"
         },
         "cjpegli": {
             "nix": "jpegli",
-            "mise": "github:libjxl/libjxl[asset_pattern=jxl-linux-x86_64-static-*.tar.gz,bin_path=tools]@0.11.1"
+            "mise": "github:libjxl/libjxl[asset_pattern=jxl-linux-x86_64-static-*.tar.gz,bin_path=tools]@0.11.1",
+            "os": "linux"
         },
         "claude": {
             "nix": "agents.claude-code",
             "mise": "claude",
-            "linux": true,
-            "windows": "main/claude-code"
+            "linux": true
         },
         "cmake": {
             "nix": "cmake",
             "apt": "cmake",
-            "windows": "main/cmake"
+            "mise": "cmake",
+            "os": "windows"
         },
         "codex": {
             "nix": "agents.codex",
             "mise": "codex",
-            "linux": true,
-            "windows": "OpenAI.Codex"
+            "linux": true
+        },
+        "cua-driver": {
+            "pin": "cua-driver",
+            "os": "windows"
         },
         "curl_chrome146": {
             "nix": "curl-impersonate",
@@ -64,15 +66,22 @@
         },
         "czkawka_cli": {
             "nix": "czkawka",
-            "mise": "github:qarmin/czkawka[asset_pattern=linux_czkawka_cli_x86_64,bin=czkawka_cli]"
+            "mise": "github:qarmin/czkawka[asset_pattern=linux_czkawka_cli_x86_64,bin=czkawka_cli]",
+            "pin": "czkawka"
         },
         "defuddle": {
-            "mise": "npm:defuddle",
-            "windows": "npm:defuddle"
+            "mise": "npm:defuddle"
         },
         "docker": {
-            "mise": "docker-cli",
-            "windows": ["Docker.DockerCLI", "Docker.Buildx", "Docker.DockerCompose"]
+            "mise": "docker-cli"
+        },
+        "docker-buildx": {
+            "mise": "github:docker/buildx[rename_exe=docker-buildx]",
+            "os": "windows"
+        },
+        "docker-compose": {
+            "mise": "docker-compose",
+            "os": "windows"
         },
         "doctl": {
             "nix": "doctl",
@@ -80,8 +89,11 @@
         },
         "doppler": {
             "nix": "doppler",
-            "mise": "doppler",
-            "windows": "Doppler.doppler"
+            "mise": "doppler"
+        },
+        "dotnet": {
+            "pin": "dotnet-sdk",
+            "os": "windows"
         },
         "dua": {
             "nix": "dua",
@@ -89,17 +101,16 @@
             "server": "dua"
         },
         "duckdb": {
-            "mise": "duckdb",
-            "windows": "main/duckdb"
+            "mise": "duckdb"
         },
         "exiftool": {
             "nix": "wrapped.exiftool",
-            "apt": "libimage-exiftool-perl",
-            "windows": "main/exiftool"
+            "apt": "libimage-exiftool-perl"
         },
         "eza": {
             "mise": "eza",
-            "server": "eza"
+            "server": "eza",
+            "os": "linux"
         },
         "fc-match": {
             "nix": "fontconfig",
@@ -107,13 +118,14 @@
         },
         "fd": {
             "mise": "fd",
-            "windows": "main/fd",
             "server": "fd"
         },
         "ffmpeg": {
             "nix": "ffmpeg-full",
             "apt": "ffmpeg",
-            "windows": "main/ffmpeg"
+            "os": "windows",
+            "pin": "ffmpeg",
+            "binPath": "bin"
         },
         "file": {
             "nix": "file",
@@ -127,13 +139,13 @@
             "mise": "fzf"
         },
         "gallery-dl": {
-            "mise": "gallery-dl",
-            "windows": "main/gallery-dl"
+            "mise": "pypi:gallery-dl"
         },
         "gam": {
             "nix": "gam",
             "mise": "github:GAM-team/GAM[asset_pattern=*-linux-x86_64-glibc2.35.tar.xz]",
-            "windows": "GAM-Team.gam"
+            "pin": "gam",
+            "os": "windows"
         },
         "gawk": {
             "nix": "gawk",
@@ -141,7 +153,9 @@
         },
         "gcloud": {
             "mise": "gcloud",
-            "windows": "extras/gcloud"
+            "pin": "google-cloud-cli",
+            "os": "windows",
+            "binPath": "bin"
         },
         "gdalinfo": {
             "nix": "gdal",
@@ -152,17 +166,15 @@
             "pin": "gemini-api"
         },
         "gh": {
-            "mise": "gh",
-            "windows": "main/gh"
+            "mise": "gh"
         },
         "gifski": {
             "nix": "gifski",
             "mise": "conda:gifski",
-            "windows": "main/gifski"
+            "os": "linux"
         },
         "git": {
             "apt": "git",
-            "windows": "Git.Git",
             "server": "gitMinimal"
         },
         "git-lfs": {
@@ -170,8 +182,7 @@
         },
         "gog": {
             "nix": "gogcli",
-            "mise": "github:steipete/gogcli",
-            "windows": "main/gogcli"
+            "mise": "github:steipete/gogcli"
         },
         "google": {
             "requirements": ["fastmcp", "google-auth[requests]"]
@@ -183,8 +194,7 @@
         "higgsfield": {
             "nix": "higgsfield",
             "pin": "higgsfield",
-            "rename": true,
-            "windows": "npm:@higgsfield/cli"
+            "rename": true
         },
         "hostinger": {
             "nix": "hostinger",
@@ -197,8 +207,7 @@
         "inkscape": {
             "nix": "inkscape",
             "apt": "inkscape",
-            "linux": true,
-            "windows": "extras/inkscape"
+            "linux": true
         },
         "iperf3": {
             "nix": "iperf3",
@@ -210,13 +219,18 @@
         },
         "jpegtran": {
             "nix": "libjpeg_turbo",
-            "apt": "libjpeg-turbo-progs",
-            "windows": "main/libjpeg-turbo"
+            "apt": "libjpeg-turbo-progs"
         },
         "jq": {
             "apt": "jq",
-            "windows": "main/jq",
-            "server": "jq"
+            "server": "jq",
+            "mise": "jq",
+            "os": "windows"
+        },
+        "llvm-mingw": {
+            "pin": "llvm-mingw",
+            "os": "windows",
+            "binPath": "bin"
         },
         "lsof": {
             "nix": "lsof",
@@ -224,52 +238,51 @@
             "server": "lsof"
         },
         "m365": {
-            "windows": "npm:@pnp/cli-microsoft365",
-            "npm": "@pnp/cli-microsoft365"
+            "mise": "npm:@pnp/cli-microsoft365[trust_policy_excludes=fast-xml-parser@4.5.7]"
         },
         "magick": {
             "nix": "imagemagickBig",
             "mise": "imagemagick",
-            "windows": "main/imagemagick"
+            "pin": "imagemagick",
+            "os": "windows"
         },
         "make": {
             "nix": "gnumake",
             "apt": "make"
         },
         "mcp-muxer": {
-            "git": "https://github.com/bsamiee/Rasm"
+            "git": "https://github.com/bsamiee/Rasm",
+            "pin": "mcp-muxer"
         },
         "mcp-proxy-for-aws-cli": {
-            "mise": "pypi:mcp-proxy-for-aws[expose=mcp-proxy-for-aws-cli]",
-            "windows": "pypi:mcp-proxy-for-aws-cli"
+            "mise": "pypi:mcp-proxy-for-aws[expose=mcp-proxy-for-aws-cli]"
         },
         "mcp-remote": {
             "nix": "agents.mcp-remote",
-            "mise": "npm:mcp-remote",
-            "windows": "npm:mcp-remote"
+            "mise": "npm:mcp-remote"
         },
         "mq": {
             "nix": "mq",
-            "pin": "mq",
-            "windows": "main/mq"
+            "pin": "mq"
         },
         "mutool": {
             "nix": "mupdf",
             "apt": "mupdf-tools",
-            "windows": "ArtifexSoftware.mutool"
+            "os": "windows",
+            "pin": "mutool"
         },
         "ninja": {
             "nix": "ninja",
             "apt": "ninja-build",
-            "windows": "Ninja-build.Ninja"
+            "mise": "ninja",
+            "os": "windows"
         },
         "nmap": {
             "nix": "nmap",
             "apt": "nmap"
         },
         "node": {
-            "mise": "node",
-            "windows": "main/nodejs"
+            "mise": "node"
         },
         "notebooklm": {
             "mise": "pypi:notebooklm-py[extras=headless]"
@@ -280,12 +293,14 @@
         },
         "officecli": {
             "nix": "agents.officecli",
-            "mise": "github:iOfficeAI/OfficeCLI[asset_pattern=officecli-linux-x64,bin=officecli]"
+            "mise": "github:iOfficeAI/OfficeCLI[asset_pattern=officecli-linux-x64,bin=officecli]",
+            "pin": "officecli"
         },
         "op": {
             "nix": "_1password-cli",
             "mise": "op",
-            "windows": "AgileBits.1Password.CLI"
+            "pin": "onepassword-cli",
+            "os": "windows"
         },
         "openssl": {
             "nix": "openssl_4_1",
@@ -293,57 +308,55 @@
         },
         "ouch": {
             "nix": "ouch",
-            "mise": "github:ouch-org/ouch[asset_pattern=*-x86_64-unknown-linux-gnu.tar.gz]",
-            "windows": "main/ouch"
+            "mise": "github:ouch-org/ouch"
         },
         "oxipng": {
             "nix": "oxipng",
-            "mise": "oxipng",
-            "windows": "main/oxipng"
+            "mise": "oxipng"
         },
         "pandoc": {
             "nix": "wrapped.pandoc",
             "mise": "pandoc",
-            "windows": "main/pandoc"
+            "pin": "pandoc",
+            "os": "windows"
         },
         "parallel": {
             "apt": "parallel"
         },
         "pdal": {
             "nix": "pdal",
-            "mise": "conda:libpdal-core"
+            "mise": "conda:libpdal-core",
+            "os": "linux"
         },
         "pdfcpu": {
             "nix": "pdfcpu",
             "mise": "github:pdfcpu/pdfcpu[asset_pattern=*_Linux_x86_64.tar.xz]",
-            "windows": "main/pdfcpu"
+            "pin": "pdfcpu"
         },
         "pi": {
             "nix": "agents.pi",
-            "mise": "pi",
-            "windows": "npm:@earendil-works/pi-coding-agent"
+            "mise": "pi"
         },
         "pnpm": {
-            "mise": "pnpm",
-            "windows": "pnpm.pnpm"
+            "mise": "pnpm"
         },
         "potrace": {
             "nix": "potrace",
             "apt": "potrace",
-            "windows": "main/potrace"
+            "mise": "http:potrace[url=https://potrace.sourceforge.net/download/1.16/potrace-1.16.win64.zip]@1.16",
+            "os": "windows"
         },
         "prlctl": {
             "darwin": "parallels"
         },
         "pulumi": {
             "nix": "pulumi",
-            "mise": "pulumi",
-            "windows": "Pulumi.Pulumi"
+            "mise": "pulumi"
         },
         "pwsh": {
             "nix": "powershell",
             "mise": "powershell",
-            "windows": "main/pwsh"
+            "os": "linux"
         },
         "pyftsubset": {
             "nix": "fonttools",
@@ -352,25 +365,28 @@
         "qpdf": {
             "nix": "qpdf",
             "apt": "qpdf",
-            "windows": "main/qpdf"
+            "pin": "qpdf",
+            "binPath": "bin"
         },
         "rclone": {
-            "mise": "rclone",
-            "windows": "main/rclone"
+            "mise": "rclone"
         },
         "regctl": {
             "nix": "regclient.regctl",
-            "mise": "regctl"
+            "mise": "regctl",
+            "os": "linux"
         },
         "resvg": {
             "nix": "resvg",
             "mise": "resvg",
-            "windows": "main/resvg"
+            "pin": "resvg",
+            "os": "windows"
         },
         "rg": {
             "apt": "ripgrep",
-            "windows": "main/ripgrep",
-            "server": "ripgrep"
+            "server": "ripgrep",
+            "mise": "ripgrep",
+            "os": "windows"
         },
         "rsync": {
             "nix": "rsync",
@@ -383,12 +399,17 @@
         "rust": {
             "apt": "build-essential",
             "mise": "rust@nightly",
-            "windows": "Rustlang.Rustup"
+            "os": "linux"
+        },
+        "sccache": {
+            "mise": "sccache",
+            "os": "windows"
         },
         "sd": {
             "nix": "sd",
             "apt": "sd",
-            "windows": "main/sd"
+            "mise": "sd",
+            "os": "windows"
         },
         "shfmt": {
             "nix": "shfmt",
@@ -407,18 +428,15 @@
             "nix": "ssimulacra2"
         },
         "starship": {
-            "mise": "starship",
-            "windows": "Starship.Starship"
+            "mise": "starship"
         },
         "svgo": {
             "nix": "wrapped.svgo",
-            "mise": "svgo",
-            "windows": "npm:svgo"
+            "mise": "svgo"
         },
         "t3": {
             "nix": "t3code",
-            "npm": "t3@nightly",
-            "windows": "npm:t3@nightly"
+            "mise": "npm:t3@nightly"
         },
         "tesseract": {
             "nix": "tesseract",
@@ -440,12 +458,10 @@
         },
         "typst": {
             "nix": "typst",
-            "mise": "typst",
-            "windows": "main/typst"
+            "mise": "typst"
         },
         "uv": {
-            "mise": "uv",
-            "windows": "astral-sh.uv"
+            "mise": "uv"
         },
         "verapdf": {
             "nix": "verapdf",
@@ -457,7 +473,8 @@
         "vips": {
             "nix": "vips",
             "apt": "libvips-tools",
-            "windows": "main/libvips"
+            "pin": "vips",
+            "binPath": "bin"
         },
         "whisper-cli": {
             "mise": "github:ggml-org/whisper.cpp[asset_pattern=whisper-bin-ubuntu-x64.tar.gz]",
@@ -468,26 +485,23 @@
             "flags": {
                 "--language": "auto",
                 "--vad": true
-            }
+            },
+            "os": "linux"
         },
         "wrangler": {
             "nix": "wrangler",
-            "mise": "npm:wrangler",
-            "windows": "npm:wrangler"
+            "mise": "npm:wrangler"
         },
         "xh": {
             "nix": "xh",
-            "mise": "xh",
-            "windows": "main/xh"
+            "mise": "xh"
         },
         "yq": {
             "nix": "yq-go",
-            "mise": "yq",
-            "windows": "main/yq"
+            "mise": "yq"
         },
         "yt-dlp": {
-            "mise": "yt-dlp",
-            "windows": "main/yt-dlp"
+            "mise": "yt-dlp"
         },
         "zellij": {
             "mise": "zellij"

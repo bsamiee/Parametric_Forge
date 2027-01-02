@@ -144,7 +144,7 @@ in
         trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
         die() { printf '${name}: %s\n' "$*" >&2; exit 1; }
         root=''${ git rev-parse --show-toplevel; }
-        identities=$root/modules/hosts/identities.json
+        identities=$root/modules/system/identities.json
         before=''${ sha256sum -- "$identities"; }
         ${lib.concatMapAttrsStringSep "\n" identityOf identityRows}
       '';

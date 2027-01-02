@@ -12,7 +12,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 |  [02]   | [`modules/system/`](modules/system/)     | OS and Home Manager, networking, and redeploy    |
 |  [03]   | [`modules/services/`](modules/services/) | NixOS services                                   |
 |  [04]   | [`modules/macos/`](modules/macos/)       | App catalog, Homebrew, and desktop preferences   |
-|  [05]   | [`modules/windows/`](modules/windows/)   | Windows guest packages, policy, files, and apply |
+|  [05]   | [`modules/windows/`](modules/windows/)   | Windows converge script, its data, and the VM    |
 |  [06]   | [`modules/apps/`](modules/apps/)         | Application-specific integrations and settings   |
 |  [07]   | [`modules/dev/`](modules/dev/)           | Toolchains and project development environments  |
 |  [08]   | [`modules/cli/`](modules/cli/)           | Command-line tools and wrappers                  |
@@ -34,6 +34,7 @@ Keep `modules/` and `packages/` as the visible root directories. The root flake 
 - Keep app identity and installation in the [catalog](modules/macos/catalog.nix). Put app policy in its native module or supported interface
 - Keep personal and account-synced preferences editable. Seed defaults once when required and preserve existing profiles and later edits
 - Name files for their subject. Keep product identifiers in the data rows consumed by reusable code
+- Keep data that Debian or Windows converge reads in JSON, TOML or jq files beside its Nix owner, and import it there
 - Keep the repo free of `.envrc` and `default.nix`
 - Stage new and removed paths before evaluating a Git-backed flake so it sees the intended source
 

@@ -5,10 +5,19 @@ derby.system = "x86_64-linux"
 macbook.system = "aarch64-darwin"
 ogden.system = "x86_64-linux"
 windows.system = "aarch64-windows"
+windows.guest = { cores = 4, memory = 8192, disk = 131072 }
+windows.dockerHost = "ogden"
+
+[user]
+name = "bardiasamiee"
+fullName = "Bardia Samiee"
 
 [network]
 domain = "parametric-arsenal.cloud"
 magicDnsSuffix = "tailec0014.ts.net"
+dockerPort = 2375
+cidrs = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+githubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 buckets.nixCache = "nix-cache"
 caches.private = { bucket = "nixCache", key = "OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=", priority = 45 }
 caches.numtide = { store = "https://cache.numtide.com", publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=", priority = 50, workstationOnly = true }
@@ -47,7 +56,7 @@ headless = 'entry=$(command -v {setup}) || exit 0; {guard}exec "$entry" headless
 
 [workspace.repositories]
 Parametric_Forge = { owner = "bsamiee", cloud = true, doppler = { project = "parametric-forge", config = "dev_machine" } }
-Rasm = { cloud = true, doppler = { project = "rasm", config = "dev" }, windowsToolchain = true, marketplace = "rasm", sharedPlugins = "plugins/shared" }
+Rasm = { cloud = true, doppler = { project = "rasm", config = "dev" }, marketplace = "rasm", sharedPlugins = "plugins/shared" }
 Rasm-Assets = { project = false }
 mazan-group = {}
 seventhcross = {}
@@ -89,7 +98,6 @@ links = [".claude/CLAUDE.md", ".gemini/AGENTS.md", ".grok/AGENTS.md", ".pi/agent
 cursorPlugins = ".cursor/plugins/local"
 piDir = ".pi/agent"
 grokConfig = ".grok/config.toml"
-grokInstaller = "https://x.ai/cli/unified/install.ps1"
 project.trust_level = "trusted"
 
 [agents.pi]

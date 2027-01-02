@@ -10,7 +10,9 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/cli
 bin=$state/bin
 shims=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims
 export PATH="$bin:$shims:$HOME/.local/bin:$PATH"
-mkdir -p "$bin" "$state/lib/node_modules" "$HOME/.local/bin"
+mkdir -p "$bin" "$HOME/.local/bin"
+rm -rf -- "$state/lib"
+find "$bin" -xtype l -delete
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 elevate=()
@@ -27,14 +29,7 @@ mv "$tmp/apt" "$state/apt"
 # --- [MISE] -----------------------------------------------------------------------------
 
 command -v mise >/dev/null || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
-jq -r --slurpfile pins ../packages/pins.json '
-    (.tools[].mise // empty),
-    (.tools | to_entries[] | select(.value.pin) | $pins[0][.value.pin] as $release
-    | ($release.assets["x86_64-linux"].url // $release.url) as $url
-    | select($url | endswith(".jar") | not)
-    | (if .value.rename then ",rename_exe=\(.key)" elif $url | endswith(".tar.gz") then "" else ",bin=\(.key)" end) as $options
-    | "http:\(.key)[url=\($url)\($options)]@\($release.version)")
-' toolset.json > "$tmp/tools"
+jq -r --arg target x86_64-linux --slurpfile pins ../packages/pins.json -f tools.jq toolset.json > "$tmp/tools"
 fragment=${MISE_CONFIG_DIR:-$config/mise}/conf.d/cli.toml
 mise ls --global --json | jq -r --arg file "$fragment" 'to_entries[] | select(any(.value[]; .source.path == $file)) | .key' > "$tmp/previous"
 touch "$tmp/cli.toml"
@@ -43,13 +38,6 @@ install -Dm644 "$tmp/cli.toml" "$fragment"
 xargs -r -d '\n' mise prune --yes --tools < "$tmp/previous"
 mise reshim
 
-# --- [NPM] ------------------------------------------------------------------------------
-
-npm ls --prefix "$state" --global --depth=0 --json | jq -r --slurpfile manifest toolset.json '
-    ((.dependencies // {}) | keys) - [$manifest[0].tools[].npm // empty | sub("@[^@/]+$"; "")] | .[]
-' | xargs -r -d '\n' npm uninstall --prefix "$state" --global --
-jq -r '.tools[].npm // empty' toolset.json | xargs -r -d '\n' npm install --prefix "$state" --global --
-
 # --- [MCP] ------------------------------------------------------------------------------
 
 cargo install -Zbindeps -Zgit=shallow-deps -Zgitoxide --locked --git "$(jq -r '.tools["mcp-muxer"].git' toolset.json)" --root "$state" mcp-muxer
@@ -57,9 +45,7 @@ google=$state/google
 uv venv --allow-existing --python 3.15 "$google"
 jq -r '.tools.google.requirements[]' toolset.json | xargs uv pip install --upgrade --python "$google/bin/python"
 install -m644 google/{accounts,gateway}.py "$google"
-jq --arg state "${state%/cli}" '
-    {accounts: (.google.accounts | with_entries(select(.value.project) | .value = {services: .value.services, adc: "\($state)/google/\(.key)/adc.json"}))}
-' toolset.json > "$google/settings.json"
+jq --arg state "${state%/cli}" -f google/settings.jq toolset.json > "$google/settings.json"
 printf '#!/bin/sh\nexec "%s/bin/python" "%s/accounts.py" "%s/settings.json" "$@"\n' "$google" "$google" "$google" > "$bin/google"
 chmod +x "$bin/google"
 
@@ -113,11 +99,7 @@ session=$state/session.sh
     OP_SERVICE_ACCOUNT_TOKEN=$(bash -c '. "$1"; printf %s "$OP_SERVICE_ACCOUNT_TOKEN"' bash "$session")
     export OP_SERVICE_ACCOUNT_TOKEN
 }
-jq -r '
-    .vault as $vault | .credentials | del(.OP_SERVICE_ACCOUNT_TOKEN,.GOOGLE_DRIVE_MCP_CLIENT) | to_entries[]
-    | select((.value.session | type) != "string")
-    | "\(.key)=op://\($vault)/\(.value.item // .key)/\(.value.field // "token")"
-' toolset.json > "$state/references.env"
+jq -r -f credentials.jq toolset.json > "$state/references.env"
 op run --env-file "$state/references.env" -- bash -seu -o pipefail -- "$session" "$HOME/.local/bin" "$shims" "$bin" <<'AUTH'
 umask 077
 session=$1

@@ -112,8 +112,8 @@ in
       }:
       let
         inherit (config.local) theme;
-        inherit (theme) roles;
         atuin = lib.getExe config.programs.atuin.package;
+        server = osConfig.services.atuin or { };
         probe = lib.escapeShellArg "${atuin} __internal pty-proxy-active";
         configDir = pkgs.linkFarm "atuin-config" (
           lib.genAttrs' [ "config.toml" "themes/${theme.name}.toml" ] (
@@ -148,124 +148,39 @@ in
           package = pkgFor "atuin";
           daemon.enable = true;
           forceOverwriteSettings = true;
-          settings = {
-            show_whats_new = false;
-            output = {
-              enabled = true;
-              max_disk_usage = "512MiB";
-              command_filter = [
-                "^\\s*(cd\\s+\\S+\\s*(&&|;)\\s*)?(cat|bat|head|tail|nl|less|sed\\s+-[a-zA-Z]*n[a-zA-Z]*)\\s[^;&|\\n]*$"
-              ];
+          settings =
+            theme.render ./atuin.toml
+            // {
+              output = {
+                enabled = true;
+                max_disk_usage = "512MiB";
+                command_filter = [
+                  "^\\s*(cd\\s+\\S+\\s*(&&|;)\\s*)?(cat|bat|head|tail|nl|less|sed\\s+-[a-zA-Z]*n[a-zA-Z]*)\\s[^;&|\\n]*$"
+                ];
+              };
+              search_mode = "daemon-fuzzy";
+              security.sensitive_files =
+                let
+                  inherit (config.home) sessionVariables;
+                  inherit (config.xdg) configHome;
+                in
+                [
+                  "${dirOf config.local.secrets.sessionFile}/**"
+                  "${sessionVariables.MCP_REMOTE_CONFIG_DIR}/**"
+                  config.local.secrets.gamServiceAccount
+                  "${configHome}/doppler/**"
+                  "${configHome}/rclone/**"
+                  "${sessionVariables.DOCKER_CONFIG}/config.json"
+                  "${sessionVariables.GNUPGHOME}/private-keys-v1.d/**"
+                  sessionVariables.AWS_SHARED_CREDENTIALS_FILE
+                  "${sessionVariables.CARGO_HOME}/credentials.toml"
+                  "${sessionVariables.AWS_LOGIN_CACHE_DIRECTORY}/**"
+                ];
+            }
+            // lib.optionalAttrs (server.enable or false) {
+              sync_address = "http://${server.host}:${toString server.port}${server.path}";
             };
-            search_mode = "daemon-fuzzy";
-            search_mode_shell_up_key_binding = "prefix";
-            search = {
-              filters = [
-                "workspace"
-                "directory"
-                "session"
-                "global"
-                "host"
-                "session-preload"
-              ];
-              shells = "all";
-            };
-            enter_accept = true;
-            command_chaining = true;
-            ctrl_n_shortcuts = true;
-            style = "full";
-            inline_height = 50;
-            inline_height_shell_up_key_binding = 15;
-            invert = true;
-            preview.strategy = "fixed";
-            max_preview_height = 6;
-            keymap_mode = "auto";
-            word_jump_mode = "subl";
-            word_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
-            scroll_context_lines = 2;
-            ui.columns = [
-              "exit"
-              "duration"
-              "time"
-              {
-                type = "directory";
-                width = 24;
-              }
-              "command"
-            ];
-            history_filter = [ "^echo wait(ing)?$" ];
-            cwd_filter = [
-              "[/\\\\](?:\\.git|node_modules|target[/\\\\](?:debug|release))(?:[/\\\\]|$)"
-              "/\\.worktrees/"
-            ];
-            history_format = "{time} {directory} ❯ {command}";
-            stats = {
-              common_prefix = [
-                "sudo"
-                "run0"
-                "time"
-                "nohup"
-              ];
-              ignored_commands = [
-                "ls"
-                "cd"
-                "pwd"
-                "exit"
-                "clear"
-                "history"
-              ];
-            };
-            logs = {
-              level = "error";
-              retention = "14d";
-            };
-            theme.name = theme.name;
-            sync_address =
-              let
-                server = osConfig.services.atuin or { };
-              in
-              if server.enable or false then
-                "http://${server.host}:${toString server.port}${server.path}"
-              else
-                config.local.site.network.services.atuin.url;
-            security.sensitive_files =
-              let
-                inherit (config.home) sessionVariables;
-                inherit (config.xdg) configHome;
-              in
-              [
-                "${dirOf config.local.secrets.sessionFile}/**"
-                "${sessionVariables.MCP_REMOTE_CONFIG_DIR}/**"
-                config.local.secrets.gamServiceAccount
-                "${configHome}/doppler/**"
-                "${configHome}/rclone/**"
-                "${sessionVariables.DOCKER_CONFIG}/config.json"
-                "${sessionVariables.GNUPGHOME}/private-keys-v1.d/**"
-                sessionVariables.AWS_SHARED_CREDENTIALS_FILE
-                "${sessionVariables.CARGO_HOME}/credentials.toml"
-                "${sessionVariables.AWS_LOGIN_CACHE_DIRECTORY}/**"
-              ];
-          };
-          themes.${theme.name} = {
-            theme.name = theme.name;
-            colors = theme.hexOf {
-              Base = roles.text.primary;
-              Muted = roles.text.muted;
-              Title = roles.accent.tertiary;
-              Annotation = roles.text.muted;
-              Guidance = roles.accent.primary;
-              Important = roles.accent.secondary;
-              AlertInfo = roles.state.info;
-              AlertWarn = roles.state.warning;
-              AlertError = roles.state.danger;
-              SyntaxCommand = roles.syntax.function;
-              SyntaxFlag = roles.syntax.operator;
-              SyntaxString = roles.syntax.string;
-              SyntaxVariable = roles.syntax.variable;
-              SyntaxOperator = roles.syntax.operator;
-              SyntaxComment = roles.syntax.comment;
-            };
-          };
+          themes.${theme.name} = theme.render ./atuin-theme.toml;
         };
 
         # --- [ACTIVATION]

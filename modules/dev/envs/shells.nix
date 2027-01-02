@@ -784,16 +784,12 @@ in
   config._module.args.setupCheckout =
     {
       flakenv ? true,
-      windows ? false,
       navgan ? null,
     }:
     let
       local = lib.optionalString (navgan != null) ''[ "$entry" -ef ${navgan} ] || '';
     in
-    if windows then
-      ''pwsh -NoProfile -Command "if (Get-Command ${setup} -ErrorAction Ignore) { ${setup} headless }"''
-    else
-      lib.optionalString flakenv "flakenv exec -- "
+    lib.optionalString flakenv "flakenv exec -- "
       + "sh -c "
       + lib.escapeShellArg (lib.replaceStrings [ "{setup}" "{guard}" ] [ setup local ] headless);
 

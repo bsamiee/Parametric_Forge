@@ -1,0 +1,19 @@
+[theme]
+name = "@theme@"
+
+[colors]
+Base = "@text.primary@"
+Muted = "@text.muted@"
+Title = "@accent.tertiary@"
+Annotation = "@text.muted@"
+Guidance = "@accent.primary@"
+Important = "@accent.secondary@"
+AlertInfo = "@state.info@"
+AlertWarn = "@state.warning@"
+AlertError = "@state.danger@"
+SyntaxCommand = "@syntax.function@"
+SyntaxFlag = "@syntax.operator@"
+SyntaxString = "@syntax.string@"
+SyntaxVariable = "@syntax.variable@"
+SyntaxOperator = "@syntax.operator@"
+SyntaxComment = "@syntax.comment@"

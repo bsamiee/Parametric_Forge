@@ -1,0 +1,12 @@
+[
+    {
+        "args": ["init", "powershell", "--print-full-init"],
+        "omit": [],
+        "program": "starship"
+    },
+    {
+        "args": ["init", "powershell"],
+        "omit": ["\\s*try\\s*\\{[^{}]*prepare-search-index[^{}]*\\}\\s*catch\\s*\\{[^{}]*\\}"],
+        "program": "atuin"
+    }
+]

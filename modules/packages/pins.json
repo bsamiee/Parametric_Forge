@@ -119,9 +119,17 @@
                 "hash": "sha256-IVj/wcwxvqvjnFEIjsCHNlUURRwOYxOR+HOHmd55UmE=",
                 "url": "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.200/boat-linux-arm64"
             },
+            "aarch64-windows": {
+                "hash": "sha256-NqCaFzzQaDNzaj6jDlQh9DD/m77VjGampYArVkipG6s=",
+                "url": "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.200/boat-windows-x64.exe"
+            },
             "x86_64-linux": {
                 "hash": "sha256-H/qp0rNhj9uoIivRqS3Nqlulk1glC+1NprMlFSZuQYQ=",
                 "url": "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.200/boat-linux-x64"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-NqCaFzzQaDNzaj6jDlQh9DD/m77VjGampYArVkipG6s=",
+                "url": "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.200/boat-windows-x64.exe"
             }
         },
         "version": "1.0.200"
@@ -204,6 +212,19 @@
         },
         "version": "1.12.3"
     },
+    "cua-driver": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-lcnSjPegrJtgErmUC3VRk4qO+TSr/X9h9Y4V+rH6nbo=",
+                "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.92.2/cua-driver-rs-0.92.2-windows-arm64-cli.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-cPylzQhTE9/GzowunxMPciX9xCmCvRKzKjgZWOp9BOs=",
+                "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.92.2/cua-driver-rs-0.92.2-windows-x86_64-cli.zip"
+            }
+        },
+        "version": "0.92.2"
+    },
     "curl-impersonate": {
         "assets": {
             "aarch64-darwin": {
@@ -214,12 +235,33 @@
                 "hash": "sha256-U5Vr8F5opcK0zb+gtAlz9inTy+8DBCJOFAgQDK/Ysg8=",
                 "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.5.0/curl-impersonate-v2.5.0.aarch64-linux-musl.tar.gz"
             },
+            "aarch64-windows": {
+                "hash": "sha256-XYvLsStUpJKMxS33SEpHPom/c6cQBCAa7TjebcklSUo=",
+                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.5.0/curl-impersonate-v2.5.0.arm64-win32.tar.gz"
+            },
             "x86_64-linux": {
                 "hash": "sha256-3q32gSeiC8J0tCfC85sEeLXKsJUghoo6KECgNEhTKM4=",
                 "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.5.0/curl-impersonate-v2.5.0.x86_64-linux-musl.tar.gz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-7XRipdbtfMakYaouqO05GYmQz8Zlz/gqIndo6ZaePk4=",
+                "url": "https://github.com/lexiforest/curl-impersonate/releases/download/v2.5.0/curl-impersonate-v2.5.0.x86_64-win32.tar.gz"
             }
         },
         "version": "2.5.0"
+    },
+    "czkawka": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-63wgCdLdSc9SAqy9ZTcMrs4KP4GblRXnJ87bHsCI7Ro=",
+                "url": "https://github.com/qarmin/czkawka/releases/download/12.0.2/windows_czkawka_cli.exe"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-63wgCdLdSc9SAqy9ZTcMrs4KP4GblRXnJ87bHsCI7Ro=",
+                "url": "https://github.com/qarmin/czkawka/releases/download/12.0.2/windows_czkawka_cli.exe"
+            }
+        },
+        "version": "12.0.2"
     },
     "dataflow-errorprone": {
         "hash": "sha256-oeBqCZaWvpTbEShUNyw2X2jQKXzm845AIRlz/nqcQZI=",
@@ -315,9 +357,17 @@
                 "hash": "sha512-2Fv+XNiUQ0oV9eeuCPrJkzCBM4Ifcqd6e3tAyIEPVVGuQk6gT5m+jOYy64zhWnRMAa4CYThP/mNzLOTftW7tzg==",
                 "url": "https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26631.101/dotnet-sdk-12.0.100-alpha.1.26631.101-linux-arm64.tar.gz"
             },
+            "aarch64-windows": {
+                "hash": "sha512-mWJkw33ECTktxLbP/lSK+sgVZbA3lgl3gktBpxi0qmX8M1cuDPi2OoRGv+Kla8j5qeYKQY4qw7N+JVxI3YLS9Q==",
+                "url": "https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26631.101/dotnet-sdk-12.0.100-alpha.1.26631.101-win-arm64.zip"
+            },
             "x86_64-linux": {
                 "hash": "sha512-LUgniCrnmz1qXArtRX4RnlBearkeqD+vnvHn6bM61dqYu7wiz2F+Q4I6CEziQ5WetkjWq2nE5xk7tQ6jAQDhNw==",
                 "url": "https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26631.101/dotnet-sdk-12.0.100-alpha.1.26631.101-linux-x64.tar.gz"
+            },
+            "x86_64-windows": {
+                "hash": "sha512-SoNuebU4HKCEpkq8WcLiBuyd/rkVctybVK+SK5+3vSqWUmu/WW3sjwGdetj1N8FbuRx9EFLN7MaHH+UX7RjI/A==",
+                "url": "https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26631.101/dotnet-sdk-12.0.100-alpha.1.26631.101-win-x64.zip"
             }
         },
         "version": "12.0.100-alpha.1.26631.101"
@@ -439,6 +489,19 @@
         "url": "https://Adobe.gallerycdn.vsassets.io/extensions/adobe/extendscript-debug/2.1.0/1754686744951/Microsoft.VisualStudio.Services.VSIXPackage",
         "version": "2.1.0"
     },
+    "ffmpeg": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-+ag76Pl7iYmiI6FeSvI0rM0IQrrPfBJq9aOq51l4Xkg=",
+                "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-+ag76Pl7iYmiI6FeSvI0rM0IQrrPfBJq9aOq51l4Xkg=",
+                "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip"
+            }
+        },
+        "version": "9.1"
+    },
     "fontc": {
         "assets": {
             "aarch64-darwin": {
@@ -479,12 +542,25 @@
                 "hash": "sha256-2FYEM8iw9RlePk0r/9+1wxTpcg8HU7bM6yTewC4vf4Q=",
                 "url": "https://github.com/GAM-team/GAM/releases/download/v7.57.03/gam-7.57.03-linux-arm64-glibc2.43.tar.xz"
             },
+            "aarch64-windows": {
+                "hash": "sha256-4vs2x6G7t5bYDOB29bGEDVisk9XHVvkJEVaYrhx1DHo=",
+                "url": "https://github.com/GAM-team/GAM/releases/download/v7.57.03/gam-7.57.03-windows-arm64.zip"
+            },
             "x86_64-linux": {
                 "hash": "sha256-m6NYb+Wx559OXmEby9Sc3mj2NipDByR1vnC8Up9cLbI=",
                 "url": "https://github.com/GAM-team/GAM/releases/download/v7.57.03/gam-7.57.03-linux-x86_64-glibc2.43.tar.xz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-RsOmYPFIlAPk3VmJUjnOcH/PywndWNC7nU39Zi0Q55Q=",
+                "url": "https://github.com/GAM-team/GAM/releases/download/v7.57.03/gam-7.57.03-windows-x86_64.zip"
             }
         },
         "version": "7.57.03"
+    },
+    "geist": {
+        "hash": "sha256-0dAET0RTQuJX6DaJIH04wOuwJ5BrN/NT0x/7dzrxMjI=",
+        "url": "https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip",
+        "version": "1.10.0"
     },
     "gemini-api": {
         "assets": {
@@ -496,12 +572,33 @@
                 "hash": "sha256-TGDsSg/dOkJNg4FrdRa13XfHLG4zdK3apxEQWMQeN/M=",
                 "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.8.0/gemini-api_Linux_arm64.tar.gz"
             },
+            "aarch64-windows": {
+                "hash": "sha256-gYHpzGpl2Ytc8LpPKObRraZWDu1WfWCIiEQL9QrpXek=",
+                "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.8.0/gemini-api_Windows_arm64.zip"
+            },
             "x86_64-linux": {
                 "hash": "sha256-oW1vDONUr7gVB6B0ovGENPq5aAo0i5oGeuSLdxBIEW4=",
                 "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.8.0/gemini-api_Linux_x86_64.tar.gz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-u2/4DCi0efYjKJ6zyCMjMUmW5S7SfRsvnZuwtS0Y5vU=",
+                "url": "https://github.com/google-gemini/gemini-api-cli/releases/download/v0.8.0/gemini-api_Windows_x86_64.zip"
             }
         },
         "version": "0.8.0"
+    },
+    "google-cloud-cli": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-W+fCPWVU6C6yVE4ZdgJDsYBe38rbvYeL2pWMClcbHhw=",
+                "url": "https://storage.googleapis.com/cloud-sdk-release/google-cloud-sdk-596.0.2-windows-x86_64-bundled-python.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-W+fCPWVU6C6yVE4ZdgJDsYBe38rbvYeL2pWMClcbHhw=",
+                "url": "https://storage.googleapis.com/cloud-sdk-release/google-cloud-sdk-596.0.2-windows-x86_64-bundled-python.zip"
+            }
+        },
+        "version": "596.0.2"
     },
     "grafana-plugin-jaeger": {
         "assets": {
@@ -541,9 +638,17 @@
                 "hash": "sha256-Ao1O2eEhmopAznOsUOTRRfs3+Komfcsh93W5eHNTCTQ=",
                 "url": "https://github.com/higgsfield-ai/cli/releases/download/v1.2.5/hf_1.2.5_linux_arm64.tar.gz"
             },
+            "aarch64-windows": {
+                "hash": "sha256-FJMv7SbsE4iuK9o3wZLN6O8pgU9zgLsgt1rngD4PAOA=",
+                "url": "https://github.com/higgsfield-ai/cli/releases/download/v1.2.5/hf_1.2.5_windows_arm64.tar.gz"
+            },
             "x86_64-linux": {
                 "hash": "sha256-28XYAUOZcgBd5KTzGtAbmZGyKqCRHIF44ovqLieiJ8Q=",
                 "url": "https://github.com/higgsfield-ai/cli/releases/download/v1.2.5/hf_1.2.5_linux_amd64.tar.gz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-ir5MRa5bMGdHpea8ENSG6sZ2DXpr7R1QPMfmhD520sc=",
+                "url": "https://github.com/higgsfield-ai/cli/releases/download/v1.2.5/hf_1.2.5_windows_amd64.tar.gz"
             }
         },
         "version": "1.2.5"
@@ -575,9 +680,17 @@
                 "hash": "sha256-tyf+rrnkLrQTHu5XutI/rppeSLPADLPySI6WPgW2bkg=",
                 "url": "https://github.com/hostinger/api-cli/releases/download/v11.1.1/hostinger-11.1.1-linux-arm64.tar.gz"
             },
+            "aarch64-windows": {
+                "hash": "sha256-shrAKM6GQxO6/iMgYypMhoCtc2G+fmBK3VeFwjzN/hQ=",
+                "url": "https://github.com/hostinger/api-cli/releases/download/v11.1.1/hostinger-11.1.1-windows-arm64.tar.gz"
+            },
             "x86_64-linux": {
                 "hash": "sha256-JadH4TGd57AwsaVh01hDrvCfM/aWyfBwbqlVqGr8kpc=",
                 "url": "https://github.com/hostinger/api-cli/releases/download/v11.1.1/hostinger-11.1.1-linux-amd64.tar.gz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-fR25iW2vAt4AedwCCsgs7iPLYKcl93o+6IrS8d+r5Yg=",
+                "url": "https://github.com/hostinger/api-cli/releases/download/v11.1.1/hostinger-11.1.1-windows-amd64.tar.gz"
             }
         },
         "version": "11.1.1"
@@ -603,6 +716,19 @@
         "hash": "sha256-XEyljhzie89/wbO3Ov35fkCnEyZH5Z9dhXfE0GBWY8Q=",
         "url": "https://api.nuget.org/v3-flatcontainer/ilspycmd.any/11.3.0.10298/ilspycmd.any.11.3.0.10298.nupkg",
         "version": "11.3.0.10298"
+    },
+    "imagemagick": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-1XJXaJ+r1AvrcidUATEIW7QVAfpJ6OP9jvExC8fZ4qg=",
+                "url": "https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-39/ImageMagick-7.1.2-39-portable-Q16-HDRI-arm64.7z"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-W3GQNxysV9dnC6s5srezRhSekY6GRiUZ/MDx4fkXqJU=",
+                "url": "https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-39/ImageMagick-7.1.2-39-portable-Q16-HDRI-x64.7z"
+            }
+        },
+        "version": "7.1.2-39"
     },
     "jscpd": {
         "assets": {
@@ -649,9 +775,17 @@
     },
     "llvm-mingw": {
         "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-Ip5+46dsGooYFGkVCLvRZxl2Ji97Y7nCYK6sO60Ee8Y=",
+                "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-aarch64.zip"
+            },
             "x86_64-linux": {
                 "hash": "sha256-f06UxMOiJkTVXRYcFcPAy0quI3OoOvh+Rgu4wK9wWL4=",
                 "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-OoqZpTuiP0jo+cQSFOMXCpeusbC32d0utOLFFGaaJ5c=",
+                "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip"
             }
         },
         "version": "20261215"
@@ -665,6 +799,19 @@
         },
         "version": "0.12.3"
     },
+    "mise": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-3sXlhniabE2egBWaLCw2Ni0zW9zg0BPHALRf6MOY0aw=",
+                "url": "https://github.com/jdx/mise/releases/download/v2027.1.1/mise-v2027.1.1-windows-arm64.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-jSgVl16uoD35rb6Fb2nlw7fhMWTq85O4I8jdea7yfkQ=",
+                "url": "https://github.com/jdx/mise/releases/download/v2027.1.1/mise-v2027.1.1-windows-x64.zip"
+            }
+        },
+        "version": "2027.1.1"
+    },
     "mq": {
         "assets": {
             "aarch64-darwin": {
@@ -675,12 +822,33 @@
                 "hash": "sha256-/AMH+J4UhwR4SuIOd4ExFAZNJtAmUSAkyxwPT6xlUPQ=",
                 "url": "https://github.com/harehare/mq/releases/download/v0.12.0/mq-aarch64-unknown-linux-musl"
             },
+            "aarch64-windows": {
+                "hash": "sha256-BaMBUbluIQu13mYfnjKV8150MQqjwIzeSEbT6RkYRGA=",
+                "url": "https://github.com/harehare/mq/releases/download/v0.12.0/mq-aarch64-pc-windows-msvc.exe"
+            },
             "x86_64-linux": {
                 "hash": "sha256-OR6lAswMuVNTAQkQ6pGyGe1cVw6AOYFjVgTHw3L/XgU=",
                 "url": "https://github.com/harehare/mq/releases/download/v0.12.0/mq-x86_64-unknown-linux-musl"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-zLahU8XMH91Zf260fgmI3PDea1RGyRs3v4eTCxZaGHQ=",
+                "url": "https://github.com/harehare/mq/releases/download/v0.12.0/mq-x86_64-pc-windows-msvc.exe"
             }
         },
         "version": "0.12.0"
+    },
+    "mutool": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-E0dqU+hPVSeYMVistkQseFOzzcAi87JIgHgNz7ofzJk=",
+                "url": "https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/1.28.5/mupdf-1.28.5-windows.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-E0dqU+hPVSeYMVistkQseFOzzcAi87JIgHgNz7ofzJk=",
+                "url": "https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/1.28.5/mupdf-1.28.5-windows.zip"
+            }
+        },
+        "version": "1.28.5"
     },
     "nodejs-standalone": {
         "assets": {
@@ -691,10 +859,46 @@
         },
         "version": "27.0.0-alpha.0.5.0"
     },
+    "noto-naskh-arabic": {
+        "hash": "sha256-bAUKub0IfWm3M8UFp1duYMUowvM817kQBaW9faRRQDI=",
+        "url": "https://github.com/notofonts/arabic/releases/download/NotoNaskhArabic-v2.021/NotoNaskhArabic-v2.021.zip",
+        "version": "2.021"
+    },
+    "noto-sans-arabic": {
+        "hash": "sha256-EwGs6uqExQHPLm3PsxguIyjI6uVyWBf8sjlnK9pxVPE=",
+        "url": "https://github.com/notofonts/arabic/releases/download/NotoSansArabic-v2.013/NotoSansArabic-v2.013.zip",
+        "version": "2.013"
+    },
     "nullaway": {
         "hash": "sha256-mMLv/8aJ/mBhti2lOQ9rvVPd2IRFsi1G6JRmZWaQRO0=",
         "url": "https://maven-central.storage-download.googleapis.com/maven2/com/uber/nullaway/nullaway/0.14.4/nullaway-0.14.4.jar",
         "version": "0.14.4"
+    },
+    "officecli": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-5pvDPc/6XwrFNj9LleR1G9x3fohneCk5RokTq52yg9A=",
+                "url": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.169/officecli-win-arm64.exe"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-psC/hFsOMyiz1gKQYk0wCEzXbx7arSoZ23Iqzd+CCTY=",
+                "url": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.169/officecli-win-x64.exe"
+            }
+        },
+        "version": "1.0.169"
+    },
+    "onepassword-cli": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-zencMeXwgHsRkLhS9sOoKFbS/bxDljdEDcSIPIpZiqM=",
+                "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/op_windows_amd64_v2.44.0.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-zencMeXwgHsRkLhS9sOoKFbS/bxDljdEDcSIPIpZiqM=",
+                "url": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/op_windows_amd64_v2.44.0.zip"
+            }
+        },
+        "version": "2.44.0"
     },
     "openstudio": {
         "assets": {
@@ -732,12 +936,33 @@
                 "hash": "sha256-nTKkTaw1V9kdqWYMaxpD62y4KM1IigbF0kdFF74uzMg=",
                 "url": "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-arm64.tar.gz"
             },
+            "aarch64-windows": {
+                "hash": "sha256-4qTvkHWZMrV09OSvz2JLf4ubFMu6h0ToYmapCW01Ekc=",
+                "url": "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip"
+            },
             "x86_64-linux": {
                 "hash": "sha256-GniebScIBZn/NEFwAH5n0j3m5+krypi9KQuGnTJTifs=",
                 "url": "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-amd64.tar.gz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-4qTvkHWZMrV09OSvz2JLf4ubFMu6h0ToYmapCW01Ekc=",
+                "url": "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip"
             }
         },
         "version": "3.15"
+    },
+    "pdfcpu": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-+vbFHW9U2WqMGtW+7gIUNGC4rpe9ljDLqxolOtqkNVg=",
+                "url": "https://github.com/pdfcpu/pdfcpu/releases/download/v0.16.4/pdfcpu_0.16.4_Windows_x86_64.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-+vbFHW9U2WqMGtW+7gIUNGC4rpe9ljDLqxolOtqkNVg=",
+                "url": "https://github.com/pdfcpu/pdfcpu/releases/download/v0.16.4/pdfcpu_0.16.4_Windows_x86_64.zip"
+            }
+        },
+        "version": "0.16.4"
     },
     "pdfm-mcp": {
         "assets": {
@@ -809,6 +1034,19 @@
         },
         "version": "12.30.1"
     },
+    "powershell": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-sHF5ElR9XsfBzwKrYVQ/4QNKxtHpGku6ltMXyrW5/kI=",
+                "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-arm64.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-j0w4eMjamlpZnCMpT9WFqzxCaaTsFAzxi3kEzcoTKkg=",
+                "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip"
+            }
+        },
+        "version": "7.7.1"
+    },
     "pulumi": {
         "assets": {
             "aarch64-darwin": {
@@ -825,6 +1063,19 @@
             }
         },
         "version": "3.283.0"
+    },
+    "qpdf": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-g1K6e2dp/96tuHULMtfkpAADqS9NiN+ZWk2Kr5KTfKA=",
+                "url": "https://github.com/qpdf/qpdf/releases/download/v12.4.4/qpdf-12.4.4-msvc-arm64.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-GSP/KIh3rz7Wfc88+i7xfuu357Iw9ndb7rKqhdvWza0=",
+                "url": "https://github.com/qpdf/qpdf/releases/download/v12.4.4/qpdf-12.4.4-msvc64.zip"
+            }
+        },
+        "version": "12.4.4"
     },
     "qwen4-35b-a3b": {
         "hash": "sha256-2zzO9ydJMnK9M4yoej4YbKr1/kQhGN4cVh9+B6wVpw4=",
@@ -847,6 +1098,19 @@
             }
         },
         "version": "1.77.0-beta.10947.8c7410122"
+    },
+    "resvg": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-eIFJJ5gkEidODyY2einH5yXN8sjH2mffuWm8gggXKkE=",
+                "url": "https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-win-aarch64.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-qM9p7mRSFB0QFNskdN4nvcvMfCw/CYXDAAYoK85YB2I=",
+                "url": "https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-win-x86_64.zip"
+            }
+        },
+        "version": "0.51.0"
     },
     "rhino-daily": {
         "hash": "sha256-T0CTnqSZBBBspLvFeVBKFxiB0oMv8EwTFKILpD3sHSo=",
@@ -920,10 +1184,10 @@
         },
         "version": "0.17.8"
     },
-    "scoop-installer": {
-        "hash": "sha256-TS4J3cbeulJo3IEl9SNMFjJ8w/ObEEFy6R/jg4rJxjk=",
-        "url": "https://raw.githubusercontent.com/ScoopInstaller/Install/e983215f03f87e63e341337fe106fb5fc9c35bd1/install.ps1",
-        "version": "e983215f03f87e63e341337fe106fb5fc9c35bd1"
+    "scheherazade": {
+        "hash": "sha256-SceJwhMFvtE9kNdQCHe1DWLbHo5Nb3cVF45VYxndvak=",
+        "url": "https://github.com/silnrsi/font-scheherazade/releases/download/v4.500/ScheherazadeNew-4.500.zip",
+        "version": "4.500"
     },
     "single-file-cli": {
         "assets": {
@@ -935,9 +1199,17 @@
                 "hash": "sha256-/ynAmDM0a2gLGmUklsmMfS7amtju53PdRviuFvJVuns=",
                 "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.39.0/single-file-aarch64-linux"
             },
+            "aarch64-windows": {
+                "hash": "sha256-dgVI6Iu6MYFSMPPiBWNkAY+LvFMak2ZeU1Duywg2EAM=",
+                "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.39.0/single-file.exe"
+            },
             "x86_64-linux": {
                 "hash": "sha256-rPuCot6x6SVjXM+tmprNRUEsRQwpkxIZI7n0lA1O9Aw=",
                 "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.39.0/single-file-x86_64-linux"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-dgVI6Iu6MYFSMPPiBWNkAY+LvFMak2ZeU1Duywg2EAM=",
+                "url": "https://github.com/gildas-lormeau/single-file-cli/releases/download/v2.39.0/single-file.exe"
             }
         },
         "version": "2.39.0"
@@ -1015,6 +1287,11 @@
         },
         "version": "6.5.x-DEVELOPMENT-SNAPSHOT-2026-12-11-a"
     },
+    "symbols": {
+        "hash": "sha256-/co2glNPb2XhzLI0WwNizPZ9m47KfIAlMwlG6T4kc7w=",
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.zip",
+        "version": "3.5.1"
+    },
     "t3code": {
         "assets": {
             "aarch64-darwin": {
@@ -1059,9 +1336,17 @@
                 "hash": "sha256-kVHpWDZxtBRayQx85594FONiJKu5DbAs0kfSNlQYEjM=",
                 "url": "https://github.com/jaxxstorm/tscli/releases/download/v0.12.0/tscli_0.12.0_linux_arm64.tar.gz"
             },
+            "aarch64-windows": {
+                "hash": "sha256-yQAdliz+jFWMIaIsvpPY0DQE3VTaA9PpQkdnPGR1vDc=",
+                "url": "https://github.com/jaxxstorm/tscli/releases/download/v0.12.0/tscli_0.12.0_windows_arm64.zip"
+            },
             "x86_64-linux": {
                 "hash": "sha256-8v5N8OFPClwIq0GX9roB5SOrqM1a/+YsPQvA2FGNH1Y=",
                 "url": "https://github.com/jaxxstorm/tscli/releases/download/v0.12.0/tscli_0.12.0_linux_amd64.tar.gz"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-Im5949agLD9R2aFoHvBhxVrOG0cU+lI4Y6IEYGDe+yk=",
+                "url": "https://github.com/jaxxstorm/tscli/releases/download/v0.12.0/tscli_0.12.0_windows_amd64.zip"
             }
         },
         "version": "0.12.0"
@@ -1113,6 +1398,19 @@
         "hash": "sha256-DlnBQim+lbaFOYBageghXGKndYvSjwvSoUTJEOzBooo=",
         "url": "https://artifactory.openpreservation.org/artifactory/vera-dev/org/verapdf/apps/cli/1.31.270/cli-1.31.270.jar",
         "version": "1.31.270"
+    },
+    "vips": {
+        "assets": {
+            "aarch64-windows": {
+                "hash": "sha256-J29cqJOVz9FYoUY/JhcjC2cZS4LvL4AOte7Jeux655E=",
+                "url": "https://github.com/libvips/build-win64-mxe/releases/download/v8.19.0/vips-dev-arm64-all-8.19.0.zip"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-k+w2DtAlNA/FB3Khz3CHE8Ky8AMfeaqlaIcHPsnKSek=",
+                "url": "https://github.com/libvips/build-win64-mxe/releases/download/v8.19.0/vips-dev-x64-all-8.19.0.zip"
+            }
+        },
+        "version": "8.19.0"
     },
     "vl-convert": {
         "assets": {

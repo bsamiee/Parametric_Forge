@@ -1,0 +1,40 @@
+command_chaining = true
+ctrl_n_shortcuts = true
+cwd_filter = ['[/\\](?:\.git|node_modules|target[/\\](?:debug|release))(?:[/\\]|$)', '/\.worktrees/']
+enter_accept = true
+history_filter = ["^echo wait(ing)?$"]
+history_format = "{time} {directory} ❯ {command}"
+inline_height = 50
+inline_height_shell_up_key_binding = 15
+invert = true
+keymap_mode = "auto"
+max_preview_height = 6
+scroll_context_lines = 2
+search_mode = "fuzzy"
+search_mode_shell_up_key_binding = "prefix"
+show_whats_new = false
+style = "full"
+sync_address = "https://atuin.@domain@"
+word_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+word_jump_mode = "subl"
+
+[logs]
+level = "error"
+retention = "14d"
+
+[preview]
+strategy = "fixed"
+
+[search]
+filters = ["workspace", "directory", "session", "global", "host", "session-preload"]
+shells = "all"
+
+[stats]
+common_prefix = ["sudo", "run0", "time", "nohup"]
+ignored_commands = ["ls", "cd", "pwd", "exit", "clear", "history"]
+
+[theme]
+name = "@theme@"
+
+[ui]
+columns = ["exit", "duration", "time", { type = "directory", width = 24 }, "command"]

@@ -8,10 +8,6 @@ let
 in
 {
 
-  # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
-
-  _module.args = { inherit tailnetPolicy tailscaledEnv; };
-
   # --- [SYSTEM_POLICY] ------------------------------------------------------------------
 
   local.applications.tailscale.defaults = tailnetPolicy // {

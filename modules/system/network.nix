@@ -75,10 +75,7 @@ in
     };
     tailnet = {
       magicDnsSuffix = option types.str site.network.magicDnsSuffix;
-      cidrs = option (types.listOf types.str) [
-        "100.64.0.0/10"
-        "fd7a:115c:a1e0::/48"
-      ];
+      cidrs = option (types.listOf types.str) site.network.cidrs;
       serverTags = option (types.listOf types.str) [ "tag:server" ];
       services = mkDerived (types.lazyAttrsOf types.raw) (
         lib.genAttrs (lib.concatMap (machine: lib.attrNames machine.tailscaleServices) (
@@ -86,7 +83,7 @@ in
         )) (address network.tailnet.magicDnsSuffix)
       );
       peerRelayPort = option types.port 40000;
-      dockerPort = option types.port 2375;
+      dockerPort = option types.port site.network.dockerPort;
     };
     caches = mkOption {
       type = types.lazyAttrsOf (

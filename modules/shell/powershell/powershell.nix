@@ -7,57 +7,17 @@
       ...
     }:
     let
-      inherit (config.local.powershell) inits;
+      inits = lib.importJSON ./inits.json;
     in
     {
 
-      # --- [OPTIONS] --------------------------------------------------------------------
-
-      options.local.powershell.inits = lib.mkOption {
-        type = lib.types.listOf (
-          lib.types.submodule {
-            options = {
-              program = lib.mkOption { type = lib.types.str; };
-              args = lib.mkOption { type = lib.types.listOf lib.types.str; };
-              omit = lib.mkOption {
-                type = lib.types.listOf lib.types.str;
-                default = [ ];
-                description = "Regular expressions, read alike by Perl and .NET, matching blocks of the program's output that the profile leaves out.";
-              };
-            };
-          }
-        );
-        description = "Init commands in profile load order, rendered into one init.ps1 beside the profile.";
-      };
-
-      # --- [DEFINITIONS] ----------------------------------------------------------------
-
-      config.local.powershell.inits = [
-        {
-          program = "starship";
-          args = [
-            "init"
-            "powershell"
-            "--print-full-init"
-          ];
-        }
-        {
-          program = "atuin";
-          args = [
-            "init"
-            "powershell"
-          ];
-          omit = [ ''\s*try\s*\{[^{}]*prepare-search-index[^{}]*\}\s*catch\s*\{[^{}]*\}'' ];
-        }
-      ];
-
       # --- [SESSION_VARIABLES] ----------------------------------------------------------
 
-      config.home.sessionVariables.POWERSHELL_UPDATECHECK = "Off";
+      home.sessionVariables.POWERSHELL_UPDATECHECK = "Off";
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
-      config.xdg.configFile = {
+      xdg.configFile = {
         "powershell/profile.ps1".source = ./profile.ps1;
         "powershell/init.ps1".source = pkgs.runCommandLocal "init.ps1" { } ''
           {

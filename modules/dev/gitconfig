@@ -1,0 +1,75 @@
+[branch]
+    sort = "-committerdate"
+
+[column]
+    ui = "auto"
+
+[commit]
+    verbose = true
+
+[commitGraph]
+    changedPaths = true
+
+[diff]
+    algorithm = "histogram"
+    colorMoved = "default"
+    mnemonicPrefix = true
+    submodule = "log"
+
+[feature]
+    experimental = true
+    manyFiles = true
+
+[fetch]
+    followRemoteHEAD = "always"
+    parallel = 0
+    prune = true
+
+[init]
+    defaultBranch = "main"
+    defaultRefFormat = "files"
+
+[lfs]
+    setlockablereadonly = false
+
+[lfs "ssh"]
+    automultiplex = false
+
+[log]
+    date = "iso"
+
+[maintenance]
+    strategy = "geometric"
+
+[merge]
+    ff = false
+
+[pull]
+    ff = true
+
+[push]
+    autoSetupRemote = true
+    default = "current"
+    followTags = true
+
+[rebase]
+    autoSquash = true
+    autoStash = true
+    missingCommitsCheck = "warn"
+    updateRefs = true
+
+[rerere]
+    autoUpdate = true
+    enabled = true
+
+[status]
+    branch = true
+
+[submodule]
+    fetchJobs = 0
+
+[tag]
+    sort = "version:refname"
+
+[transfer]
+    bundleURI = true

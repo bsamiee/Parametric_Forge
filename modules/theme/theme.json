@@ -1,0 +1,204 @@
+{
+    "name": "dracula",
+    "polarity": "dark",
+    "palette": {
+        "background": "#15131F",
+        "surface": "#1F1D2E",
+        "current_line": "#2A2839",
+        "selection": "#45425E",
+        "foreground": "#F8F8F2",
+        "subtle": "#9EA0BC",
+        "comment": "#958DC4",
+        "purple": "#9580FF",
+        "cyan": "#80FFEA",
+        "green": "#8AFF80",
+        "yellow": "#F0F05A",
+        "amber": "#F3AE51",
+        "orange": "#FF9E4A",
+        "red": "#FF5C72",
+        "magenta": "#FF79C6",
+        "pink": "#E98FBE",
+        "blue": "#5AB4FF"
+    },
+    "ansi": {
+        "normal": {
+            "black": "background",
+            "red": "red",
+            "green": "green",
+            "yellow": "yellow",
+            "blue": "blue",
+            "magenta": "magenta",
+            "cyan": "cyan",
+            "white": "foreground"
+        },
+        "bright": {
+            "black": "comment",
+            "red": "#FF7D89",
+            "green": "#A4FF9B",
+            "yellow": "#FFFF80",
+            "blue": "#7EC3FF",
+            "magenta": "#FF93CE",
+            "cyan": "#9FFFEE",
+            "white": "#FFFFFF"
+        }
+    },
+    "roles": {
+        "surface": {
+            "base": "background",
+            "surface": "surface",
+            "raised": "current_line",
+            "overlay": "#37364D",
+            "selected": "selection"
+        },
+        "text": {
+            "primary": "foreground",
+            "subtle": "subtle",
+            "muted": "comment",
+            "inverse": "background"
+        },
+        "accent": {
+            "primary": "cyan",
+            "secondary": "magenta",
+            "tertiary": "pink",
+            "structural": "purple"
+        },
+        "state": {
+            "success": "green",
+            "warning": "amber",
+            "attention": "orange",
+            "danger": "red",
+            "info": "blue"
+        },
+        "focus": {
+            "active": "cyan",
+            "inactive": "subtle"
+        },
+        "syntax": {
+            "comment": "comment",
+            "string": "yellow",
+            "escape": "orange",
+            "number": "purple",
+            "constant": "purple",
+            "keyword": "pink",
+            "operator": "subtle",
+            "punctuation": "subtle",
+            "function": "green",
+            "type": "cyan",
+            "variable": "blue",
+            "attribute": "magenta",
+            "tag": "magenta",
+            "heading": "purple",
+            "bold": "orange",
+            "italic": "yellow",
+            "link": "blue",
+            "inserted": "green",
+            "deleted": "red",
+            "invalid": "red"
+        },
+        "diff": {
+            "add": "#122A18",
+            "addEmph": "#213926",
+            "del": "#3B1818",
+            "delEmph": "#4C2726"
+        },
+        "ui": {
+            "border": "subtle",
+            "match": "#5A4E1E"
+        },
+        "git": {
+            "added": {
+                "color": "green",
+                "ascii": "[+]"
+            },
+            "staged": {
+                "color": "green",
+                "ascii": "[*]"
+            },
+            "modified": {
+                "color": "blue",
+                "ascii": "[~]"
+            },
+            "deleted": {
+                "color": "red",
+                "ascii": "[-]"
+            },
+            "untracked": {
+                "color": "green",
+                "ascii": "[?]"
+            },
+            "renamed": {
+                "color": "purple",
+                "ascii": "[>]"
+            },
+            "typechange": {
+                "color": "blue",
+                "ascii": "[~]"
+            },
+            "conflict": {
+                "color": "magenta",
+                "ascii": "[!]"
+            },
+            "ahead": {
+                "color": "cyan",
+                "ascii": "[^]"
+            },
+            "behind": {
+                "color": "cyan",
+                "ascii": "[v]"
+            },
+            "diverged": {
+                "color": "cyan",
+                "ascii": "[%]"
+            },
+            "stashed": {
+                "color": "comment",
+                "ascii": "[$]"
+            },
+            "clean": {
+                "color": "green",
+                "ascii": "[=]"
+            }
+        }
+    },
+    "fonts": {
+        "terminal": {
+            "size": 13.0,
+            "leading": 0.95
+        },
+        "chain": {
+            "mono": {
+                "name": "Geist Mono",
+                "natural": 1.3,
+                "release": "geist",
+                "pattern": "GeistMono(-Italic)?\\[wght\\]"
+            },
+            "symbols": {
+                "name": "Symbols Nerd Font Mono",
+                "release": "symbols",
+                "pattern": "SymbolsNerdFontMono-Regular"
+            },
+            "scheherazade": {
+                "name": "Scheherazade New",
+                "release": "scheherazade",
+                "pattern": "ScheherazadeNew-\\w+"
+            },
+            "naskh": {
+                "name": "Noto Naskh Arabic",
+                "release": "noto-naskh-arabic",
+                "pattern": "NotoNaskhArabic\\[wght\\]"
+            }
+        },
+        "text": {
+            "sans": {
+                "name": "Geist",
+                "release": "geist",
+                "pattern": "Geist(-Italic)?\\[wght\\]"
+            },
+            "arabic": {
+                "name": "Noto Sans Arabic",
+                "release": "noto-sans-arabic",
+                "pattern": "NotoSansArabic\\[wdth,wght\\]"
+            }
+        }
+    }
+}

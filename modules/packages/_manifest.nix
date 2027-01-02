@@ -6,6 +6,14 @@ let
 
   platforms = lib.genAttrs systems lib.systems.elaborate;
   targets = rec {
+    windows = {
+      aarch64-windows = "arm64";
+      x86_64-windows = "x64";
+    };
+    windowsGo = windows // {
+      x86_64-windows = "amd64";
+    };
+    windowsCpu = lib.mapAttrs (system: _: lib.removeSuffix "-windows" system) windows;
     rustGnu = lib.mapAttrs (_: platform: platform.rust.cargoShortTarget) platforms;
     rust = lib.mapAttrs (_: lib.replaceStrings [ "-gnu" ] [ "-musl" ]) rustGnu;
     go = lib.mapAttrs (_: { go, ... }: "${go.GOOS}_${go.GOARCH}") platforms;
@@ -328,7 +336,7 @@ let
           semverSort = true;
           verifyAssets = true;
           assetUrl = "https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v{ver}/boat-{plat}";
-          platforms = targets.node;
+          platforms = targets.node // lib.mapAttrs (_: _: "windows-x64.exe") targets.windows;
         };
       };
       bottom = {
@@ -397,6 +405,8 @@ let
           asset = "curl-impersonate-v{ver}.{plat}.tar.gz";
           platforms = {
             aarch64-darwin = "arm64-macos";
+            aarch64-windows = "arm64-win32";
+            x86_64-windows = "x86_64-win32";
             x86_64-linux = "x86_64-linux-musl";
             aarch64-linux = "aarch64-linux-musl";
           };
@@ -529,6 +539,10 @@ let
         description = "Google Workspace administration command-line client";
         source = {
           repo = "GAM-team/GAM";
+          bundles = {
+            aarch64-windows = "gam-{ver}-windows-arm64.zip";
+            x86_64-windows = "gam-{ver}-windows-x86_64.zip";
+          };
           unpack = true;
           platforms = {
             aarch64-darwin = "-macos([0-9.]+)-arm64\\.tar\\.xz$";
@@ -543,6 +557,10 @@ let
         source = {
           repo = "google-gemini/gemini-api-cli";
           asset = "gemini-api_{plat}.tar.gz";
+          bundles = {
+            aarch64-windows = "gemini-api_Windows_arm64.zip";
+            x86_64-windows = "gemini-api_Windows_x86_64.zip";
+          };
           platforms = {
             aarch64-darwin = "Darwin_arm64";
             x86_64-linux = "Linux_x86_64";
@@ -557,7 +575,7 @@ let
         source = {
           repo = "higgsfield-ai/cli";
           asset = "hf_{ver}_{plat}.tar.gz";
-          platforms = targets.go;
+          platforms = targets.go // lib.mapAttrs (_: arch: "windows_${arch}") targets.windowsGo;
         };
       };
       hk = {
@@ -577,7 +595,7 @@ let
         source = {
           repo = "hostinger/api-cli";
           asset = "hostinger-{ver}-{plat}.tar.gz";
-          platforms = targets.goDash;
+          platforms = targets.goDash // lib.mapAttrs (_: arch: "windows-${arch}") targets.windowsGo;
         };
       };
       ifcconvert = {
@@ -619,6 +637,7 @@ let
           tagRegex = "^[0-9]{8}$";
           asset = "llvm-mingw-{ver}-ucrt-{plat}.tar.xz";
           platforms.x86_64-linux = "ubuntu-22.04-x86_64";
+          bundles = lib.mapAttrs (_: cpu: "llvm-mingw-{ver}-ucrt-${cpu}.zip") targets.windowsCpu;
         };
       };
       macmon = {
@@ -639,7 +658,7 @@ let
         source = {
           repo = "harehare/mq";
           asset = "mq-{plat}";
-          platforms = targets.rust;
+          platforms = targets.rust // lib.mapAttrs (_: cpu: "${cpu}-pc-windows-msvc.exe") targets.windowsCpu;
         };
       };
       nodejs-standalone = {
@@ -699,7 +718,8 @@ let
             aarch64-darwin = "arm64-macOS.zip";
             x86_64-linux = "linux-amd64.tar.gz";
             aarch64-linux = "linux-arm64.tar.gz";
-          };
+          }
+          // lib.mapAttrs (_: _: "windows-x86_64.zip") targets.windows;
         };
       };
       pdfm-mcp = {
@@ -824,6 +844,7 @@ let
         source = {
           repo = "gildas-lormeau/single-file-cli";
           asset = "single-file-{plat}";
+          bundles = lib.mapAttrs (_: _: "single-file.exe") targets.windows;
           platforms = {
             aarch64-darwin = "aarch64-apple-darwin";
             x86_64-linux = "x86_64-linux";
@@ -915,6 +936,7 @@ let
         source = {
           repo = "jaxxstorm/tscli";
           asset = "tscli_{ver}_{plat}.tar.gz";
+          bundles = lib.mapAttrs (_: arch: "tscli_{ver}_windows_${arch}.zip") targets.windowsGo;
           platforms = targets.go;
         };
       };
@@ -1020,9 +1042,11 @@ let
     cadence = "stable";
     followPointer = true;
     verifyAssets = true;
-    assetUrl = "https://ci.dot.net/public/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz";
-    digestUrl = "https://ci.dot.net/public-checksums/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.tar.gz.sha512";
-    platforms = targets.dotnet;
+    assetUrl = "https://ci.dot.net/public/Sdk/{ver}/dotnet-sdk-{ver}-{plat}";
+    digestUrl = "https://ci.dot.net/public-checksums/Sdk/{ver}/dotnet-sdk-{ver}-{plat}.sha512";
+    platforms =
+      lib.mapAttrs (_: rid: "${rid}.tar.gz") targets.dotnet
+      // lib.mapAttrs (_: arch: "win-${arch}.zip") targets.windows;
   };
 
   # --- [EXTENSION_SOURCES] --------------------------------------------------------------
@@ -1058,12 +1082,122 @@ let
       tagPrefix = "";
       asset = "Win11Debloat.zip";
     };
-    scoop-installer = {
-      kind = "git";
-      url = "https://github.com/ScoopInstaller/Install.git";
-      ref = "refs/heads/master";
-      followPointer = true;
-      assetUrl = "https://raw.githubusercontent.com/ScoopInstaller/Install/{ver}/install.ps1";
+    powershell = {
+      repo = "PowerShell/PowerShell";
+      asset = "PowerShell-{ver}-win-{plat}.zip";
+      platforms = targets.windows;
+    };
+    mise = {
+      repo = "jdx/mise";
+      asset = "mise-v{ver}-windows-{plat}.zip";
+      platforms = targets.windows;
+    };
+    qpdf = {
+      repo = "qpdf/qpdf";
+      asset = "qpdf-{ver}-msvc{plat}.zip";
+      platforms = {
+        aarch64-windows = "-arm64";
+        x86_64-windows = "64";
+      };
+    };
+    vips = {
+      repo = "libvips/build-win64-mxe";
+      asset = "vips-dev-{plat}-all-{ver}.zip";
+      platforms = targets.windows;
+    };
+    officecli = {
+      repo = "iOfficeAI/OfficeCLI";
+      asset = "officecli-win-{plat}.exe";
+      platforms = targets.windows;
+    };
+    pdfcpu = {
+      repo = "pdfcpu/pdfcpu";
+      asset = "pdfcpu_{ver}_Windows_x86_64.zip";
+      platforms = targets.windows;
+    };
+    czkawka = {
+      repo = "qarmin/czkawka";
+      tagPrefix = "";
+      asset = "windows_czkawka_cli.exe";
+      platforms = targets.windows;
+    };
+    cua-driver = {
+      repo = "trycua/cua";
+      tagPrefix = "cua-driver-rs-v";
+      asset = "cua-driver-rs-{ver}-windows-{plat}-cli.zip";
+      platforms = targets.windows // {
+        x86_64-windows = "x86_64";
+      };
+    };
+    ffmpeg = {
+      repo = "GyanD/codexffmpeg";
+      tagPrefix = "";
+      tagRegex = "^[0-9.]+$";
+      asset = "ffmpeg-{ver}-full_build.zip";
+      platforms = targets.windows;
+    };
+    google-cloud-cli = {
+      kind = "json";
+      url = "https://dl.google.com/dl/cloudsdk/channels/rapid/components-2.json";
+      version = [ "version" ];
+      verifyAssets = true;
+      assetUrl = "https://storage.googleapis.com/cloud-sdk-release/google-cloud-sdk-{ver}-windows-x86_64-bundled-python.zip";
+      platforms = targets.windows;
+    };
+    imagemagick = {
+      repo = "ImageMagick/ImageMagick";
+      tagPrefix = "";
+      asset = "ImageMagick-{ver}-portable-Q16-HDRI-{plat}.7z";
+      platforms = targets.windows;
+    };
+    mutool = {
+      repo = "ArtifexSoftware/mupdf-downloads";
+      tagPrefix = "";
+      asset = "mupdf-{ver}-windows.zip";
+      platforms = targets.windows;
+    };
+    onepassword-cli = {
+      kind = "json";
+      url = "https://app-updates.agilebits.com/check/1/0/CLI2/en/2.0.0/N";
+      version = [ "version" ];
+      verifyAssets = true;
+      assetUrl = "https://cache.agilebits.com/dist/1P/op2/pkg/v{ver}/op_windows_amd64_v{ver}.zip";
+      platforms = targets.windows;
+    };
+    resvg = {
+      repo = "linebender/resvg";
+      asset = "resvg-win-{plat}.zip";
+      platforms = targets.windowsCpu;
+    };
+    noto-naskh-arabic = {
+      repo = "notofonts/arabic";
+      tagPrefix = "NotoNaskhArabic-v";
+      asset = "NotoNaskhArabic-v{ver}.zip";
+    };
+    noto-sans-arabic = {
+      repo = "notofonts/arabic";
+      tagPrefix = "NotoSansArabic-v";
+      asset = "NotoSansArabic-v{ver}.zip";
+    };
+    geist = {
+      repo = "vercel/geist-font";
+      asset = "geist-font-v{ver}.zip";
+    };
+    symbols = {
+      repo = "ryanoasis/nerd-fonts";
+      asset = "NerdFontsSymbolsOnly.zip";
+    };
+    scheherazade = {
+      repo = "silnrsi/font-scheherazade";
+      asset = "ScheherazadeNew-{ver}.zip";
+    };
+  }
+  // lib.optionalAttrs (pins ? mcp-muxer) {
+    mcp-muxer = {
+      repo = "bsamiee/Rasm";
+      tagPrefix = "mcp-muxer-v";
+      asset = "mcp-muxer-{plat}-pc-windows-msvc.exe";
+      platforms = targets.windowsCpu;
     };
   };
 
