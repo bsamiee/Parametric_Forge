@@ -92,15 +92,47 @@ $setup.acl.GetEnumerator().ForEach({ $null = icacls.exe ([Environment]::ExpandEn
 $watched.Where({ (Get-FileHash -LiteralPath $_.Path).Hash -ne $_.Hash }).ForEach({ $_.Service }) |
     Sort-Object -Unique | ForEach-Object { Restart-Service -Name $_ }
 
+# --- [MCP] ------------------------------------------------------------------------------
+
+$google = Join-Path $setup.state 'google'
+$runtime = 'cpython-3.15-windows-x86_64-none'
+$python = Join-Path $google 'Scripts\python.exe'
+$services = @{
+    google = '"{0}" "{1}\accounts.py" "{1}\settings.json" serve' -f $python, $google
+    'mcp-muxer' = 'mcp-muxer.exe --listen 127.0.0.1:7492'
+}
+Get-ScheduledTask -TaskName $services.Keys -ErrorAction Ignore | Stop-ScheduledTask
+npm.cmd install --global '--allow-scripts=workerd,@higgsfield/cli' --no-audit --no-fund $setup.npm
+$setup.pypi.ForEach({ uv tool install --python $runtime --upgrade $_ })
+uv tool update-shell
+rustup toolchain install nightly --profile minimal
+cargo +nightly install -Zbindeps -Zgit=shallow-deps -Zgitoxide --locked --git $setup.muxer mcp-muxer
+uv venv --allow-existing --python $runtime $google
+uv pip install --upgrade --python $python $setup.google
+$state = $env:XDG_STATE_HOME ?? (Join-Path $HOME '.local\state')
+jq.exe --arg state $state '{accounts: (.google.accounts | with_entries(select(.value.project) | .value = {services: .value.services, adc: "\($state)/google/\(.key)/adc.json"}))}' "$PSScriptRoot\toolset.json" |
+    Set-Content -LiteralPath "$google\settings.json"
+
 # --- [ACCOUNTS] -------------------------------------------------------------------------
 
-if ($setup.npm.Count) { npm.cmd install --global --allow-scripts=workerd --no-audit --no-fund $setup.npm }
 $login = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'login.json') | ConvertFrom-Json -AsHashtable -DateKind String
 $login.environment | ConvertTo-Json -Compress | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString |
     Set-Content -LiteralPath "$env:LOCALAPPDATA\cli.session"
 & (Join-Path $setup.state 'session.ps1')
 $login.google | ConvertTo-Json -Compress -Depth 32 | uv run --no-project --python 3.15 "$PSScriptRoot\signin.py"
 $login.instructions | uv run --no-project --python 3.15 "$PSScriptRoot\agents.py" --user "$PSScriptRoot\site.toml" @($setup['devRoot'] ?? @())
+
+# --- [USER_SERVICES] --------------------------------------------------------------------
+
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+$services.GetEnumerator() | ForEach-Object {
+    $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}\session.ps1" run "{1}" {2}' -f $setup.state, $HOME, $_.Value
+    $action = New-ScheduledTaskAction -Execute "$PSHOME\pwsh.exe" -Argument $arguments
+    Register-ScheduledTask -TaskName $_.Key -Force -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Start-ScheduledTask
+}
 
 # --- [DESKTOP] --------------------------------------------------------------------------
 

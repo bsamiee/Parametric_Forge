@@ -1,4 +1,6 @@
-"""Serve Google's hosted MCP servers for every signed-in account, and Colab model leases, on one socket."""
+"""Serve Google's hosted MCP servers for every signed-in account and optional Colab model leases."""
+
+from __future__ import annotations
 
 import asyncio
 from asyncio import to_thread
@@ -12,7 +14,7 @@ import os
 from pathlib import Path
 import socket
 import sys
-from typing import Any, override
+from typing import Any, override, TYPE_CHECKING
 
 from fastmcp import FastMCP
 from fastmcp.client.transports.http import StreamableHttpTransport
@@ -32,7 +34,8 @@ from starlette.routing import Route
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
-import colab
+if TYPE_CHECKING:
+    import colab
 
 # --- [SERVERS] --------------------------------------------------------------------------
 
@@ -110,10 +113,10 @@ def gateway(service: str, grants: dict[str, Path], /) -> FastMCP:
     return server
 
 
-def listener() -> socket.socket:
-    """Take the listening socket launchd or systemd holds."""
+def listener() -> socket.socket | None:
+    """Take the listening socket passed to this process by launchd or systemd."""
     if sys.platform != "darwin":
-        return socket.socket(fileno=3)
+        return socket.socket(fileno=3) if os.getenv("LISTEN_PID") == str(os.getpid()) and os.getenv("LISTEN_FDS") == "1" else None
     descriptors, count = ctypes.POINTER(ctypes.c_int)(), ctypes.c_size_t()
     if code := ctypes.CDLL(None).launch_activate_socket(b"http", ctypes.byref(descriptors), ctypes.byref(count)):
         raise OSError(code, os.strerror(code))
@@ -123,8 +126,8 @@ def listener() -> socket.socket:
 class Service(uvicorn.Server):
     """End after an idle window without a request, connection or lease, as the next connection starts the service again."""
 
-    def __init__(self, application: Starlette, broker: colab.Broker, /) -> None:
-        super().__init__(uvicorn.Config(application, log_level="warning", timeout_graceful_shutdown=15))
+    def __init__(self, config: uvicorn.Config, broker: colab.Broker, /) -> None:
+        super().__init__(config)
         self.broker = broker
 
     @override
@@ -139,22 +142,29 @@ class Service(uvicorn.Server):
 
 
 def serve(config: dict[str, Any], services: dict[str, list[str]], profiles: dict[str, Path], /) -> None:
-    """Serve each service's accounts and the Colab broker on the held socket until the service idles."""
+    """Keep a direct listener running between requests. An activated service can exit on idle."""
     logging.basicConfig(format="[%(name)s] %(message)s", stream=sys.stdout)
-    colab.log.setLevel(logging.INFO)
     grants = {service: {name: profiles[name] for name in profiles if service in services[name]} for service in SERVERS}
     servers = {service: gateway(service, grants[service]).http_app(path=f"/mcp/{service}", stateless_http=True) for service in SERVERS}
-    broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["active"]), Path(config["program"]), config["model"], config["idleMinutes"])
+    broker = None
+    if "model" in config:
+        import colab
+
+        colab.log.setLevel(logging.INFO)
+        broker = colab.Broker({name: adc.parent for name, adc in grants["colab"].items()}, Path(config["active"]), Path(config["program"]), config["model"], config["idleMinutes"])
 
     def signed_in() -> dict[str, list[str]]:
         return {service: [name for name, adc in names.items() if adc.is_file()] for service, names in grants.items()}
 
     async def status(_: Request) -> JSONResponse:
-        return JSONResponse({"mcp": await to_thread(signed_in), "colab": await broker.status()})
+        return JSONResponse({"mcp": await to_thread(signed_in)} | ({"colab": await broker.status()} if broker else {}))
 
-    routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items()), *broker.routes()]
-    application = Starlette(routes=routes, lifespan=combine_lifespans(*(app.lifespan for app in servers.values()), broker.lifespan))
-    Service(application, broker).run([listener()])
+    routes = [Route("/", status), *(Route(f"/mcp/{service}", app) for service, app in servers.items()), *(broker.routes() if broker else ())]
+    lifespan = combine_lifespans(*(app.lifespan for app in servers.values()), *((broker.lifespan,) if broker else ()))
+    server = uvicorn.Config(Starlette(routes=routes, lifespan=lifespan), host="127.0.0.1", port=7493, log_level="warning", timeout_graceful_shutdown=15)
+    sock = listener()
+    process = Service(server, broker) if sock and broker else uvicorn.Server(server)
+    process.run([sock] if sock else None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

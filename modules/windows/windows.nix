@@ -46,7 +46,8 @@ let
   debloat = import ./_debloat.nix { inherit lib; };
   windowsTools = lib.concatMap lib.toList (lib.catAttrs "windows" (lib.attrValues toolset.tools));
   npm = lib.partition (lib.hasPrefix "npm:") windowsTools;
-  native = lib.partition (lib.hasInfix "/") npm.wrong;
+  pypi = lib.partition (lib.hasPrefix "pypi:") npm.wrong;
+  native = lib.partition (lib.hasInfix "/") pypi.wrong;
   pwsh = rec {
     app = toolset.tools.pwsh.windows;
     name = baseNameOf app;
@@ -205,10 +206,8 @@ let
           "Microsoft.PowerToys"
           "Microsoft.OpenSSH.Preview"
           "Tailscale.Tailscale"
-          "Rustlang.Rustup"
           "voidtools.Everything"
           "Google.Chrome.EXE"
-          "Atuinsh.Atuin"
           "AgileBits.1Password"
         ];
         absent = {
@@ -245,7 +244,7 @@ let
               cargo = {
                 dependsOn = [
                   "msvc"
-                  "Rustlang.Rustup"
+                  toolset.tools.rust.windows
                 ];
                 test = "[bool](Get-Command cargo -ErrorAction Ignore) -and [bool](@(cargo install --list).Where({ $_.StartsWith('{id} v{version}:') }))";
                 set = "cargo install {id} --version {version} --locked";
@@ -440,6 +439,8 @@ let
         guest.files
         // {
           ${launcher share} = ./session.ps1;
+          "${state}\\google\\accounts.py" = ../cli/google/accounts.py;
+          "${state}\\google\\gateway.py" = ../cli/google/gateway.py;
         }
         // lib.concatMapAttrs (
           kind: key:
@@ -453,6 +454,9 @@ let
         devRoot = lib.replaceStrings [ "/" "{homePosix}" ] [ "\\" "{home}" ] row.devRoot;
         configurationRevision = revision;
         npm = map (lib.removePrefix "npm:") npm.right;
+        pypi = map (lib.removePrefix "pypi:") pypi.right;
+        google = toolset.tools.google.requirements;
+        muxer = toolset.tools.mcp-muxer.git;
         folders = {
           path = folders;
           names = [ ];

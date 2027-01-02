@@ -13,6 +13,10 @@
             "nix": "ast-grep",
             "mise": "ast-grep"
         },
+        "atuin": {
+            "mise": "atuin",
+            "windows": "Atuinsh.Atuin"
+        },
         "aws": {
             "mise": "aws"
         },
@@ -169,6 +173,9 @@
             "mise": "github:steipete/gogcli",
             "windows": "main/gogcli"
         },
+        "google": {
+            "requirements": ["fastmcp", "google-auth[requests]"]
+        },
         "grok": {
             "nix": "agents.grok",
             "mise": "grok"
@@ -176,7 +183,8 @@
         "higgsfield": {
             "nix": "higgsfield",
             "pin": "higgsfield",
-            "rename": true
+            "rename": true,
+            "windows": "npm:@higgsfield/cli"
         },
         "hostinger": {
             "nix": "hostinger",
@@ -228,9 +236,17 @@
             "nix": "gnumake",
             "apt": "make"
         },
+        "mcp-muxer": {
+            "git": "https://github.com/bsamiee/Rasm"
+        },
+        "mcp-proxy-for-aws-cli": {
+            "mise": "pypi:mcp-proxy-for-aws[expose=mcp-proxy-for-aws-cli]",
+            "windows": "pypi:mcp-proxy-for-aws-cli"
+        },
         "mcp-remote": {
             "nix": "agents.mcp-remote",
-            "mise": "npm:mcp-remote"
+            "mise": "npm:mcp-remote",
+            "windows": "npm:mcp-remote"
         },
         "mq": {
             "nix": "mq",
@@ -363,6 +379,11 @@
         },
         "ruff": {
             "mise": "ruff"
+        },
+        "rust": {
+            "apt": "build-essential",
+            "mise": "rust@nightly",
+            "windows": "Rustlang.Rustup"
         },
         "sd": {
             "nix": "sd",

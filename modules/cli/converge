@@ -21,7 +21,7 @@ apt=("${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -qq)
 jq -r '[.tools[].apt // empty] - ["jq"] | unique[]' toolset.json > "$tmp/apt"
 touch "$state/apt"
 mapfile -t packages < <(cat "$tmp/apt"; LC_ALL=C comm -23 "$state/apt" "$tmp/apt" | sed 's/$/-/')
-"${apt[@]}" install -y --no-install-recommends python3 python3-tomli-w unzip xz-utils zstd default-jre-headless "${packages[@]}"
+"${apt[@]}" install -y --no-install-recommends python3 python3-tomli-w unzip xz-utils zstd default-jre-headless dbus-user-session "${packages[@]}"
 mv "$tmp/apt" "$state/apt"
 
 # --- [MISE] -----------------------------------------------------------------------------
@@ -49,6 +49,19 @@ npm ls --prefix "$state" --global --depth=0 --json | jq -r --slurpfile manifest 
     ((.dependencies // {}) | keys) - [$manifest[0].tools[].npm // empty | sub("@[^@/]+$"; "")] | .[]
 ' | xargs -r -d '\n' npm uninstall --prefix "$state" --global --
 jq -r '.tools[].npm // empty' toolset.json | xargs -r -d '\n' npm install --prefix "$state" --global --
+
+# --- [MCP] ------------------------------------------------------------------------------
+
+cargo install -Zbindeps -Zgit=shallow-deps -Zgitoxide --locked --git "$(jq -r '.tools["mcp-muxer"].git' toolset.json)" --root "$state" mcp-muxer
+google=$state/google
+uv venv --allow-existing --python 3.15 "$google"
+jq -r '.tools.google.requirements[]' toolset.json | xargs uv pip install --upgrade --python "$google/bin/python"
+install -m644 google/{accounts,gateway}.py "$google"
+jq --arg state "${state%/cli}" '
+    {accounts: (.google.accounts | with_entries(select(.value.project) | .value = {services: .value.services, adc: "\($state)/google/\(.key)/adc.json"}))}
+' toolset.json > "$google/settings.json"
+printf '#!/bin/sh\nexec "%s/bin/python" "%s/accounts.py" "%s/settings.json" "$@"\n' "$google" "$google" "$google" > "$bin/google"
+chmod +x "$bin/google"
 
 # --- [MEDIA] ----------------------------------------------------------------------------
 
@@ -132,3 +145,24 @@ for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshenv"; do
     line=". \"$session\""
     grep -Fqx -- "$line" "$profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$profile"
 done
+
+# --- [USER_SERVICES] --------------------------------------------------------------------
+
+units=$config/systemd/user
+mkdir -p "$units"
+for command in 'google serve' 'mcp-muxer --listen 127.0.0.1:7492'; do
+    cat > "$units/${command%% *}.service" <<UNIT
+[Service]
+Environment="BASH_ENV=$session"
+ExecStart=/bin/bash -c 'exec $command'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+done
+"${elevate[@]}" loginctl enable-linger "$(id -un)"
+export XDG_RUNTIME_DIR="/run/user/$UID"
+systemctl --user enable google.service mcp-muxer.service
+systemctl --user restart google.service mcp-muxer.service
