@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import { getAgentDir, type ExtensionAPI, type ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 
 // --- [CATALOG] -------------------------------------------------------------------------
@@ -149,7 +150,8 @@ function register(pi: ExtensionAPI, models: ProviderModelConfig[]) {
     pi.registerProvider(provider, {
         name: "Venice",
         baseUrl,
-        api: "openai-completions",
+        api: provider,
+        streamSimple: openAICompletionsApi().streamSimple,
         apiKey: "$VENICE_API_KEY",
         models,
         getDefaultModelId: () => models[0]?.id,
