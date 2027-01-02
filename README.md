@@ -165,7 +165,7 @@ The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packag
 
 The media plugin uses the Higgsfield CLI from the shared manifest for MCP sign-in.
 
-On the Mac, use the [unified Grok Build installer](https://x.ai/cli/unified/install.sh). Run `grok login` on each host, with `--device-auth` over SSH. Run `grok inspect` in a checkout to see its instructions, plugins and MCP servers.
+Run `grok login` on each host, with `--device-auth` over SSH. Run `grok inspect` in a checkout to see its instructions, plugins and MCP servers.
 
 ### [02.1]-[REMOTE_AGENT_HOSTS]
 
@@ -201,7 +201,7 @@ NixOS agent hosts run the Nix daemon and Docker's containers in slice `batch`, a
 
 Macs run the sccache server and the Nix daemon in launchd's interactive band at nice 20, as its daemon band runs the compilers they start at a quarter of the speed. [sccache](modules/dev/sccache.nix) · [Nix](modules/system/nix.nix)
 
-Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan, the Boat CLI and the SDKs read `BOAT_API_KEY`. Private remote access is separate from a model login. Setup seeds a missing `~/.codex/AGENTS.md` from `op://Tokens/AGENT_INSTRUCTIONS/notesPlain` and preserves later edits. Claude, Gemini and Grok link to that file on Unix.
+Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's development root. Use `flakenv exec -- <command>` when the shell has no activation hook. Navgan, the Boat CLI and the SDKs read `BOAT_API_KEY`. Private remote access is separate from a model login. Setup seeds a missing `~/.codex/AGENTS.md` from `op://Tokens/AGENT_INSTRUCTIONS/notesPlain` and preserves later edits. Claude, Gemini and Grok link to that file.
 
 ### [02.2]-[T3]
 

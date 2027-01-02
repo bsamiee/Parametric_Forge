@@ -1,11 +1,16 @@
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["tomli-w"]
+# ///
 import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 from socket import gethostname
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import tomllib
 from typing import Any
 
@@ -52,7 +57,7 @@ def policy(site: dict[str, Any], accounts: dict[str, dict[str, str]], root: Path
 
 def install(path: Path, content: str, /) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as staged:
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", newline="\n", delete=False) as staged:
         staged.write(content)
     Path(staged.name).replace(path)
 
@@ -60,8 +65,32 @@ def install(path: Path, content: str, /) -> None:
 def merge(path: Path, settings: dict[str, Any], operation: str, /) -> None:
     toml = path.suffix == ".toml"
     current = (tomllib if toml else json).loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    result = subprocess.check_output(["jq", ".current as $dynamic | .settings as $static | " + operation], input=json.dumps({"current": current, "settings": settings}), text=True)
+    result = subprocess.check_output(["jq", ".current as $dynamic | .settings as $static | " + operation], input=json.dumps({"current": current, "settings": settings}), text=True, encoding="utf-8")
     install(path, tomli_w.dumps(json.loads(result)) if toml else result)
+
+
+def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: str, /) -> None:
+    agents, repos = site["agents"], site["workspace"]["repositories"]
+    paths = [str(root), *(str(root / name) for name in repos)]
+    if os.name == "nt" and shutil.which("grok") is None and not (home / ".grok/bin/grok.exe").exists():
+        with TemporaryDirectory() as staging:
+            installer = Path(staging) / "install.ps1"
+            subprocess.run(["curl.exe", "-fsSL", "-o", str(installer), agents["grokInstaller"]], check=True)
+            subprocess.run(["pwsh", "-NoProfile", "-File", str(installer)], check=True)
+    merge(home / agents["grokConfig"], agents["grok"], "$dynamic * $static")
+    for rule in agents["trust"].values():
+        merge(home / rule["path"], {"paths": paths}, rule["jqOperation"])
+
+    instructions = home / agents["instructions"]
+    if not instructions.exists():
+        install(instructions, instructions_text.rstrip("\r\n") + "\n")
+    links = {home / name: (instructions, False) for name in agents["links"]} | {
+        home / agents["cursorPlugins"]: (root / name / repo["cursorPlugins"], True) for name, repo in repos.items() if "cursorPlugins" in repo
+    }
+    for link, (target, directory) in links.items():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if not link.is_symlink() and not link.exists():
+            link.symlink_to(target, target_is_directory=directory)
 
 
 # --- [ACTIVATION] -----------------------------------------------------------------------
@@ -70,8 +99,7 @@ def merge(path: Path, settings: dict[str, Any], operation: str, /) -> None:
 def apply(session: str, shell: str, /) -> None:
     home = Path.home()
     accounts = json.load(sys.stdin)
-    with (Path(__file__).parents[1] / "hosts/site.toml").open("rb") as source:
-        site = tomllib.load(source)
+    site = tomllib.loads((Path(__file__).parents[1] / "hosts/site.toml").read_text(encoding="utf-8"))
     agents, workspace, proxy, t3 = site["agents"], site["workspace"], site["proxy"], site["t3"]
     root, repos = home / workspace["directory"], workspace["repositories"]
     paths = [str(root), *(str(root / name) for name in repos)]
@@ -94,24 +122,25 @@ def apply(session: str, shell: str, /) -> None:
         subprocess.run([*elevate, "install", "-Dm644", "/dev/stdin", path], input=content, text=True, check=True)
 
     merge(home / ".claude/settings.json", claude, "$dynamic * $static")
-    for rule in agents["trust"].values():
-        merge(home / rule["path"], {"paths": paths}, rule["jqOperation"])
-
-    instructions = home / agents["instructions"]
-    if not instructions.exists():
-        install(instructions, os.environ["AGENT_INSTRUCTIONS"] + "\n")
-    links = dict.fromkeys(agents["links"], instructions) | {agents["cursorPlugins"]: root / name / repo["cursorPlugins"] for name, repo in repos.items() if "cursorPlugins" in repo}
-    for name, target in links.items():
-        link = home / name
-        link.parent.mkdir(parents=True, exist_ok=True)
-        if not link.is_symlink() and not link.exists():
-            link.symlink_to(target)
+    apply_user(site, home, root, os.environ["AGENT_INSTRUCTIONS"])
 
     service = t3["service"] | environment | {name: os.environ[name] for name in t3["tokens"]}
     install(home / ".t3/service.env", "".join(f"{key}={value}\n" for key, value in service.items()))
 
 
+def converge_user(site_path: Path, dev_root: str | None, /) -> None:
+    home = Path.home()
+    site = tomllib.loads(site_path.read_text(encoding="utf-8"))
+    apply_user(site, home, Path(dev_root) if dev_root else home / site["workspace"]["directory"], sys.stdin.buffer.read().decode("utf-8"))
+
+
 if __name__ == "__main__":
-    apply(*sys.argv[1:])
+    match sys.argv[1:]:
+        case ["--user", site_path, *rest]:
+            converge_user(Path(site_path), rest[0] if rest and rest[0] else None)
+        case [session, shell]:
+            apply(session, shell)
+        case _:
+            raise SystemExit(2)
 
 __all__ = ()

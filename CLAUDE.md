@@ -116,8 +116,7 @@ Run each build, install, cleanup, and prune in its own background terminal.
 |  [02]   | Effective option     | `nix eval .#darwinConfigurations.macbook.config.<attr>`                                               |
 |  [03]   | CI jobs and cache    | `nix run .#ci-plan`                                                                                   |
 |  [04]   | Preview pin updates  | `nix run .#update-pins -- --dry-run`                                                                  |
-|  [05]   | Update Nix action    | `nix run .#update-pins -- --generated`                                                                |
-|  [06]   | Input's store path   | `nix flake metadata --inputs-from . nixpkgs --json \| jq -r .path`                                    |
+|  [05]   | Input's store path   | `nix flake metadata --inputs-from . nixpkgs --json \| jq -r .path`                                    |
 
 Name a checkout `git+file://$PWD` in `builtins.getFlake`. A bare path (`toString ./.`) copies ignored files into the store too.
 

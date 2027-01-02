@@ -31,14 +31,36 @@ runs:
           env:
               STRICT: ${{ inputs.strict-eval }}
           run: |
-              jq -r '
-                "version=\(.version)",
-                "upload=\(.upload)",
-                "cache=\(.cache)",
-                "config<<END",
-                (.conf | .base, (select($ENV.STRICT == "true") | .strictEval), (.[$ENV.RUNNER_OS] // empty)),
-                "END"
-              ' "$GITHUB_ACTION_PATH/versions.json" >>"$GITHUB_OUTPUT"
+              root="$GITHUB_ACTION_PATH/../../.."
+              rev=$(jq -r '.nodes[.nodes[.root].inputs.nixpkgs].locked.rev' "$root/flake.lock")
+              curl -fsSL "https://raw.githubusercontent.com/NixOS/nixpkgs/$rev/pkgs/tools/package-management/nix/default.nix" |
+                python3 -c '
+              import os, pathlib, re, sys, tomllib
+
+              expr, q = sys.stdin.read(), chr(34)
+              branch = re.search(r"\blatest\s*=\s*self\.nix_([0-9_]+)\s*;", expr)[1]
+              version = re.search(rf"\bnixComponents_{branch}\s*=.*?\bversion\s*=\s*{q}([^{q}]+){q}", expr, re.S)[1]
+              site = tomllib.loads(pathlib.Path(sys.argv[1]).read_text("utf-8"))
+              net, nix = site["network"], site["nix"]
+              domain, buckets = net["domain"], net["buckets"]
+              caches = {
+                  k: {**c, "store": "https://" + n, "publicKey": n + "-1:" + c["key"]} if "bucket" in c and (n := buckets[c["bucket"]] + "." + domain) else c
+                  for k, c in net["caches"].items()
+              }
+              public = [c for c in caches.values() if not c.get("workstationOnly")]
+              read_url = lambda c: c["store"] + "?priority=" + str(c["priority"])
+              fmt = lambda v: str(v).lower() if isinstance(v, bool) else " ".join(map(fmt, v)) if isinstance(v, list) else str(v)
+              conf = (
+                  nix["settings"]
+                  | nix["ci"]
+                  | {"extra-substituters": list(map(read_url, public)), "extra-trusted-public-keys": [c["publicKey"] for c in public]}
+                  | (nix["strictEval"] if os.environ["STRICT"] == "true" else {})
+                  | nix.get(os.environ["RUNNER_OS"], {})
+              )
+              cache = read_url(caches["private"])
+              lines = "\n".join(f"{k} = {fmt(v)}" for k, v in sorted(conf.items()))
+              sys.stdout.write(f"version={version}\nupload=https://niks3.{domain}\ncache={cache}\nconfig<<END\n{lines}\nEND\n")
+              ' "$root/modules/hosts/site.toml" >>"$GITHUB_OUTPUT"
         - name: Install Nix
           uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
           env:

@@ -5,6 +5,7 @@
   mkDerived,
   nixFor,
   self,
+  site,
   sshAuthorizedKeys,
   ...
 }:
@@ -12,32 +13,9 @@ let
 
   # --- [SHARED_SETTINGS] ----------------------------------------------------------------
 
-  sharedNixSettings = {
-    experimental-features = [
-      "nix-command"
-      "flakes"
-      "pipe-operators"
-    ];
-    flake-registry = "";
-    http3 = true;
-    keep-going = true;
-    fallback = true;
-    keep-build-log = false;
-    http-connections = 64;
-    max-substitution-jobs = 32;
-    narinfo-cache-negative-ttl = 60;
-    narinfo-cache-positive-ttl = 3600;
-    max-silent-time = 1800;
-    builders-use-substitutes = true;
-    warn-dirty = false;
-    lint-url-literals = "warn";
-    lint-short-path-literals = "warn";
-  };
-
+  inherit (site) nix;
   publicCaches =
     lib.attrValues config.local.network.caches |> lib.filter (cache: !cache.workstationOnly);
-
-  darwinSettings.sandbox = "relaxed";
 
   # --- [PUBLICATION] --------------------------------------------------------------------
 
@@ -68,19 +46,14 @@ in
 
   config.flake.lib.ciNixConf =
     {
-      base = sharedNixSettings // {
-        extra-substituters = lib.catAttrs "readUrl" publicCaches;
-        extra-trusted-public-keys = lib.catAttrs "publicKey" publicCaches;
-        max-jobs = "auto";
-        max-substitution-jobs = 64;
-      };
-      strictEval = {
-        allow-import-from-derivation = false;
-        abort-on-warn = true;
-        lint-url-literals = "fatal";
-        lint-short-path-literals = "fatal";
-      };
-      macOS = darwinSettings;
+      base =
+        nix.settings
+        // nix.ci
+        // {
+          extra-substituters = lib.catAttrs "readUrl" publicCaches;
+          extra-trusted-public-keys = lib.catAttrs "publicKey" publicCaches;
+        };
+      inherit (nix) strictEval macOS;
     }
     |> lib.mapAttrs (
       _:
@@ -91,19 +64,6 @@ in
         } " = ";
       }
     );
-
-  config.perSystem =
-    { pkgs, ... }:
-    {
-      local.generatedFiles.".github/actions/nix-env/versions.json" =
-        (pkgs.formats.json { }).generate "versions.json"
-          {
-            inherit (nixFor pkgs) version;
-            conf = config.flake.lib.ciNixConf;
-            cache = config.local.network.caches.private.readUrl;
-            upload = config.local.network.services.niks3.url;
-          };
-    };
 
   # --- [GENERIC] ------------------------------------------------------------------------
 
@@ -216,7 +176,7 @@ in
             .${peer.class}
           );
         distributedBuilds = config.nix.buildMachines != [ ];
-        settings = sharedNixSettings // {
+        settings = nix.settings // {
           keep-build-log = host.homeManager && host.class == "nixos";
           post-build-hook = lib.mkForce (lib.getExe publishOutputs);
           nix-path = config.nix.nixPath;
@@ -258,7 +218,7 @@ in
 
       # --- [DAEMON]
 
-      config.nix.settings = darwinSettings // {
+      config.nix.settings = nix.macOS // {
         trusted-users = [ "@admin" ];
       };
       config.nix.daemonProcessType = "Interactive";

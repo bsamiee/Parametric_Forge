@@ -55,7 +55,7 @@ in
       socket = option types.str "/var/run/docker.sock";
     };
     reverseDns = option types.str "dev.${network.github.owner}";
-    domain = option types.str "parametric-arsenal.cloud";
+    domain = option types.str site.network.domain;
     services = mkDerived (types.lazyAttrsOf types.raw) (
       nixosInventory
       |> lib.mapAttrsToList (
@@ -71,9 +71,7 @@ in
     cloudflare = {
       accountId = mkDerived types.str toolset.environment.CLOUDFLARE_ACCOUNT_ID;
       r2Endpoint = mkDerived types.str "https://${network.cloudflare.accountId}.r2.cloudflarestorage.com";
-      buckets = option (types.attrsOf types.str) {
-        nixCache = "nix-cache";
-      };
+      buckets = option (types.attrsOf types.str) site.network.buckets;
     };
     tailnet = {
       magicDnsSuffix = option types.str site.network.magicDnsSuffix;
@@ -110,23 +108,23 @@ in
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
-  config.local.network.caches = {
-    private =
+  config.local.network.caches = lib.mapAttrs (
+    _: cache:
+    if cache ? bucket then
       let
-        name = "${network.cloudflare.buckets.nixCache}.${network.domain}";
+        name = "${network.cloudflare.buckets.${cache.bucket}}.${network.domain}";
       in
-      {
+      removeAttrs cache [
+        "bucket"
+        "key"
+      ]
+      // {
         store = "https://${name}";
-        publicKey = "${name}-1:OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=";
-        priority = 45;
-      };
-    numtide = {
-      store = "https://cache.numtide.com";
-      publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=";
-      priority = 50;
-      workstationOnly = true;
-    };
-  };
+        publicKey = "${name}-1:${cache.key}";
+      }
+    else
+      cache
+  ) site.network.caches;
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

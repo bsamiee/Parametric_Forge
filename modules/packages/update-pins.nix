@@ -34,13 +34,11 @@ in
 {
   perSystem =
     {
-      config,
       localPackages,
       pkgs,
       ...
     }:
     let
-      inherit (config.local) generatedFiles;
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------
 
@@ -80,22 +78,13 @@ in
     in
     {
 
-      # --- [OPTIONS] --------------------------------------------------------------------
-
-      options.local.generatedFiles = lib.mkOption {
-        type = lib.types.attrsOf lib.types.package;
-        default = { };
-      };
-
       # --- [TREEFMT] --------------------------------------------------------------------
 
-      config.treefmt.settings.excludes = [ pins ] ++ lib.attrNames generatedFiles;
+      treefmt.settings.excludes = [ pins ];
 
       # --- [OUTPUTS] --------------------------------------------------------------------
 
-      config.legacyPackages.generated-files = pkgs.linkFarm "generated-files" generatedFiles;
-
-      config.local.apps.update-pins =
+      local.apps.update-pins =
         let
           script = inputs.pyproject-nix.lib.scripts.loadScript { script = ./update-pins.py; };
         in
@@ -103,7 +92,7 @@ in
           {
             nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
             meta = {
-              description = "Update flake inputs, generated files, release pins, recipe locks, local recipes, actions, and local Homebrew casks";
+              description = "Update flake inputs, release pins, recipe locks, local recipes, actions, and local Homebrew casks";
               mainProgram = "update-pins";
             };
           }

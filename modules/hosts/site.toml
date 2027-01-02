@@ -7,7 +7,35 @@ ogden.system = "x86_64-linux"
 windows.system = "aarch64-windows"
 
 [network]
+domain = "parametric-arsenal.cloud"
 magicDnsSuffix = "tailec0014.ts.net"
+buckets.nixCache = "nix-cache"
+caches.private = { bucket = "nixCache", key = "OWOPlkNBYbIC758cynh/l3U8wR2ZlTZaNj9dqZFpkqo=", priority = 45 }
+caches.numtide = { store = "https://cache.numtide.com", publicKey = "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=", priority = 50, workstationOnly = true }
+
+# --- [NIX] ------------------------------------------------------------------------------
+
+[nix]
+ci = { max-jobs = "auto", max-substitution-jobs = 64 }
+strictEval = { abort-on-warn = true, allow-import-from-derivation = false, lint-short-path-literals = "fatal", lint-url-literals = "fatal" }
+macOS.sandbox = "relaxed"
+
+[nix.settings]
+builders-use-substitutes = true
+experimental-features = ["nix-command", "flakes", "pipe-operators"]
+fallback = true
+flake-registry = ""
+http-connections = 64
+http3 = true
+keep-build-log = false
+keep-going = true
+lint-short-path-literals = "warn"
+lint-url-literals = "warn"
+max-silent-time = 1800
+max-substitution-jobs = 32
+narinfo-cache-negative-ttl = 60
+narinfo-cache-positive-ttl = 3600
+warn-dirty = false
 
 # --- [WORKSPACE] ------------------------------------------------------------------------
 
@@ -50,7 +78,12 @@ CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1"
 instructions = ".codex/AGENTS.md"
 links = [".claude/CLAUDE.md", ".gemini/AGENTS.md", ".grok/AGENTS.md"]
 cursorPlugins = ".cursor/plugins/local"
+grokConfig = ".grok/config.toml"
+grokInstaller = "https://x.ai/cli/unified/install.ps1"
 project.trust_level = "trusted"
+
+[agents.grok]
+compat.claude.agents = false
 
 [agents.codex]
 approval_policy = "never"

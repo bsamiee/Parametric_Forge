@@ -100,9 +100,7 @@ $login.environment | ConvertTo-Json -Compress | ConvertTo-SecureString -AsPlainT
     Set-Content -LiteralPath "$env:LOCALAPPDATA\cli.session"
 & (Join-Path $setup.state 'session.ps1')
 $login.google | ConvertTo-Json -Compress -Depth 32 | uv run --no-project --python 3.15 "$PSScriptRoot\signin.py"
-'%USERPROFILE%\.codex\AGENTS.md', '%USERPROFILE%\.claude\CLAUDE.md' |
-    ForEach-Object { Resolve-Target $_ } | Where-Object { -not [IO.File]::Exists($_) } |
-    ForEach-Object { Set-Content -LiteralPath $_ -Value $login.instructions }
+$login.instructions | uv run --no-project --python 3.15 "$PSScriptRoot\agents.py" --user "$PSScriptRoot\site.toml" @($setup['devRoot'] ?? @())
 
 # --- [DESKTOP] --------------------------------------------------------------------------
 
