@@ -10,6 +10,7 @@ windows.dockerHost = "ogden"
 
 [capabilities]
 darwin = ["darwin"]
+nix = ["darwin", "nixos"]
 services = ["darwin", "nixos", "windows"]
 workstation = ["darwin", "windows"]
 
@@ -129,6 +130,7 @@ cleanupPeriodDays = 1
 
 [agents.mcp.requires]
 darwin = ["adobe:atelier", "media:voicebox", "tool:parallels", "tool:rasad", "tool:raycast"]
+nix = ["tool:zirbana-mcp"]
 services = ["search:colab", "search:googleDeveloperDocs", "search:notebook", "terminal:atuin", "tool:aws-mcp", "tool:drive"]
 workstation = ["blender:blender", "blender:mcp-for-blender", "cpp:unreal-mcp", "rhino:rhino-mcp-platform"]
 

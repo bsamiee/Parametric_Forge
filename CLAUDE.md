@@ -85,7 +85,7 @@ Use the spliced scope for `pkgs.local`, the wrapper module for `pkgs.wrapped`, t
 - Give every pin an update path: a manifest row for release assets, `passthru.updateScript` for recipes, a lock file for tool bundles
 - Weekly pin updates run on Linux, Homebrew casks included. Run `nix run .#update-pins` on a Mac to move recipes macOS alone builds
 - Read the Node major through `pkgs.local.nodejs` and `pkgs.local.nodejs-slim`, which take the highest `nodejs_N` in nixpkgs
-- Use `meta.hydraPlatforms = [ ]` to keep a build out of the cache plan when it matches nixpkgs or copies one fetched file
+- Use `meta.hydraPlatforms = [ ]` to keep a build out of the cache plan when it matches nixpkgs, copies one fetched file or exceeds CI runner limits
 - Use `makeBinaryWrapper` for static wrappers and `makeShellWrapper` for wrappers with `--run`
 - Use `writeShellApplication` for scripts with runtime inputs and `writeShellScriptBin` for a raw script
 - Keep the flakenv crate free of a local `.cargo/` directory. Match the status bar's Zellij crates to the packaged Zellij release

@@ -371,6 +371,10 @@
         "rclone": {
             "mise": "rclone"
         },
+        "rea": {
+            "nix": "wrapped.rea",
+            "mise": "npm:rea-agents"
+        },
         "regctl": {
             "nix": "regclient.regctl",
             "mise": "regctl",
@@ -505,6 +509,9 @@
         },
         "zellij": {
             "mise": "zellij"
+        },
+        "zirbana": {
+            "nix": "zirbana"
         }
     },
     "vault": "Tokens",

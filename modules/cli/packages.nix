@@ -15,6 +15,19 @@ in
 
   _module.args = { inherit fileProviderDirectories toolset; };
 
+  # --- [WRAPPERS] -----------------------------------------------------------------------
+
+  local.wrappers.rea =
+    { lib, pkgs, ... }:
+    {
+      package = lib.mkDefault pkgs.rea;
+      runtimePkgs = [ pkgs.jdk25 ];
+      envDefault = {
+        JAVA_HOME = pkgs.jdk25.home;
+        GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
+      };
+    };
+
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager = {
