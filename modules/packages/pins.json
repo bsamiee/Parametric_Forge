@@ -1018,23 +1018,23 @@
     "t3code": {
         "assets": {
             "aarch64-darwin": {
-                "hash": "sha256-FyVu9rnT9YQhub3n07XBbDb4ngNmMrxm12BtI3toN7o=",
-                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7157/t3-0.1.19-nightly.20270102.7157-darwin-arm64.tar.gz"
+                "hash": "sha256-kJPdkxXYtDsnVnFIYyWwiiUUUSCWjDfDpKbFcYGY4cY=",
+                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7171/t3-0.1.19-nightly.20270102.7171-darwin-arm64.tar.gz"
             },
             "aarch64-darwin-app": {
-                "hash": "sha256-1VbQoeDfm3PVrg25JS4kIJruAjnY4/YXpKp5SHLM6Ow=",
-                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7157/T3-Code-0.1.19-nightly.20270102.7157-arm64.dmg"
+                "hash": "sha256-q4BnkzCnYmKKVS4NqQehZqi01yVqqPdn7s7C8/gjeZ4=",
+                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7171/T3-Code-0.1.19-nightly.20270102.7171-arm64.dmg"
             },
             "aarch64-linux": {
-                "hash": "sha256-cm7cMgYHrHq/WBNMB/yoVCxB0L/mv5DglNFbEs7ihJQ=",
-                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7157/t3-0.1.19-nightly.20270102.7157-linux-arm64.tar.gz"
+                "hash": "sha256-5vCU0ChZU69S0EULhBD042p+rkiFpfVs+rMI7ULufg4=",
+                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7171/t3-0.1.19-nightly.20270102.7171-linux-arm64.tar.gz"
             },
             "x86_64-linux": {
-                "hash": "sha256-g/M+EO8rypru9F3GbSG1Ii3NWzgFwUKPf+eFyb8Ijas=",
-                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7157/t3-0.1.19-nightly.20270102.7157-linux-x64.tar.gz"
+                "hash": "sha256-Mr6OjCgHb3+U3gj1ISa5Im+fc+JrFOk3gZg9bh59ggU=",
+                "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270102.7171/t3-0.1.19-nightly.20270102.7171-linux-x64.tar.gz"
             }
         },
-        "version": "0.1.19-nightly.20270102.7157"
+        "version": "0.1.19-nightly.20270102.7171"
     },
     "traefik": {
         "assets": {
