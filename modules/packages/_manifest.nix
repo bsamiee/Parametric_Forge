@@ -898,6 +898,7 @@ let
           tagRegex = "^v.*-nightly\\.";
           asset = "t3-{ver}-{plat}.tar.gz";
           platforms = targets.node;
+          bundles.aarch64-darwin-app = "T3-Code-{ver}-arm64.dmg";
         };
       };
       traefik = {

@@ -1,0 +1,14 @@
+cask "t3-code@nightly" do
+  version "@version@"
+  sha256 "@sha256@"
+
+  url "@url@"
+  name "T3 Code Nightly"
+  desc "Minimal GUI for AI code agents"
+  homepage "https://t3.codes/"
+
+  depends_on arch: :arm64
+  depends_on macos: :ventura
+
+  app "T3 Code (Nightly).app"
+end

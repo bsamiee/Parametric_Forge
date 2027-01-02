@@ -21,7 +21,7 @@
       # --- [DEFINITIONS] ----------------------------------------------------------------
 
       local.redeploy.cleaners = {
-        node = "rm -rf -- ${lib.escapeShellArg compileCache}";
+        node = "${pgrep} -x node >/dev/null 2>&1 || rm -rf -- ${lib.escapeShellArg compileCache}";
         npm = "${pgrep} -x npm >/dev/null 2>&1 || rm -rf -- ${lib.escapeShellArg "${xdg.cacheHome}/npm"}";
         nx = ''
           shopt -s nullglob

@@ -101,59 +101,47 @@
         _: app: lib.optionalAttrs (app.backgroundArguments != [ ]) { ${app.id} = app.backgroundArguments; }
       ) config.local.site.applications;
       inherit (config.local.redeploy) cleaners;
-      jobs =
-        cleaners
-        // lib.optionalAttrs isDarwin {
-          brew = ''
-            brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
-            Casks.upgrade() (
-              mapfile -t cask < <(brew info --installed --cask --json=v2 | jq -rc '
-                def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));
-                [.casks[] | {key: .full_token, value: {time: .installed_time, ids: [signalled | .signal[]?[1]]}}
-                  | select(.value.ids != [])] | from_entries | tojson, keys[]
-              ')
-              wait "$!"
-              (( ''${#cask[@]} == 1 )) || trap 'Casks.reopen "''${cask[@]}"' EXIT
-              trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-              brew upgrade --greedy-latest
-            )
-            Casks.reopen() {
-              brew info --cask --json=v2 "''${@:2}" |
-                jq -r --argjson before "$1" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} '
-                  .casks[] | $before[.full_token] as $old
-                  | select($old.time and .installed_time and .installed_time != $old.time)
-                  | $old.ids[] | ["-g", "-b", .] + ($background[.] // [] | if . == [] then . else ["--args"] + . end) | @sh
-                ' | xargs -r -L 1 /usr/bin/open
-            }
-            brew update --quiet
-            Casks.upgrade
-          '';
-          mas = "sudo ${lib.getExe pkgs.mas} upgrade";
-          xcode = lib.getExe osConfig.local.xcode.installer;
-        };
-      jobScripts = pkgs.linkFarm "redeploy-jobs" (
-        lib.mapAttrs (
-          name: body:
-          pkgs.writeShellScript name ''
-            set -o errexit -o nounset -o pipefail
-            ${body}
-          ''
-        ) jobs
-      );
-      cleanCaches = pkgs.writeShellApplication {
-        name = "redeploy-clean-caches";
-        derivationArgs = {
-          allowSubstitutes = false;
-          preferLocalBuild = true;
-        };
-        runtimeInputs = [
-          pkgs.coreutils
-          config.programs.parallel.package
-        ];
-        text = ''
-          exec parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 ${jobScripts}/{} ::: ${lib.escapeShellArgs (lib.attrNames cleaners)}
+      upgrades = lib.optionalAttrs isDarwin {
+        brew = ''
+          brew() { ${lib.escapeShellArg "${osConfig.homebrew.prefix}/bin/brew"} "$@"; }
+          Casks.upgrade() (
+            mapfile -t cask < <(brew info --installed --cask --json=v2 | jq -rc '
+              def signalled: .artifacts[].uninstall[]? | select([.on_upgrade] | flatten | index("signal"));
+              [.casks[] | {key: .full_token, value: {time: .installed_time, ids: [signalled | .signal[]?[1]]}}
+                | select(.value.ids != [])] | from_entries | tojson, keys[]
+            ')
+            wait "$!"
+            (( ''${#cask[@]} == 1 )) || trap 'Casks.reopen "''${cask[@]}"' EXIT
+            trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
+            brew upgrade --greedy-latest
+          )
+          Casks.reopen() {
+            brew info --cask --json=v2 "''${@:2}" |
+              jq -r --argjson before "$1" --argjson background ${lib.escapeShellArg (builtins.toJSON background)} '
+                .casks[] | $before[.full_token] as $old
+                | select($old.time and .installed_time and .installed_time != $old.time)
+                | $old.ids[] | ["-g", "-b", .] + ($background[.] // [] | if . == [] then . else ["--args"] + . end) | @sh
+              ' | xargs -r -L 1 /usr/bin/open
+          }
+          brew update --quiet
+          Casks.upgrade
         '';
+        mas = "sudo ${lib.getExe pkgs.mas} upgrade";
+        xcode = lib.getExe osConfig.local.xcode.installer;
       };
+      mkScripts =
+        label: scripts:
+        pkgs.linkFarm label (
+          lib.mapAttrs (
+            name: body:
+            pkgs.writeShellScript name ''
+              set -o errexit -o nounset -o pipefail
+              ${body}
+            ''
+          ) scripts
+        );
+      cleanerScripts = mkScripts "redeploy-cleaners" cleaners;
+      upgradeScripts = mkScripts "redeploy-upgrades" upgrades;
 
       # --- [COMMANDS]
 
@@ -193,12 +181,10 @@
         runtimeInputs = [
           pkgs.coreutils
           pkgs.jq
+          config.programs.parallel.package
           pkgs.openssh
         ]
-        ++ lib.optionals isDarwin [
-          config.programs.parallel.package
-          pkgs.findutils
-        ];
+        ++ lib.optional isDarwin pkgs.findutils;
         text = ''
           shopt -s array_expand_once extglob inherit_errexit
           enable rm
@@ -246,7 +232,7 @@
             Cmd.upgrade() {
               local -i status=0
               (( ! $# )) || { Cmd.help >&2; return 64; }
-              Jobs.run brew mas xcode || status=$?
+              Jobs.run ${upgradeScripts} brew mas xcode || status=$?
 
               clean || status=$?
               return "$status"
@@ -255,16 +241,18 @@
 
           # --- [JOBS]
 
-          ${lib.optionalString isDarwin ''
-            Jobs.run() { run_child parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 ${jobScripts}/{} ::: "$@"; }
-          ''}
+          Jobs.run() {
+            local dir=$1
+            shift
+            run_child parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 "$dir"/{} ::: "$@"
+          }
 
           # --- [COMMANDS]
 
           retire_local() {
             readlink /run/current-system || return
             run_child ${nh} ${cleanProfiles} || return
-            ${lib.optionalString isDarwin "(( ! upgrade )) || Jobs.run brew mas xcode"}
+            ${lib.optionalString isDarwin "(( ! upgrade )) || Jobs.run ${upgradeScripts} brew mas xcode"}
           }
           Cmd.pins() {
             (( ! $# )) || { Cmd.help >&2; return 64; }
@@ -384,7 +372,7 @@
           clean() {
             local -i status=0
             ${lib.optionalString (cleaners != { }) ''
-              PARALLEL=''${1:+--dry-run} run_child ${lib.getExe cleanCaches} || status=$?
+              PARALLEL=''${1:+--dry-run} Jobs.run ${cleanerScripts} ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
             ''}
             run_child ${nh} ${cleanProfiles} --optimise "$@" || status=$?
             return "$status"
@@ -424,47 +412,6 @@
       # --- [PACKAGES]
 
       config.home.packages = [ redeploy ];
-
-      # --- [USER_SERVICES]
-
-      config.systemd.user = lib.mkIf (!isDarwin && cleaners != { }) {
-        services.redeploy-clean = {
-          Unit.Description = "Clean development tool caches";
-          Service = {
-            Type = "oneshot";
-            ExecStart = lib.getExe cleanCaches;
-            CPUSchedulingPolicy = "batch";
-            IOSchedulingClass = "idle";
-          };
-        };
-        timers.redeploy-clean = {
-          Unit.Description = "Clean development tool caches daily";
-          Timer = {
-            OnCalendar = "*-*-* 03:30:00";
-            Persistent = true;
-          };
-          Install.WantedBy = [ "timers.target" ];
-        };
-      };
-
-      # --- [LAUNCHD]
-
-      config.launchd.agents.redeploy-clean = lib.mkIf (isDarwin && cleaners != { }) {
-        enable = true;
-        config = {
-          ProgramArguments = [ (lib.getExe cleanCaches) ];
-          RunAtLoad = false;
-          StartCalendarInterval = [
-            {
-              Hour = 3;
-              Minute = 30;
-            }
-          ];
-          LowPriorityIO = true;
-          LowPriorityBackgroundIO = true;
-          ProcessType = "Background";
-        };
-      };
 
       # --- [COMPLETION]
 

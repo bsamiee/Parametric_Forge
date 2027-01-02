@@ -166,6 +166,7 @@ class GitHubSource(SourceBase, frozen=True, rename="camel", tag="github", kw_onl
     tag_regex: str = ""
     asset: str | None = None
     platforms: Mapping[str, str] | None = None
+    bundles: Mapping[str, str] | None = None
     semver_sort: bool = False
 
 
@@ -793,8 +794,10 @@ async def released(r: Resolver, source: GitHubSource, old: Pin | None, /) -> Pin
                 for release in records
                 if not release.draft and release.tag_name.startswith(source.tag_prefix) and re.match(source.tag_regex, release.tag_name)
                 for version in (release.tag_name.removeprefix(source.tag_prefix),)
-                for urls, digests in (release_assets(release, platforms, source.asset, version),)
-                if urls.keys() == platforms.keys()
+                for cli, digests in (release_assets(release, platforms, source.asset, version),)
+                for app, _ in (release_assets(release, {key: name.format(ver=version) for key, name in (source.bundles or {}).items()}, "{plat}", version),)
+                for urls in (cli | app,)
+                if urls.keys() == (platforms | (source.bundles or {})).keys()
             )
         )
     )

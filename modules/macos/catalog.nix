@@ -207,6 +207,7 @@ in
       id = "com.t3tools.t3code";
       path = "/Applications/T3 Code (Nightly).app";
       cask = "t3-code@nightly";
+      greedy = true;
     };
 
     # --- [MEDIA]

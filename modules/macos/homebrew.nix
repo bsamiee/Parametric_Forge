@@ -33,9 +33,11 @@ in
       templateCask =
         token: file:
         let
-          pin = pins.${lib.replaceStrings [ "@" ] [ "-" ] token};
+          pin = pins.${{ "t3-code-nightly" = "t3code"; }.${key} or key};
+          key = lib.replaceStrings [ "@" ] [ "-" ] token;
           inherit (pin) version;
-          inherit (pin.assets.${pkgs.stdenv.hostPlatform.system} or pin) url hash;
+          inherit (pin.assets.${system + "-app"} or pin.assets.${system} or pin) url hash;
+          inherit (pkgs.stdenv.hostPlatform) system;
           sha256 = builtins.convertHash {
             inherit hash;
             toHashFormat = "base16";
