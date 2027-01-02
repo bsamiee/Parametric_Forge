@@ -3,6 +3,7 @@
   lib,
   mkDerived,
   self,
+  site,
   toolset,
   webPorts,
   ...
@@ -65,7 +66,7 @@ in
       )
       |> lib.foldl' lib.attrsets.unionOfDisjoint { }
     );
-    github.owner = option types.str "bsamiee";
+    github.owner = option types.str site.workspace.repositories.${site.workspace.flakeRepository}.owner;
     chromeWebStore.publisherId = option types.str "ead12e33-919c-497e-b162-59d21db1294a";
     cloudflare = {
       accountId = mkDerived types.str toolset.environment.CLOUDFLARE_ACCOUNT_ID;
@@ -75,7 +76,7 @@ in
       };
     };
     tailnet = {
-      magicDnsSuffix = option types.str "tailec0014.ts.net";
+      magicDnsSuffix = option types.str site.network.magicDnsSuffix;
       cidrs = option (types.listOf types.str) [
         "100.64.0.0/10"
         "fd7a:115c:a1e0::/48"

@@ -3,7 +3,6 @@
   # --- [WINDOWS] ------------------------------------------------------------------------
 
   local.hosts.windows = {
-    system = "aarch64-windows";
     modality = "vm-parallels";
     launchHost = "macbook";
     guest = {

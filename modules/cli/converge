@@ -110,8 +110,6 @@ umask 077
 session=$1
 shift
 export GAMCFGDIR=${XDG_CONFIG_HOME:-$HOME/.config}/gam
-mkdir -p "$HOME/.codex"
-[[ -e $HOME/.codex/AGENTS.md ]] || printf '%s\n' "$AGENT_INSTRUCTIONS" > "$HOME/.codex/AGENTS.md"
 {
     for dir; do
         printf 'case ":$PATH:" in *":%s:"*) ;; *) export PATH=%q:"$PATH" ;; esac\n' "$dir" "$dir"
@@ -127,7 +125,7 @@ mv "$session.new" "$session"
 # --- [ACCOUNTS] ------------------------------------------------------------------------
 
 jq -f login.jq toolset.json | jq .google | python3 google/signin.py
-python3 ../dev/agents.py "$session"
+jq .google.accounts toolset.json | python3 ../dev/agents.py "$session" "$BASH"
 AUTH
 
 for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshenv"; do

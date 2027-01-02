@@ -1,0 +1,143 @@
+# --- [HOSTS] ----------------------------------------------------------------------------
+
+[hosts]
+derby.system = "x86_64-linux"
+macbook.system = "aarch64-darwin"
+ogden.system = "x86_64-linux"
+windows.system = "aarch64-windows"
+
+[network]
+magicDnsSuffix = "tailec0014.ts.net"
+
+# --- [WORKSPACE] ------------------------------------------------------------------------
+
+[workspace]
+directory = "Developer"
+flakeRepository = "Parametric_Forge"
+setup = "dev-setup"
+headless = 'entry=$(command -v {setup}) || exit 0; {guard}exec "$entry" headless'
+
+[workspace.repositories]
+Parametric_Forge = { owner = "bsamiee", cloud = true, doppler = { project = "parametric-forge", config = "dev_machine" } }
+Rasm = { cloud = true, doppler = { project = "rasm", config = "dev" }, windowsToolchain = true, marketplace = "rasm", cursorPlugins = "plugins/shared" }
+Rasm-Assets = { project = false }
+mazan-group = {}
+seventhcross = {}
+zinafzar = {}
+zirbana = { cloud = true, doppler = { project = "zirbana", config = "dev" } }
+
+# --- [CLIPROXYAPI] ----------------------------------------------------------------------
+
+[proxy]
+host = "macbook"
+port = 8317
+provider = "cliproxyapi"
+apiPath = "/v1"
+launchArgs = "-c model_provider={provider} -c features.reasoning_effort_override=false"
+
+[proxy.model]
+name = "OpenAI"
+supports_websockets = false
+
+[proxy.environment]
+ANTHROPIC_AUTH_TOKEN = "{provider}"
+ANTHROPIC_BASE_URL = "{endpoint}"
+CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1"
+
+# --- [AGENTS] ---------------------------------------------------------------------------
+
+[agents]
+instructions = ".codex/AGENTS.md"
+links = [".claude/CLAUDE.md", ".gemini/AGENTS.md", ".grok/AGENTS.md"]
+cursorPlugins = ".cursor/plugins/local"
+project.trust_level = "trusted"
+
+[agents.codex]
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+[agents.claude]
+promptCacheTtl = "1h"
+permissions.defaultMode = "bypassPermissions"
+skipDangerousModePermissionPrompt = true
+env.CLAUDE_CODE_TRANSCRIPT_LOCAL_GC = "1"
+env.MCP_DISCOVERY_CACHE = "1"
+env.USE_BUILTIN_RIPGREP = "0"
+
+[agents.managed]
+cleanupPeriodDays = 1
+
+[agents.server]
+deniedMcpServers = [{ serverName = "plugin:tool:derang" }]
+
+# --- [TRUST] ----------------------------------------------------------------------------
+
+[agents.trust.antigravityTrust]
+path = ".gemini/antigravity-cli/settings.json"
+jqOperation = "$dynamic | .trustedWorkspaces = (.trustedWorkspaces + $static.paths | unique)"
+
+[agents.trust.claudeTrust]
+path = ".claude.json"
+jqOperation = "$dynamic * {projects: ($static.paths | map({key: ., value: {hasTrustDialogAccepted: true}}) | from_entries)}"
+
+[agents.trust.grokTrust]
+path = ".grok/trusted_folders.toml"
+jqOperation = '''
+(now | floor) as $t
+| $dynamic
+| .folders = (($static.paths | map({key: ., value: {trusted: true, decided_at: $t}}) | from_entries) + (.folders // {}))
+'''
+
+# --- [T3] -------------------------------------------------------------------------------
+
+[t3]
+schemaVersion = 1
+googleDriver = "antigravity"
+device.kind = "ssh"
+worktrees = ".worktrees/t3"
+tokens = ["OP_SERVICE_ACCOUNT_TOKEN", "GH_PROJECTS_TOKEN", "RAINDROP_TOKEN"]
+desktopMcpServers = [
+  "plugin:adobe:atelier",
+  "plugin:blender:blender",
+  "plugin:blender:mcp-for-blender",
+  "plugin:cpp:unreal-mcp",
+  "plugin:media:voicebox",
+  "plugin:rhino:rhino-mcp-platform",
+  "plugin:tool:airtable",
+  "plugin:tool:parallels",
+  "plugin:tool:rasad",
+  "plugin:tool:raycast",
+]
+
+[t3.service]
+T3CODE_FEATURE_FLAGS = "secret_providers"
+T3CODE_LAN = "false"
+T3CODE_TAILSCALE_SERVE = "true"
+T3CODE_TELEMETRY_ENABLED = "false"
+
+[t3.locked]
+defaultAutoPull = true
+defaultThreadEnvMode = "worktree"
+"secretProviders.onepassword" = { kind = "one_password", label = "1Password", config = { account = "my.1password.com" } }
+
+[t3.defaults]
+autoUpdateProviders = true
+fastWorktreeCheckout = true
+enableDeviceSupport = true
+enableAgentDeviceAccess = true
+
+[t3.setup]
+id = "setup"
+name = "Setup"
+icon = "configure"
+runOnWorktreeCreate = true
+async = true
+
+[t3.provider]
+enabled = true
+usageAccess = "allowed"
+
+[t3.instances]
+codex = { driver = "codex", config = { setupMode = "existing" } }
+claudeAgent.driver = "claudeAgent"
+cursor.driver = "cursor"

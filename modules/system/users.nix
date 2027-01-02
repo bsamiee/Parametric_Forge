@@ -1,5 +1,6 @@
 {
   config,
+  site,
   toolset,
   sshAuthorizedKeys,
   sshLoginKeys,
@@ -95,37 +96,7 @@ in
     personalEmail = toolset.google.accounts.personal.email;
     workEmail = toolset.google.accounts.work.email;
     sshClients = [ "iphone" ];
-    repositories = {
-      Parametric_Forge = {
-        doppler = {
-          project = "parametric-forge";
-          config = "dev_machine";
-        };
-        cloud = true;
-      };
-      Rasm = {
-        doppler = {
-          project = "rasm";
-          config = "dev";
-        };
-        cloud = true;
-        windowsToolchain = true;
-        marketplace = "rasm";
-        cursorPlugins = "plugins/shared";
-      };
-      zirbana = {
-        doppler = {
-          project = "zirbana";
-          config = "dev";
-        };
-        cloud = true;
-      };
-      mazan-group = { };
-      seventhcross = { };
-      zinafzar.project = true;
-      Rasm-Assets.project = false;
-    };
-    flakeRepository = "Parametric_Forge";
+    inherit (site.workspace) repositories flakeRepository;
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------

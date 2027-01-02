@@ -5,6 +5,7 @@
   inputs,
   lib,
   nixFor,
+  site,
   ...
 }:
 let
@@ -31,7 +32,7 @@ let
 
   # --- [FLAKE_MODULE] -------------------------------------------------------------------
 
-  setup = "dev-setup";
+  inherit (site.workspace) setup headless;
   envs =
     {
       flake-parts-lib,
@@ -790,7 +791,7 @@ in
     else
       lib.optionalString flakenv "flakenv exec -- "
       + "sh -c "
-      + lib.escapeShellArg ''entry=$(command -v ${setup}) || exit 0; ${local}exec "$entry" headless'';
+      + lib.escapeShellArg (lib.replaceStrings [ "{setup}" "{guard}" ] [ setup local ] headless);
 
   config._module.args.toolchainsFor =
     pkgs:

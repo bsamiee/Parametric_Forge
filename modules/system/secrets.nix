@@ -4,6 +4,7 @@
   inputs,
   lib,
   mkDerived,
+  site,
   toolset,
   ...
 }:
@@ -55,10 +56,6 @@ in
   # --- [OPTIONS] ------------------------------------------------------------------------
 
   options.local.secrets = {
-    account = mkOption {
-      type = types.str;
-      default = "my.1password.com";
-    };
     vault = mkOption { type = types.str; };
     refs = mkOption {
       type = types.attrsOf (
@@ -321,7 +318,7 @@ in
         # --- [ACTIVATION]
 
         config.home.activation.agentInstructions = lib.hm.dag.entryAfter [ "retrieveOpnixSecrets" ] ''
-          target=${lib.escapeShellArg "${config.home.homeDirectory}/.codex/AGENTS.md"}
+          target=${lib.escapeShellArg "${config.home.homeDirectory}/${site.agents.instructions}"}
           [[ -e $target ]] || run install -Dm600 ${lib.escapeShellArg opnix.secretPaths.agentInstructions} "$target"
         '';
 

@@ -3,7 +3,6 @@
   # --- [OGDEN] --------------------------------------------------------------------------
 
   local.hosts.ogden = {
-    system = "x86_64-linux";
     modality = "bare-metal";
     roles = [
       "server"

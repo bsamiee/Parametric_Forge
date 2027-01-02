@@ -6,24 +6,19 @@
   projectRoots,
   secretName,
   setupCheckout,
+  site,
   toolset,
   ...
 }:
 let
   inherit (config.local) cliproxyapi hosts secrets;
+  inherit (site.t3) service tokens;
 
   # --- [PROVIDERS] ----------------------------------------------------------------------
 
   instances =
     host:
-    {
-      codex = {
-        driver = "codex";
-        config.setupMode = "existing";
-      };
-      claudeAgent.driver = "claudeAgent";
-      cursor.driver = "cursor";
-    }
+    site.t3.instances
     // lib.optionalAttrs host.homeManager {
       pi_colab = {
         driver = "pi";
@@ -33,40 +28,11 @@ let
     }
     // lib.mapAttrs' (
       account: row:
-      lib.nameValuePair "antigravity_${account}" {
+      lib.nameValuePair "${site.t3.googleDriver}_${account}" {
         inherit (row) displayName;
-        driver = "antigravity";
+        driver = site.t3.googleDriver;
       }
     ) (lib.filterAttrs (_: row: row ? displayName) toolset.google.accounts);
-
-  # --- [DESKTOP_MCPS] -------------------------------------------------------------------
-
-  desktopMcpServers = [
-    "plugin:adobe:atelier"
-    "plugin:blender:blender"
-    "plugin:blender:mcp-for-blender"
-    "plugin:cpp:unreal-mcp"
-    "plugin:media:voicebox"
-    "plugin:rhino:rhino-mcp-platform"
-    "plugin:tool:airtable"
-    "plugin:tool:parallels"
-    "plugin:tool:rasad"
-    "plugin:tool:raycast"
-  ];
-
-  # --- [SERVICE_ENVIRONMENT] ------------------------------------------------------------
-
-  service = {
-    T3CODE_FEATURE_FLAGS = "secret_providers";
-    T3CODE_LAN = "false";
-    T3CODE_TAILSCALE_SERVE = "true";
-    T3CODE_TELEMETRY_ENABLED = "false";
-  };
-  tokens = [
-    "OP_SERVICE_ACCOUNT_TOKEN"
-    "GH_PROJECTS_TOKEN"
-    "RAINDROP_TOKEN"
-  ];
 
   # --- [POLICY] -------------------------------------------------------------------------
 
@@ -74,7 +40,7 @@ let
     user: settings: limits:
     {
       inherit settings;
-      schemaVersion = 1;
+      inherit (site.t3) schemaVersion;
       organization = user.flakeRepository;
       supportUrl = "https://github.com/${
         user.repositories.${user.flakeRepository}.owner
@@ -88,24 +54,21 @@ let
       settings = locked: lib.mapAttrs (_: value: { inherit value locked; });
     in
     settings true (
-      {
+      site.t3.locked
+      // {
         addProjectBaseDirectory = host.devRoot;
-        worktreesDirectory = "${host.devRoot}/.worktrees/t3";
-        defaultAutoPull = true;
-        defaultThreadEnvMode = "worktree";
+        worktreesDirectory = "${host.devRoot}/${site.t3.worktrees}";
         defaultProjectScripts = [
-          {
-            id = "setup";
-            name = "Setup";
-            command = setupCheckout {
-              inherit navgan;
-              flakenv = host.homeManager;
-              windows = host.class == "windows";
-            };
-            icon = "configure";
-            runOnWorktreeCreate = true;
-            async = true;
-          }
+          (
+            site.t3.setup
+            // {
+              command = setupCheckout {
+                inherit navgan;
+                flakenv = host.homeManager;
+                windows = host.class == "windows";
+              };
+            }
+          )
         ]
         ++ lib.optional (host.sandboxes != null) {
           id = "release";
@@ -115,53 +78,35 @@ let
           runOnWorktreeCreate = false;
           runOnSettle = true;
         };
-        "secretProviders.onepassword" = {
-          kind = "one_password";
-          label = "1Password";
-          config.account = secrets.account;
-        };
       }
       // lib.mapAttrs' (
-        name: instance:
-        lib.nameValuePair "providerInstances.${name}" (
-          instance
-          // {
-            enabled = true;
-            usageAccess = "allowed";
-          }
-        )
+        name: instance: lib.nameValuePair "providerInstances.${name}" (instance // site.t3.provider)
       ) (lib.recursiveUpdate (instances host) (cliproxyapi.providers host))
     )
     // settings false (
-      {
+      site.t3.defaults
+      // {
         environmentName = host.name;
-        autoUpdateProviders = true;
-        fastWorktreeCheckout = true;
-
-        # --- [DEVICES]
-
-        enableDeviceSupport = true;
-        enableAgentDeviceAccess = true;
         deviceHosts =
           lib.attrValues hosts
           |> lib.filter (peer: peer.class == "darwin" && peer.name != host.name)
-          |> map (peer: {
-            kind = "ssh";
-            id = peer.name;
-            label = peer.name;
-            target = peer.name;
-          });
+          |> map (
+            peer:
+            site.t3.device
+            // {
+              id = peer.name;
+              label = peer.name;
+              target = peer.name;
+            }
+          );
       }
       // lib.optionalAttrs (host.class != "darwin") {
-        disabledAgentMcpServers = desktopMcpServers;
+        disabledAgentMcpServers = site.t3.desktopMcpServers;
       }
     );
 in
 {
-  _module.args.t3 = {
-    inherit service tokens;
-    policy = host: user: policyFor user (settingsFor host null) { };
-  };
+  _module.args.t3.policy = host: user: policyFor user (settingsFor host null) { };
 
   flake.modules = {
 

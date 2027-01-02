@@ -4,22 +4,24 @@
   lib,
   mkDerived,
   secretName,
+  site,
   ...
 }:
 let
   inherit (config.local) hosts secrets;
+  inherit (site.proxy) port provider;
   socket = {
     address = "127.0.0.1";
-    port = 8317;
+    inherit port;
   };
-  owner = lib.findSingle (host: lib.elem "cliproxyapi" host.aspects) null null (lib.attrValues hosts);
+  owner = hosts.${site.proxy.host};
   endpoint =
     host:
     if host.name == owner.name then
       "http://${socket.address}:${toString socket.port}"
     else
       "https://${owner.fqdn}:${toString socket.port}";
-  provider = "cliproxyapi";
+  expand = host: lib.replaceStrings [ "{provider}" "{endpoint}" ] [ provider (endpoint host) ];
   inherit (inputs.llm-agents.packages.${owner.system}) cli-proxy-api;
   argv = opnix: [
     (lib.getExe cli-proxy-api)
@@ -31,39 +33,26 @@ in
 
   # --- [OPTIONS] ------------------------------------------------------------------------
 
-  options.local.cliproxyapi.codex = mkDerived (lib.types.functionTo lib.types.raw) (
-    host:
-    lib.optionalAttrs (owner != null) {
-      model_providers.${provider} = rec {
-        name = "OpenAI";
-        base_url = "${endpoint host}/v1";
-        model_catalog_url = "${base_url}/models";
-        experimental_bearer_token = provider;
-        supports_websockets = false;
-      };
-    }
-  );
+  options.local.cliproxyapi.codex = mkDerived (lib.types.functionTo lib.types.raw) (host: {
+    model_providers.${provider} = site.proxy.model // rec {
+      base_url = "${endpoint host}${site.proxy.apiPath}";
+      model_catalog_url = "${base_url}/models";
+      experimental_bearer_token = provider;
+    };
+  });
 
-  options.local.cliproxyapi.providers = mkDerived (lib.types.functionTo lib.types.raw) (
-    host:
-    lib.optionalAttrs (owner != null) {
-      codex.config.launchArgs = "-c model_provider=${provider} -c features.reasoning_effort_override=false";
-      claudeAgent.environment =
-        lib.mapAttrsToList
-          (name: value: {
-            inherit name value;
-            sensitive = false;
-          })
-          {
-            ANTHROPIC_BASE_URL = endpoint host;
-            ANTHROPIC_AUTH_TOKEN = provider;
-            CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1";
-          };
-    }
-  );
+  options.local.cliproxyapi.providers = mkDerived (lib.types.functionTo lib.types.raw) (host: {
+    codex.config.launchArgs = expand host site.proxy.launchArgs;
+    claudeAgent.environment = lib.mapAttrsToList (name: value: {
+      inherit name;
+      value = expand host value;
+      sensitive = false;
+    }) site.proxy.environment;
+  });
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
+  config.local.hosts.${site.proxy.host}.aspects = [ "cliproxyapi" ];
   config.local.secrets.refs.CLIPROXYAPI_MANAGEMENT_KEY = { };
 
   # --- [DARWIN]

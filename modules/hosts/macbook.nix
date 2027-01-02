@@ -4,12 +4,8 @@
   # --- [MACBOOK] ------------------------------------------------------------------------
 
   local.hosts.macbook = {
-    system = "aarch64-darwin";
     roles = [ "workstation" ];
-    aspects = [
-      "media"
-      "cliproxyapi"
-    ];
+    aspects = [ "media" ];
     cores = 8;
     jobs = 2;
     sandboxes = { };

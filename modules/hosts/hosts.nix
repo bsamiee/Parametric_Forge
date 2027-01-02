@@ -9,6 +9,7 @@
 let
   inherit (lib) mkOption types;
   inherit (config) systems;
+  site = lib.importTOML ./site.toml;
   identities = lib.importJSON ./identities.json;
   sshKey = types.strMatching "ssh-ed25519 [A-Za-z0-9+/]{68}";
   inherit (config.local)
@@ -228,7 +229,7 @@ let
 
         homeDir = defaultOption directory "${spec.homePrefix}/${config.user}";
         userGroup = mkDerived (types.nullOr types.str) spec.userGroup;
-        devRoot = defaultOption directory "${config.homeDir}/Developer";
+        devRoot = defaultOption directory "${config.homeDir}/${site.workspace.directory}";
         flakeRoot = mkDerived types.str "${config.devRoot}/${users.${config.user}.flakeRepository}";
         shell = mkDerived types.str "/run/current-system/sw/bin/zsh";
         fqdn = mkDerived types.str "${name}.${network.tailnet.magicDnsSuffix}";
@@ -245,7 +246,6 @@ let
 
   # --- [HOST_BUILDER] -------------------------------------------------------------------
 
-  site = { inherit (config.local) applications hosts network; };
   mkHost =
     _: host:
     let
@@ -260,7 +260,8 @@ let
       select =
         class: lib.attrVals (lib.filter (lib.flip lib.hasAttr aspects.${class}) requested) aspects.${class};
       identity = lib.mapAttrs (_: mkDerived types.raw) {
-        inherit host site;
+        inherit host;
+        site = { inherit (config.local) applications hosts network; };
         user = users.${host.user};
       };
     in
@@ -318,8 +319,12 @@ in
   config._module.args = {
     bracket =
       address: if lib.hasInfix ":" address && !lib.hasPrefix "[" address then "[${address}]" else address;
-    inherit aspects mkDerived;
+    inherit aspects mkDerived site;
   };
+
+  # --- [DEFINITIONS] --------------------------------------------------------------------
+
+  config.local.hosts = site.hosts;
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
 

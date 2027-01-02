@@ -161,7 +161,7 @@ devSandbox = {
 |  [03]   | [`derby`](modules/hosts/derby.nix)     | Services and CI           | `nixosConfigurations.derby`    |
 |  [04]   | [`windows`](modules/hosts/windows.nix) | Parallels guest           | `windows-setup`                |
 
-The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packages, account names and 1Password references. Home Manager installs the Nix packages on all three Unix hosts. App modules own program settings and platform integrations. Windows setup consumes the guest package entries. On Debian 13 x86-64, export `OP_SERVICE_ACCOUNT_TOKEN` from `op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token` for the first run and run [`modules/cli/converge`](modules/cli/converge) as the intended user. The command installs packages through apt, mise, npm and the repository's release pins, renders the reference template, then configures CLI accounts and agent settings. Start a new shell to use them. Rerun it to remove retired apt packages, unused mise tools and releases, npm packages and media files from the managed set. The [Debian agent settings](modules/dev/agents.json) come from the same Nix modules as the host settings. Regenerate them with `nix run .#update-pins -- --generated` after editing those modules. Project runtime secrets come from Doppler.
+The [CLI manifest](modules/cli/toolset.json) lists shared tools, platform packages, account names and 1Password references. Home Manager installs the Nix packages on all three Unix hosts. App modules own program settings and platform integrations. Windows setup consumes the guest package entries. On Debian 13 x86-64, export `OP_SERVICE_ACCOUNT_TOKEN` from `op://Tokens/OP_SERVICE_ACCOUNT_TOKEN/token` for the first run and run [`modules/cli/converge`](modules/cli/converge) as the intended user. The command installs packages through apt, mise, npm and the repository's release pins, renders the reference template, then configures CLI accounts and agent settings. Start a new shell to use them. Rerun it to remove retired apt packages, unused mise tools and releases, npm packages and media files from the managed set. Nix and [Debian](modules/dev/agents.py) read [site.toml](modules/hosts/site.toml) directly for the host platforms, repositories, proxy, agent settings, trust rules and T3 policy. Each host resolves its own paths and commands. Project runtime secrets come from Doppler.
 
 The media plugin uses the Higgsfield CLI from the shared manifest for MCP sign-in.
 
@@ -205,7 +205,7 @@ Agent hosts get Git LFS, `flakenv` and a Git identity scoped to the host's devel
 
 ### [02.2]-[T3]
 
-Forge installs the T3 Nightly CLI on each agent host and the desktop app on the Mac. [T3](modules/dev/t3.nix) writes the [managed policy](https://t3.codes/docs/managed-policy) to `/etc/t3code/policy.json` on Linux, `/Library/Application Support/T3Code/policy.json` on macOS and the `Policy` value of `HKLM\SOFTWARE\Policies\T3Tools\T3Code` on Windows. Unix hosts render `~/.t3/service.env` from 1Password with the session secrets. A switch after the project list, a checkout's presence or T3's state changed adds each `project` checkout of the [site user](modules/system/users.nix) with `t3 project add`, while T3's server runs.
+Forge installs the T3 Nightly CLI on each agent host and the desktop app on the Mac. [T3](modules/dev/t3.nix) writes the [managed policy](https://t3.codes/docs/managed-policy) to `/etc/t3code/policy.json` on Linux, `/Library/Application Support/T3Code/policy.json` on macOS and the `Policy` value of `HKLM\SOFTWARE\Policies\T3Tools\T3Code` on Windows. Unix hosts render `~/.t3/service.env` from 1Password with the session secrets. A switch after the project list, a checkout's presence or T3's state changed adds each `project` checkout of the [workspace](modules/hosts/site.toml) with `t3 project add`, while T3's server runs.
 
 - Forge locks the project and worktree directories, project scripts, automatic pulls, worktree mode and declared providers. Set prompt suggestions, background activity and keep-awake in the app
 - `local.t3.settings.<path>.value` sets a setting `t3 policy settings` lists, in a module for every machine or in a host row's `os` for one
@@ -312,11 +312,11 @@ Set `sandboxes = { };` on a development host to install Navgan and enable linked
 2. Enable `nix-command`, `flakes`, and `pipe-operators` in Nix configuration and open a new shell
 3. Install Xcode Command Line Tools with `xcode-select --install` and install Homebrew
 4. Sign in to 1Password and enable its CLI integration
-5. Check out Forge at the location declared by [site user](modules/system/users.nix)
+5. Check out Forge at the location declared in the [workspace](modules/hosts/site.toml)
 6. Set the Mac's Local Hostname to match its [host record](modules/hosts/macbook.nix) and enable Remote Login
 7. Read the store UUID with `diskutil info -plist /nix | plutil -extract VolumeUUID raw -`
-8. Add `modules/hosts/<name>.nix` for a new Mac with `system = "aarch64-darwin"`, state versions, cores, jobs and `local.nix.storeUuid`
-9. Stage the host file, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and stage [identities.json](modules/hosts/identities.json)
+8. Set `<name>.system = "aarch64-darwin"` under `[hosts]` in [site.toml](modules/hosts/site.toml) and add `modules/hosts/<name>.nix` with state versions, cores, jobs and `local.nix.storeUuid`
+9. Stage both files, run `nix run .#identity -- "$(scutil --get LocalHostName)"` and stage [identities.json](modules/hosts/identities.json)
 10. Set the [opnix](https://github.com/brizzbuzz/opnix) token with `sudo nix run --inputs-from . opnix -- token set` and open a new shell
 
 FileVault is optional (`darwin-store` mounts both unlocked and FileVault-encrypted APFS store volumes). Give a personal Mac `workstation` alone and a dedicated Apple build host `agent-host` too. Leave `builder` and `activate` unset, keep media and the proxy on their owners, and keep the [Windows guest](modules/hosts/windows.nix) bound to its existing Mac. [Identity provisioning](modules/hosts/install.nix) uses 1Password and GitHub CLI.
