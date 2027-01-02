@@ -3,11 +3,13 @@
   inputs,
   lib,
   mkDerived,
+  site,
   ...
 }:
 let
-  inherit (config.local) manifest;
+  inherit (config.local) hosts manifest;
   inherit (config.local.colab) instance model;
+  owner = hosts.${site.colab.host};
 
   # --- [MODEL] --------------------------------------------------------------------------
 
@@ -40,9 +42,6 @@ in
           shape = "SHAPE_HIGHMEM";
         }
       ];
-      window = 1048576;
-      reply = 131072;
-      reasoning = 262144;
       efforts = {
         off = "off";
         minimal = null;
@@ -59,6 +58,12 @@ in
         "mmap"
         "--lazy-mode"
         "on"
+        "--kv-offload-dir"
+        "/tmp"
+        "-ctk"
+        "q8_0"
+        "-ctv"
+        "q8_0"
       ];
     };
   };
@@ -70,10 +75,13 @@ in
     let
       inherit (inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}) pi;
       socket = lib.head config.local.listeners.google;
+      service =
+        if config.local.host.name == owner.name then
+          "http://${socket.address}:${toString socket.port}"
+        else
+          "https://${owner.fqdn}:${toString socket.port}";
       extension = pkgs.replaceVars ./pi.ts {
-        inherit provider;
-        reply = toString model.reply;
-        service = "http://${socket.address}:${toString socket.port}";
+        inherit provider service;
       };
       launcher =
         pkgs.runCommandLocal instance.config.binaryPath { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; }
@@ -115,14 +123,13 @@ in
               inherit (model) id name;
               reasoning = true;
               input = [ "text" ] ++ lib.optional (model.projector != null) "image";
-              contextWindow = model.window;
-              maxTokens = model.reasoning;
               thinkingLevelMap = model.efforts;
               samplingParams = {
                 temperature = 1.0;
                 top_k = 20;
                 top_p = 0.95;
                 min_p = 0.0;
+                presence_penalty = 0.0;
                 return_progress = true;
               };
               samplingParamsByThinkingLevel.off = {

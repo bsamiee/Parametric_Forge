@@ -148,14 +148,27 @@ def probe(http: urllib.request.OpenerDirector, port: int, route: str, /) -> Any:
         return json.load(response)
 
 
-def healthy(http: urllib.request.OpenerDirector, port: int, model_id: str, /) -> int | None:
-    """Read the context size of the model a running server holds, or None where it serves another or none."""
+def healthy(http: urllib.request.OpenerDirector, port: int, model_id: str, /) -> dict[str, Any] | None:
+    """Read the served model's context size and capabilities, or None where it serves another or none."""
     with suppress(OSError, HTTPException, ValueError):
         if probe(http, port, "health") != {"status": "ok"}:
             return None
         match probe(http, port, "v1/models"):
-            case {"data": [{"id": active, "meta": {"n_ctx": int(ctx)}}]} if active == model_id:
-                return ctx
+            case {"data": [{"id": active, "meta": {"n_ctx": int(ctx)}, **rest}]} if active == model_id:
+                info: dict[str, Any] = {"n_ctx": ctx}
+                match rest:
+                    case {"architecture": {"input_modalities": list(modalities)}}:
+                        if inputs := [mode for mode in modalities if mode in {"text", "image"}]:
+                            info["input"] = inputs
+                    case _:
+                        pass
+                with suppress(OSError, HTTPException, ValueError):
+                    match probe(http, port, "props"):
+                        case {"chat_template_caps": {"reasoning_effort_levels": list(levels)}} if levels:
+                            info["reasoning_efforts"] = [str(level) for level in levels]
+                        case _:
+                            pass
+                return info
             case _:
                 return None
     return None
@@ -206,10 +219,8 @@ def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, raw_spec
                 "-m",
                 str(entry),
                 *(("--mmproj", str(entry.parent.parent / projector)) if projector else ()),
-                "--fit-ctx",
-                str(model["reply"]),
-                "-np",
-                "1",
+                "-c",
+                "0",
                 *model["switches"],
                 "--log-colors",
                 "off",
@@ -225,14 +236,14 @@ def launch(bundle: Path, model: dict[str, Any], entry: Path, port: int, raw_spec
     return proc
 
 
-def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, proc: subprocess.Popen[bytes] | None, /) -> int:
-    """Wait for the server to hold the model and return its context size, failing where the server exits first."""
-    while (ctx := healthy(http, port, model_id)) is None:
+def wait_ready(http: urllib.request.OpenerDirector, port: int, model_id: str, proc: subprocess.Popen[bytes] | None, /) -> dict[str, Any]:
+    """Wait for the server to hold the model and return its metadata, failing where the server exits first."""
+    while (info := healthy(http, port, model_id)) is None:
         if not alive(proc):
             tail = LOG.read_bytes()[-2400:].decode(errors="replace") if LOG.is_file() else ""
             raise RuntimeError(f"llama-server exited during startup\n{tail}")
         time.sleep(2)
-    return ctx
+    return info
 
 
 # --- [MAIN] -----------------------------------------------------------------------------
@@ -245,10 +256,10 @@ def main() -> None:
     port = int(sys.argv[2])
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     same_spec = MODEL.is_file() and MODEL.read_text(encoding="utf-8") == raw_spec
+    proc: subprocess.Popen[bytes] | None = None
 
-    if not same_spec or (ctx := healthy(http, port, model["id"])) is None:
+    if not same_spec or (info := healthy(http, port, model["id"])) is None:
         ROOT.mkdir(parents=True, exist_ok=True)
-        proc = None
         if not alive() or not same_spec:
             if alive():
                 stop_existing()
@@ -256,14 +267,18 @@ def main() -> None:
             entry = ensure_weights(model)
             proc = launch(bundle, model, entry, port, raw_spec)
         emit(progress=f"Loading {model['id']} on Colab…")
-        ctx = wait_ready(http, port, model["id"], proc)
+        info = wait_ready(http, port, model["id"], proc)
 
-    emit(progress=f"Ready · {model['id']} · {ctx:,} tokens")
-    emit(ready=True, model=model["id"], port=port, n_ctx=ctx)
+    emit(progress=f"Ready · {model['id']} · {info['n_ctx']:,} tokens")
+    emit(ready=True, model=model["id"], port=port, **info)
 
-    while select.select([sys.stdin], [], [], int(sys.argv[3]))[0]:
-        if not sys.stdin.buffer.read(1):
+    stdin_fd = sys.stdin.fileno()
+    while select.select([stdin_fd], [], [], int(sys.argv[3]))[0]:
+        if not os.read(stdin_fd, 64):
             return
+        if not alive(proc):
+            tail = LOG.read_bytes()[-2400:].decode(errors="replace") if LOG.is_file() else ""
+            raise RuntimeError(f"llama-server exited\n{tail}")
     if (parent := os.getppid()) > 1 and "SSH_CONNECTION" in os.environ:
         os.kill(parent, signal.SIGTERM)
 

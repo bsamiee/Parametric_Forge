@@ -272,11 +272,11 @@ Automatic selection follows Relay when it has an active Colab account. Otherwise
 
 Pi reuses an attached GPU on the selected account. Otherwise it requests an L4, then a T4 High-RAM if Google reports no capacity. A quota or sign-in error stops allocation. If both are unavailable, try later or connect a GPU to a blank Colab notebook on that account and retry in Pi. The idle timer also applies to GPUs connected in the browser.
 
-On a fresh VM, [server.py](modules/cli/google/server.py) downloads 30.7 GiB to Colab for [UD-IQ4_XS and the vision projector](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF). llama.cpp reads the large embedding table from disk on demand and fits the model to GPU memory. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
+On a fresh VM, [server.py](modules/cli/google/server.py) downloads 30.7 GiB to Colab for [UD-IQ4_XS and the vision projector](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF). llama.cpp serves the model's full native context with quantized sparse KV offloading, lazy embedding reads, GPU layer fitting, and unified-KV concurrent slots. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
 
-Use the same T3 host for concurrent threads so they share the SSH connection and loaded model. The Mac and Ogden each have a separate `google serve` process. Boat runs selected build commands through Navgan and stores no model weights.
+Ogden exposes its `google serve` socket over Tailscale Serve on port 7493 as the single Colab lease host declared in [site.toml](modules/hosts/site.toml), so concurrent Pi sessions and cross-host T3 delegates on Ogden and the Mac share one Colab lease, SSH tunnel and loaded model. Boat runs selected build commands through Navgan and stores no model weights.
 
-Compute units accrue from assignment through setup and idle time. The service releases the runtime after an hour of inactivity. To release it sooner, use `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true` on the host holding the lease or `google <account> colab stop -s <runtime>`.
+Compute units accrue from assignment through setup and idle time. The service releases the runtime after an hour of inactivity. To release it sooner, use `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true` on Ogden (or `https://ogden.tailec0014.ts.net:7493/colab/leases/<id>?release=true` from another tailnet host) or `google <account> colab stop -s <runtime>`.
 
 ### [02.5]-[INVENTORY]
 

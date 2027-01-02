@@ -72,6 +72,11 @@ ANTHROPIC_AUTH_TOKEN = "{provider}"
 ANTHROPIC_BASE_URL = "{endpoint}"
 CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1"
 
+# --- [COLAB] ----------------------------------------------------------------------------
+
+[colab]
+host = "ogden"
+
 # --- [AGENTS] ---------------------------------------------------------------------------
 
 [agents]

@@ -15,6 +15,7 @@ import shlex
 import socket
 import sys
 import tempfile
+import threading
 from typing import Any, override
 from urllib.parse import urljoin
 from uuid import uuid4
@@ -63,12 +64,29 @@ class Account(common.State):
         self.auth_provider = AuthProvider.ADC
         self.config_path = str(directory / "sessions.json")
         self.use_public_api = True
+        self._adc_bytes: bytes | None = None
+        self._lock = threading.Lock()
 
     @property
     @override
     def client(self) -> Client:
-        self._client = self._client or Client(Prod(), AuthorizedSession(Credentials.from_authorized_user_file(self.adc)), use_public_api=True, settings_store=self.settings_store)
-        return self._client
+        with self._lock:
+            raw = self.adc.read_bytes()
+            if self._client is None or self._adc_bytes != raw:
+                if self._client is not None:
+                    self._client.session.close()
+                creds = Credentials.from_authorized_user_info(json.loads(raw))
+                self._client = Client(Prod(), AuthorizedSession(creds), use_public_api=True)
+                self._adc_bytes = raw
+            return self._client
+
+    def reset(self) -> None:
+        """Drop the cached authorized session so the next call reloads ADC and refreshes tokens."""
+        with self._lock:
+            if self._client is not None:
+                self._client.session.close()
+            self._client = None
+            self._adc_bytes = None
 
 
 def call[T: BaseModel](account: Account, path: str, schema: type[T] | None = None, /, **request: Any) -> T | None:
@@ -192,6 +210,10 @@ async def disconnected(request: Request, /) -> None:
 # --- [LEASES] ---------------------------------------------------------------------------
 
 
+class _RuntimeLostError(RuntimeError):
+    """Raised when the leased Colab runtime is gone or permanently unreachable."""
+
+
 @dataclass(eq=False)
 class Lease:
     """One client's hold on a runtime, with the events its followers read and its tunnel's port."""
@@ -203,11 +225,14 @@ class Lease:
     runtime_name: str | None = None
     port: int | None = None
     context_window: int = 0
+    input_modalities: tuple[str, ...] = ()
+    reasoning_efforts: tuple[str, ...] = ()
     active: int = 0
-    busy: int = 0
+    holders: set[str] = field(default_factory=set)
     events: list[dict[str, Any]] = field(default_factory=list)
     changed: asyncio.Condition = field(default_factory=asyncio.Condition)
     stirred: asyncio.Event = field(default_factory=asyncio.Event)
+    broken: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[str | None] = field(init=False)
     release: bool = False
     closing: asyncio.Event = field(default_factory=asyncio.Event)
@@ -224,6 +249,32 @@ class Lease:
             self.port = port
             self.changed.notify_all()
 
+    async def mark_ready(self, port: int, /) -> None:
+        """Publish a live forwarded port and its ready event atomically."""
+        event = self.endpoint()
+        log.info("lease %s %s", self.id, " ".join(map(str, event.values())))
+        async with self.changed:
+            self.port = port
+            self.events.append(event)
+            self.changed.notify_all()
+
+    async def fail(self, reason: str, /) -> None:
+        """Close the lease, clear its port, and emit its terminal error atomically."""
+        log.info("lease %s %s", self.id, reason)
+        async with self.changed:
+            self.port = None
+            self.closing.set()
+            self.events.append({"error": reason})
+            self.changed.notify_all()
+
+    async def invalidate(self, port: int, /) -> None:
+        """Mark a failing forwarded port dead and trigger tunnel recovery once."""
+        async with self.changed:
+            if self.port == port:
+                self.port = None
+                self.broken.set()
+                self.changed.notify_all()
+
     async def wait_port(self) -> int | None:
         """Wait for the tunnel to connect or the lease to end."""
         async with self.changed:
@@ -232,23 +283,29 @@ class Lease:
 
     async def keep_alive(self, stdin: asyncio.StreamWriter, /) -> None:
         while not self.closing.is_set():
-            stdin.write(b"\n")
+            try:
+                stdin.write(b"\n")
+                await stdin.drain()
+            except OSError:
+                return
             with suppress(TimeoutError):
                 await asyncio.wait_for(self.closing.wait(), KEEPALIVE_SECONDS)
 
-    def touch(self, *, active: int = 0, busy: bool | None = None) -> None:
-        """Count requests in progress and busy clients, each of which holds off the idle limit."""
+    def touch(self, *, active: int = 0, hold: str | None = None, drop: str | None = None) -> None:
+        """Count requests in progress and active turn holders, each of which holds off the idle limit."""
         self.active = max(0, self.active + active)
-        if busy is not None:
-            self.busy = max(0, self.busy + (1 if busy else -1))
+        if hold is not None:
+            self.holders.add(hold)
+        if drop is not None:
+            self.holders.discard(drop)
         self.stirred.set()
 
     async def idled(self) -> None:
-        """Expire the lease after an idle window with no request in progress and no busy client."""
-        while True:
+        """Expire the lease after an idle window with no request in progress and no active turn holder."""
+        while not self.closing.is_set():
             self.stirred.clear()
             try:
-                await asyncio.wait_for(self.stirred.wait(), None if self.active or self.busy else self.idle_seconds)
+                await asyncio.wait_for(self.stirred.wait(), None if self.active or self.holders else self.idle_seconds)
             except TimeoutError:
                 await self.emit(progress="[colab] Idle limit reached")
                 self.release = True
@@ -257,21 +314,31 @@ class Lease:
 
     async def follow(self) -> AsyncGenerator[bytes]:
         """Stream events as JSON lines, with a ping per keepalive window, until the lease is ready or failed."""
-        if self.port is not None and not self.closing.is_set():
-            yield json.dumps(self.endpoint()).encode() + b"\n"
+        async with self.changed:
+            initial = self.endpoint() if self.port is not None and not self.closing.is_set() else None
+            seen = max((index + 1 for index, event in enumerate(self.events) if "ready" in event), default=0)
+        if initial is not None:
+            yield json.dumps(initial).encode() + b"\n"
             return
-        seen = 0
         while True:
             async with self.changed:
                 with suppress(TimeoutError):
-                    await asyncio.wait_for(self.changed.wait_for(lambda: len(self.events) > seen), timeout=KEEPALIVE_SECONDS)
+                    await asyncio.wait_for(self.changed.wait_for(lambda: len(self.events) > seen or self.closing.is_set()), timeout=KEEPALIVE_SECONDS)
                 fresh, seen = self.events[seen:], len(self.events)
-            yield b"".join(json.dumps(event).encode() + b"\n" for event in fresh if "ready" not in event or self.port is not None) if fresh else b'{"ping":true}\n'
-            if any("error" in event or ("ready" in event and self.port is not None) for event in fresh):
+                ready_now = self.port is not None
+                closed = self.closing.is_set()
+            lines = b"".join(json.dumps(event).encode() + b"\n" for event in fresh if "ready" not in event or ready_now)
+            yield lines or b'{"ping":true}\n'
+            if any("error" in event or ("ready" in event and ready_now) for event in fresh) or closed:
                 return
 
-    def endpoint(self) -> dict[str, str | int]:
-        return {"ready": f"/colab/leases/{self.id}/v1", "contextWindow": self.context_window}
+    def endpoint(self) -> dict[str, Any]:
+        info: dict[str, Any] = {"ready": f"/colab/leases/{self.id}/v1", "contextWindow": self.context_window}
+        if self.input_modalities:
+            info["input"] = list(self.input_modalities)
+        if self.reasoning_efforts:
+            info["reasoningEfforts"] = list(self.reasoning_efforts)
+        return info
 
 
 class Broker:
@@ -279,6 +346,7 @@ class Broker:
 
     def __init__(self, directories: dict[str, Path], active: Path, program: Path, model: dict[str, Any], idle_minutes: int, /) -> None:
         self.directories = directories
+        self.accounts = {name: Account(directory) for name, directory in directories.items()}
         self.active = active
         self.program = program.read_bytes()
         self.model = model
@@ -299,6 +367,8 @@ class Broker:
             for lease in leases:
                 lease.closing.set()
             await asyncio.gather(*(lease.task for lease in leases), return_exceptions=True)
+            for account in self.accounts.values():
+                account.reset()
             await self.http.aclose()
 
     def active_account(self) -> str | None:
@@ -313,7 +383,18 @@ class Broker:
             "active": await to_thread(self.active_account),
             "model": self.model["id"],
             "leases": [
-                {"id": lease.id, "model": lease.model, "account": lease.account.name, "runtime": lease.runtime_name, "ready": lease.port is not None, "busy": lease.busy > 0, "active": lease.active}
+                {
+                    "id": lease.id,
+                    "model": lease.model,
+                    "account": lease.account.name,
+                    "runtime": lease.runtime_name,
+                    "ready": lease.port is not None,
+                    "busy": bool(lease.holders),
+                    "active": lease.active,
+                    **({"contextWindow": lease.context_window} if lease.context_window > 0 else {}),
+                    **({"input": list(lease.input_modalities)} if lease.input_modalities else {}),
+                    **({"reasoningEfforts": list(lease.reasoning_efforts)} if lease.reasoning_efforts else {}),
+                }
                 for lease in self.leases.values()
             ],
         }
@@ -343,35 +424,90 @@ class Broker:
         raise RuntimeError("\n".join([account.name, *refusals, "Try later or connect a blank notebook with one of these GPUs and retry in Pi.", site]))
 
     async def hold(self, lease: Lease, existing: Runtime | None, /) -> str | None:
-        """Reuse an assignment or request one GPU on the selected account."""
+        """Reuse an assignment or request one GPU on the selected account, recovering transparently if recycled."""
         account = lease.account
         reason = "The Colab runtime was released"
+        idle_task = asyncio.create_task(lease.idled())
+        runtime = existing
+        recycles = 0
         try:
-            runtime = existing if existing is not None else await self.acquire(lease)
-            name = runtime.name.removeprefix("runtimes/")
-            lease.runtime_name = name
-            try:
-                action = "Reusing" if existing is not None else "Connecting to"
-                await lease.emit(progress=f"[colab] {action} {runtime.runtime_spec.accelerator} on {account.name}…")
-                await self.serve_tunnel(lease, account, name, runtime)
-            finally:
-                if lease.release or (existing is None and not lease.closing.is_set()):
-                    await to_thread(release_runtime, account, name)
+            while not lease.closing.is_set():
+                acquired = runtime is None
+                current = runtime if runtime is not None else await self.acquire(lease)
+                runtime = None
+                name = current.name.removeprefix("runtimes/")
+                lease.runtime_name = name
+
+                async def maybe_release(*, runtime_name: str = name, owned: bool = acquired) -> None:
+                    if lease.release or (owned and not lease.closing.is_set()):
+                        with suppress(ColabRequestError, GoogleAuthError, OSError, RequestException):
+                            await to_thread(release_runtime, account, runtime_name)
+
+                try:
+                    action = "Reusing" if not acquired else "Connecting to"
+                    await lease.emit(progress=f"[colab] {action} {current.runtime_spec.accelerator} on {account.name}…")
+                    await self.serve_tunnel(lease, account, name, current)
+                except _RuntimeLostError as error:
+                    if lease.closing.is_set():
+                        return None
+                    recycles += 1
+                    if recycles > 2:
+                        raise RuntimeError(str(error)) from error
+                    await lease.emit(progress=f"[colab] Runtime recycled on {account.name}; acquiring a fresh runtime…")
+                    with suppress(ColabRequestError, GoogleAuthError, OSError, RequestException):
+                        await to_thread(release_runtime, account, name)
+                    lease.runtime_name = None
+                    if (info := await to_thread(available, account)) is not None and info[2] is not None:
+                        runtime = info[2]
+                except BaseException:
+                    await maybe_release()
+                    raise
+                else:
+                    await maybe_release()
+                    return None
         except (ColabRequestError, GoogleAuthError, OSError, RequestException, RuntimeError, ValidationError) as error:
             reason = str(error) or type(error).__name__
             return None if lease.release and lease.runtime_name is None else reason
         finally:
-            lease.closing.set()
+            idle_task.cancel()
             self.leases.pop(lease.id, None)
             self.endings[lease.id] = reason
-            await lease.emit(error=reason)
+            await lease.fail(reason)
+        return None
+
+    @staticmethod
+    async def refresh_runtime(lease: Lease, account: Account, name: str, /) -> Runtime | None:
+        """Fetch a fresh proxy token for an existing runtime, raising _RuntimeLostError if Colab deleted it."""
+        deadline = asyncio.get_running_loop().time() + KEEPALIVE_SECONDS * (KEEPALIVE_MISSES + 1)
+        auth_reset = False
+        while not lease.closing.is_set():
+            try:
+                fresh = await to_thread(call, account, f"/v1beta/runtimes/{name}", Runtime)
+            except ColabRequestError as error:
+                status = get_status_code(error)
+                if status in {404, 410}:
+                    raise _RuntimeLostError(f"Colab runtime {name} is no longer available") from error
+                if status in {401, 403} and not auth_reset:
+                    auth_reset = True
+                    account.reset()
+                    continue
+                raise
+            except (TransportError, RequestException) as error:
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise
+                await lease.emit(progress=f"[colab] Waiting for network · {error}")
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(lease.closing.wait(), KEEPALIVE_SECONDS)
+                    return None
+                continue
+            if fresh is None:
+                raise _RuntimeLostError(f"Colab returned no connection for {name}")
+            return fresh
         return None
 
     async def serve_tunnel(self, lease: Lease, account: Account, name: str, runtime: Runtime, /) -> None:
-        """Reconnect a lost tunnel to the same runtime and its existing files."""
-        idle_task = asyncio.create_task(lease.idled())
-        clock = asyncio.get_running_loop().time
-        retry_until = 0.0
+        """Keep an SSH tunnel connected to one runtime, reconnecting across drops and dead llama-server."""
+        failures = 0
         fresh = runtime
         try:
             while not lease.closing.is_set():
@@ -395,7 +531,6 @@ class Broker:
                     if stdin is None or stdout is None or stderr is None:
                         raise RuntimeError("Colab SSH streams unavailable")
                     stdin.write(self.program)
-                    start = len(lease.events)
                     tail: deque[str] = deque(maxlen=8)
                     relay = asyncio.create_task(self.relay(lease, stderr, tail))
                     try:
@@ -403,20 +538,25 @@ class Broker:
                             case (0, False):
                                 code = await server.wait()
                                 await relay
-                                if code != 255 or (clock() >= retry_until and not any("progress" in event for event in lease.events[start:])):
-                                    detail = "\n".join(tail)
+                                if lease.closing.is_set():
+                                    return
+                                failures += 1
+                                detail = "\n".join(tail)
+                                if code != 255 and failures >= 2:
                                     raise RuntimeError(f"Colab setup failed (exit {code})\n{detail}")
+                                if code == 255 and failures >= 5:
+                                    raise _RuntimeLostError(f"Colab SSH unreachable on {name}\n{detail}")
                                 await lease.emit(progress=f"[colab] Reconnecting to {name} on {account.name}…")
                             case (0, True):
-                                await lease.set_port(port)
-                                await lease.emit(**lease.endpoint())
-                                match await race(server.wait(), lease.keep_alive(stdin)):
-                                    case (0, code):
-                                        retry_until = clock() + KEEPALIVE_SECONDS * (KEEPALIVE_MISSES + 1)
-                                        await lease.set_port(None)
-                                        await lease.emit(progress=f"[colab] SSH tunnel closed (exit {code}); reconnecting…")
-                                    case _:
-                                        return
+                                failures = 0
+                                lease.broken.clear()
+                                await lease.mark_ready(port)
+                                await race(server.wait(), lease.keep_alive(stdin), lease.broken.wait())
+                                if lease.closing.is_set():
+                                    return
+                                lease.broken.clear()
+                                await lease.set_port(None)
+                                await lease.emit(progress=f"[colab] Tunnel interrupted on {name}; reconnecting…")
                             case _:
                                 return
                     finally:
@@ -426,23 +566,15 @@ class Broker:
                         with suppress(ProcessLookupError):
                             server.terminate()
                         await server.wait()
-                while True:
-                    with suppress(TimeoutError):
-                        await asyncio.wait_for(lease.closing.wait(), KEEPALIVE_SECONDS)
-                        return
-                    try:
-                        fresh = await to_thread(call, account, f"/v1beta/runtimes/{name}", Runtime)
-                    except (TransportError, RequestException) as error:
-                        if clock() >= retry_until:
-                            raise
-                        await lease.emit(progress=f"[colab] Waiting for network · {error}")
-                        continue
-                    if fresh is None:
-                        raise RuntimeError(f"Colab returned no connection for {name}")
-                    break
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(lease.closing.wait(), min(KEEPALIVE_SECONDS, 2 * max(1, failures)))
+                    return
+                refreshed = await self.refresh_runtime(lease, account, name)
+                if refreshed is None:
+                    return
+                fresh = refreshed
         finally:
             await lease.set_port(None)
-            idle_task.cancel()
 
     @staticmethod
     async def read_ready(lease: Lease, stdout: asyncio.StreamReader, /) -> bool:
@@ -461,8 +593,12 @@ class Broker:
             match event:
                 case {"progress": str(text)}:
                     await lease.emit(progress=text)
-                case {"ready": True, "n_ctx": int(window)}:
+                case {"ready": True, "n_ctx": int(window), **rest}:
                     lease.context_window = window
+                    if isinstance(inputs := rest.get("input"), list):
+                        lease.input_modalities = tuple(str(mode) for mode in inputs)
+                    if isinstance(efforts := rest.get("reasoning_efforts"), list):
+                        lease.reasoning_efforts = tuple(str(level) for level in efforts)
                     return True
                 case _:
                     if text := line.decode(errors="replace").rstrip():
@@ -478,7 +614,7 @@ class Broker:
     def routes(self) -> list[Route]:
         return [
             Route("/colab/leases", self.open, methods=["POST"]),
-            Route("/colab/leases/{lease}", self.lease, methods=["GET", "PATCH", "DELETE"]),
+            Route("/colab/leases/{lease}", self.lease, methods=["GET", "DELETE"]),
             Route("/colab/leases/{lease}/v1/{path:path}", self.forward, methods=["GET", "POST"]),
         ]
 
@@ -486,20 +622,22 @@ class Broker:
         body = await request.json()
         model = body.get("model")
         pinned = body.get("account")
+        holder = raw if isinstance(raw := body.get("holder"), str) and raw else None
         if model != self.model["id"] or pinned not in {None, *self.directories}:
             return JSONResponse({"error": f"Expected model {self.model['id']} and optional account among {', '.join(self.directories)}"}, status_code=400)
         selected = pinned or await to_thread(self.active_account)
         async with self.lock:
-            if existing := next((lease for lease in self.leases.values() if not lease.closing.is_set() and lease.model == model and selected in {None, lease.account.name}), None):
-                existing.touch()
+            live = [lease for lease in self.leases.values() if not lease.closing.is_set() and lease.model == model and pinned in {None, lease.account.name}]
+            if existing := max(live, key=lambda lease: lease.account.name == selected, default=None):
+                existing.touch(hold=holder)
                 return JSONResponse({"id": existing.id}, status_code=200)
-            candidates = (Account(directory) for name, directory in self.directories.items() if selected in {None, name} and (directory / "adc.json").is_file())
+            candidates = (account for name, account in self.accounts.items() if selected in {None, name} and account.adc.is_file())
             accounts = await asyncio.gather(*(to_thread(available, account) for account in candidates))
             choice = max((row for row in accounts if row is not None), key=lambda row: (row[2] is not None, row[1].assignments_count == 0, row[1].paid_compute_units_balance), default=None)
             if choice is None:
                 return JSONResponse({"error": f"No signed-in Colab account with available compute units for {selected or 'automatic selection'}."}, status_code=400)
             account, _, runtime = choice
-            lease = Lease(uuid4().hex[:12], model, account, self.idle_seconds)
+            lease = Lease(uuid4().hex[:12], model, account, self.idle_seconds, holders={holder} if holder is not None else set())
             self.leases[lease.id] = lease
             lease.task = asyncio.create_task(self.hold(lease, runtime))
             return JSONResponse({"id": lease.id}, status_code=201)
@@ -511,13 +649,6 @@ class Broker:
                 return JSONResponse({"error": self.endings.get(key, "No such Colab lease")}, status_code=404)
             case "GET", Lease() as lease:
                 return StreamingResponse(lease.follow(), media_type="application/x-ndjson")
-            case "PATCH", Lease() as lease:
-                match await request.json():
-                    case {"busy": bool(busy)}:
-                        lease.touch(busy=busy)
-                        return Response(status_code=204)
-                    case _:
-                        return JSONResponse({"error": "Send busy as true or false"}, status_code=400)
             case _, Lease() as lease:
                 if request.query_params.get("release") == "true":
                     lease.release = True
@@ -525,46 +656,55 @@ class Broker:
                     if (error := await asyncio.shield(lease.task)) is not None:
                         return JSONResponse({"error": error}, status_code=502)
                     return Response(status_code=204)
-                lease.touch(busy=False)
+                lease.touch(drop=request.query_params.get("holder"))
                 return Response(status_code=204)
 
     async def forward(self, request: Request) -> Response:
-        """Pass a model request to the lease's runtime and stream its answer back."""
+        """Pass a model request to the lease's runtime and stream its answer back, replaying once across a tunnel reset."""
         key = request.path_params["lease"]
-        lease = self.leases.get(key)
-        port = await lease.wait_port() if lease and not lease.closing.is_set() else None
-        if lease is None or port is None:
-            return JSONResponse({"error": {"message": self.endings.get(key, "This Colab lease is not ready")}}, status_code=410)
-        outbound = self.http.build_request(
-            request.method,
-            f"http://{LOOPBACK}:{port}/v1/{request.path_params['path']}",
-            params=request.query_params,
-            headers={"content-type": request.headers.get("content-type", "application/json")},
-            content=await request.body(),
-        )
-        lease.touch(active=1)
-        upstream: httpx2.Response | None = None
-        try:
-            match await race(self.http.send(outbound, stream=True), disconnected(request)):
-                case (0, httpx2.Response() as response):
-                    upstream = response
+        payload = await request.body()
+        headers = {"content-type": request.headers.get("content-type", "application/json")}
+        for attempt in range(2):
+            lease = self.leases.get(key)
+            if lease is None or lease.closing.is_set():
+                return JSONResponse({"error": {"message": self.endings.get(key, "This Colab lease is not ready")}}, status_code=503)
+            match await race(lease.wait_port(), disconnected(request)):
+                case (0, int(port)):
+                    pass
+                case (0, None):
+                    return JSONResponse({"error": {"message": self.endings.get(key, "This Colab lease is not ready")}}, status_code=503)
                 case _:
                     return Response(status_code=499)
-        except httpx2.HTTPError as error:
-            return JSONResponse({"error": {"message": f"The Colab runtime did not answer: {error}"}}, status_code=502)
-        finally:
-            if upstream is None:
-                lease.touch(active=-1)
-
-        async def body(stream: httpx2.Response = upstream) -> AsyncGenerator[bytes]:
+            outbound = self.http.build_request(request.method, f"http://{LOOPBACK}:{port}/v1/{request.path_params['path']}", params=request.query_params, headers=headers, content=payload)
+            lease.touch(active=1)
+            handed_off = False
             try:
-                async for chunk in stream.aiter_bytes():
-                    yield chunk
-            finally:
-                lease.touch(active=-1)
-                await stream.aclose()
+                match await race(self.http.send(outbound, stream=True), disconnected(request)):
+                    case (0, httpx2.Response() as upstream):
 
-        return StreamingResponse(body(), status_code=upstream.status_code, media_type=upstream.headers.get("content-type"))
+                        async def body(stream: httpx2.Response = upstream, held: Lease = lease, forwarded: int = port) -> AsyncGenerator[bytes]:
+                            try:
+                                async for chunk in stream.aiter_bytes():
+                                    yield chunk
+                            except httpx2.HTTPError:
+                                await held.invalidate(forwarded)
+                                raise
+                            finally:
+                                held.touch(active=-1)
+                                await stream.aclose()
+
+                        handed_off = True
+                        return StreamingResponse(body(), status_code=upstream.status_code, media_type=upstream.headers.get("content-type"))
+                    case _:
+                        return Response(status_code=499)
+            except httpx2.HTTPError as error:
+                await lease.invalidate(port)
+                if attempt == 1 or lease.closing.is_set():
+                    return JSONResponse({"error": {"message": f"The Colab runtime did not answer: {error}"}}, status_code=502)
+            finally:
+                if not handed_off:
+                    lease.touch(active=-1)
+        return JSONResponse({"error": {"message": self.endings.get(key, "This Colab lease is not ready")}}, status_code=503)
 
 
 # --- [COMMANDS] -------------------------------------------------------------------------

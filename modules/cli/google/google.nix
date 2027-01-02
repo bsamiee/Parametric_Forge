@@ -3,6 +3,7 @@
   config,
   lib,
   secretName,
+  site,
   toolset,
   ...
 }:
@@ -33,6 +34,7 @@ in
     {
       config,
       lib,
+      osConfig,
       pkgs,
       ...
     }:
@@ -40,6 +42,8 @@ in
       inherit (config.programs.onepassword-secrets) secretPaths;
       macData = "${config.home.homeDirectory}/Library/Application Support";
       gogDir = root: "${if pkgs.stdenv.hostPlatform.isDarwin then macData else root}/gogcli";
+      tailscale =
+        if pkgs.stdenv.hostPlatform.isDarwin then config.home.path else osConfig.services.tailscale.package;
       socket = lib.head config.local.listeners.google;
       settings = (pkgs.formats.json { }).generate "google.json" {
         inherit (colab) model;
@@ -104,7 +108,10 @@ in
           service = {
             wantedBy = [ ];
             requires = [ "google.socket" ];
-            serviceConfig.Restart = "on-failure";
+            serviceConfig = {
+              KillMode = "mixed";
+              Restart = "on-failure";
+            };
           };
           sockets."" = {
             wantedBy = [ "sockets.target" ];
@@ -157,6 +164,11 @@ in
           ${lib.getExe pkgs.jq} .google |
           run ${lib.getExe pkgs.local.python} ${./signin.py}
       '';
+      home.activation.googleServe = lib.mkIf (config.local.host.name == site.colab.host) (
+        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          run --quiet ${lib.getExe' tailscale "tailscale"} serve --bg --https=${toString socket.port} http://${socket.address}:${toString socket.port}
+        ''
+      );
 
       # --- [COMPLETION]
 
