@@ -173,14 +173,14 @@ in
           knownHosts = pkgs.writeText "${name}-known-hosts" "${address} ${host.keys.host}\n";
           ssh = "ssh ${lib.escapeShellArgs deploySshOpts} -oStrictHostKeyChecking=yes -oUserKnownHostsFile=${knownHosts}";
           booted = "test /run/booted-system -ef ${out.toplevel} -a /run/current-system -ef ${out.toplevel}";
-          ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && truncate -s 0 ${lib.escapeShellArg machineSecrets.tailscaleAuthKey} && tailscale status --json --peers=false";
+          ready = "${booted} && ${deploySettle} && tailscale wait --timeout=${toString deployBootTimeout}s && tailscale status --json --peers=false";
           login = "${deployUser host}@${address}";
           joined = "${ssh} -oConnectionAttempts=90 ${login} ${lib.escapeShellArg ready} | jq -er .Self.ID";
           hostKeyFile =
             (lib.findFirst (
               key: key.type == "ed25519"
             ) (throw "${name} has no Ed25519 host key") os.services.openssh.hostKeys).path;
-          authKeyFile = "files${machineSecrets.tailscaleAuthKey}";
+          authKeyFile = "files${os.services.tailscale.authKeyFile}";
           inherit (host) tags;
           raw = value: "printf %s ${value}";
           line = value: "printf '%s\\n' ${value}";
