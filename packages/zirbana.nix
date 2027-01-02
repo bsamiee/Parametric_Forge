@@ -2,12 +2,25 @@
   buildPackages,
   cmake,
   fetchFromGitHub,
+  lib,
   makeRustPlatform,
   mkBuildToolchain,
   nix-update-script,
 }:
 let
-  toolchain = mkBuildToolchain buildPackages { channel = "nightly-2026-12-24"; };
+  src = fetchFromGitHub {
+    owner = "bsamiee";
+    repo = "zirbana";
+    rev = "9de7511e9b59858f3d2d84ef8b25e8131c98c41a";
+    hash = "sha256-Wuy6KGHE92mMFIulLzZ5m07fYBsDvDZcmIiLQ4T6aeg=";
+  };
+  tree = fetchTarball {
+    inherit (src) url;
+    sha256 = src.outputHash;
+  };
+  toolchain = mkBuildToolchain buildPackages {
+    inherit ((lib.importTOML "${tree}/rust-toolchain.toml").toolchain) channel;
+  };
 in
 
 # --- [PACKAGE] --------------------------------------------------------------------------
@@ -19,32 +32,27 @@ in
   (finalAttrs: {
     pname = "zirbana";
     version = "0-unstable-2027-01-02";
-    src = fetchFromGitHub {
-      owner = "bsamiee";
-      repo = "zirbana";
-      rev = "709cdb64ab9371d288640c4e3bc7db80e3fc23db";
-      hash = "sha256-jXKTYXHAVPYdp0w09TIBCgnmccccUdrjQ/qRcBTuXP8=";
-    };
+    inherit src;
     cargoHash = "sha256-twgKMwuhMwLoj3sLdg2y8Si82E3elGNULWoSByt20rA=";
+    buildAndTestSubdir = "cli";
     nativeBuildInputs = [ cmake ];
     dontCargoUseSystemLibs = true;
     buildType = "dist";
-    cargoBuildFlags = [
-      "--package"
-      "zirbana-cli"
-      "--locked"
-    ];
     env = {
-      CARGO_PROFILE_DIST_RUSTFLAGS = "-Zalways-encode-mir";
       CARGO_RESOLVER_FEATURE_UNIFICATION = "selected";
-      ENGINE_BUILD_REVISION = finalAttrs.src.rev;
+      ENGINE_BUILD_REVISION = src.rev;
     };
     doCheck = false;
-    passthru.updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
+    passthru.updateScript = nix-update-script {
+      extraArgs = [
+        "--version=branch"
+        "--version-regex=^v?([0-9].+)$"
+      ];
+    };
     meta = {
       description = "Plan and operate a backend from one declaration";
-      homepage = "https://github.com/bsamiee/zirbana";
-      changelog = "https://github.com/bsamiee/zirbana/commits/${finalAttrs.src.rev}";
+      inherit (src.meta) homepage;
+      changelog = "${src.meta.homepage}/commits/${src.rev}";
       mainProgram = finalAttrs.pname;
       hydraPlatforms = [ ];
     };
