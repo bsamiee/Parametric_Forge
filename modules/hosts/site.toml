@@ -97,6 +97,7 @@ compat.claude.agents = false
 [agents.codex]
 approval_policy = "never"
 sandbox_mode = "danger-full-access"
+mcp_oauth_credentials_store = "file"
 
 [agents.claude]
 promptCacheTtl = "1h"

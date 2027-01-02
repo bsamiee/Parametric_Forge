@@ -86,7 +86,7 @@ def workspace_paths(root: Path, repos: dict[str, Any], /) -> list[str]:
 
 
 def disabled_servers(agents: dict[str, Any], platform: str, /) -> list[str]:
-    supported = {"darwin": platform == "darwin", "workstation": platform in ("darwin", "win32")}
+    supported = {"darwin": platform == "darwin", "workstation": platform in {"darwin", "win32"}}
     return [key for capability, keys in agents["mcp"]["requires"].items() if not supported[capability] for key in keys]
 
 
@@ -96,7 +96,7 @@ def transports(server: dict[str, Any], /) -> tuple[dict[str, Any], dict[str, Any
     hidden = dict.fromkeys([*server.get("disabledTools", []), *server.get("disabled_tools", [])], "hidden")
     headers = server.get("headers", {})
     expanded = {key: os.path.expandvars(value) for key, value in headers.items()}
-    pi = {"type": server["type"]} | connection | ({"timeout": timeout} if timeout else {}) | ({"toolExposure": hidden} if hidden else {})
+    pi = {"type": server["type"]} | connection | ({"timeout": timeout} if timeout else {}) | ({"toolExposure": hidden} if hidden else {}) | ({"oauth": server["oauth"]} if "oauth" in server else {})
     antigravity = ({"timeoutSeconds": timeout} if timeout else {}) | ({"disabledTools": list(hidden)} if hidden else {})
     match server:
         case {"headersHelper": helper, "url": url}:
@@ -164,7 +164,7 @@ def project(site: dict[str, Any], home: Path, root: Path, /) -> Path:
     user = home / agents["trust"]["claudeTrust"]["path"]
     state = read(user)
     names = {key: f"plugin:{key}" for key in managed}
-    projects = dict.fromkeys(workspace_paths(root, repos), {}) | state.get("projects", {})
+    projects = {key: {} for key in workspace_paths(root, repos)} | state.get("projects", {})
     write(user, state | {"projects": {path: row | {"disabledMcpServers": exclusions(row.get("disabledMcpServers", []), names)} for path, row in projects.items()}})
 
     grok = home / agents["grokConfig"]

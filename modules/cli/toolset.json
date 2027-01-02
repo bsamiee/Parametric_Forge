@@ -540,6 +540,7 @@
         "R2_ACCESS_KEY_ID": {},
         "R2_SECRET_ACCESS_KEY": {},
         "RAINDROP_TOKEN": {},
+        "RAYCAST_MCP_TOKEN": {},
         "RHINO_TOKEN": {},
         "TAVILY_API_KEY": {},
         "TSCLI_OAUTH_CLIENT_ID": {
