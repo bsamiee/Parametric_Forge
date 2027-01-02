@@ -34,7 +34,6 @@ def credentials(sign_in: bytes, /) -> Credentials:
     return load_credentials_from_dict(json.loads(sign_in))[0]
 
 
-
 def identity(name: str, /) -> tuple[str, str]:
     """Read the email and project a gcloud configuration holds."""
     command = ["gcloud", "config", "configurations", "describe", name, "--format=json"]

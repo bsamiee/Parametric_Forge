@@ -107,7 +107,7 @@ export default function colab(pi: ExtensionAPI) {
                     if (current?.provider === provider && current.id === model.id) Object.assign(current, metadata);
                     Object.assign(model, metadata);
                     progress("[colab] Model ready · waiting for first token…");
-                    return transport.streamSimple({ ...model, baseUrl: service + ready }, transcript, options);
+                    return transport.streamSimple({ ...model, baseUrl: service + ready }, transcript, { ...options, maxRetries: 0 });
                 },
                 { onResult: () => progress() },
                 signal,

@@ -268,15 +268,15 @@ Select Colab in T3 or run `pi-colab`. Pi runs tools on the project host. [Ablite
 
 Use `/colab` to select the payer for a Pi session or return to automatic selection. The command opens a picker without requesting a GPU. From a terminal, `google <account> pi-colab` pins the account for that process.
 
-Automatic selection follows Relay when it has an active Colab account. Otherwise the [service](modules/cli/google/colab.py) looks across signed-in accounts for a compatible runtime, then prefers an idle account and the largest available compute balance. A selected account only uses its own runtimes.
+Automatic selection follows the active Relay account on the machine running Pi. When that machine has no Relay selection, the [service](modules/cli/google/colab.py) prefers an existing GPU, then an idle account with the largest compute balance. A selected account only uses its own runtimes.
 
-Pi reuses an attached GPU on the selected account. Otherwise it requests an L4, then a T4 High-RAM if Google reports no capacity. A quota or sign-in error stops allocation. If both are unavailable, try later or connect a GPU to a blank Colab notebook on that account and retry in Pi. The idle timer also applies to GPUs connected in the browser.
+Pi reuses an attached GPU on the selected account or requests the GPU declared in [site.toml](modules/hosts/site.toml). To use a T4, connect it to a Colab notebook on that account before starting a turn. A failed tunnel ends its lease. Pi handles transient inference failures through its provider retry settings.
 
-On a fresh VM, [server.py](modules/cli/google/server.py) downloads 30.7 GiB to Colab for [UD-IQ4_XS and the vision projector](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF). llama.cpp serves the model's full native context with quantized sparse KV offloading, lazy embedding reads, GPU layer fitting, and unified-KV concurrent slots. Releasing the VM discards those files. In T3, read the Pi status above the composer for GPU allocation, download and prompt progress.
+On a fresh VM, [server.py](modules/cli/google/server.py) downloads 30.7 GiB to Colab for [UD-IQ4_XS and the vision projector](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF). llama.cpp fits the context and layer placement to the GPU and manages concurrent slots. Pi uses the context reported by the running server. Releasing the VM discards those files. In T3, the Pi status above the composer shows allocation, preparation and prompt progress.
 
 Ogden exposes its `google serve` socket over Tailscale Serve on port 7493 as the single Colab lease host declared in [site.toml](modules/hosts/site.toml), so concurrent Pi sessions and cross-host T3 delegates on Ogden and the Mac share one Colab lease, SSH tunnel and loaded model. Boat runs selected build commands through Navgan and stores no model weights.
 
-Compute units accrue from assignment through setup and idle time. The service releases the runtime after an hour of inactivity. To release it sooner, use `DELETE http://127.0.0.1:7493/colab/leases/<id>?release=true` on Ogden (or `https://ogden.tailec0014.ts.net:7493/colab/leases/<id>?release=true` from another tailnet host) or `google <account> colab stop -s <runtime>`.
+Compute units accrue from assignment through setup and idle time. After an hour without inference the broker closes the tunnel and releases GPUs it allocated. A GPU attached through a notebook stays with the notebook. To release a runtime explicitly, use `DELETE http://127.0.0.1:7493/colab/leases/<id>` on Ogden or send the same request to the Colab tailnet endpoint.
 
 ### [02.5]-[INVENTORY]
 

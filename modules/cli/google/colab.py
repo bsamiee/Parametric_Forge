@@ -218,7 +218,7 @@ class Broker:
             self.leases.pop(lease.id, None)
 
     async def tunnel(self, lease: Lease, name: str, /) -> None:
-        with tempfile.TemporaryDirectory(prefix="colab-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="colab-", dir="/tmp") as scratch:
             local = Path(scratch, "llama.sock")
             identity = str(self.identity)
             port = 18080
@@ -313,10 +313,10 @@ class Broker:
         return JSONResponse({"error": lease.error}, status_code=502) if lease.error else Response(status_code=204)
 
     async def forward(self, request: Request) -> Response:
+        payload = await request.body()
         lease = self.leases.get(request.path_params["lease"])
         if lease is None or lease.closing.is_set() or (client := lease.client) is None:
             return JSONResponse({"error": {"message": "Colab service temporarily unavailable: lease closed"}}, status_code=503)
-        payload = await request.body()
         outbound = client.build_request(
             request.method, f"http://localhost/v1/{request.path_params['path']}",
             params=request.query_params, headers={"content-type": request.headers.get("content-type", "application/json")},
