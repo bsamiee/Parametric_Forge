@@ -1,8 +1,10 @@
-{ config, lib, ... }:
+{
+  codexSettings,
+  lib,
+  trustedDirs,
+  ...
+}:
 let
-  inherit (config.local) cliproxyapi;
-  trustedDirs =
-    host: user: [ host.devRoot ] ++ map (r: "${host.devRoot}/${r}") (lib.attrNames user.repositories);
   agentVariables = {
     NAVGAN_ROUTE = "1";
     FLAKENV_CURRENT = "true";
@@ -26,20 +28,12 @@ in
       # --- [CODEX]
 
       environment.etc."codex/config.toml".source = (pkgs.formats.toml { }).generate "codex-config.toml" (
-        cliproxyapi.codex host
-        // {
-          approval_policy = "never";
-          sandbox_mode = "danger-full-access";
-          projects = lib.genAttrs (trustedDirs host user) (_: {
-            trust_level = "trusted";
-          });
-          shell_environment_policy.set = agentVariables // {
+        codexSettings host user (
+          agentVariables
+          // {
             inherit (config.home-manager.users.${host.user}.home.sessionVariables) BASH_ENV;
-          };
-        }
-        // lib.optionalAttrs (host.sandboxes != null) {
-          background_terminal_max_timeout = host.sandboxes.timeoutMs;
-        }
+          }
+        )
       );
     };
 
@@ -67,6 +61,7 @@ in
       sysEnvFile = if isDarwin then "${osConfig.system.build.setEnvironment}" else "/etc/set-environment";
       claudeState = "${homeDir}/.claude.json";
       antigravitySettings = "${homeDir}/.gemini/antigravity-cli/settings.json";
+      grokTrust = "${homeDir}/.grok/trusted_folders.toml";
       flakenv = "${config.home.profileDirectory}/bin/${pkgs.local.flakenv.meta.mainProgram}";
 
       # --- [HOOKS]
@@ -160,8 +155,6 @@ in
             inherit (config.home.sessionVariables) BASH_ENV;
             CLAUDE_CODE_SHELL = lib.getExe pkgs.bashInteractive;
             CLAUDE_ENV_FILE = "${claudeEnv}";
-            MCP_DISCOVERY_CACHE = "1";
-            USE_BUILTIN_RIPGREP = "0";
           }
           // lib.optionalAttrs (host.sandboxes != null) {
             BASH_DEFAULT_TIMEOUT_MS = toString host.sandboxes.timeoutMs;
@@ -197,6 +190,10 @@ in
           key = builtins.toJSON trusted;
           existPaths = [ antigravitySettings ];
         };
+        grokTrust = {
+          key = builtins.toJSON trusted;
+          existPaths = [ grokTrust ];
+        };
         claudeCodeSettings = {
           key = builtins.toJSON config.programs.claude-code.settings;
           existPaths = [ "${config.programs.claude-code.configDir}/settings.json" ];
@@ -206,6 +203,28 @@ in
       config.home.activation = {
         claudeTrust = trustInto claudeState "$dynamic * {projects: ($static | map({key: ., value: {hasTrustDialogAccepted: true}}) | from_entries)}";
         antigravityTrust = trustInto antigravitySettings "$dynamic | .trustedWorkspaces = (.trustedWorkspaces + $static | unique)";
+        grokTrust = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+          { ${
+            lib.hm.generators.mkImpureConfigMerger {
+              inherit pkgs;
+              path = grokTrust;
+              format = "toml";
+              empty = "{}";
+              mode = "600";
+              staticSettings = (pkgs.formats.toml { }).generate "trusted-dirs.toml" {
+                paths = trusted;
+              };
+              jqOperation = ''
+                (now | floor) as $t
+                | $dynamic
+                | .folders = (
+                    ($static.paths | map({key: ., value: {trusted: true, decided_at: $t}}) | from_entries)
+                    + (.folders // {})
+                  )
+              '';
+            }
+          }}
+        '';
       };
 
       # --- [ZSH_INIT]

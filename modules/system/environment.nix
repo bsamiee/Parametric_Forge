@@ -1,6 +1,7 @@
 {
   lib,
   mkDerived,
+  toolset,
   ...
 }:
 let
@@ -218,7 +219,7 @@ in
 
           # --- [SESSION_VARIABLES]
 
-          config.home.sessionVariables = {
+          config.home.sessionVariables = toolset.environment // {
             inherit (osConfig.environment.variables)
               GIT_CONFIG_NOSYSTEM
               LESS
@@ -236,39 +237,13 @@ in
 
             # --- [SERVICE_CLIENTS]
 
-            AWS_CLI_AGENT_TOOLKIT_HINT_DISABLED = "true";
-            AWS_CLI_SESSION_ID_DISABLED = "true";
-            AWS_PAGER = "";
-            AWS_REGION = "us-east-1";
-            CLOUDFLARE_ACCOUNT_ID = config.local.site.network.cloudflare.accountId;
-            CLOUDSDK_CORE_DISABLE_PROMPTS = "1";
-            CLOUDSDK_CORE_DISABLE_USAGE_REPORTING = "true";
-            CODERABBIT_CLI_DISABLE_AUTO_UPDATE = "true";
             COPILOT_HOME = "${xdg.dataHome}/copilot";
             CR_CLI_LOG_FILE = "${xdg.stateHome}/coderabbit/cli.log";
-            DOCTL_DISABLE_DEVICE_ID = "1";
-            DOCTL_NO_UPDATE_CHECK = "1";
-            DOPPLER_ENABLE_VERSION_CHECK = "false";
-            GH_NO_EXTENSION_UPDATE_NOTIFIER = "1";
-            GH_NO_UPDATE_NOTIFIER = "1";
-            GOG_ACCOUNT = "personal";
-            GOG_AUTO_JSON = "1";
-            GOG_KEYRING_BACKEND = "file";
-            HIGGSFIELD_DISABLE_TELEMETRY = "1";
-            HIGGSFIELD_NO_UPDATE_CHECK = "1";
-            HOSTINGER_FORMAT = "json";
-            HOSTINGER_NO_INPUT = "true";
             NOTEBOOKLM_HOME = "${xdg.dataHome}/notebooklm";
             NO_UPDATE_NOTIFIER = "1";
-            OFFICECLI_NO_AUTO_INSTALL = "1";
-            OFFICECLI_RESIDENT_FLUSH = "each";
-            OFFICECLI_SKIP_UPDATE = "1";
-            OP_FORMAT = "json";
-            OP_ISO_TIMESTAMPS = "true";
             R2_ENDPOINT = config.local.site.network.cloudflare.r2Endpoint;
             REGCTL_CONFIG = "${xdg.configHome}/regctl/config.json";
             RIVE_ANALYTICS = "0";
-            TSCLI_OUTPUT = "json";
             __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = host.fqdn;
 
             # --- [IMAGE]
@@ -296,10 +271,7 @@ in
             MPLCONFIGDIR = "${xdg.cacheHome}/matplotlib";
             GEM_SPEC_CACHE = "${xdg.cacheHome}/gem/specs";
             PKL_CACHE_DIR = "${xdg.cacheHome}/pkl";
-            PULUMI_DISABLE_HINTS = "true";
-            PULUMI_HIDE_NOTIFICATIONS = "true";
             PULUMI_HOME = "${xdg.dataHome}/pulumi";
-            PULUMI_SKIP_UPDATE_CHECK = "true";
             MCP_REMOTE_CONFIG_DIR = "${xdg.stateHome}/mcp-auth";
             VCPKG_DISABLE_METRICS = "1";
           };

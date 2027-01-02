@@ -1,7 +1,9 @@
 {
+  cliLogin,
   config,
   lib,
   secretName,
+  toolset,
   ...
 }:
 let
@@ -10,37 +12,16 @@ let
 
   # --- [ACCOUNTS] -----------------------------------------------------------------------
 
-  accounts =
-    lib.mapAttrs
-      (name: geminiKey: {
-        inherit geminiKey;
-        services = [
-          "drive"
-          "colab"
-          "notebook"
-        ]
-        ++ lib.optional (name == "personal") "docs";
-      })
-      {
-        personal = "GEMINI_API_KEY";
-        behyadehto = "GEMINI_API_KEY_BEHYADEHTO";
-        asghar = "GEMINI_API_KEY_ASGHAR";
-      }
-    // {
-      work.services = [ "drive" ];
-    };
+  accounts = lib.filterAttrs (_: row: row ? project) toolset.google.accounts;
+  grants = [
+    "GOOGLE_ACCOUNTS"
+    "GOOGLE_OAUTH_CLIENT_ID"
+    "GOOGLE_OAUTH_CLIENT_SECRET"
+  ];
+  googleCredentials = grants ++ [ "GOOGLE_WORKSPACE_SERVICE_ACCOUNT" ];
 in
 {
-
-  # --- [DEFINITIONS] --------------------------------------------------------------------
-
-  local.secrets.refs =
-    lib.genAttrs (lib.catAttrs "geminiKey" (lib.attrValues accounts)) (_: {
-      session = true;
-    })
-    // {
-      ${oauthClient}.field = "notesPlain";
-    };
+  _module.args = { inherit googleCredentials; };
 
   # --- [CATALOG] ------------------------------------------------------------------------
 
@@ -64,7 +45,14 @@ in
         active = "${config.xdg.stateHome}/colab/adc.json";
         idleMinutes = 60;
         accounts = lib.mapAttrs (name: account: {
-          inherit (account) services;
+          services = [
+            "drive"
+          ]
+          ++ lib.optionals (account ? geminiKey) [
+            "colab"
+            "notebook"
+          ]
+          ++ lib.optional (name == toolset.environment.GOG_ACCOUNT) "docs";
           adc = "${config.xdg.stateHome}/google/${name}/adc.json";
           gemini = lib.mapNullable (key: secretPaths.${secretName key}) (account.geminiKey or null);
         }) accounts;
@@ -106,8 +94,9 @@ in
 
       # --- [SECRETS]
 
-      programs.onepassword-secrets.secrets.${secretName oauthClient}.reference =
-        secrets.refs.${oauthClient}.ref;
+      programs.onepassword-secrets.secrets = lib.genAttrs' ([ oauthClient ] ++ grants) (
+        name: lib.nameValuePair (secretName name) { reference = secrets.refs.${name}.ref; }
+      );
 
       # --- [SERVICE]
 
@@ -138,10 +127,29 @@ in
 
       # --- [PACKAGES]
 
-      home.packages = [
-        google
-        pkgs.local.gemini-api
-      ];
+      home.packages = [ google ];
+
+      # --- [ACTIVATION]
+
+      local.activationStamps.googleAccounts = {
+        paths = map (name: secretPaths.${secretName name}) (
+          googleCredentials ++ [ "GOG_KEYRING_PASSWORD" ]
+        );
+        existPaths =
+          map (name: "${config.xdg.stateHome}/google/${name}/adc.json") (lib.attrNames accounts)
+          ++ [
+            "${config.xdg.configHome}/gcloud/active_config"
+            "${config.xdg.configHome}/gogcli/config.json"
+          ];
+      };
+      home.activation.googleAccounts = lib.hm.dag.entryAfter [ "retrieveOpnixSecrets" ] ''
+        export PATH=${lib.makeBinPath [ pkgs.gogcli ]}:$PATH
+        export GOG_KEYRING_BACKEND=${toolset.environment.GOG_KEYRING_BACKEND}
+        export GOG_KEYRING_PASSWORD="$(<${lib.escapeShellArg secretPaths.gogKeyringPassword})"
+        ${lib.getExe pkgs.jq} ${cliLogin secretPaths googleCredentials} |
+          ${lib.getExe pkgs.jq} .google |
+          run ${lib.getExe pkgs.local.python} ${./signin.py} ${../toolset.json}
+      '';
 
       # --- [COMPLETION]
 

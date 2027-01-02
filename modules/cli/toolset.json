@@ -1,0 +1,591 @@
+{
+    "tools": {
+        "ab-av1": {
+            "nix": "ab-av1",
+            "mise": "github:alexheretic/ab-av1"
+        },
+        "agy": {
+            "nix": "agents.antigravity-cli",
+            "mise": "antigravity-cli",
+            "linux": true
+        },
+        "ast-grep": {
+            "nix": "ast-grep",
+            "mise": "ast-grep"
+        },
+        "aws": {
+            "mise": "aws"
+        },
+        "bat": {
+            "mise": "bat",
+            "server": "bat"
+        },
+        "boat": {
+            "nix": "boat",
+            "pin": "boat"
+        },
+        "cf": {
+            "nix": "cf",
+            "mise": "npm:cf",
+            "windows": "npm:cf"
+        },
+        "cjpegli": {
+            "nix": "jpegli",
+            "mise": "github:libjxl/libjxl[asset_pattern=jxl-linux-x86_64-static-*.tar.gz,bin_path=tools]@0.11.1"
+        },
+        "claude": {
+            "nix": "agents.claude-code",
+            "mise": "claude",
+            "linux": true,
+            "windows": "main/claude-code"
+        },
+        "cmake": {
+            "nix": "cmake",
+            "apt": "cmake"
+        },
+        "codex": {
+            "nix": "agents.codex",
+            "mise": "codex",
+            "linux": true,
+            "windows": "OpenAI.Codex"
+        },
+        "curl_chrome146": {
+            "nix": "curl-impersonate",
+            "pin": "curl-impersonate",
+            "companion": "curl-impersonate"
+        },
+        "czkawka_cli": {
+            "nix": "czkawka",
+            "mise": "github:qarmin/czkawka[asset_pattern=linux_czkawka_cli_x86_64,bin=czkawka_cli]"
+        },
+        "defuddle": {
+            "mise": "npm:defuddle",
+            "windows": "npm:defuddle"
+        },
+        "docker": {
+            "mise": "docker-cli"
+        },
+        "doctl": {
+            "nix": "doctl",
+            "mise": "doctl"
+        },
+        "doppler": {
+            "nix": "doppler",
+            "mise": "doppler",
+            "windows": "Doppler.doppler"
+        },
+        "duckdb": {
+            "mise": "duckdb",
+            "windows": "main/duckdb"
+        },
+        "exiftool": {
+            "nix": "wrapped.exiftool",
+            "apt": "libimage-exiftool-perl",
+            "windows": "main/exiftool"
+        },
+        "fc-match": {
+            "nix": "fontconfig",
+            "apt": "fontconfig"
+        },
+        "fd": {
+            "mise": "fd",
+            "windows": "main/fd",
+            "server": "fd"
+        },
+        "ffmpeg": {
+            "nix": "ffmpeg-full",
+            "apt": "ffmpeg",
+            "windows": "main/ffmpeg"
+        },
+        "file": {
+            "nix": "file",
+            "apt": "file"
+        },
+        "fping": {
+            "nix": "fping",
+            "apt": "fping"
+        },
+        "fzf": {
+            "mise": "fzf"
+        },
+        "gallery-dl": {
+            "mise": "gallery-dl",
+            "windows": "main/gallery-dl"
+        },
+        "gam": {
+            "nix": "gam",
+            "mise": "github:GAM-team/GAM[asset_pattern=*-linux-x86_64-glibc2.35.tar.xz]",
+            "windows": "GAM-Team.gam"
+        },
+        "gawk": {
+            "nix": "gawk",
+            "apt": "gawk"
+        },
+        "gcloud": {
+            "mise": "gcloud",
+            "windows": "extras/gcloud"
+        },
+        "gdalinfo": {
+            "nix": "gdal",
+            "apt": "gdal-bin"
+        },
+        "gemini-api": {
+            "nix": "gemini-api",
+            "pin": "gemini-api"
+        },
+        "gh": {
+            "mise": "gh",
+            "windows": "main/gh"
+        },
+        "gifski": {
+            "nix": "gifski",
+            "mise": "conda:gifski",
+            "windows": "main/gifski"
+        },
+        "git": {
+            "apt": "git",
+            "windows": "Git.Git",
+            "server": "gitMinimal"
+        },
+        "git-lfs": {
+            "apt": "git-lfs"
+        },
+        "gog": {
+            "nix": "gogcli",
+            "mise": "github:steipete/gogcli",
+            "windows": "main/gogcli"
+        },
+        "grok": {
+            "nix": "agents.grok",
+            "mise": "grok",
+            "linux": true
+        },
+        "higgsfield": {
+            "nix": "higgsfield",
+            "pin": "higgsfield",
+            "binary": "hf"
+        },
+        "hostinger": {
+            "nix": "hostinger",
+            "pin": "hostinger"
+        },
+        "hyperfine": {
+            "nix": "hyperfine",
+            "apt": "hyperfine"
+        },
+        "inkscape": {
+            "nix": "inkscape",
+            "apt": "inkscape",
+            "linux": true,
+            "windows": "extras/inkscape"
+        },
+        "iperf3": {
+            "nix": "iperf3",
+            "apt": "iperf3"
+        },
+        "jdupes": {
+            "nix": "jdupes",
+            "apt": "jdupes"
+        },
+        "jpegtran": {
+            "nix": "libjpeg_turbo",
+            "apt": "libjpeg-turbo-progs",
+            "windows": "main/libjpeg-turbo"
+        },
+        "jq": {
+            "apt": "jq",
+            "windows": "main/jq",
+            "server": "jq"
+        },
+        "lsof": {
+            "nix": "lsof",
+            "apt": "lsof",
+            "server": "lsof"
+        },
+        "m365": {
+            "windows": "npm:@pnp/cli-microsoft365",
+            "npm": "@pnp/cli-microsoft365"
+        },
+        "magick": {
+            "nix": "imagemagickBig",
+            "mise": "imagemagick",
+            "windows": "main/imagemagick"
+        },
+        "make": {
+            "nix": "gnumake",
+            "apt": "make"
+        },
+        "mcp-remote": {
+            "nix": "agents.mcp-remote",
+            "mise": "npm:mcp-remote"
+        },
+        "mq": {
+            "nix": "mq",
+            "pin": "mq",
+            "windows": "main/mq"
+        },
+        "mutool": {
+            "nix": "mupdf",
+            "apt": "mupdf-tools",
+            "windows": "ArtifexSoftware.mutool"
+        },
+        "ninja": {
+            "nix": "ninja",
+            "apt": "ninja-build",
+            "windows": "Ninja-build.Ninja"
+        },
+        "nmap": {
+            "nix": "nmap",
+            "apt": "nmap"
+        },
+        "node": {
+            "mise": "node"
+        },
+        "ocrmypdf": {
+            "nix": "ocrmypdf",
+            "apt": "ocrmypdf"
+        },
+        "officecli": {
+            "nix": "agents.officecli",
+            "mise": "github:iOfficeAI/OfficeCLI[asset_pattern=officecli-linux-x64,bin=officecli]"
+        },
+        "op": {
+            "nix": "_1password-cli",
+            "mise": "op",
+            "windows": "AgileBits.1Password.CLI"
+        },
+        "openssl": {
+            "nix": "openssl_4_1",
+            "apt": "openssl"
+        },
+        "ouch": {
+            "nix": "ouch",
+            "mise": "github:ouch-org/ouch[asset_pattern=*-x86_64-unknown-linux-gnu.tar.gz]",
+            "windows": "main/ouch"
+        },
+        "oxipng": {
+            "nix": "oxipng",
+            "mise": "oxipng",
+            "windows": "main/oxipng"
+        },
+        "pandoc": {
+            "nix": "wrapped.pandoc",
+            "mise": "pandoc",
+            "windows": "main/pandoc"
+        },
+        "parallel": {
+            "apt": "parallel"
+        },
+        "pdal": {
+            "nix": "pdal",
+            "mise": "conda:libpdal-core"
+        },
+        "pdfcpu": {
+            "nix": "pdfcpu",
+            "mise": "github:pdfcpu/pdfcpu[asset_pattern=*_Linux_x86_64.tar.xz]",
+            "windows": "main/pdfcpu"
+        },
+        "pi": {
+            "nix": "agents.pi",
+            "mise": "pi"
+        },
+        "pnpm": {
+            "mise": "pnpm"
+        },
+        "potrace": {
+            "nix": "potrace",
+            "apt": "potrace",
+            "windows": "main/potrace"
+        },
+        "prlctl": {
+            "darwin": "parallels"
+        },
+        "pulumi": {
+            "nix": "pulumi",
+            "mise": "pulumi",
+            "windows": "Pulumi.Pulumi"
+        },
+        "pwsh": {
+            "nix": "powershell",
+            "mise": "powershell",
+            "windows": "main/pwsh"
+        },
+        "pyftsubset": {
+            "nix": "fonttools",
+            "apt": "fonttools"
+        },
+        "qpdf": {
+            "nix": "qpdf",
+            "apt": "qpdf",
+            "windows": "main/qpdf"
+        },
+        "rclone": {
+            "mise": "rclone",
+            "windows": "main/rclone"
+        },
+        "regctl": {
+            "nix": "regclient.regctl",
+            "mise": "regctl"
+        },
+        "resvg": {
+            "nix": "resvg",
+            "apt": "resvg",
+            "windows": "main/resvg"
+        },
+        "rg": {
+            "apt": "ripgrep",
+            "windows": "main/ripgrep",
+            "server": "ripgrep"
+        },
+        "rsync": {
+            "nix": "rsync",
+            "apt": "rsync",
+            "server": "rsync"
+        },
+        "ruff": {
+            "mise": "ruff"
+        },
+        "sd": {
+            "nix": "sd",
+            "apt": "sd",
+            "windows": "main/sd"
+        },
+        "shfmt": {
+            "nix": "shfmt",
+            "apt": "shfmt"
+        },
+        "single-file": {
+            "nix": "single-file-cli",
+            "pin": "single-file-cli"
+        },
+        "soffice": {
+            "nix": "libreoffice",
+            "apt": "libreoffice",
+            "linux": true
+        },
+        "ssimulacra2": {
+            "nix": "ssimulacra2",
+            "mise": "github:libjxl/libjxl[asset_pattern=jxl-linux-x86_64-static-*.tar.gz,bin_path=tools]@0.11.1"
+        },
+        "starship": {
+            "mise": "starship"
+        },
+        "svgo": {
+            "nix": "wrapped.svgo",
+            "mise": "svgo",
+            "windows": "npm:svgo"
+        },
+        "t3": {
+            "npm": "t3@nightly"
+        },
+        "tesseract": {
+            "nix": "tesseract",
+            "apt": "tesseract-ocr"
+        },
+        "tmux": {
+            "apt": "tmux"
+        },
+        "trafilatura": {
+            "mise": "pypi:trafilatura"
+        },
+        "tscli": {
+            "nix": "tscli",
+            "pin": "tscli"
+        },
+        "tshark": {
+            "nix": "wireshark-cli",
+            "apt": "tshark"
+        },
+        "typst": {
+            "nix": "typst",
+            "mise": "typst",
+            "windows": "main/typst"
+        },
+        "uv": {
+            "mise": "uv"
+        },
+        "verapdf": {
+            "nix": "verapdf",
+            "pin": "verapdf"
+        },
+        "video-sheets": {
+            "script": "media/video-sheets/video-sheets.py"
+        },
+        "vips": {
+            "nix": "vips",
+            "apt": "libvips-tools",
+            "windows": "main/libvips"
+        },
+        "whisper-cli": {
+            "mise": "conda:whisper.cpp"
+        },
+        "wrangler": {
+            "nix": "wrangler",
+            "mise": "npm:wrangler",
+            "windows": "npm:wrangler"
+        },
+        "xh": {
+            "nix": "xh",
+            "apt": "xh",
+            "windows": "main/xh"
+        },
+        "yq": {
+            "nix": "yq-go",
+            "mise": "yq",
+            "windows": "main/yq"
+        },
+        "yt-dlp": {
+            "mise": "yt-dlp",
+            "windows": "main/yt-dlp"
+        },
+        "zellij": {
+            "mise": "zellij"
+        }
+    },
+    "vault": "Tokens",
+    "credentials": {
+        "AGENT_INSTRUCTIONS": {
+            "session": false,
+            "field": "notesPlain"
+        },
+        "ARENA_TOKEN": {},
+        "AWS_ACCESS_KEY_ID": {},
+        "AWS_SECRET_ACCESS_KEY": {},
+        "BACKBLAZE_ACCESS_KEY_ID": {},
+        "BACKBLAZE_SECRET_ACCESS_KEY": {},
+        "BLENDERMCP_POLYPIZZA_API_KEY": {},
+        "BLENDERMCP_SKETCHFAB_API_KEY": {},
+        "BOAT_API_KEY": {},
+        "CARGO_REGISTRY_TOKEN": {},
+        "CLIMICROSOFT365_ENTRAAPPID": {},
+        "CLIMICROSOFT365_TENANT": {},
+        "CLOUDFLARE_ACCOUNT_ID": {},
+        "CLOUDFLARE_API_TOKEN": {},
+        "CODERABBIT_API_KEY": {},
+        "CONTEXT7_API_KEY": {},
+        "DIGITALOCEAN_ACCESS_TOKEN": {},
+        "DOCKER_AUTH_CONFIG": {},
+        "DOPPLER_TOKEN": {},
+        "EXA_API_KEY": {},
+        "GEMINI_API_KEY": {},
+        "GEMINI_API_KEY_ASGHAR": {},
+        "GEMINI_API_KEY_BEHYADEHTO": {},
+        "GH_PROJECTS_TOKEN": {},
+        "GITHUB_APP_ID": {},
+        "GITHUB_APP_INSTALLATION_ID": {},
+        "GITHUB_APP_PRIVATE_KEY": {},
+        "GITHUB_TOKEN": {},
+        "GODADDY_API_TOKEN": {},
+        "GOG_KEYRING_PASSWORD": {},
+        "GOOGLE_ACCOUNTS": {
+            "session": false
+        },
+        "GOOGLE_DRIVE_MCP_CLIENT": {
+            "session": false,
+            "field": "notesPlain"
+        },
+        "GOOGLE_OAUTH_CLIENT_ID": {
+            "session": false
+        },
+        "GOOGLE_OAUTH_CLIENT_SECRET": {
+            "session": false
+        },
+        "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS": {
+            "session": false
+        },
+        "GOOGLE_WORKSPACE_SERVICE_ACCOUNT": {
+            "session": false
+        },
+        "HOSTINGER_API_TOKEN": {},
+        "MICROSOFT_AGENT_CERTIFICATE": {},
+        "NODE_AUTH_TOKEN": {},
+        "OPENALEX_API_KEY": {},
+        "OPENTOPOGRAPHY_API_KEY": {},
+        "OP_SERVICE_ACCOUNT_TOKEN": {
+            "session": false
+        },
+        "PULUMI_ACCESS_TOKEN": {},
+        "PULUMI_CONFIG_PASSPHRASE": {},
+        "R2_ACCESS_KEY_ID": {},
+        "R2_SECRET_ACCESS_KEY": {},
+        "RAINDROP_TOKEN": {},
+        "RHINO_TOKEN": {},
+        "TAVILY_API_KEY": {},
+        "TSCLI_OAUTH_CLIENT_ID": {
+            "item": "TAILSCALE_OAUTH_CLIENT_ID"
+        },
+        "TSCLI_OAUTH_CLIENT_SECRET": {
+            "item": "TAILSCALE_OAUTH_CLIENT_SECRET"
+        },
+        "XCODES_PASSWORD": {
+            "item": "APPLE_ID_PASSWORD"
+        },
+        "XCODES_USERNAME": {
+            "item": "APPLE_ID"
+        }
+    },
+    "exports": {
+        "GH_TOKEN": "GH_PROJECTS_TOKEN"
+    },
+    "environment": {
+        "AWS_CLI_AGENT_TOOLKIT_HINT_DISABLED": "true",
+        "AWS_CLI_SESSION_ID_DISABLED": "true",
+        "AWS_PAGER": "",
+        "AWS_REGION": "us-east-1",
+        "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
+        "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
+        "CODERABBIT_CLI_DISABLE_AUTO_UPDATE": "true",
+        "DOCTL_DISABLE_DEVICE_ID": "1",
+        "DOCTL_NO_UPDATE_CHECK": "1",
+        "DOPPLER_ENABLE_VERSION_CHECK": "false",
+        "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
+        "GH_NO_UPDATE_NOTIFIER": "1",
+        "GOG_ACCOUNT": "personal",
+        "GOG_AUTO_JSON": "1",
+        "GOG_KEYRING_BACKEND": "file",
+        "HIGGSFIELD_DISABLE_TELEMETRY": "1",
+        "HIGGSFIELD_NO_UPDATE_CHECK": "1",
+        "HOSTINGER_FORMAT": "json",
+        "HOSTINGER_NO_INPUT": "true",
+        "OFFICECLI_NO_AUTO_INSTALL": "1",
+        "OFFICECLI_RESIDENT_FLUSH": "each",
+        "OFFICECLI_SKIP_UPDATE": "1",
+        "OP_FORMAT": "json",
+        "OP_ISO_TIMESTAMPS": "true",
+        "TSCLI_OUTPUT": "json",
+        "PULUMI_DISABLE_HINTS": "true",
+        "PULUMI_HIDE_NOTIFICATIONS": "true",
+        "PULUMI_SKIP_UPDATE_CHECK": "true",
+        "CF_SEND_TELEMETRY": "false",
+        "WRANGLER_SEND_METRICS": "false"
+    },
+    "google": {
+        "accounts": {
+            "personal": {
+                "email": "b.samiee93@gmail.com",
+                "project": "workspace-mcp-500605",
+                "displayName": "Primary",
+                "geminiKey": "GEMINI_API_KEY"
+            },
+            "behyadehto": {
+                "email": "behyadehto@gmail.com",
+                "project": "gen-lang-client-0958851691",
+                "displayName": "Behyadehto",
+                "geminiKey": "GEMINI_API_KEY_BEHYADEHTO"
+            },
+            "asghar": {
+                "email": "asghar.samiee93@gmail.com",
+                "project": "gen-lang-client-0468584865",
+                "displayName": "Asghar",
+                "geminiKey": "GEMINI_API_KEY_ASGHAR"
+            },
+            "work": {
+                "email": "b.samiee@mzn-group.com",
+                "project": "mzn-workspace-gam"
+            },
+            "work-info": {
+                "email": "info@mzn-group.com"
+            }
+        }
+    }
+}

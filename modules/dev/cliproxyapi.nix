@@ -44,38 +44,27 @@ in
     }
   );
 
+  options.local.cliproxyapi.providers = mkDerived (lib.types.functionTo lib.types.raw) (
+    host:
+    lib.optionalAttrs (owner != null) {
+      codex.config.launchArgs = "-c model_provider=${provider} -c features.reasoning_effort_override=false";
+      claudeAgent.environment =
+        lib.mapAttrsToList
+          (name: value: {
+            inherit name value;
+            sensitive = false;
+          })
+          {
+            ANTHROPIC_BASE_URL = endpoint host;
+            ANTHROPIC_AUTH_TOKEN = provider;
+            CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1";
+          };
+    }
+  );
+
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   config.local.secrets.refs.CLIPROXYAPI_MANAGEMENT_KEY = { };
-
-  # --- [OUTPUTS] ------------------------------------------------------------------------
-
-  # --- [GENERIC]
-
-  config.flake.modules.generic.base =
-    { config, ... }:
-    let
-      url = endpoint config.local.host;
-    in
-    {
-      local.t3.settings = lib.mkIf (owner != null) {
-        providerInstances.value = {
-          codex.config.launchArgs = "-c model_provider=${provider} -c features.reasoning_effort_override=false";
-          claudeAgent.environment =
-            lib.mapAttrsToList
-              (name: value: {
-                inherit name value;
-                sensitive = false;
-              })
-              {
-                ANTHROPIC_BASE_URL = url;
-                ANTHROPIC_AUTH_TOKEN = provider;
-                ANTHROPIC_DEFAULT_HAIKU_MODEL = "claude-haiku-5-5";
-                CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK = "1";
-              };
-        };
-      };
-    };
 
   # --- [DARWIN]
 

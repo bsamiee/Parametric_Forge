@@ -45,7 +45,6 @@
       # --- [PACKAGES] -------------------------------------------------------------------
 
       home.packages = [
-        pkgs.local.cf
         pkgs.local.chrome-devtools-mcp
         pkgs.local.npm-tools-headless
       ]
@@ -58,7 +57,6 @@
       # --- [NODE] -----------------------------------------------------------------------
 
       home.sessionVariables = {
-        CF_SEND_TELEMETRY = "false";
         NODE_COMPILE_CACHE = compileCache;
         NODE_COMPILE_CACHE_PORTABLE = "1";
         NODE_REPL_HISTORY = "${xdg.stateHome}/node_repl_history";

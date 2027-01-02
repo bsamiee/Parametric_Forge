@@ -1,0 +1,326 @@
+{
+  "claude": {
+    "env": {
+      "CLAUDE_CODE_TRANSCRIPT_LOCAL_GC": "1",
+      "MCP_DISCOVERY_CACHE": "1",
+      "USE_BUILTIN_RIPGREP": "0"
+    },
+    "extraKnownMarketplaces": {
+      "rasm": {
+        "source": {
+          "path": "@home@/Developer/Rasm",
+          "source": "directory"
+        }
+      }
+    },
+    "permissions": {
+      "defaultMode": "bypassPermissions"
+    },
+    "promptCacheTtl": "1h",
+    "skipDangerousModePermissionPrompt": true
+  },
+  "codex": {
+    "approval_policy": "never",
+    "model_providers": {
+      "cliproxyapi": {
+        "base_url": "https://macbook.tailec0014.ts.net:8317/v1",
+        "experimental_bearer_token": "cliproxyapi",
+        "model_catalog_url": "https://macbook.tailec0014.ts.net:8317/v1/models",
+        "name": "OpenAI",
+        "supports_websockets": false
+      }
+    },
+    "projects": {
+      "@home@/Developer": {
+        "trust_level": "trusted"
+      },
+      "@home@/Developer/Parametric_Forge": {
+        "trust_level": "trusted"
+      },
+      "@home@/Developer/Rasm": {
+        "trust_level": "trusted"
+      },
+      "@home@/Developer/Rasm-Assets": {
+        "trust_level": "trusted"
+      },
+      "@home@/Developer/mazan-group": {
+        "trust_level": "trusted"
+      },
+      "@home@/Developer/seventhcross": {
+        "trust_level": "trusted"
+      },
+      "@home@/Developer/zinafzar": {
+        "trust_level": "trusted"
+      },
+      "@home@/Developer/zirbana": {
+        "trust_level": "trusted"
+      }
+    },
+    "sandbox_mode": "danger-full-access",
+    "shell_environment_policy": {
+      "set": {
+        "BASH_ENV": "@environment@"
+      }
+    }
+  },
+  "links": {
+    ".claude/CLAUDE.md": "@home@/.codex/AGENTS.md",
+    ".cursor/plugins/local": "@home@/Developer/Rasm/plugins/shared",
+    ".gemini/AGENTS.md": "@home@/.codex/AGENTS.md",
+    ".grok/AGENTS.md": "@home@/.codex/AGENTS.md"
+  },
+  "managed": {
+    "cleanupPeriodDays": 1,
+    "deniedMcpServers": [
+      {
+        "serverName": "plugin:tool:derang"
+      }
+    ]
+  },
+  "policy": {
+    "organization": "Parametric_Forge",
+    "schemaVersion": 1,
+    "settings": {
+      "addProjectBaseDirectory": {
+        "locked": true,
+        "value": "@home@/Developer"
+      },
+      "autoResumeLimitedThreads": {
+        "locked": true,
+        "value": true
+      },
+      "autoUpdateProviders": {
+        "locked": true,
+        "value": true
+      },
+      "backgroundActivity.baseProfile": {
+        "locked": true,
+        "value": "performance"
+      },
+      "backgroundActivity.overrides.providerHealthRefreshInterval": {
+        "locked": true,
+        "value": 600000
+      },
+      "backgroundActivity.profile": {
+        "locked": true,
+        "value": "custom"
+      },
+      "backgroundCompactionEnabled": {
+        "locked": true,
+        "value": true
+      },
+      "defaultAutoPull": {
+        "locked": true,
+        "value": true
+      },
+      "defaultThreadEnvMode": {
+        "locked": true,
+        "value": "worktree"
+      },
+      "deleteOldToolCalls": {
+        "locked": true,
+        "value": true
+      },
+      "deviceHosts": {
+        "locked": true,
+        "value": [
+          {
+            "id": "macbook",
+            "kind": "ssh",
+            "label": "macbook",
+            "target": "macbook"
+          }
+        ]
+      },
+      "disabledAgentMcpServers": {
+        "locked": true,
+        "value": [
+          "plugin:adobe:atelier",
+          "plugin:blender:blender",
+          "plugin:blender:mcp-for-blender",
+          "plugin:cpp:unreal-mcp",
+          "plugin:media:voicebox",
+          "plugin:rhino:rhino-mcp-platform",
+          "plugin:tool:airtable",
+          "plugin:tool:parallels",
+          "plugin:tool:rasad",
+          "plugin:tool:raycast"
+        ]
+      },
+      "enableAgentDeviceAccess": {
+        "locked": true,
+        "value": true
+      },
+      "enableDeviceSupport": {
+        "locked": true,
+        "value": true
+      },
+      "environmentName": {
+        "locked": true,
+        "value": "@hostname@"
+      },
+      "fastWorktreeCheckout": {
+        "locked": true,
+        "value": true
+      },
+      "idleCompaction": {
+        "locked": true,
+        "value": "beforeCacheExpires"
+      },
+      "keepAwakeWhileAgentsWork": {
+        "locked": true,
+        "value": false
+      },
+      "promptSuggestionsEnabled": {
+        "locked": true,
+        "value": false
+      },
+      "providerInstances": {
+        "locked": true,
+        "value": {
+          "antigravity_asghar": {
+            "displayName": "Asghar",
+            "driver": "antigravity",
+            "enabled": true,
+            "environment": [
+              {
+                "name": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+                "sensitive": false,
+                "value": "1"
+              }
+            ],
+            "usageAccess": "allowed"
+          },
+          "antigravity_behyadehto": {
+            "displayName": "Behyadehto",
+            "driver": "antigravity",
+            "enabled": true,
+            "environment": [
+              {
+                "name": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+                "sensitive": false,
+                "value": "1"
+              }
+            ],
+            "usageAccess": "allowed"
+          },
+          "antigravity_personal": {
+            "displayName": "Primary",
+            "driver": "antigravity",
+            "enabled": true,
+            "environment": [
+              {
+                "name": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+                "sensitive": false,
+                "value": "1"
+              }
+            ],
+            "usageAccess": "allowed"
+          },
+          "claudeAgent": {
+            "driver": "claudeAgent",
+            "enabled": true,
+            "environment": [
+              {
+                "name": "ANTHROPIC_AUTH_TOKEN",
+                "sensitive": false,
+                "value": "cliproxyapi"
+              },
+              {
+                "name": "ANTHROPIC_BASE_URL",
+                "sensitive": false,
+                "value": "https://macbook.tailec0014.ts.net:8317"
+              },
+              {
+                "name": "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK",
+                "sensitive": false,
+                "value": "1"
+              }
+            ],
+            "usageAccess": "allowed"
+          },
+          "codex": {
+            "config": {
+              "launchArgs": "-c model_provider=cliproxyapi -c features.reasoning_effort_override=false",
+              "setupMode": "existing"
+            },
+            "driver": "codex",
+            "enabled": true,
+            "usageAccess": "allowed"
+          },
+          "cursor": {
+            "driver": "cursor",
+            "enabled": true,
+            "usageAccess": "allowed"
+          }
+        }
+      },
+      "secretProviders": {
+        "locked": true,
+        "value": {
+          "onepassword": {
+            "config": {
+              "account": "my.1password.com"
+            },
+            "kind": "one_password",
+            "label": "1Password"
+          }
+        }
+      },
+      "sidebarAutoSettleKeepPullRequests": {
+        "locked": true,
+        "value": true
+      },
+      "snoozeLimitedThreads": {
+        "locked": true,
+        "value": true
+      },
+      "storageCleanup.browserArtifactsAfterDays": {
+        "locked": true,
+        "value": 7
+      },
+      "storageCleanup.logsAfterDays": {
+        "locked": true,
+        "value": 1
+      },
+      "threadGroupsEnabled": {
+        "locked": true,
+        "value": true
+      },
+      "workflowsEnabled": {
+        "locked": true,
+        "value": true
+      },
+      "worktreeCleanup": {
+        "locked": true,
+        "value": {
+          "mode": "custom",
+          "rules": {
+            "worktreeAfterDays": null,
+            "worktreeKeepWhen": "uncommitted-changes",
+            "worktreeOnDelete": true,
+            "worktreeOnMerge": true,
+            "worktreeSettledAfterDays": 0,
+            "worktreeUnchanged": true
+          }
+        }
+      },
+      "worktreesDirectory": {
+        "locked": true,
+        "value": "@home@/Developer/.worktrees/t3"
+      }
+    },
+    "supportUrl": "https://github.com/bsamiee/Parametric_Forge"
+  },
+  "service": {
+    "T3CODE_FEATURE_FLAGS": "secret_providers",
+    "T3CODE_LAN": "false",
+    "T3CODE_TAILSCALE_SERVE": "true",
+    "T3CODE_TELEMETRY_ENABLED": "false"
+  },
+  "tokens": [
+    "OP_SERVICE_ACCOUNT_TOKEN",
+    "GH_PROJECTS_TOKEN",
+    "RAINDROP_TOKEN"
+  ]
+}

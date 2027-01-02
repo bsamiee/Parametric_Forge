@@ -26,7 +26,7 @@
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
-  flake.modules.homeManager.media =
+  flake.modules.homeManager.dev =
     { lib, pkgs, ... }:
     {
 

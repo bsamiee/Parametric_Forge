@@ -1,5 +1,6 @@
 {
   config,
+  toolset,
   sshAuthorizedKeys,
   sshLoginKeys,
   lib,
@@ -91,8 +92,8 @@ in
 
   config.local.users.bardiasamiee = {
     fullName = "Bardia Samiee";
-    personalEmail = "b.samiee93@gmail.com";
-    workEmail = "b.samiee@mzn-group.com";
+    personalEmail = toolset.google.accounts.personal.email;
+    workEmail = toolset.google.accounts.work.email;
     sshClients = [ "iphone" ];
     repositories = {
       Parametric_Forge = {
@@ -120,6 +121,8 @@ in
         cloud = true;
       };
       mazan-group = { };
+      seventhcross = { };
+      zinafzar.project = true;
       Rasm-Assets.project = false;
     };
     flakeRepository = "Parametric_Forge";

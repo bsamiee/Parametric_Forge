@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- [PACKAGES] -------------------------------------------------------------------------
+
+cd "$(dirname "$(realpath "$0")")"
+bin=$HOME/.local/bin
+state=${XDG_STATE_HOME:-$HOME/.local/state}/cli
+export PATH="$bin:$HOME/.local/share/mise/shims:$PATH"
+mkdir -p "$bin" "$state"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+elevate=()
+(( EUID == 0 )) || elevate=(sudo)
+apt=("${elevate[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -qq)
+"${apt[@]}" update
+"${apt[@]}" install -y --no-install-recommends ca-certificates curl git jq python3 python3-tomli-w unzip xz-utils zstd default-jre-headless
+mapfile -t packages < <(jq -r '[.tools[].apt // empty] | unique[]' toolset.json)
+"${apt[@]}" install -y --no-install-recommends "${packages[@]}"
+command -v mise >/dev/null || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$bin/mise" sh
+mapfile -t tools < <(jq -r '[.tools[].mise // empty] | unique[]' toolset.json)
+mise use --yes --global "${tools[@]}"
+mise reshim
+mapfile -t npm < <(jq -r '.tools[].npm // empty' toolset.json)
+npm install --prefix "$HOME/.local" --global "${npm[@]}"
+
+# --- [RELEASES] -------------------------------------------------------------------------
+
+while IFS=$'\t' read -r name executable url companion; do
+    case $url in
+        *.tar.gz)
+            dir=$tmp/$name
+            mkdir "$dir"
+            curl -fsSL "$url" | tar -xz -C "$dir"
+            install -m755 "$(find "$dir" -type f -name "$executable" -print -quit)" "$bin/$name"
+            [[ -z $companion ]] || install -m755 "$dir/$companion" "$bin/"
+            ;;
+        *.jar)
+            curl -fsSL "$url" -o "$state/$name.jar"
+            printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$state/$name.jar" > "$bin/$name"
+            ;;
+        *) curl -fsSL "$url" -o "$bin/$name" ;;
+    esac
+    chmod +x "$bin/$name"
+done < <(jq -r --slurpfile pins ../packages/pins.json '
+    .tools | to_entries[] | select(.value.pin) | $pins[0][.value.pin] as $release
+    | [.key, .value.binary // .key, $release.assets["x86_64-linux"].url // $release.url, .value.companion] | @tsv
+' toolset.json)
+
+while read -r name script; do
+    { printf '#!/usr/bin/env python3\n'; sed 's/@ffmpeg@/ffmpeg/g' "../$script"; } > "$bin/$name"
+    chmod +x "$bin/$name"
+done < <(jq -r '.tools | to_entries[] | select(.value.script) | [.key,.value.script] | @tsv' toolset.json)
+
+# --- [ONEPASSWORD] ----------------------------------------------------------------------
+
+umask 077
+session=$state/session.sh
+[[ -n ${OP_SERVICE_ACCOUNT_TOKEN:-} || ! -r $session ]] || . "$session"
+jq -r '
+    .vault as $vault | .credentials | to_entries[]
+    | select(.key != "OP_SERVICE_ACCOUNT_TOKEN")
+    | "\(.key)=op://\($vault)/\(.value.item // .key)/\(.value.field // "token")"
+' toolset.json > "$state/references.env"
+op run --env-file "$state/references.env" -- bash -seu -o pipefail -- "$session" <<'AUTH'
+umask 077
+session=$1
+export GAMCFGDIR=${XDG_CONFIG_HOME:-$HOME/.config}/gam
+mkdir -p "$GAMCFGDIR" "$HOME/.codex"
+printf '%s' "$GOOGLE_WORKSPACE_SERVICE_ACCOUNT" > "$GAMCFGDIR/oauth2service.json"
+printf '%s' "$GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS" > "$GAMCFGDIR/client_secrets.json"
+[[ -e $HOME/.codex/AGENTS.md ]] || printf '%s\n' "$AGENT_INSTRUCTIONS" > "$HOME/.codex/AGENTS.md"
+{
+    printf '%s\n' 'case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" ;; esac'
+    jq -f login.jq toolset.json | jq -r '
+        .environment + (env | {OP_SERVICE_ACCOUNT_TOKEN,GAMCFGDIR})
+        | to_entries[] | "export \(.key)=\(.value | @sh)"
+    '
+} > "$session.new"
+mv "$session.new" "$session"
+. "$session"
+
+# --- [ACCOUNTS] ------------------------------------------------------------------------
+
+jq -f login.jq toolset.json | jq .google | python3 google/signin.py toolset.json
+python3 ../dev/agents.py "$session"
+AUTH
+
+for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshenv"; do
+    line=". \"$session\""
+    grep -Fqx -- "$line" "$profile" 2>/dev/null || printf '\n%s\n' "$line" >> "$profile"
+done

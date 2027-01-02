@@ -83,7 +83,6 @@
       # --- [PACKAGES]
 
       home.packages = [
-        pkgs.rsync
         (pkgs.wrapped.rclone.wrap {
           wrapperImplementation = "shell";
           envDefault =

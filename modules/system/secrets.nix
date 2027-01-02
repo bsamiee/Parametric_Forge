@@ -4,6 +4,7 @@
   inputs,
   lib,
   mkDerived,
+  toolset,
   ...
 }:
 let
@@ -90,74 +91,35 @@ in
 
   config._module.args = {
     inherit secretName;
+    cliLogin =
+      paths: names:
+      lib.escapeShellArgs (
+        lib.concatMap (name: [
+          "--rawfile"
+          name
+          paths.${secretName name}
+        ]) names
+      )
+      + " -f ${../cli/login.jq} ${../cli/toolset.json}";
     injectBundle = names: bundle (map inject names);
   };
 
   # --- [DEFINITIONS] --------------------------------------------------------------------
 
   config.local.secrets = {
-    vault = "Tokens";
-    refs =
-      lib.mapAttrs (_: row: row // { session = true; }) (
-        lib.genAttrs [
-          "GOG_KEYRING_PASSWORD"
-          "EXA_API_KEY"
-          "TAVILY_API_KEY"
-          "CONTEXT7_API_KEY"
-          "BLENDERMCP_SKETCHFAB_API_KEY"
-          "BLENDERMCP_POLYPIZZA_API_KEY"
-          "GITHUB_TOKEN"
-          "GH_PROJECTS_TOKEN"
-          "GITHUB_APP_ID"
-          "GITHUB_APP_INSTALLATION_ID"
-          "GITHUB_APP_PRIVATE_KEY"
-          "HOSTINGER_API_TOKEN"
-          "ARENA_TOKEN"
-          "RAINDROP_TOKEN"
-          "OPENALEX_API_KEY"
-          "R2_ACCESS_KEY_ID"
-          "R2_SECRET_ACCESS_KEY"
-          "BACKBLAZE_ACCESS_KEY_ID"
-          "BACKBLAZE_SECRET_ACCESS_KEY"
-          "CLOUDFLARE_API_TOKEN"
-          "BOAT_API_KEY"
-          "OPENTOPOGRAPHY_API_KEY"
-          "GODADDY_API_TOKEN"
-          "CODERABBIT_API_KEY"
-          "CLIMICROSOFT365_ENTRAAPPID"
-          "CLIMICROSOFT365_TENANT"
-          "MICROSOFT_AGENT_CERTIFICATE"
-          "NODE_AUTH_TOKEN"
-          "CARGO_REGISTRY_TOKEN"
-          "AWS_ACCESS_KEY_ID"
-          "AWS_SECRET_ACCESS_KEY"
-          "DIGITALOCEAN_ACCESS_TOKEN"
-          "DOPPLER_TOKEN"
-          "DOCKER_AUTH_CONFIG"
-          "RHINO_TOKEN"
-        ] (_: { })
-        // {
-          TSCLI_OAUTH_CLIENT_ID.item = "TAILSCALE_OAUTH_CLIENT_ID";
-          TSCLI_OAUTH_CLIENT_SECRET.item = "TAILSCALE_OAUTH_CLIENT_SECRET";
-          XCODES_USERNAME.item = "APPLE_ID";
-          XCODES_PASSWORD.item = "APPLE_ID_PASSWORD";
-        }
-      )
-      // {
-        NIX_CACHE_R2_ACCESS_KEY = {
-          item = "NIX_CACHE_R2";
-          field = "username";
-        };
-        NIX_CACHE_R2_SECRET_KEY = {
-          item = "NIX_CACHE_R2";
-          field = "password";
-        };
-        NIX_CACHE_SIGNING_KEY = { };
-        OP_SERVICE_ACCOUNT_TOKEN = { };
-        NIKS3_TOKEN.field = "password";
-        GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS = { };
-        GOOGLE_WORKSPACE_SERVICE_ACCOUNT = { };
+    inherit (toolset) vault;
+    refs = lib.mapAttrs (_: row: { session = true; } // row) toolset.credentials // {
+      NIX_CACHE_R2_ACCESS_KEY = {
+        item = "NIX_CACHE_R2";
+        field = "username";
       };
+      NIX_CACHE_R2_SECRET_KEY = {
+        item = "NIX_CACHE_R2";
+        field = "password";
+      };
+      NIX_CACHE_SIGNING_KEY = { };
+      NIKS3_TOKEN.field = "password";
+    };
   };
 
   # --- [OUTPUTS] ------------------------------------------------------------------------
@@ -190,7 +152,6 @@ in
           options.local.machineSecrets = {
             dir = mkDerived types.str "/var/lib/secrets";
             opServiceAccount = mkDerived types.str "${cfg.dir}/op-service-account";
-            tailscaleAuthKey = mkDerived types.str "${cfg.dir}/tailscale-auth-key";
             rootPassword = mkDerived types.str "${cfg.dir}/root-password";
           };
 
@@ -319,7 +280,7 @@ in
           enable = true;
           inherit (osConfig.services.onepassword-secrets) tokenFile;
           secrets =
-            secretRows sessionNames
+            secretRows (sessionNames ++ [ "AGENT_INSTRUCTIONS" ])
             // stored "${gamDir}/client_secrets.json" [ "GOOGLE_WORKSPACE_GAM_CLIENT_SECRETS" ]
             // stored gamServiceAccount [ "GOOGLE_WORKSPACE_SERVICE_ACCOUNT" ];
           templates.session = {
@@ -328,9 +289,9 @@ in
               lib.concatMapAttrsStringSep "" (name: path: ''
                 [ -n "''${${name}-}" ] || [ ! -r ${lib.escapeShellArg path} ] || { ${name}=$(<${lib.escapeShellArg path}) && export ${name}; }
               '') sessionPaths
-              + ''
-                [ -n "''${GH_TOKEN-}" ] || [ -z "''${GH_PROJECTS_TOKEN-}" ] || export GH_TOKEN="$GH_PROJECTS_TOKEN"
-              ''
+              + lib.concatMapAttrsStringSep "" (name: source: ''
+                [ -n "''${${name}-}" ] || [ -z "''${${source}-}" ] || export ${name}="''${${source}}"
+              '') toolset.exports
               + lib.concatMapAttrsStringSep "" (name: word: ''
                 [ -n "''${${name}-}" ] || export ${name}="${word}"
               '') config.local.secrets.derived;
@@ -344,9 +305,12 @@ in
 
         config.home.sessionVariables.GAMCFGDIR = gamDir;
 
-        # --- [PACKAGES]
+        # --- [ACTIVATION]
 
-        config.home.packages = [ pkgs._1password-cli ];
+        config.home.activation.agentInstructions = lib.hm.dag.entryAfter [ "retrieveOpnixSecrets" ] ''
+          target=${lib.escapeShellArg "${config.home.homeDirectory}/.codex/AGENTS.md"}
+          [[ -e $target ]] || run install -Dm600 ${lib.escapeShellArg opnix.secretPaths.agentInstructions} "$target"
+        '';
 
         # --- [SHELL_INIT]
 

@@ -72,101 +72,17 @@
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
   flake.modules.homeManager.dev =
-    { pkgs, ... }:
-    {
-      home.packages = [
-        pkgs.imagemagickBig
-        pkgs.vips
-      ];
-    };
-
-  flake.modules.homeManager.media =
     {
       lib,
-      pkgFor,
       pkgs,
+      pkgFor,
       ...
     }:
     {
-
-      # --- [PACKAGES]
-
-      home.packages = [
-
-        # --- [FONT_TOOLS]
-
-        (pkgFor "fontc")
-        pkgs.fontconfig
-        pkgs.fontforge
-        pkgs.local.fontheight-cli
-        (pkgFor "fonttools")
-        pkgs.fribidi
-        pkgs.gftools
-        (pkgFor "harfbuzz").dev
-        pkgs.opentype-sanitizer
-        pkgs.wrapped.pango-view
-        pkgs.shaperglot-cli
-        pkgs.ttfautohint
-
-        # --- [IMAGE]
-
-        pkgs.chafa
-        pkgs.czkawka
-        pkgs.wrapped.exiftool
-        pkgs.gifski
-        pkgs.jpegli
-        pkgs.libjpeg_turbo
-        pkgs.opencolorio
-        pkgs.openexr
-        pkgs.openimageio
-        pkgs.oxipng
-        pkgs.potrace
-        pkgs.resvg
-        pkgs.ssimulacra2
-        pkgs.wrapped.svgo
-        pkgs.local.vl-convert
-        (pkgFor "vtracer")
-
-        # --- [VIDEO]
-
-        pkgs.ab-av1
-        pkgs.asciinema
-        pkgs.asciinema-agg
-        (pkgs.auto-editor.override { yt-dlp = pkgFor "yt-dlp"; })
-        pkgs.charm-freeze
-        pkgs.ffmpeg-full
-        pkgs.gifsicle
-        pkgs.local.higgsfield
-        pkgs.manim
-        pkgs.vhs
-
-        # --- [DOCUMENTS]
-
-        pkgs.graphviz
-        pkgs.mupdf
-        (pkgFor "ocrmypdf")
-        pkgs.wrapped.pandoc
-        pkgs.pdfcpu
-        pkgs.qpdf
-        (pkgFor "tesseract")
-        pkgs.typst
-        (pkgFor "verapdf")
-
-        # --- [3D_FILES]
-
-        pkgs.assimp
-      ]
-      ++ lib.filter (lib.meta.availableOn pkgs.stdenv.hostPlatform) [
-        pkgs.wrapped.diffenator3
-        pkgs.local.rive-cli
-      ];
-
-      # --- [PROGRAMS]
-
       programs.gallery-dl = {
         enable = true;
         package = pkgFor "gallery-dl";
-        settings = {
+        settings = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
           extractor = {
             cookies = [
               "chrome"
@@ -198,12 +114,74 @@
           embed-metadata = true;
           extractor-args = "youtubetab:approximate_date";
           remote-components = "ejs:github";
-          cookies-from-browser = "chrome";
+          cookies-from-browser = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin "chrome";
           concurrent-fragments = 4;
           newline = true;
           progress-delta = 10;
         };
       };
+    };
+
+  flake.modules.homeManager.media =
+    {
+      lib,
+      pkgFor,
+      pkgs,
+      ...
+    }:
+    {
+
+      # --- [PACKAGES]
+
+      home.packages = [
+
+        # --- [FONT_TOOLS]
+
+        (pkgFor "fontc")
+        pkgs.fontforge
+        pkgs.local.fontheight-cli
+        pkgs.fribidi
+        pkgs.gftools
+        (pkgFor "harfbuzz").dev
+        pkgs.opentype-sanitizer
+        pkgs.wrapped.pango-view
+        pkgs.shaperglot-cli
+        pkgs.ttfautohint
+
+        # --- [IMAGE]
+
+        pkgs.chafa
+        pkgs.opencolorio
+        pkgs.openexr
+        pkgs.openimageio
+        pkgs.local.vl-convert
+        (pkgFor "vtracer")
+
+        # --- [VIDEO]
+
+        pkgs.asciinema
+        pkgs.asciinema-agg
+        (pkgs.auto-editor.override { yt-dlp = pkgFor "yt-dlp"; })
+        pkgs.charm-freeze
+        pkgs.gifsicle
+        pkgs.manim
+        pkgs.vhs
+
+        # --- [DOCUMENTS]
+
+        pkgs.graphviz
+
+        # --- [3D_FILES]
+
+        pkgs.assimp
+      ]
+      ++ lib.filter (lib.meta.availableOn pkgs.stdenv.hostPlatform) [
+        pkgs.wrapped.diffenator3
+        pkgs.local.rive-cli
+      ];
+
+      # --- [PROGRAMS]
+
       programs.mpv = {
         enable = true;
         package = pkgs.local.mpv;

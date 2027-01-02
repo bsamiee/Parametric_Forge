@@ -43,9 +43,6 @@ in
     base =
       { config, pkgs, ... }:
       let
-
-        # --- [PATHS]
-
         inherit (config.local) host;
         sqliteHistory = "${config.xdg.stateHome}/sqlite/history";
       in
@@ -93,35 +90,22 @@ in
           # --- [AGENTS]
 
           llmAgents.coderabbit-cli
-          llmAgents.mcp-remote
-          llmAgents.officecli
-          llmAgents.pi
 
           # --- [BUILD_TOOLS]
 
-          (pkgFor "cmake")
-          pkgs.gnumake
-          pkgs.ninja
           (pkgFor "pkl")
-
-          # --- [CLOUD_SANDBOXES]
-
-          pkgs.local.boat
 
           # --- [PROFILING_AND_DEBUGGING]
 
-          pkgs.hyperfine
           (pkgFor "lldb")
           pkgs.perfetto.tools
           pkgs.samply
 
           # --- [LINTERS]
 
-          pkgs.ast-grep
           (pkgFor "hk")
           (pkgFor "arbitre")
           pkgs.luajitPackages.luacheck
-          pkgs.shfmt
           (pkgFor "tombi")
           pkgs.zizmor
 
@@ -146,12 +130,6 @@ in
           pkgs.local.energyplus
           pkgs.local.openstudio
           pkgs.local.ifcconvert
-        ]
-        ++ lib.optionals isLinux [
-          llmAgents.antigravity-cli
-          llmAgents.claude-code
-          llmAgents.codex
-          llmAgents.grok
         ];
 
         # --- [CARGO]
@@ -182,14 +160,8 @@ in
       { pkgs, ... }:
       {
         imports = [ aspects.homeManager.dev ];
-        home.packages = [
-          pkgs.slidev-cli
-          pkgs.gdal
-          pkgs.pdal
-        ];
+        home.packages = [ pkgs.slidev-cli ];
       };
-
-    # --- [AGENT_HOST]
 
     role-agent-host.imports = [ aspects.homeManager.dev ];
   };

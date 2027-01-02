@@ -51,9 +51,8 @@
         }
       ];
 
-      # --- [PACKAGES] -------------------------------------------------------------------
+      # --- [SESSION_VARIABLES] ----------------------------------------------------------
 
-      config.home.packages = [ pkgs.local.powershell ];
       config.home.sessionVariables.POWERSHELL_UPDATECHECK = "Off";
 
       # --- [CONFIG_FILES] ---------------------------------------------------------------

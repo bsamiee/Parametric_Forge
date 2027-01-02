@@ -1,3 +1,4 @@
+{ toolset, ... }:
 {
   flake.modules.nixos.role-server =
     {
@@ -42,19 +43,9 @@
 
       fonts.fontconfig.enable = lib.mkDefault false;
       xdg.menus.enable = false;
-      programs.starship.enable = !config.local.host.homeManager;
-      environment.systemPackages = [
-        pkgs.bat
-        pkgs.bottom
-        pkgs.dua
-        pkgs.eza
-        pkgs.fd
-        pkgs.gitMinimal
-        pkgs.jq
-        pkgs.lsof
-        pkgs.ripgrep
-        pkgs.rsync
-      ];
+      environment.systemPackages = map (name: pkgs.${name}) (
+        lib.catAttrs "server" (lib.attrValues toolset.tools)
+      );
 
       # --- [REMOTE_ACCESS]
 

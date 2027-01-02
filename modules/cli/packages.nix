@@ -1,4 +1,6 @@
+{ inputs, lib, ... }:
 let
+  toolset = lib.importJSON ./toolset.json;
 
   # --- [CLOUD_DIRECTORIES] --------------------------------------------------------------
 
@@ -11,7 +13,7 @@ in
 
   # --- [MODULE_ARGUMENTS] ---------------------------------------------------------------
 
-  _module.args = { inherit fileProviderDirectories; };
+  _module.args = { inherit fileProviderDirectories toolset; };
 
   # --- [HOME_MANAGER] -------------------------------------------------------------------
 
@@ -29,7 +31,16 @@ in
       }:
       let
         inherit (config.local.theme) roles;
-        inherit (pkgs.stdenv.hostPlatform) isDarwin;
+        inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux system;
+        packages = pkgs // {
+          agents = inputs.llm-agents.packages.${system};
+        };
+        resolve =
+          path:
+          if lib.hasInfix "." path then
+            lib.getAttrFromPath (lib.splitString "." path) packages
+          else
+            pkgFor path;
       in
       {
 
@@ -39,57 +50,29 @@ in
 
         # --- [PACKAGES]
 
-        home.packages = [
-
-          # --- [FILES_AND_ARCHIVES]
-
-          pkgs._7zz-rar
-          pkgs.dua
-          pkgs.file
-          pkgs.jdupes
-          pkgs.ouch
-          pkgs.xdg-ninja
-
-          # --- [TEXT_AND_DATA]
-
-          pkgs.gawk
-          pkgs.local.mq
-          pkgs.sd
-          pkgs.yq-go
-
-          # --- [NETWORK]
-
-          pkgs.cfspeedtest
-          (pkgFor "curl-impersonate")
-          pkgs.fping
-          pkgs.grpcurl
-          pkgs.iperf3
-          pkgs.nmap
-          pkgs.oha
-          pkgs.openssl_4_1
-          pkgs.q
-          (pkgFor "single-file-cli")
-          pkgs.websocat
-          pkgs.wireshark-cli
-          pkgs.xh
-
-          # --- [CLOUD]
-
-          (pkgFor "doctl")
-          (pkgFor "gam")
-          (pkgs.google-cloud-sdk.withExtraComponents (
-            lib.attrVals [ "alpha" "beta" "preview" ] pkgs.google-cloud-sdk.components
-          ))
-          pkgs.gogcli
-          pkgs.local.hostinger
-          pkgs.ssm-session-manager-plugin
-          (pkgFor "tscli")
-
-          # --- [CONTAINERS]
-
-          pkgs.dive
-          pkgs.regclient.regctl
-        ];
+        home.packages =
+          (
+            toolset.tools
+            |> lib.filterAttrs (_: tool: isLinux || !(tool.linux or false))
+            |> lib.attrValues
+            |> lib.catAttrs "nix"
+            |> map resolve
+          )
+          ++ [
+            pkgs._7zz-rar
+            pkgs.dua
+            pkgs.xdg-ninja
+            pkgs.cfspeedtest
+            pkgs.grpcurl
+            pkgs.oha
+            pkgs.q
+            pkgs.websocat
+            pkgs.ssm-session-manager-plugin
+            pkgs.dive
+            (pkgs.google-cloud-sdk.withExtraComponents (
+              lib.attrVals [ "alpha" "beta" "preview" ] pkgs.google-cloud-sdk.components
+            ))
+          ];
 
         # --- [AWSCLI]
 
