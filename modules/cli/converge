@@ -11,7 +11,7 @@ bin=$state/bin
 shims=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims
 export PATH="$bin:$shims:$HOME/.local/bin:$PATH"
 mkdir -p "$bin" "$HOME/.local/bin"
-rm -rf -- "$state/lib"
+rm -rf -- "$state"/{lib,.crates.toml,.crates2.json,bin/mcp-muxer}
 find "$bin" -xtype l -delete
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -42,7 +42,6 @@ mise reshim
 
 # --- [MCP] ------------------------------------------------------------------------------
 
-cargo install -Zbindeps -Zgit=shallow-deps -Zgitoxide --locked --git "$(jq -r '.tools["mcp-muxer"].git' toolset.json)" --root "$state" mcp-muxer
 google=$state/google
 uv venv --allow-existing --python 3.15 "$google"
 jq -r '.tools.google.requirements[]' toolset.json | xargs uv pip install --upgrade --python "$google/bin/python"

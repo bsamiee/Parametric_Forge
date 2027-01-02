@@ -302,7 +302,7 @@ On any other Windows 11 machine, clone this repository to `Developer\Parametric_
 powershell -ExecutionPolicy Bypass -File modules\windows\converge.ps1
 ```
 
-WinGet installs the operating system and desktop apps, and mise installs every command-line tool from the CLI manifest and the release pins, `llvm-mingw` and the nightly .NET SDK included. [system.json](modules/windows/system.json) holds the packages, registry values, files, PowerToys settings and debloat choices. `@name@` in it and in the shared Starship, Atuin and Git settings stands for a value of the site, the [theme](modules/theme/theme.json) or the machine. Each run finds the Dev Drive by its label and formats the one raw disk of the declared size only while that label is absent. The `mcp-muxer` task starts once `pins.json` holds its release.
+WinGet installs the operating system and desktop apps, and mise installs every command-line tool from the CLI manifest and the release pins, `llvm-mingw` and the nightly .NET SDK included. [system.json](modules/windows/system.json) holds the packages, registry values, files, PowerToys settings and debloat choices. `@name@` in it and in the shared Starship, Atuin and Git settings stands for a value of the site, the [theme](modules/theme/theme.json) or the machine. Each run finds the Dev Drive by its label and formats the one raw disk of the declared size only while that label is absent.
 
 ### [02.6]-[SANDBOXES]
 

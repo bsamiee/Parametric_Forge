@@ -799,6 +799,31 @@
         },
         "version": "0.12.3"
     },
+    "mcp-muxer": {
+        "assets": {
+            "aarch64-darwin": {
+                "hash": "sha256-AHyumy5NYZ7o34TFjw2LQNVzS9UvtMSYgZulaX5Y7+0=",
+                "url": "https://github.com/bsamiee/Rasm/releases/download/mcp_muxer%400.2.0/mcp-muxer-aarch64-apple-darwin"
+            },
+            "aarch64-linux": {
+                "hash": "sha256-JjfKpgHm0pXREzHIbZInXejvb6qmEKVoXHj/mIi0FDI=",
+                "url": "https://github.com/bsamiee/Rasm/releases/download/mcp_muxer%400.2.0/mcp-muxer-aarch64-unknown-linux-gnu"
+            },
+            "aarch64-windows": {
+                "hash": "sha256-7nikeAHHl5JZdkWJbvF3LjtBrITqb4pmF/wOEvEFNvA=",
+                "url": "https://github.com/bsamiee/Rasm/releases/download/mcp_muxer%400.2.0/mcp-muxer-aarch64-pc-windows-gnullvm.exe"
+            },
+            "x86_64-linux": {
+                "hash": "sha256-hdBopjjD1Q9cib28wWkxpw87pPYFYiN8QDpTZHxdrPc=",
+                "url": "https://github.com/bsamiee/Rasm/releases/download/mcp_muxer%400.2.0/mcp-muxer-x86_64-unknown-linux-gnu"
+            },
+            "x86_64-windows": {
+                "hash": "sha256-I8evwCujXH4XWBb3IPvqLqav8xcM7I1fx8GwyG6dvh8=",
+                "url": "https://github.com/bsamiee/Rasm/releases/download/mcp_muxer%400.2.0/mcp-muxer-x86_64-pc-windows-gnullvm.exe"
+            }
+        },
+        "version": "0.2.0"
+    },
     "mise": {
         "assets": {
             "aarch64-windows": {

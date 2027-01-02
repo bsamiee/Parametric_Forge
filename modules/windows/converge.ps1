@@ -202,7 +202,6 @@ $manifest = Join-Path $modules 'cli\toolset.json'
 $toolset, $theme, $system, $inits = 'cli\toolset.json', 'theme\theme.json', 'windows\system.json', 'shell\powershell\inits.json' | ForEach-Object { , (Read-Json $_) }
 $site = mise exec yq -- yq -p toml -o json (Join-Path $modules 'hosts\site.toml') | ConvertFrom-Json -AsHashtable
 $tools = mise exec jq -- jq -r --arg target $target --slurpfile pins (Join-Path $modules 'packages\pins.json') -f (Join-Path $modules 'cli\tools.jq') $manifest
-$muxer = @('mcp-muxer').Where({ $pins.$_ })
 $owner = $site.workspace.repositories[$site.workspace.flakeRepository].owner
 $docker = @($site.hosts.Values.dockerHost).Where({ $_ })[0]
 $signers = $toolset.google.accounts.personal.email, $toolset.google.accounts.work.email -join ','
@@ -342,10 +341,8 @@ $pending = Join-Path $env:TEMP 'cli.toml'
 [IO.File]::WriteAllText($pending, '')
 mise use --yes --path $pending @tools
 $null = Write-Text $fragment ([IO.File]::ReadAllText($pending))
-$muxer.ForEach({
-    Get-ScheduledTask -TaskName $_ -ErrorAction Ignore | Stop-ScheduledTask
-    Get-Process -Name $_ -ErrorAction Ignore | Stop-Process -Force -PassThru | Wait-Process
-})
+Get-ScheduledTask -TaskName mcp-muxer -ErrorAction Ignore | Stop-ScheduledTask
+Get-Process -Name mcp-muxer -ErrorAction Ignore | Stop-Process -Force -PassThru | Wait-Process
 @($previous.Count).Where({ $_ -gt 0 }).ForEach({ mise prune --yes --tools @previous })
 mise reshim
 $null = cua-driver autostart enable
@@ -479,5 +476,5 @@ uv pip install --quiet --upgrade --python $python $toolset.tools.google.requirem
 $null = Write-Text "$google\settings.json" ((jq --arg state "$HOME\.local\state" -f (Join-Path $modules 'cli\google\settings.jq') $manifest) -join "`n")
 $logon = @{ Trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME" }
 Start-Session google "`"$python`" `"$google\accounts.py`" `"$google\settings.json`" serve" $logon
-$muxer.ForEach({ Start-Session $_ "`"$(mise which $_)`" --listen 127.0.0.1:7492" $logon })
+Start-Session mcp-muxer "`"$(mise which mcp-muxer)`" --listen 127.0.0.1:7492" $logon
 @($restarts).Where({ $_ -eq 'sshd' }).ForEach({ Restart-Service -Name $_ })

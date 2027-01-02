@@ -1150,6 +1150,13 @@ let
       asset = "ImageMagick-{ver}-portable-Q16-HDRI-{plat}.7z";
       platforms = targets.windows;
     };
+    mcp-muxer = {
+      repo = "bsamiee/Rasm";
+      tagPrefix = "mcp_muxer@";
+      asset = "mcp-muxer-{plat}";
+      platforms =
+        targets.rustGnu // lib.mapAttrs (_: cpu: "${cpu}-pc-windows-gnullvm.exe") targets.windowsCpu;
+    };
     mutool = {
       repo = "ArtifexSoftware/mupdf-downloads";
       tagPrefix = "";
@@ -1190,14 +1197,6 @@ let
     scheherazade = {
       repo = "silnrsi/font-scheherazade";
       asset = "ScheherazadeNew-{ver}.zip";
-    };
-  }
-  // lib.optionalAttrs (pins ? mcp-muxer) {
-    mcp-muxer = {
-      repo = "bsamiee/Rasm";
-      tagPrefix = "mcp-muxer-v";
-      asset = "mcp-muxer-{plat}-pc-windows-msvc.exe";
-      platforms = targets.windowsCpu;
     };
   };
 

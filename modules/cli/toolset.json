@@ -251,7 +251,6 @@
             "apt": "make"
         },
         "mcp-muxer": {
-            "git": "https://github.com/bsamiee/Rasm",
             "pin": "mcp-muxer"
         },
         "mcp-proxy-for-aws-cli": {
