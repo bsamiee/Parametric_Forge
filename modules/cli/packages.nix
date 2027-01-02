@@ -21,10 +21,9 @@ in
     { lib, pkgs, ... }:
     {
       package = lib.mkDefault pkgs.rea;
-      runtimePkgs = [ pkgs.jdk25 ];
       envDefault = {
-        JAVA_HOME = pkgs.jdk25.home;
         GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
+        JAVA_HOME = pkgs.jdk25.home;
       };
     };
 
