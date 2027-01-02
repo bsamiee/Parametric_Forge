@@ -251,7 +251,7 @@ in
       ];
       settings.PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS = "false";
       store = "$XDG_CACHE_HOME/pnpm";
-      manifests = "git ls-files -z -- package.json '*/package.json'";
+      modules = "flakenv exec -- pnpm --recursive list --depth -1 --json | jq --raw-output0 '.[].path + \"/node_modules\"'";
     in
     {
       inherit settings;
@@ -284,11 +284,11 @@ in
             ];
           };
           check = ''
-            test -d node_modules && ${manifests} | sed -z 's/package\.json$/node_modules/' |
+            test -d node_modules && ${modules} |
               xargs -0 -r sh -c 'find "$@" -maxdepth 2 -type l -lname "*''${pnpm_config_store_dir#"$HOME"}/*" -print0 2>/dev/null' sh |
               while IFS= read -r -d "" link; do test -f "$link/package.json" || exit 1; done
           '';
-          repair = "${manifests} | xargs -0 dirname -z | xargs -0 -I{} rm -rf {}/node_modules";
+          repair = "${modules} | xargs -0 -r rm -rf --";
         };
       manifests = [ "package.json" ];
       local = {
