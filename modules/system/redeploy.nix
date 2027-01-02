@@ -141,6 +141,20 @@
           ''
         ) jobs
       );
+      cleanCaches = pkgs.writeShellApplication {
+        name = "redeploy-clean-caches";
+        derivationArgs = {
+          allowSubstitutes = false;
+          preferLocalBuild = true;
+        };
+        runtimeInputs = [
+          pkgs.coreutils
+          config.programs.parallel.package
+        ];
+        text = ''
+          exec parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 ${jobScripts}/{} ::: ${lib.escapeShellArgs (lib.attrNames cleaners)}
+        '';
+      };
 
       # --- [COMMANDS]
 
@@ -180,10 +194,12 @@
         runtimeInputs = [
           pkgs.coreutils
           pkgs.jq
-          config.programs.parallel.package
           pkgs.openssh
         ]
-        ++ lib.optional isDarwin pkgs.findutils;
+        ++ lib.optionals isDarwin [
+          config.programs.parallel.package
+          pkgs.findutils
+        ];
         text = ''
           shopt -s array_expand_once extglob inherit_errexit
           enable rm
@@ -240,7 +256,9 @@
 
           # --- [JOBS]
 
-          Jobs.run() { run_child parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 ${jobScripts}/{} ::: "$@"; }
+          ${lib.optionalString isDarwin ''
+            Jobs.run() { run_child parallel --tag --line-buffer --halt never --termseq TERM,5000,KILL,25 ${jobScripts}/{} ::: "$@"; }
+          ''}
 
           # --- [COMMANDS]
 
@@ -366,8 +384,9 @@
           }
           clean() {
             local -i status=0
-            PARALLEL=''${1:+--dry-run} Jobs.run ${lib.escapeShellArgs (lib.attrNames cleaners)} || status=$?
-
+            ${lib.optionalString (cleaners != { }) ''
+              PARALLEL=''${1:+--dry-run} run_child ${lib.getExe cleanCaches} || status=$?
+            ''}
             run_child ${nh} ${cleanProfiles} --optimise "$@" || status=$?
             return "$status"
           }
@@ -406,6 +425,47 @@
       # --- [PACKAGES]
 
       config.home.packages = [ redeploy ];
+
+      # --- [USER_SERVICES]
+
+      config.systemd.user = lib.mkIf (!isDarwin && cleaners != { }) {
+        services.redeploy-clean = {
+          Unit.Description = "Clean development tool caches";
+          Service = {
+            Type = "oneshot";
+            ExecStart = lib.getExe cleanCaches;
+            CPUSchedulingPolicy = "batch";
+            IOSchedulingClass = "idle";
+          };
+        };
+        timers.redeploy-clean = {
+          Unit.Description = "Clean development tool caches daily";
+          Timer = {
+            OnCalendar = "*-*-* 03:30:00";
+            Persistent = true;
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+      };
+
+      # --- [LAUNCHD]
+
+      config.launchd.agents.redeploy-clean = lib.mkIf (isDarwin && cleaners != { }) {
+        enable = true;
+        config = {
+          ProgramArguments = [ (lib.getExe cleanCaches) ];
+          RunAtLoad = false;
+          StartCalendarInterval = [
+            {
+              Hour = 3;
+              Minute = 30;
+            }
+          ];
+          LowPriorityIO = true;
+          LowPriorityBackgroundIO = true;
+          ProcessType = "Background";
+        };
+      };
 
       # --- [COMPLETION]
 

@@ -344,6 +344,11 @@ in
         let
           inherit (config) xdg;
           expandUser = lib.replaceStrings [ "$USER" ] [ config.home.username ];
+          running =
+            names:
+            "{ ${
+              lib.concatMapStringsSep " || " (name: "/usr/bin/pgrep -x ${lib.escapeShellArg name}") names
+            }; } >/dev/null 2>&1";
         in
         {
           disabledModules = [ "targets/darwin/terminfo.nix" ];
@@ -351,11 +356,30 @@ in
           # --- [DEFINITIONS]
 
           local.redeploy.cleaners = {
-            clang = ''rm -rf -- "$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)clang/ModuleCache"'';
-            metal-air = ''
+            clang = ''
+              ${
+                running [
+                  "clang"
+                  "clang++"
+                  "swift-frontend"
+                  "xcodebuild"
+                  "SWBBuildService"
+                ]
+              } ||
+                rm -rf -- "$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)clang/ModuleCache"
+            '';
+            metal = ''
               shopt -s nullglob
               cache=$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)
-              rm -rf -- "''${cache}metal-air" "''${cache}"com.apple.DeveloperTools/*/Xcode/metal-air
+              ${
+                running [
+                  "metal"
+                  "MTLCompilerService"
+                  "xcodebuild"
+                  "SWBBuildService"
+                ]
+              } ||
+                rm -rf -- "''${cache}metal-air" "''${cache}com.apple.metal" "''${cache}"com.apple.DeveloperTools/*/Xcode/metal-air
             '';
             xcode = ''
               shopt -s nullglob
@@ -364,7 +388,33 @@ in
               [[ -z $active ]] || for dir in "''${cache}"com.apple.DeveloperTools/*; do
                 [[ ''${dir##*/} == "$active" ]] || rm -rf -- "$dir"
               done
-              [[ ! -x /usr/bin/xcrun ]] || /usr/bin/xcrun llvm-cas --prune >/dev/null 2>&1 || :
+              ${
+                running [
+                  "xcodebuild"
+                  "SWBBuildService"
+                  "swift-build"
+                  "swift-frontend"
+                ]
+              } || {
+                for cas in "''${cache}"com.apple.DeveloperTools/*/Xcode/CompilationCache.noindex/builtin ${lib.escapeShellArg "${config.home.homeDirectory}/Library/Caches/org.swift.swiftpm/build-cache/builtin"}; do
+                  [[ -d $cas ]] || continue
+                  /usr/bin/xcrun llvm-cas --cas="$cas" --prune
+                done
+              }
+              ${
+                running [
+                  "Xcode"
+                  "xcodebuild"
+                  "SWBBuildService"
+                ]
+              } || {
+                for dir in ${lib.escapeShellArg "${config.home.homeDirectory}/Library/Developer/Xcode/DerivedData"}/*; do
+                  [[ -d $dir ]] || continue
+                  workspace=$(/usr/bin/plutil -extract WorkspacePath raw "$dir/info.plist" 2>/dev/null || :)
+                  [[ -n $workspace && -e $workspace ]] || rm -rf -- "$dir"
+                done
+              }
+              [[ ! -x /usr/bin/xcrun ]] || /usr/bin/xcrun simctl delete unavailable >/dev/null 2>&1 || :
             '';
           };
 

@@ -35,6 +35,7 @@
           [[ $cache == ${lib.escapeShellArg uvCache} || -d ${builtins.storeDir}/''${cache##*/} ]] && action=prune || action=clean
           ${lib.getExe config.programs.uv.package} --directory ${lib.escapeShellArg config.home.homeDirectory} \
             --cache-dir "$cache" cache "$action"
+          [[ $action != clean ]] || rm -rf -- "$cache"
         done
       '';
 

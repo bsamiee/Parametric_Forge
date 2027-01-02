@@ -27,8 +27,22 @@ in
   # --- [OUTPUTS] ------------------------------------------------------------------------
 
   flake.modules.homeManager.dev =
-    { pkgs, ... }:
     {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      pgrep =
+        if pkgs.stdenv.hostPlatform.isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
+      ctcacheDir = "${config.xdg.cacheHome}/ctcache";
+    in
+    {
+      local.redeploy.cleaners.ctcache = ''
+        [[ ! -d ${lib.escapeShellArg ctcacheDir} ]] || ${pgrep} -x clang-tidy >/dev/null 2>&1 ||
+          CTCACHE_DIR=${lib.escapeShellArg ctcacheDir} ${lib.getExe pkgs.local.ctcache} --clean
+      '';
       local.secrets.derived =
         if refs.SCCACHE_WEBDAV_PASSWORD.session pkgs.stdenv.hostPlatform then shared else readonly;
     };

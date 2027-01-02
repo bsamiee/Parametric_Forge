@@ -1,6 +1,7 @@
 { aspects, ... }:
 let
   dockerDaemon = {
+    builder.gc.enabled = true;
     default-address-pools = [
       {
         base = "172.16.0.0/12";
@@ -115,7 +116,7 @@ in
           let
             docker = lib.getExe osConfig.virtualisation.docker.package;
           in
-          "${docker} container prune -f >/dev/null && ${docker} image prune -f >/dev/null && ${docker} network prune -f >/dev/null";
+          "${docker} container prune -f --filter until=24h >/dev/null && ${docker} image prune -f --filter until=24h >/dev/null && ${docker} network prune -f --filter until=24h >/dev/null && ${docker} builder prune -f --filter until=24h >/dev/null";
       };
 
       # --- [PACKAGES]

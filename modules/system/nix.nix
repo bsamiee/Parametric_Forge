@@ -195,6 +195,10 @@ in
         enable = true;
         package = pkgs.local.nh;
         flake = lib.mkIf host.homeManager host.flakeRoot;
+        clean = {
+          enable = true;
+          extraArgs = "--keep 0 --optimise";
+        };
       };
       config.environment.variables = {
         NH_NO_CHECKS = "1";
@@ -222,7 +226,19 @@ in
         trusted-users = [ "@admin" ];
       };
       config.nix.daemonProcessType = "Interactive";
-      config.launchd.daemons.nix-daemon.serviceConfig.Nice = 20;
+      config.programs.nh.clean.interval = [
+        {
+          Hour = 3;
+          Minute = 15;
+        }
+      ];
+      config.launchd.daemons = {
+        nh-clean.serviceConfig = {
+          StandardErrorPath = "/var/log/nh-clean.log";
+          StandardOutPath = "/var/log/nh-clean.log";
+        };
+        nix-daemon.serviceConfig.Nice = 20;
+      };
 
       # --- [STORE_VOLUME]
 
@@ -282,6 +298,7 @@ in
             ];
             trusted-users = [ "@wheel" ];
             auto-allocate-uids = true;
+            auto-optimise-store = true;
             use-cgroups = true;
             system-features = lib.mkForce (
               lib.remove "kvm" (options.nix.settings.type.getSubOptions [ ]).system-features.default
@@ -297,9 +314,16 @@ in
           trusted = true;
           keys = sshAuthorizedKeys config.local;
         };
-        systemd.services.nix-daemon.serviceConfig = {
-          Delegate = true;
-          OOMScoreAdjust = 250;
+        programs.nh.clean.dates = "*-*-* 03:15:00";
+        systemd.services = {
+          nh-clean.serviceConfig = {
+            CPUSchedulingPolicy = "batch";
+            IOSchedulingClass = "idle";
+          };
+          nix-daemon.serviceConfig = {
+            Delegate = true;
+            OOMScoreAdjust = 250;
+          };
         };
         systemd.tmpfiles.settings.nix-builds."/nix/var/nix/builds/*"."R!" = { };
       };
@@ -330,7 +354,10 @@ in
     role-agent-host =
       { config, ... }:
       {
-        systemd.services.nix-daemon.serviceConfig.Slice = config.systemd.slices.batch.name;
+        systemd.services = {
+          nh-clean.serviceConfig.Slice = config.systemd.slices.batch.name;
+          nix-daemon.serviceConfig.Slice = config.systemd.slices.batch.name;
+        };
       };
   };
 

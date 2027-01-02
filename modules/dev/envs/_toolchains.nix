@@ -57,7 +57,10 @@ let
       lib.optionalString isDarwin (text "Package.swift")
     )
   );
-  appleManifest = lib.optional isDarwin "Package.swift";
+  appleManifest = lib.optional isDarwin {
+    path = "Package.swift";
+    pattern = "platforms:[^\\]]*\\.macOS\\(\\.v([0-9]+)\\)";
+  };
 in
 {
 
@@ -164,6 +167,7 @@ in
       stores = lib.optional (exists "Directory.Packages.props") "$XDG_CACHE_HOME/nuget/packages";
       variables = {
         NUGET_HTTP_CACHE_PATH = "$XDG_CACHE_HOME/nuget/http-cache";
+        NUGET_PACKAGES = "$XDG_CACHE_HOME/nuget/packages";
         NUGET_PLUGINS_CACHE_PATH = "$XDG_CACHE_HOME/nuget/plugins-cache";
         NUGET_SCRATCH = "$XDG_CACHE_HOME/nuget/scratch";
       };

@@ -299,10 +299,14 @@ let
                     inherit (devShellInputs) list;
                     read =
                       map
-                        (input: {
-                          path = relative (input.path or input);
-                          keys = input.keys or [ ];
-                        })
+                        (
+                          input:
+                          {
+                            path = relative (input.path or input);
+                            keys = input.keys or [ ];
+                          }
+                          // lib.optionalAttrs (input ? pattern) { inherit (input) pattern; }
+                        )
                         (
                           lib.unique (
                             devShellInputs.read

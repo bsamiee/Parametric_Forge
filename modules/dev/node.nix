@@ -14,6 +14,7 @@
       inherit ((toolchainsFor pkgs).node) settings;
       compileCache = "${xdg.cacheHome}/node-compile-cache";
       storeDir = "${xdg.cacheHome}/pnpm/store";
+      pgrep = if isDarwin then "/usr/bin/pgrep" else lib.getExe' pkgs.procps "pgrep";
     in
     {
 
@@ -21,7 +22,7 @@
 
       local.redeploy.cleaners = {
         node = "rm -rf -- ${lib.escapeShellArg compileCache}";
-        npm = "rm -rf -- ${lib.escapeShellArg "${xdg.cacheHome}/npm"}";
+        npm = "${pgrep} -x npm >/dev/null 2>&1 || rm -rf -- ${lib.escapeShellArg "${xdg.cacheHome}/npm"}";
         nx = ''
           shopt -s nullglob
           for dir in ${lib.escapeShellArg "${config.home.homeDirectory}/.nx"}/*; do
@@ -35,7 +36,7 @@
             (( alive )) || rm -rf -- "$dir"
           done
         '';
-        pnpm = "[[ ! -d ${lib.escapeShellArg storeDir} ]] || ${
+        pnpm = "${pgrep} -x pnpm >/dev/null 2>&1 || [[ ! -d ${lib.escapeShellArg storeDir} ]] || ${
           lib.concatMapAttrsStringSep " " (name: value: "${name}=${lib.escapeShellArg value}") (
             settings // { PNPM_CONFIG_STORE_DIR = storeDir; }
           )

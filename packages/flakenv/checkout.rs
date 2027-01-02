@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
+use regex_lite::Regex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,7 +45,10 @@ const SHELL_OWN: [&str; 8] = [
 #[derive(Debug, Deserialize, PartialEq)]
 struct Input {
     path: PathBuf,
+    #[serde(default)]
     keys: Vec<Vec<String>>,
+    #[serde(default)]
+    pattern: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq)]
@@ -88,9 +92,20 @@ impl Held {
 impl Input {
     fn stamp(&self, root: &Path) -> Option<u64> {
         let path = root.join(&self.path);
-        match &*self.keys {
-            [] => tree(&path, true),
-            keys => {
+        match (&*self.keys, self.pattern.as_deref()) {
+            ([], None) => tree(&path, true),
+            ([], Some(pattern)) => {
+                let text = fs::read_to_string(&path).ok()?;
+                let regex = Regex::new(pattern).ok()?;
+                let matched = regex.captures(&text).map(|captures| {
+                    captures
+                        .iter()
+                        .map(|group| group.map(|part| part.as_str()))
+                        .collect::<Vec<_>>()
+                });
+                Some(digest(&matched))
+            }
+            (keys, _) => {
                 let text = fs::read_to_string(&path).ok()?;
                 let document = serde_json::from_str::<Value>(&text)
                     .ok()
@@ -113,6 +128,7 @@ impl Facts {
                 .map(|file| Input {
                     path: file.into(),
                     keys: Vec::new(),
+                    pattern: None,
                 })
                 .into(),
             ..Self::default()
@@ -457,7 +473,8 @@ impl<'a> Checkout<'a> {
                         path.file_name()
                             .and_then(|name| name.to_str())
                             .is_some_and(|name| {
-                                name == "native"
+                                name == ENTRY
+                                    || name == "native"
                                     || (name.starts_with("native-") && name.ends_with("-link"))
                             })
                     });
