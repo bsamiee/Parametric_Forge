@@ -374,7 +374,7 @@ in
               ${
                 running [
                   "metal"
-                  "MTLCompilerService"
+                  "metallib"
                   "xcodebuild"
                   "SWBBuildService"
                 ]
