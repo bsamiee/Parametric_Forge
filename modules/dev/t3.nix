@@ -61,6 +61,7 @@ let
       // {
         addProjectBaseDirectory = host.devRoot;
         worktreesDirectory = "${host.devRoot}/${site.t3.worktrees}";
+        worktreeCleanup = null;
         defaultProjectScripts = [
           (
             site.t3.setup

@@ -39,7 +39,7 @@ def policy(site: dict[str, Any], accounts: dict[str, dict[str, str]], root: Path
     setup = workspace["headless"].format(setup=workspace["setup"], guard="")
     locked = (
         t3["locked"]
-        | {"addProjectBaseDirectory": str(root), "worktreesDirectory": str(root / t3["worktrees"]), "defaultProjectScripts": [t3["setup"] | {"command": shlex.join(["sh", "-c", setup])}]}
+        | {"addProjectBaseDirectory": str(root), "worktreesDirectory": str(root / t3["worktrees"]), "worktreeCleanup": None, "defaultProjectScripts": [t3["setup"] | {"command": shlex.join(["sh", "-c", setup])}]}
         | {f"providerInstances.{name}": instance | t3["provider"] for name, instance in providers.items()}
     )
     defaults = t3["defaults"] | {
@@ -173,7 +173,13 @@ def project(site: dict[str, Any], home: Path, root: Path, /) -> Path:
     write(grok, settings | {"disabled_mcp_servers": exclusions(settings.get("disabled_mcp_servers", []), bare)})
 
     pi = home / agents["piDir"]
-    write(pi / "settings.json", read(pi / "settings.json") | agents["pi"] | {"sharedPlugins": str(shared)})
+    settings = read(pi / "settings.json")
+    if settings.pop("sharedPlugins", None) is not None:
+        (pi / "extensions/plugins.ts").unlink(missing_ok=True)
+        shutil.rmtree(pi / "cache/shared-skills", ignore_errors=True)
+    packages = settings.get("packages", [])
+    source = str(shared)
+    write(pi / "settings.json", settings | agents["pi"] | {"packages": packages if any(package == source or (isinstance(package, dict) and package["source"] == source) for package in packages) else [*packages, source]})
     for manifest in checkout.glob(".claude-plugin/marketplace.json"):
         write_marketplace(home, checkout, read(manifest), managed, disabled)
         write_servers(home, pi, shared, disabled)
@@ -191,7 +197,6 @@ def apply_user(site: dict[str, Any], home: Path, root: Path, instructions_text: 
             installer = Path(staging) / "install.ps1"
             subprocess.run(["curl.exe", "-fsSL", "-o", str(installer), agents["grokInstaller"]], check=True)
             subprocess.run(["pwsh", "-NoProfile", "-File", str(installer)], check=True)
-    install(home / agents["piDir"] / "extensions/plugins.ts", Path(__file__).with_name("pi.ts").read_text(encoding="utf-8"))
     for rule in agents["trust"].values():
         path = home / rule["path"]
         write(path, merged(read(path), {"paths": paths}, rule["jqOperation"]))
